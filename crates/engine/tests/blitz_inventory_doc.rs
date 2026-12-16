@@ -286,15 +286,15 @@ fn blitz_inventory_verb_click_executes_like_classic() {
     );
 }
 
-/// ACT-01: right-click on a row opens item-action with the
-/// same verbs Enter offers; Esc returns to Inventory with
-/// the cursor kept.
+/// M2: right-click on a row focuses detail verbs on the
+/// unified screen; Esc unfocuses, cursor kept.
 #[test]
 fn blitz_inventory_right_click_opens_actions() {
     let (mut world, reg) = open_inventory();
     let hit = click(&mut world, &reg, "#inv-row-5", 2); // rock, right
     assert_eq!(hit, Some(InventoryHit::Row(5)));
-    assert_eq!(world.ui_state(), UiState::ItemAction, "right-click opens actions");
+    assert_eq!(world.ui_state(), UiState::Inventory, "unified screen stays");
+    assert!(world.ui.uni_verbs_focused(), "right-click focuses verbs");
     let labels: Vec<&str> = world
         .ui_view(&reg)
         .action_entries
@@ -307,7 +307,8 @@ fn blitz_inventory_right_click_opens_actions() {
         "rock verb set (mockup 01 four + sim-applicable disassemble)"
     );
     world.apply_input(&reg, &key_code_input(KEY_ESCAPE));
-    assert_eq!(world.ui_state(), UiState::Inventory, "Esc backs out");
+    assert_eq!(world.ui_state(), UiState::Inventory, "Esc unfocuses");
+    assert!(!world.ui.uni_verbs_focused());
     assert_eq!(world.ui.cursor(), 5, "cursor kept on the rock");
 
     // Examine: no sim input, no turn, stays in Inventory.

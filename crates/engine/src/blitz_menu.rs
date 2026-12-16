@@ -25,6 +25,7 @@
 use blitz_dom::{Document, DocumentConfig};
 use blitz_html::HtmlDocument;
 use blitz_paint::paint_scene;
+use blitz_traits::net::{Bytes, NetHandler, NetProvider, Request};
 use blitz_traits::node_id::NodeId;
 use blitz_traits::shell::Viewport;
 use proto::{
@@ -45,6 +46,7 @@ pub const CHARACTER_CSS: &str = include_str!("../assets/menus/character.css");
 pub const HUD_CSS: &str = include_str!("../assets/menus/hud.css");
 pub const SELECTORS_CSS: &str = include_str!("../assets/menus/selectors.css");
 pub const PALETTE_CSS: &str = include_str!("../assets/menus/palette.css");
+pub const EQUIPMENT_CSS: &str = include_str!("../assets/menus/equipment.css");
 
 /// Escape wire text for the document. Menu labels are sim
 /// data, not markup — a label containing `<` must render as
@@ -119,9 +121,25 @@ fn stat_line(line: &MenuLineT) -> String {
 /// blank).
 pub fn menu_view_html(view: &MenuViewT) -> String {
     match view.menu_id.as_deref() {
-        Some("inventory") => return inventory_view_html(view),
+        Some("inventory") => {
+            // M2 unified screen: one menu_id, mode flags
+            // pick the layout (browse/verb/transfer/
+            // two-source/repair/container).
+            let flags = view.flags.as_deref().unwrap_or(&[]);
+            if flags.iter().any(|f| f == "mode:transfer" || f == "mode:two-source") {
+                return transfer_view_html(view);
+            }
+            if flags.iter().any(|f| f == "mode:verb") {
+                return selector_view_html(view);
+            }
+            return inventory_view_html(view);
+        }
         Some("crafting") => return crafting_view_html(view),
         Some("character") => return character_view_html(view),
+        // M2b Equipment: payload-only render is slot
+        // boxes only; the doll composites when an atlas
+        // is seated (menu_view_html_with_atlas).
+        Some("equipment") => return equipment_view_html(view, None),
         // Slice 8b: the remaining Modern menus.
         Some("transfer") => return transfer_view_html(view),
         Some("selector") => return selector_view_html(view),
@@ -133,6 +151,41 @@ pub fn menu_view_html(view: &MenuViewT) -> String {
         Some("message-log") => return log_view_html(view),
         Some("main-menu") => return main_menu_view_html(view),
         Some("context") => return context_view_html(view),
+        // M1: Help + List items (mockups 12/11).
+        Some("help") => return help_view_html(view),
+        Some("list-items") => return list_view_html(view),
+        // M3 Character family (mockups 05/06/07).
+        Some("bionics") => return bionics_view_html(view),
+        Some("mutations") => return mutations_view_html(view),
+        Some("medical") => return medical_view_html(view),
+        // M4 Construction / Zones (mockups 09/10).
+        Some("construction") => return construction_view_html(view),
+        Some("zones") => return zones_view_html(view, None),
+        // M5 Overmap (mockup 01): glyph fallback without
+        // an atlas; sprites via menu_view_html_with_atlas.
+        Some("overmap") => return overmap_view_html(view, None),
+        // M6 Society (mockups 03/04/22).
+        Some("missions") => return missions_view_html(view),
+        Some("factions") => return factions_view_html(view),
+        Some("chat") | Some("chat-select") | Some("npc-menu") => {
+            return chat_view_html(view)
+        }
+        Some("dialogue") => return dialogue_view_html(view),
+        Some("trade") => return trade_view_html(view),
+        // M7 Managers hub + Diary (mockups 13/14).
+        Some("managers") => return managers_view_html(view),
+        Some("diary") => return diary_view_html(view),
+        // M8 Chargen + worldgen (mockups 20/21).
+        Some("chargen") => return chargen_view_html(view),
+        Some("worldgen") => return worldgen_view_html(view),
+        Some("templates") | Some("world-manage") => {
+            return m8_list_view_html(view)
+        }
+        // M9 Debug/editmap/wish + minigames + ActionMenu
+        // (mockups 23-26); editmap sprites via atlas path.
+        Some("action-menu") => return action_menu_view_html(view),
+        Some("debug") => return debug_view_html(view, None),
+        Some("minigame") => return minigame_view_html(view),
         _ => {}
     }
     let rows = view.rows.as_deref().unwrap_or(&[]);
@@ -333,6 +386,66 @@ fn panel_line<'a>(panel: &'a proto::MenuGroupT, label: &str) -> &'a str {
         .unwrap_or("")
 }
 
+/// M2 durability bar+% for an item row (amber <75,
+/// red <40; absent when the row has no condition model).
+fn durability_html(row: &MenuRowT) -> String {
+    if row.durability_pct < 0 {
+        return String::new();
+    }
+    let pct = row.durability_pct.clamp(0, 100);
+    let class = if pct < 40 {
+        "durability critical"
+    } else if pct < 75 {
+        "durability damaged"
+    } else {
+        "durability"
+    };
+    format!(
+        r#"<span class="{class}" title="{}"><span class="durability-fill" style="width: {pct}%"></span></span><span class="durability-pct">{pct}%</span>"#,
+        escape_html(pstr(&row.damage_label))
+    )
+}
+
+/// M2 source picker (subtabs) as a nav row; M4 all six
+/// sources live.
+fn source_picker_html(view: &MenuViewT) -> String {
+    let subs = view.subtabs.as_deref().unwrap_or(&[]);
+    if subs.is_empty() {
+        return String::new();
+    }
+    let items: Vec<String> = subs
+        .iter()
+        .map(|tab| {
+            let sel = if tab.selected { " selected" } else { "" };
+            let dis = if tab.enabled { "" } else { " disabled" };
+            format!(
+                r#"<div class="tab source-tab{sel}{dis}" id="{}" title="{}">{}</div>"#,
+                escape_html(pstr(&tab.id)),
+                escape_html(pstr(&tab.detail)),
+                escape_html(pstr(&tab.label))
+            )
+        })
+        .collect();
+    format!(r#"<nav id="uni-sources">{}</nav>"#, items.join("\n"))
+}
+
+/// M2 detail groups (PROPERTIES / COMPARE / BATCH /
+/// RELATED) as titled stat blocks.
+fn detail_groups_html(detail: &MenuDetailT) -> String {
+    let mut out = String::new();
+    for group in detail.groups.as_deref().unwrap_or(&[]) {
+        out.push_str(&format!(
+            "<h2>{}</h2><div class=\"detail-stats\">",
+            escape_html(pstr(&group.title))
+        ));
+        for line in group.lines.as_deref().unwrap_or(&[]) {
+            out.push_str(&stat_line(line));
+        }
+        out.push_str("</div>");
+    }
+    out
+}
+
 /// The FO4 transfer document from its payload alone.
 fn transfer_view_html(view: &MenuViewT) -> String {
     let panels = view.panels.as_deref().unwrap_or(&[]);
@@ -354,16 +467,34 @@ fn transfer_view_html(view: &MenuViewT) -> String {
         } else {
             ""
         };
-        let prefix = format!("tr-row-{slug}-");
-        let side_rows: Vec<&MenuRowT> = rows
-            .iter()
-            .filter(|r| pstr(&r.id).starts_with(&prefix))
-            .collect();
+        // M2: rows = left pane, rows_b = right pane;
+        // legacy flat encoding (prefix filter) fallback.
+        let rows_b = view.rows_b.as_deref().unwrap_or(&[]);
+        let side_rows: Vec<&MenuRowT> = if !rows_b.is_empty() || idx == 0 {
+            if idx == 0 {
+                rows.iter().collect()
+            } else {
+                rows_b.iter().collect()
+            }
+        } else {
+            let prefix = format!("tr-row-{slug}-");
+            rows.iter()
+                .filter(|r| pstr(&r.id).starts_with(&prefix))
+                .collect()
+        };
         let mut rows_html = String::new();
         if side_rows.is_empty() {
             rows_html.push_str(r#"<div class="tr-empty">(empty)</div>"#);
         }
         for row in side_rows {
+            if row.kind == MenuRowKind::Heading {
+                rows_html.push_str(&format!(
+                    r#"<h3 class="category-heading" id="{}">{}</h3>"#,
+                    escape_html(pstr(&row.id)),
+                    escape_html(pstr(&row.label))
+                ));
+                continue;
+            }
             let sel = if row.selected { " selected" } else { "" };
             let count = if row.count > 1 {
                 format!(" ({})", row.count)
@@ -390,10 +521,12 @@ fn transfer_view_html(view: &MenuViewT) -> String {
                 .and_then(|c| c.first())
                 .map(|c| c.as_str())
                 .unwrap_or("");
+            let star = if row.favorite { "★ " } else { "" };
             rows_html.push_str(&format!(
-                r#"<div class="tr-row{sel}" id="{}"><span class="tr-name">{}{count}{tags}</span><span class="tr-weight">{weight}</span></div>"#,
+                r#"<div class="tr-row{sel}" id="{}"><span class="tr-name">{star}{}{count}{tags}</span>{}<span class="tr-weight">{weight}</span></div>"#,
                 escape_html(pstr(&row.id)),
                 escape_html(pstr(&row.label)),
+                durability_html(row),
             ));
         }
         panels_html.push_str(&format!(
@@ -406,6 +539,14 @@ fn transfer_view_html(view: &MenuViewT) -> String {
         ));
     }
     let detail = view.detail.as_deref();
+    // M4: detail notes (adv notice / refusals) render in
+    // the transfer detail pane.
+    let notes_html: String = detail
+        .and_then(|d| d.notes.as_deref())
+        .unwrap_or(&[])
+        .iter()
+        .map(|n| format!(r#"<p class="tr-note">{}</p>"#, esc(n)))
+        .collect();
     let detail_html = match detail {
         Some(d) if d.description.is_some() => {
             let stats = d.stats.as_deref().unwrap_or(&[]);
@@ -427,18 +568,19 @@ fn transfer_view_html(view: &MenuViewT) -> String {
                 r#"<h1>{}</h1>
 <p id="tr-description">{}</p>
 <div class="detail-stats">{}
-{}{}</div>{amount_option}"#,
+{}{}{}</div>{amount_option}{notes_html}"#,
                 escape_html(pstr(&d.title)),
                 escape_html(pstr(&d.description)),
                 stat("Weight"),
                 stat("Volume"),
                 stat("Value"),
+                stat("Durability"),
             )
         }
-        Some(d) => format!("<h1>{}</h1>", escape_html(pstr(&d.title))),
+        Some(d) => format!("<h1>{}</h1>{notes_html}", escape_html(pstr(&d.title))),
         None => "<h1>(nothing selected)</h1>".to_string(),
     };
-    let prompt_html = match panels.get(2) {
+    let prompt_html = match panels.iter().find(|p| pstr(&p.title) == "prompt") {
         Some(prompt) => format!(
             r#"<div id="tr-prompt-backdrop"><div id="tr-prompt"><div class="tr-prompt-title">{} amount: {}</div>
 <div class="tr-prompt-qty"><span class="qty-button" id="tr-prompt-minus">-</span><span class="tr-prompt-amount">{} / {}</span><span class="qty-button" id="tr-prompt-plus">+</span></div>
@@ -459,15 +601,52 @@ fn transfer_view_html(view: &MenuViewT) -> String {
         ),
         None => String::new(),
     };
+    // M2 extra buttons: move one/stack/all/some,
+    // destination picker, two-source source pickers.
+    let extra_buttons: String = view
+        .detail
+        .as_deref()
+        .and_then(|d| d.buttons.as_deref())
+        .unwrap_or(&[])
+        .iter()
+        .filter(|b| {
+            let id = pstr(&b.id);
+            id.starts_with("uni-move-")
+                || id.starts_with("uni-dest-")
+                || id.starts_with("uni-adv-")
+        })
+        .map(|b| {
+            let dis = if b.enabled { "" } else { " disabled" };
+            format!(
+                r#"<span class="tr-foot{dis}" id="{}">{}</span>"#,
+                escape_html(pstr(&b.id)),
+                escape_html(pstr(&b.label))
+            )
+        })
+        .collect();
+    let dest_armed = view
+        .flags
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .any(|f| f == "destination-armed");
+    let dest_note = if dest_armed {
+        r#"<div id="uni-destination">Drop where? Choose a direction.</div>"#
+    } else {
+        ""
+    };
     format!(
         r#"<!DOCTYPE html>
 <html><head><style>{SELECTORS_CSS}</style></head>
 <body><main id="transfer">
+  {}
+  {dest_note}
   <div id="tr-panels">{panels_html}</div>
   <aside id="tr-detail" class="panel">{detail_html}</aside>
-  <footer id="tr-footer"><span class="tr-foot" id="tr-transfer">{}</span>{amount_foot}<span class="tr-foot" id="tr-take-all">{}</span><span class="tr-foot" id="tr-sort">{}</span><span class="tr-foot" id="tr-exit">{}</span></footer>
+  <footer id="tr-footer"><span class="tr-foot" id="tr-transfer">{}</span>{amount_foot}<span class="tr-foot" id="tr-take-all">{}</span><span class="tr-foot" id="tr-sort">{}</span><span class="tr-foot" id="tr-exit">{}</span>{extra_buttons}</footer>
   {prompt_html}
 </main></body></html>"#,
+        source_picker_html(view),
         button_label(view, "tr-transfer"),
         button_label(view, "tr-take-all"),
         button_label(view, "tr-sort"),
@@ -528,10 +707,12 @@ fn selector_view_html(view: &MenuViewT) -> String {
                 let columns = row.columns.as_deref().unwrap_or(&[]);
                 let weight = columns.first().map(|c| c.as_str()).unwrap_or("");
                 let volume = columns.get(1).map(|c| c.as_str()).unwrap_or("");
+                let star = if row.favorite { "★ " } else { "" };
                 rows_html.push_str(&format!(
-                    r#"<div class="item-row{sel}" id="{}">{check}<span class="item-name">{}{count}{take}</span><span class="item-weight">{weight}</span><span class="item-volume">{volume}</span></div>"#,
+                    r#"<div class="item-row{sel}" id="{}">{check}<span class="item-name">{star}{}{count}{take}</span>{}<span class="item-weight">{weight}</span><span class="item-volume">{volume}</span></div>"#,
                     escape_html(pstr(&row.id)),
                     escape_html(pstr(&row.label)),
+                    durability_html(row),
                 ));
             }
         }
@@ -597,6 +778,7 @@ fn selector_view_html(view: &MenuViewT) -> String {
   <section id="sel-list-panel" class="panel">
     <h1>{}</h1>
     <div class="search-row"><span class="search-label">Search</span><div id="sel-search">{search_inner}<span id="sel-match-count">{matches} {match_word}</span></div></div>
+    {}
     <div class="controls-row">{qty_controls}</div>
     <div class="capacity-line">{}</div>
     <div id="sel-rows">{rows_html}</div>
@@ -605,6 +787,7 @@ fn selector_view_html(view: &MenuViewT) -> String {
   <aside id="sel-detail" class="panel">{detail_html}</aside>
 </main></body></html>"#,
         escape_html(pstr(&view.title)),
+        source_picker_html(view),
         rich_text(pstr(&view.header_line)),
         rich_text(pstr(&view.footer)),
     )
@@ -934,6 +1117,1259 @@ fn context_view_html(view: &MenuViewT) -> String {
     )
 }
 
+/// Shared M1 detail pane (Help mockup 12 / List mockup
+/// 11): title, description, stat lines, buttons
+/// (disabled = honest refusal), notes.
+fn m1_detail_html(view: &MenuViewT) -> String {
+    m1_detail_html_class(view, "")
+}
+
+fn m1_detail_html_class(view: &MenuViewT, extra_class: &str) -> String {
+    let Some(detail) = view.detail.as_deref() else {
+        return String::new();
+    };
+    let mut stats = String::new();
+    for line in detail.stats.as_deref().unwrap_or(&[]) {
+        stats.push_str(&format!(
+            r#"<div class="m1-stat"><span class="grow">{}</span><span>{}</span></div>"#,
+            esc(pstr(&line.label)),
+            esc(pstr(&line.value))
+        ));
+    }
+    let mut buttons = String::new();
+    for b in detail.buttons.as_deref().unwrap_or(&[]) {
+        let primary = if (matches!(pstr(&b.id), "help-open" | "list-examine")
+            || b.selected)
+            && b.enabled
+        {
+            " primary"
+        } else {
+            ""
+        };
+        let disabled = if b.enabled { "" } else { " disabled" };
+        buttons.push_str(&format!(
+            r#"<div class="rem-btn{primary}{disabled}" id="{}">{}</div>"#,
+            escape_html(pstr(&b.id)),
+            esc(pstr(&b.label))
+        ));
+    }
+    let mut notes = String::new();
+    for note in detail.notes.as_deref().unwrap_or(&[]) {
+        notes.push_str(&format!(r#"<div class="m1-note">{}</div>"#, esc(note)));
+    }
+    // M4: requirements verdict + detail groups (construction
+    // stages / zone options) render in the shared pane.
+    let verdict = if detail.has_verdict {
+        let class = if detail.verdict_ok {
+            "m4-verdict m4-verdict-ok"
+        } else {
+            "m4-verdict m4-verdict-bad"
+        };
+        format!(
+            r#"<div class="{class}">{}</div>"#,
+            esc(pstr(&detail.verdict))
+        )
+    } else {
+        String::new()
+    };
+    let mut groups = String::new();
+    for group in detail.groups.as_deref().unwrap_or(&[]) {
+        groups.push_str(&format!(
+            r#"<div class="m1-heading">{}</div>"#,
+            esc(pstr(&group.title))
+        ));
+        for line in group.lines.as_deref().unwrap_or(&[]) {
+            let mark = if line.has_ok {
+                if line.ok { "+ " } else { "- " }
+            } else {
+                ""
+            };
+            let class = if line.has_ok && !line.ok {
+                "m1-stat rem-warn"
+            } else {
+                "m1-stat"
+            };
+            let label = pstr(&line.label);
+            let value = pstr(&line.value);
+            if label.is_empty() {
+                groups.push_str(&format!(
+                    r#"<div class="{class}"><span class="grow">{mark}{}</span></div>"#,
+                    esc(value)
+                ));
+            } else {
+                groups.push_str(&format!(
+                    r#"<div class="{class}"><span class="grow">{mark}{}</span><span>{}</span></div>"#,
+                    esc(label),
+                    esc(value)
+                ));
+            }
+        }
+    }
+    let btns_style = if extra_class.is_empty() {
+        ""
+    } else {
+        r#" style="flex-direction: row; flex-wrap: wrap; width: 100%""#
+    };
+    format!(
+        r#"<section class="rem-panel m1-detail {extra_class}">
+<div class="m1-detail-title">{}</div>
+<div class="m1-detail-desc">{}</div>
+{verdict}
+{stats}
+{groups}
+<div class="m1-btns"{btns_style}>{buttons}</div>
+{notes}
+</section>"#,
+        esc(pstr(&detail.title)),
+        esc(pstr(&detail.description))
+    )
+}
+
+/// Shared M1 search + tabs header. `search_id` is the
+/// template-fixed search box id (menu-action dispatch
+/// opens filter entry, the log shape).
+fn m1_header_html(view: &MenuViewT, search_id: &str, placeholder: &str) -> String {
+    let editing = view
+        .flags
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .any(|f| f == "editing");
+    let search = pstr(&view.search_text);
+    let shown = if search.is_empty() && !editing {
+        format!(r#"<span class="rem-dim">{placeholder}</span>"#)
+    } else {
+        format!("{}{}", esc(search), if editing { "▌" } else { "" })
+    };
+    let mut tabs = String::new();
+    for tab in view.tabs.as_deref().unwrap_or(&[]) {
+        let sel = if tab.selected { " selected" } else { "" };
+        let count = if tab.count > 0 {
+            format!(" ({})", tab.count)
+        } else {
+            String::new()
+        };
+        tabs.push_str(&format!(
+            r#"<div class="rem-tab{sel}" id="{}">{}{count}</div>"#,
+            escape_html(pstr(&tab.id)),
+            esc(pstr(&tab.label))
+        ));
+    }
+    format!(
+        r#"<div class="rem-search" id="{search_id}">Search: {shown} <span class="rem-dim">({} matches)</span></div>
+<div class="rem-tabs">{tabs}</div>"#,
+        view.match_count
+    )
+}
+
+/// The Help document from its payload alone (M1,
+/// mockup 12): search + context tabs, collapsible
+/// context headings, match rows with their key at the
+/// right, detail pane with "open that menu".
+fn help_view_html(view: &MenuViewT) -> String {
+    let mut rows = String::new();
+    let note = pstr(&view.list_note);
+    if !note.is_empty() {
+        rows.push_str(&format!(
+            r#"<div class="rem-line rem-dim">{}</div>"#,
+            esc(note)
+        ));
+    }
+    for row in view.rows.as_deref().unwrap_or(&[]) {
+        if row.kind == MenuRowKind::Heading {
+            let mark = if row.collapsed { "[+]" } else { "[-]" };
+            rows.push_str(&format!(
+                r#"<div class="m1-heading" id="{}">{mark} {} ({})</div>"#,
+                escape_html(pstr(&row.id)),
+                esc(pstr(&row.label)),
+                row.count
+            ));
+        } else {
+            let sel = if row.selected { " selected" } else { "" };
+            let disabled = if row.enabled { "" } else { " m1-row-disabled" };
+            let suffix = if row.enabled { "" } else { " (not yet in sim)" };
+            rows.push_str(&format!(
+                r#"<div class="rem-row{sel}{disabled}" id="{}"><span class="grow">{}{suffix}</span><span class="m1-key">{}</span></div>"#,
+                escape_html(pstr(&row.id)),
+                esc(pstr(&row.label)),
+                esc(pstr(&row.checked_text))
+            ));
+        }
+    }
+    rem_doc(&format!(
+        r#"<main class="m1-wrap"><section class="rem-panel m1-list">
+<div class="rem-title">{}</div>
+{}{rows}
+<div class="rem-footer">{}</div>
+</section>{}</main>"#,
+        esc(pstr(&view.title)),
+        m1_header_html(view, "help-search", "keybindings..."),
+        esc(pstr(&view.footer)),
+        m1_detail_html(view)
+    ))
+}
+
+/// The List items document from its payload alone (M1,
+/// mockup 11): search + Items/Monsters/Both tabs,
+/// section headings on Both, distance columns, detail
+/// pane with Examine/Compare/Walk-to/Sort.
+fn list_view_html(view: &MenuViewT) -> String {
+    let mut rows = String::new();
+    let note = pstr(&view.list_note);
+    if !note.is_empty() {
+        rows.push_str(&format!(
+            r#"<div class="rem-line rem-dim">{}</div>"#,
+            esc(note)
+        ));
+    }
+    for row in view.rows.as_deref().unwrap_or(&[]) {
+        if row.kind == MenuRowKind::Heading {
+            let mark = if row.collapsed { "[+]" } else { "[-]" };
+            rows.push_str(&format!(
+                r#"<div class="m1-heading" id="{}">{mark} {} ({})</div>"#,
+                escape_html(pstr(&row.id)),
+                esc(pstr(&row.label)),
+                row.count
+            ));
+        } else {
+            let sel = if row.selected { " selected" } else { "" };
+            let monster = pstr(&row.detail) == "monster";
+            let name_class = if monster { " rem-warn" } else { "" };
+            let col = row
+                .columns
+                .as_deref()
+                .and_then(|c| c.first())
+                .map(|c| c.as_str())
+                .unwrap_or("");
+            rows.push_str(&format!(
+                r#"<div class="rem-row{sel}" id="{}"><span class="grow{name_class}">{}</span><span class="m1-col">{}</span></div>"#,
+                escape_html(pstr(&row.id)),
+                esc(pstr(&row.label)),
+                esc(col)
+            ));
+        }
+    }
+    rem_doc(&format!(
+        r#"<main class="m1-wrap"><section class="rem-panel m1-list">
+<div class="rem-title">{} <span class="rem-dim">({})</span></div>
+{}{rows}
+<div class="rem-footer">{}</div>
+</section>{}</main>"#,
+        esc(pstr(&view.title)),
+        esc(pstr(&view.header_line)),
+        m1_header_html(view, "list-search", "nearby..."),
+        esc(pstr(&view.footer)),
+        m1_detail_html(view)
+    ))
+}
+
+/// Shared M3 row rendering (Bionics/Mutations/Medical):
+/// collapsible headings, status at the right
+/// (`checked_text`), columns, and HP/power bars whose
+/// width is the payload row `count` percent (part HP /
+/// power pct, sim-computed — the template invents no
+/// numbers).
+fn m3_rows_html(view: &MenuViewT) -> String {
+    let mut rows = String::new();
+    let note = pstr(&view.list_note);
+    if !note.is_empty() {
+        rows.push_str(&format!(
+            r#"<div class="rem-line rem-dim">{}</div>"#,
+            esc(note)
+        ));
+    }
+    for row in view.rows.as_deref().unwrap_or(&[]) {
+        let id = pstr(&row.id);
+        if row.kind == MenuRowKind::Heading {
+            let mark = if row.collapsed { "[+]" } else { "[-]" };
+            rows.push_str(&format!(
+                r#"<div class="m1-heading" id="{}">{mark} {} ({})</div>"#,
+                escape_html(id),
+                esc(pstr(&row.label)),
+                row.count
+            ));
+            continue;
+        }
+        let sel = if row.selected { " selected" } else { "" };
+        let disabled = if row.enabled { "" } else { " m1-row-disabled" };
+        let status = pstr(&row.checked_text);
+        let status_class = match status {
+            "active" | "can build" | "enabled" => "m3-status m3-on",
+            "faulty" | "negative" | "missing" | "disabled" => {
+                "m3-status m3-bad"
+            }
+            "positive" | "activatable" => "m3-status m3-good",
+            _ => "m3-status",
+        };
+        let col = row
+            .columns
+            .as_deref()
+            .and_then(|c| c.first())
+            .map(|c| c.as_str())
+            .unwrap_or("");
+        // Bars: body-part HP and the bionic power row.
+        let bar = if id.starts_with("med-part-") || id == "bio-power-row" {
+            let pct = row.count.clamp(0, 100);
+            let class = if id == "bio-power-row" {
+                "m3-bar m3-bar-power"
+            } else if pct <= 25 {
+                "m3-bar m3-bar-low"
+            } else if pct <= 55 {
+                "m3-bar m3-bar-mid"
+            } else {
+                "m3-bar"
+            };
+            format!(
+                r#"<span class="m3-bar-track"><span class="{class}" style="width:{pct}%"></span></span>"#
+            )
+        } else {
+            String::new()
+        };
+        let detail = pstr(&row.detail);
+        let detail_html = if detail.is_empty() {
+            String::new()
+        } else {
+            format!(r#"<span class="m3-row-detail">{}</span>"#, esc(detail))
+        };
+        rows.push_str(&format!(
+            r#"<div class="rem-row{sel}{disabled}" id="{}"><span class="grow">{} {detail_html}</span>{bar}<span class="m1-col">{}</span><span class="{status_class}">{}</span></div>"#,
+            escape_html(id),
+            esc(pstr(&row.label)),
+            esc(col),
+            esc(status)
+        ));
+    }
+    rows
+}
+
+/// M3 tabs-only header (Medical: no search box in the
+/// mockup; vitals ride `header_line`).
+fn m3_tabs_html(view: &MenuViewT) -> String {
+    let mut tabs = String::new();
+    for tab in view.tabs.as_deref().unwrap_or(&[]) {
+        let sel = if tab.selected { " selected" } else { "" };
+        tabs.push_str(&format!(
+            r#"<div class="rem-tab{sel}" id="{}">{}</div>"#,
+            escape_html(pstr(&tab.id)),
+            esc(pstr(&tab.label))
+        ));
+    }
+    format!(r#"<div class="rem-tabs">{tabs}</div>"#)
+}
+
+/// The Bionics document from its payload alone (M3,
+/// mockup 05): search + All/Active/Passive/Faulty tabs,
+/// INSTALLED/POWER sections, power header, detail with
+/// applicable-only verbs.
+fn bionics_view_html(view: &MenuViewT) -> String {
+    rem_doc(&format!(
+        r#"<main class="m1-wrap"><section class="rem-panel m1-list">
+<div class="rem-title">{} <span class="rem-dim">{}</span></div>
+{}{}
+<div class="rem-footer">{}</div>
+</section>{}</main>"#,
+        esc(pstr(&view.title)),
+        esc(pstr(&view.header_line)),
+        m1_header_html(view, "bio-search", "bionics..."),
+        m3_rows_html(view),
+        esc(pstr(&view.footer)),
+        m1_detail_html(view)
+    ))
+}
+
+/// The Mutations document from its payload alone (M3,
+/// mockup 06): search + All/Positive/Negative/
+/// Activatable tabs, TRAITS/CATEGORIES sections,
+/// detail with Activate only when activatable.
+fn mutations_view_html(view: &MenuViewT) -> String {
+    rem_doc(&format!(
+        r#"<main class="m1-wrap"><section class="rem-panel m1-list">
+<div class="rem-title">{}</div>
+{}{}
+<div class="rem-footer">{}</div>
+</section>{}</main>"#,
+        esc(pstr(&view.title)),
+        m1_header_html(view, "mut-search", "mutations..."),
+        m3_rows_html(view),
+        esc(pstr(&view.footer)),
+        m1_detail_html(view)
+    ))
+}
+
+/// The Medical/body document from its payload alone
+/// (M3, mockup 07): Body/Medical tabs, part HP bars +
+/// CONDITIONS (Body) or EFFECTS/STATS (Medical),
+/// vitals header, detail + treatment buttons.
+fn medical_view_html(view: &MenuViewT) -> String {
+    rem_doc(&format!(
+        r#"<main class="m1-wrap"><section class="rem-panel m1-list">
+<div class="rem-title">{} <span class="rem-dim">{}</span></div>
+{}{}
+<div class="rem-footer">{}</div>
+</section>{}</main>"#,
+        esc(pstr(&view.title)),
+        esc(pstr(&view.header_line)),
+        m3_tabs_html(view),
+        m3_rows_html(view),
+        esc(pstr(&view.footer)),
+        m1_detail_html(view)
+    ))
+}
+
+/// The Construction document from its payload alone (M4,
+/// mockup 09): search + category tabs, CAN BUILD NOW /
+/// MISSING sections, detail verdict + stage requirement
+/// groups + Build button.
+fn construction_view_html(view: &MenuViewT) -> String {
+    rem_doc(&format!(
+        r#"<main class="m1-wrap"><section class="rem-panel m1-list">
+<div class="rem-title">{} <span class="rem-dim">{}</span></div>
+{}{}
+<div class="rem-footer">{}</div>
+</section>{}</main>"#,
+        esc(pstr(&view.title)),
+        esc(pstr(&view.header_line)),
+        m1_header_html(view, "con-search", "construction..."),
+        m3_rows_html(view),
+        esc(pstr(&view.footer)),
+        m1_detail_html(view)
+    ))
+}
+
+/// M6 society row rendering: label + detail, deadline/
+/// standing at the right (`checked_text` / first column).
+fn m6_rows_html(rows: &[proto::MenuRowT], note: &str) -> String {
+    let mut out = String::new();
+    if !note.is_empty() {
+        out.push_str(&format!(
+            r#"<div class="rem-line rem-dim m6-empty">{}</div>"#,
+            esc(note)
+        ));
+    }
+    for row in rows {
+        let sel = if row.selected { " selected" } else { "" };
+        let disabled = if row.enabled { "" } else { " m1-row-disabled" };
+        let detail = pstr(&row.detail);
+        let detail_html = if detail.is_empty() {
+            String::new()
+        } else {
+            format!(r#"<span class="m3-row-detail">{}</span>"#, esc(detail))
+        };
+        let col = row
+            .columns
+            .as_deref()
+            .and_then(|c| c.first())
+            .map(|c| c.as_str())
+            .unwrap_or("");
+        let right = if !pstr(&row.checked_text).is_empty() {
+            pstr(&row.checked_text)
+        } else {
+            col
+        };
+        out.push_str(&format!(
+            r#"<div class="rem-row{sel}{disabled}" id="{}"><span class="grow">{} {detail_html}</span><span class="m1-col">{}</span></div>"#,
+            escape_html(pstr(&row.id)),
+            esc(pstr(&row.label)),
+            esc(right)
+        ));
+    }
+    out
+}
+
+/// The Missions document from its payload alone (M6,
+/// mockup 03): Active/Completed/Failed tabs + search,
+/// mission list with deadline at the right, detail
+/// giver/objective/deadline/reward, Track live only on
+/// Active, Abandon grey (no Classic verb).
+fn missions_view_html(view: &MenuViewT) -> String {
+    rem_doc(&format!(
+        r#"<main class="m1-wrap"><section class="rem-panel m1-list">
+<div class="rem-title">{} (M) <span class="rem-dim">{}</span></div>
+{}{}
+<div class="rem-footer">{}</div>
+</section>{}</main>"#,
+        esc(pstr(&view.title)),
+        esc(pstr(&view.header_line)),
+        m1_header_html(view, "mis-search", "missions..."),
+        m6_rows_html(view.rows.as_deref().unwrap_or(&[]), pstr(&view.list_note)),
+        esc(pstr(&view.footer)),
+        m1_detail_html(view)
+    ))
+}
+
+/// The Factions document from its payload alone (M6,
+/// mockup 04): Classic's five tabs + search, known list
+/// with standing at the right, detail description +
+/// standing, verb grey (unmodelled Classic CONFIRM).
+fn factions_view_html(view: &MenuViewT) -> String {
+    rem_doc(&format!(
+        r#"<main class="m1-wrap"><section class="rem-panel m1-list">
+<div class="rem-title">{} (#) <span class="rem-dim">{}</span></div>
+{}{}
+<div class="rem-footer">{}</div>
+</section>{}</main>"#,
+        esc(pstr(&view.title)),
+        esc(pstr(&view.header_line)),
+        m1_header_html(view, "fac-search", "factions..."),
+        m6_rows_html(view.rows.as_deref().unwrap_or(&[]), pstr(&view.list_note)),
+        esc(pstr(&view.footer)),
+        m1_detail_html(view)
+    ))
+}
+
+/// M7 hub/diary row rendering: label + detail, verdict/
+/// state at the right, colors swatch from the payload
+/// rgb column. Long lists window around the selected
+/// row (colors 32 rows; palette_top shape).
+fn m7_rows_html(view: &MenuViewT) -> String {
+    let rows = view.rows.as_deref().unwrap_or(&[]);
+    let note = pstr(&view.list_note);
+    let mut out = String::new();
+    if !note.is_empty() {
+        out.push_str(&format!(
+            r#"<div class="rem-line rem-dim m6-empty">{}</div>"#,
+            esc(note)
+        ));
+    }
+    let page = 18usize;
+    let sel_pos = rows.iter().position(|r| r.selected).unwrap_or(0);
+    let top = if sel_pos >= page { sel_pos + 1 - page } else { 0 };
+    for row in rows.iter().skip(top).take(page) {
+        let sel = if row.selected { " selected" } else { "" };
+        let disabled = if row.enabled { "" } else { " m1-row-disabled" };
+        let detail = pstr(&row.detail);
+        let detail_html = if detail.is_empty() {
+            String::new()
+        } else {
+            format!(r#"<span class="m3-row-detail">{}</span>"#, esc(detail))
+        };
+        let swatch = row
+            .columns
+            .as_deref()
+            .and_then(|c| c.first())
+            .filter(|c| c.starts_with("rgb("))
+            .map(|c| {
+                format!(
+                    r#"<span class="m7-swatch" style="background:{}"></span>"#,
+                    esc(c)
+                )
+            })
+            .unwrap_or_default();
+        out.push_str(&format!(
+            r#"<div class="rem-row{sel}{disabled}" id="{}">{swatch}<span class="grow">{} {detail_html}</span><span class="m1-col">{}</span></div>"#,
+            escape_html(pstr(&row.id)),
+            esc(pstr(&row.label)),
+            esc(pstr(&row.checked_text))
+        ));
+    }
+    out
+}
+
+/// M7 scope subtabs (Global/Character) under the hub tabs.
+fn m7_subtabs_html(view: &MenuViewT) -> String {
+    let subs = view.subtabs.as_deref().unwrap_or(&[]);
+    if subs.is_empty() {
+        return String::new();
+    }
+    let mut out = String::from(r#"<div class="rem-tabs m7-subtabs">"#);
+    for tab in subs {
+        let sel = if tab.selected { " selected" } else { "" };
+        let count = if tab.count > 0 {
+            format!(" ({})", tab.count)
+        } else {
+            String::new()
+        };
+        out.push_str(&format!(
+            r#"<div class="rem-tab{sel}" id="{}">{}{count}</div>"#,
+            escape_html(pstr(&tab.id)),
+            esc(pstr(&tab.label))
+        ));
+    }
+    out.push_str("</div>");
+    out
+}
+
+fn m7_edit_html(view: &MenuViewT) -> String {
+    if view.edit_prompt.is_some() || view.edit_text.is_some() {
+        format!(
+            r#"<div class="rem-search">{} {}▌</div>"#,
+            esc(pstr(&view.edit_prompt)),
+            esc(pstr(&view.edit_text))
+        )
+    } else {
+        String::new()
+    }
+}
+
+/// The Managers hub document from its payload alone
+/// (M7, mockup 13): five manager tabs, scope subtabs,
+/// search + rule list, detail editor with applicable
+/// Classic verbs; rule edit rides edit_text.
+fn managers_view_html(view: &MenuViewT) -> String {
+    let heading = match view
+        .flags
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .find_map(|f| f.strip_prefix("tab:"))
+    {
+        Some("safemode") => "SAFE MODE RULES",
+        Some("autonotes") => "AUTO-NOTE CATEGORIES",
+        Some("distraction") => "DISTRACTIONS",
+        Some("colors") => "COLORS",
+        _ => "AUTO-PICKUP RULES",
+    };
+    rem_doc(&format!(
+        r#"<main class="m1-wrap"><section class="rem-panel m1-list">
+<div class="rem-title">{} <span class="rem-dim">{}</span></div>
+{}{}{}<div class="m7-heading">[-] {heading}</div>{}
+<div class="rem-footer">{}</div>
+</section>{}</main>"#,
+        esc(pstr(&view.title)),
+        esc(pstr(&view.header_line)),
+        m1_header_html(view, "mgr-search", "rules..."),
+        m7_subtabs_html(view),
+        m7_edit_html(view),
+        m7_rows_html(view),
+        esc(pstr(&view.footer)),
+        m1_detail_html_class(view, "m7-mgr-detail")
+    ))
+}
+
+/// The Diary document from its payload alone (M7,
+/// mockup 14): Diary/Scores/Kills tabs, entry list +
+/// detail (text, changes, recent events), Classic
+/// verbs (new/edit/delete/export) as buttons.
+fn diary_view_html(view: &MenuViewT) -> String {
+    rem_doc(&format!(
+        r#"<main class="m1-wrap"><section class="rem-panel m1-list">
+<div class="rem-title">{} <span class="rem-dim">{}</span></div>
+{}{}{}
+<div class="rem-footer">{}</div>
+</section>{}</main>"#,
+        esc(pstr(&view.title)),
+        esc(pstr(&view.header_line)),
+        m3_tabs_html(view),
+        m7_edit_html(view),
+        m7_rows_html(view),
+        esc(pstr(&view.footer)),
+        m1_detail_html_class(view, "m7-diary-detail")
+    ))
+}
+
+/// M8 row rendering: headings with collapse marks,
+/// inline [-]/[+] steppers (derived ids the hit-test
+/// knows: cg-stat-{i}-minus/plus, cg-skill-{i}-minus/
+/// plus, wg-slider-{i}-minus/plus, wg-opt-{row}-minus/
+/// plus, wg-seed-minus/plus) and stat bars from the
+/// payload columns. `steppers` names the row family.
+fn m8_rows_html(view: &MenuViewT) -> String {
+    let rows = view.rows.as_deref().unwrap_or(&[]);
+    let note = pstr(&view.list_note);
+    let mut out = String::new();
+    if !note.is_empty() {
+        out.push_str(&format!(
+            r#"<div class="rem-line rem-dim m6-empty">{}</div>"#,
+            esc(note)
+        ));
+    }
+    let flags = view.flags.as_deref().unwrap_or(&[]);
+    let has_flag = |f: &str| flags.iter().any(|x| x == f);
+    for row in rows {
+        if row.kind == MenuRowKind::Heading {
+            let mark = if row.collapsed { "[+]" } else { "[-]" };
+            let count = if row.count > 0 {
+                format!(" ({})", row.count)
+            } else {
+                String::new()
+            };
+            out.push_str(&format!(
+                r#"<div class="m1-heading" id="{}">{mark} {}{count}</div>"#,
+                escape_html(pstr(&row.id)),
+                esc(pstr(&row.label))
+            ));
+            continue;
+        }
+        let sel = if row.selected { " selected" } else { "" };
+        let disabled = if row.enabled { "" } else { " m1-row-disabled" };
+        let detail = pstr(&row.detail);
+        let detail_html = if detail.is_empty() {
+            String::new()
+        } else {
+            format!(r#"<span class="m3-row-detail">{}</span>"#, esc(detail))
+        };
+        let cols = row.columns.as_deref().unwrap_or(&[]);
+        let col = |i: usize| cols.get(i).map(|s| s.as_str()).unwrap_or("");
+        let id = pstr(&row.id);
+        // Inline stepper + bar/value cell per family.
+        let right = if has_flag("step:stats") && id.starts_with("cg-row-") {
+            let pct: i32 = col(1).parse().unwrap_or(0);
+            format!(
+                r#"<span class="m8-stepper" id="cg-stat-{0}-minus">[-]</span><span class="m8-value">{1}</span><span class="m8-stepper" id="cg-stat-{0}-plus">[+]</span><span class="m8-bar"><span class="m8-bar-fill" style="width:{pct}%"></span></span>"#,
+                row.ordinal,
+                esc(col(0))
+            )
+        } else if has_flag("step:skills") && id.starts_with("cg-row-") {
+            format!(
+                r#"<span class="m8-stepper" id="cg-skill-{0}-minus">[-]</span><span class="m8-value">{1}</span><span class="m8-stepper" id="cg-skill-{0}-plus">[+]</span>"#,
+                row.ordinal,
+                esc(pstr(&row.checked_text))
+            )
+        } else if id.starts_with("wg-slider-") {
+            let slider = row.ordinal - 1;
+            format!(
+                r#"<span class="m8-stepper" id="wg-slider-{slider}-minus">[-]</span><span class="m8-value">{}</span><span class="m8-stepper" id="wg-slider-{slider}-plus">[+]</span>"#,
+                esc(pstr(&row.checked_text))
+            )
+        } else if id == "wg-seed" {
+            format!(
+                r#"<span class="m8-stepper" id="wg-seed-minus">[-]</span><span class="m8-value">{}</span><span class="m8-stepper" id="wg-seed-plus">[+]</span>"#,
+                esc(pstr(&row.checked_text))
+            )
+        } else if id.starts_with("wg-opt-") {
+            format!(
+                r#"<span class="m8-stepper" id="wg-opt-{0}-minus">[-]</span><span class="m8-value">{1}</span><span class="m8-stepper" id="wg-opt-{0}-plus">[+]</span>"#,
+                row.ordinal,
+                esc(pstr(&row.checked_text))
+            )
+        } else {
+            format!(
+                r#"<span class="m1-col">{}</span>"#,
+                esc(pstr(&row.checked_text))
+            )
+        };
+        out.push_str(&format!(
+            r#"<div class="rem-row{sel}{disabled}" id="{}"><span class="grow">{} {detail_html}</span>{right}</div>"#,
+            escape_html(id),
+            esc(pstr(&row.label))
+        ));
+    }
+    out
+}
+
+/// M8 search box (chargen list steps / worldgen
+/// options): fixed template id, match count.
+fn m8_search_html(view: &MenuViewT, search_id: &str, placeholder: &str) -> String {
+    let editing = view
+        .flags
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .any(|f| f == "editing");
+    let search = pstr(&view.search_text);
+    let shown = if search.is_empty() && !editing {
+        format!(r#"<span class="rem-dim">{placeholder}</span>"#)
+    } else {
+        format!("{}{}", esc(search), if editing { "▌" } else { "" })
+    };
+    format!(
+        r#"<div class="rem-search" id="{search_id}">Search: {shown} <span class="rem-dim">({} matches)</span></div>"#,
+        view.match_count
+    )
+}
+
+/// The Chargen document from its payload alone (M8,
+/// mockup 20, D5): six step tabs (+ Classic subtabs),
+/// points header always visible, search on list steps,
+/// stat/skill steppers + bars, traits collapse
+/// headings, detail with applicable verbs, Review
+/// verdict. Name/modal text entry rides edit_text.
+fn chargen_view_html(view: &MenuViewT) -> String {
+    let flags = view.flags.as_deref().unwrap_or(&[]);
+    let classic_tab = flags
+        .iter()
+        .find_map(|f| f.strip_prefix("classic-tab:"))
+        .unwrap_or("");
+    let search = if matches!(classic_tab, "1" | "2" | "3" | "5") {
+        m8_search_html(view, "cg-search", "filter...")
+    } else {
+        String::new()
+    };
+    rem_doc(&format!(
+        r#"<main class="m1-wrap"><section class="rem-panel m1-list">
+<div class="rem-title">{} <span class="m8-points">{}</span></div>
+{}{}{}{}{}
+<div class="rem-footer">{}</div>
+</section>{}</main>"#,
+        esc(pstr(&view.title)),
+        esc(pstr(&view.header_line)),
+        m3_tabs_html(view),
+        m7_subtabs_html(view),
+        search,
+        m7_edit_html(view),
+        m8_rows_html(view),
+        esc(pstr(&view.footer)),
+        m1_detail_html_class(view, "m8-detail")
+    ))
+}
+
+/// The Worldgen document from its payload alone (M8,
+/// mockup 21): World/Cities/Monsters/Items/Mods tabs,
+/// search across options, slider/option steppers,
+/// detail description + range, reset defaults +
+/// Create world buttons.
+fn worldgen_view_html(view: &MenuViewT) -> String {
+    rem_doc(&format!(
+        r#"<main class="m1-wrap"><section class="rem-panel m1-list">
+<div class="rem-title">{} <span class="rem-dim">{}</span></div>
+{}{}{}{}
+<div class="rem-footer">{}</div>
+</section>{}</main>"#,
+        esc(pstr(&view.title)),
+        esc(pstr(&view.header_line)),
+        m3_tabs_html(view),
+        m8_search_html(view, "wg-search", "options..."),
+        m7_edit_html(view),
+        m8_rows_html(view),
+        esc(pstr(&view.footer)),
+        m1_detail_html_class(view, "m8-detail")
+    ))
+}
+
+/// M8 Preset Character / World manage documents:
+/// clickable entry list + detail (Classic verbs).
+fn m8_list_view_html(view: &MenuViewT) -> String {
+    rem_doc(&format!(
+        r#"<main class="m1-wrap"><section class="rem-panel m1-list">
+<div class="rem-title">{} <span class="rem-dim">{}</span></div>
+{}{}
+<div class="rem-footer">{}</div>
+</section>{}</main>"#,
+        esc(pstr(&view.title)),
+        esc(pstr(&view.header_line)),
+        m7_edit_html(view),
+        m8_rows_html(view),
+        esc(pstr(&view.footer)),
+        m1_detail_html_class(view, "m8-detail")
+    ))
+}
+
+/// M6 Chat / ChatSelect / NPC-menu documents: clickable
+/// entry list (no invlet letters) + detail pane; chat
+/// text entry rides edit_text/edit_prompt.
+fn chat_view_html(view: &MenuViewT) -> String {
+    let edit = if view.edit_prompt.is_some() || view.edit_text.is_some() {
+        format!(
+            r#"<div class="rem-search">{} {}▌</div>"#,
+            esc(pstr(&view.edit_prompt)),
+            esc(pstr(&view.edit_text))
+        )
+    } else {
+        String::new()
+    };
+    rem_doc(&format!(
+        r#"<main class="m1-wrap"><section class="rem-panel m1-list">
+<div class="rem-title">{}</div>
+{edit}{}
+<div class="rem-footer">{}</div>
+</section>{}</main>"#,
+        esc(pstr(&view.title)),
+        m6_rows_html(view.rows.as_deref().unwrap_or(&[]), pstr(&view.list_note)),
+        esc(pstr(&view.footer)),
+        m1_detail_html(view)
+    ))
+}
+
+/// The NPC dialogue document from its payload alone
+/// (M6, mockup 22, D7): speech panel (history) +
+/// clickable responses left, side panel NPC/faction/
+/// attitude/health + Trade/Ask/Follow/Wait/Give buttons
+/// greyed when the topic does not offer them.
+fn dialogue_view_html(view: &MenuViewT) -> String {
+    let mut speech = String::new();
+    for panel in view.panels.as_deref().unwrap_or(&[]) {
+        speech.push_str(&format!(
+            r#"<div class="m1-heading">{}</div>"#,
+            esc(pstr(&panel.title))
+        ));
+        for line in panel.lines.as_deref().unwrap_or(&[]) {
+            speech.push_str(&format!(
+                r#"<div class="m6-speech"><span class="rem-name">{}:</span> {}</div>"#,
+                esc(pstr(&line.label)),
+                esc(pstr(&line.value))
+            ));
+        }
+    }
+    rem_doc(&format!(
+        r#"<main class="m1-wrap"><section class="rem-panel m1-list">
+<div class="rem-title">{} <span class="rem-dim">{}</span></div>
+<div class="m6-speech-panel">{speech}</div>
+<div class="m1-heading">Your response:</div>
+{}
+<div class="rem-footer">{}</div>
+</section>{}</main>"#,
+        esc(pstr(&view.title)),
+        esc(pstr(&view.header_line)),
+        m6_rows_html(view.rows.as_deref().unwrap_or(&[]), pstr(&view.list_note)),
+        esc(pstr(&view.footer)),
+        m1_detail_html(view)
+    ))
+}
+
+/// The Trade document from its payload alone (M6):
+/// NPC pane + You pane (rows / rows_b), marks + prices,
+/// Classic balance/credit in the detail, confirm query
+/// as notes + Accept/Decline buttons.
+fn trade_view_html(view: &MenuViewT) -> String {
+    let flags = view.flags.as_deref().unwrap_or(&[]);
+    let focus_npc = flags.iter().any(|f| f == "focus:npc");
+    let pane = |title: &str, rows: &[proto::MenuRowT], focused: bool, note: &str| {
+        let focus = if focused { " m6-pane-focused" } else { "" };
+        format!(
+            r#"<section class="rem-panel m6-trade-pane{focus}"><div class="m1-heading">{}</div>{}</section>"#,
+            esc(title),
+            m6_rows_html(rows, note)
+        )
+    };
+    let npc_rows = view.rows.as_deref().unwrap_or(&[]);
+    let you_rows = view.rows_b.as_deref().unwrap_or(&[]);
+    rem_doc(&format!(
+        r#"<main class="m1-wrap"><section class="rem-panel m6-trade">
+<div class="rem-title">{} <span class="rem-dim">{}</span></div>
+<div class="m6-trade-panes">{}{}</div>
+<div class="rem-footer">{}</div>
+</section>{}</main>"#,
+        esc(pstr(&view.title)),
+        esc(pstr(&view.header_line)),
+        pane(
+            pstr(&view.source_a),
+            npc_rows,
+            focus_npc,
+            if npc_rows.is_empty() { "Nothing for sale." } else { "" }
+        ),
+        pane(
+            pstr(&view.source_b),
+            you_rows,
+            !focus_npc,
+            if you_rows.is_empty() { "Nothing carried." } else { "" }
+        ),
+        esc(pstr(&view.footer)),
+        m1_detail_html(view)
+    ))
+}
+
+/// M5 MenuGrid cell composite (engine sprite layer):
+/// resolve tile_id (then fallback_id) through the
+/// atlas layers (bg + fg multitile/rotation variant,
+/// looks_like baked into the pack tables), composite
+/// overlays over it in order, 32x32 tile cell. None =
+/// no tileset / no sprite: glyph fallback renders.
+pub fn menu_grid_cell_image(
+    atlas: &billboard::atlas::SpriteAtlas,
+    cell: &proto::MenuGridCellT,
+) -> Option<image::RgbaImage> {
+    // Base may be unresolved (unexplored) while an
+    // overlay sprite (danger/destination/cursor) still
+    // draws over the glyph cell.
+    let mut layers = atlas
+        .resolve_cell_layers(
+            pstr(&cell.tile_id),
+            cell.fallback_id.as_deref(),
+            cell.neighbors,
+        )
+        .unwrap_or_default();
+    for overlay in cell.overlays.as_deref().unwrap_or(&[]) {
+        if overlay.starts_with("glyph:") {
+            continue;
+        }
+        if let Some(names) = atlas.resolve_cell_layers(overlay, None, -1) {
+            layers.extend(names);
+        }
+    }
+    if layers.is_empty() {
+        return None;
+    }
+    Some(billboard::composite::compose_tile_cell(atlas, &layers))
+}
+
+fn png_data_uri(img: &image::RgbaImage) -> Option<String> {
+    let mut png: Vec<u8> = Vec::new();
+    let encoder = image::codecs::png::PngEncoder::new(&mut png);
+    image::ImageEncoder::write_image(
+        encoder,
+        img.as_raw(),
+        img.width(),
+        img.height(),
+        image::ExtendedColorType::Rgba8,
+    )
+    .ok()?;
+    Some(format!("data:image/png;base64,{}", base64_encode(&png)))
+}
+
+/// M5 MenuGrid document fragment: rows of cells, each
+/// a composited UltiCa sprite image when an atlas is
+/// seated and the id resolves, else the Classic glyph
+/// (no-tileset / no-sprite fallback only). Zone/danger
+/// tints ride the cell class; glyph-badge overlays
+/// (note/zone markers) render as text over the sprite.
+/// Identical cells share one data URI.
+fn menu_grid_html(
+    view: &MenuViewT,
+    atlas: Option<&billboard::atlas::SpriteAtlas>,
+    cell_px: u32,
+) -> String {
+    let Some(grid) = view.grid.as_deref() else {
+        return String::new();
+    };
+    let width = grid.width.max(0) as usize;
+    let cells = grid.cells.as_deref().unwrap_or(&[]);
+    let mut cache: std::collections::HashMap<String, Option<String>> =
+        std::collections::HashMap::new();
+    let mut out = String::new();
+    if !pstr(&grid.title).is_empty() {
+        out.push_str(&format!(
+            r#"<div class="m1-heading">{}</div>"#,
+            esc(pstr(&grid.title))
+        ));
+    }
+    out.push_str(r#"<div class="m5-grid">"#);
+    for (i, cell) in cells.iter().enumerate() {
+        if width > 0 && i % width == 0 {
+            if i > 0 {
+                out.push_str("</div>");
+            }
+            out.push_str(r#"<div class="m5-grid-row">"#);
+        }
+        let class = pstr(&cell.class);
+        let sel = if cell.selected { " selected" } else { "" };
+        let key = format!(
+            "{}|{}|{}|{}",
+            pstr(&cell.tile_id),
+            pstr(&cell.fallback_id),
+            cell.neighbors,
+            cell.overlays.as_deref().unwrap_or(&[]).join(",")
+        );
+        let uri = cache.entry(key).or_insert_with(|| {
+            atlas.and_then(|atlas| {
+                menu_grid_cell_image(atlas, cell)
+                    .and_then(|img| png_data_uri(&img))
+            })
+        });
+        let badge: String = cell
+            .overlays
+            .as_deref()
+            .unwrap_or(&[])
+            .iter()
+            .filter_map(|o| o.strip_prefix("glyph:"))
+            .map(|g| {
+                format!(
+                    r#"<span class="m5-badge">{}</span>"#,
+                    esc(g)
+                )
+            })
+            .collect();
+        let inner = match uri {
+            Some(uri) => format!(
+                r#"<img class="m5-cell-img" src="{uri}" style="width:{cell_px}px;height:{cell_px}px">{badge}"#
+            ),
+            None => format!(
+                r#"<span class="m5-glyph">{}</span>{badge}"#,
+                esc(pstr(&cell.glyph))
+            ),
+        };
+        out.push_str(&format!(
+            r#"<div class="m5-cell {}{sel}" id="{}" title="{}" style="width:{cell_px}px;height:{cell_px}px">{inner}</div>"#,
+            escape_html(class),
+            escape_html(pstr(&cell.id)),
+            escape_html(pstr(&cell.tile_id)),
+        ));
+    }
+    if !cells.is_empty() {
+        out.push_str("</div>");
+    }
+    out.push_str("</div>");
+    if !pstr(&grid.note).is_empty() {
+        out.push_str(&format!(
+            r#"<div class="rem-line rem-dim">{}</div>"#,
+            esc(pstr(&grid.note))
+        ));
+    }
+    out
+}
+
+/// Legend sprite swatches (M5): panel LEGEND lines are
+/// (sprite id, name); the swatch composites that id
+/// over a field bg when an atlas is seated (cursor /
+/// danger / highlight read over terrain), else a
+/// glyph box. OVERLAYS panel lines are clickable
+/// toggles (ids dispatch in the sim).
+fn overmap_panels_html(
+    view: &MenuViewT,
+    atlas: Option<&billboard::atlas::SpriteAtlas>,
+    want_legend: bool,
+) -> String {
+    let mut out = String::new();
+    for panel in view.panels.as_deref().unwrap_or(&[]) {
+        let title = pstr(&panel.title);
+        if (title == "LEGEND") != want_legend {
+            continue;
+        }
+        // Overlays tab lists the toggles as rows; the
+        // panel would duplicate their element ids.
+        if title == "OVERLAYS"
+            && view
+                .flags
+                .as_deref()
+                .unwrap_or(&[])
+                .iter()
+                .any(|f| f == "tab:overlays")
+        {
+            continue;
+        }
+        out.push_str(&format!(
+            r#"<div class="m1-heading">[-] {}</div>"#,
+            esc(title)
+        ));
+        out.push_str(if title == "LEGEND" {
+            r#"<div class="m5-legend">"#
+        } else {
+            r#"<div class="m5-toggles">"#
+        });
+        for line in panel.lines.as_deref().unwrap_or(&[]) {
+            if title == "LEGEND" {
+                let sprite_id = pstr(&line.label);
+                let uri = atlas.and_then(|atlas| {
+                    let mut layers: Vec<String> = Vec::new();
+                    if sprite_id != "field" {
+                        if let Some(bg) =
+                            atlas.resolve_cell_layers("field", None, -1)
+                        {
+                            layers.extend(bg);
+                        }
+                    }
+                    layers.extend(
+                        atlas.resolve_cell_layers(sprite_id, None, -1)?,
+                    );
+                    png_data_uri(&billboard::composite::compose_tile_cell(
+                        atlas, &layers,
+                    ))
+                });
+                let swatch = match uri {
+                    Some(uri) => format!(
+                        r#"<img class="m5-swatch" src="{uri}">"#
+                    ),
+                    None => r#"<span class="m5-swatch m5-swatch-glyph">#</span>"#
+                        .to_string(),
+                };
+                out.push_str(&format!(
+                    r#"<div class="m5-legend-row" id="{}">{swatch}<span>{}</span></div>"#,
+                    escape_html(pstr(&line.id)),
+                    esc(pstr(&line.value))
+                ));
+            } else {
+                out.push_str(&format!(
+                    r#"<div class="rem-row m5-toggle" id="{}"><span class="grow">{}</span><span class="m1-col">{}</span></div>"#,
+                    escape_html(pstr(&line.id)),
+                    esc(pstr(&line.label)),
+                    esc(pstr(&line.value))
+                ));
+            }
+        }
+        out.push_str("</div>");
+    }
+    out
+}
+
+/// The Overmap document from its payload alone (M5,
+/// mockup 01): tabs + MenuGrid map left (UltiCa sprites
+/// when an atlas is seated, glyph fallback otherwise),
+/// cursor-tile detail + buttons + legend/overlay
+/// panels right; Notes/Danger/Overlays tabs list rows
+/// under the grid. Modal text entry shows the
+/// edit_prompt + live buffer.
+fn overmap_view_html(
+    view: &MenuViewT,
+    atlas: Option<&billboard::atlas::SpriteAtlas>,
+) -> String {
+    let zoom = view
+        .flags
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .find_map(|f| f.strip_prefix("zoom:"))
+        .and_then(|z| z.parse::<usize>().ok())
+        .unwrap_or(0);
+    let cell_px = match zoom {
+        0 => 32,
+        1 => 44,
+        _ => 64,
+    };
+    let edit = match (&view.edit_prompt, &view.edit_text) {
+        (Some(prompt), Some(text)) => format!(
+            r#"<div class="rem-search">{} {}▌</div>"#,
+            esc(prompt),
+            esc(text)
+        ),
+        _ => String::new(),
+    };
+    let search = if pstr(&view.search_text).is_empty() {
+        String::new()
+    } else {
+        format!(
+            r#"<div class="rem-search">Search: {}</div>"#,
+            esc(pstr(&view.search_text))
+        )
+    };
+    rem_doc(&format!(
+        r#"<main class="m1-wrap"><section class="rem-panel m5-map-panel">
+<div class="rem-title">{} <span class="rem-dim">{}</span></div>
+{}{}{}{}{}{}
+<div class="rem-footer">{}</div>
+</section><div class="m5-side">
+{}<section class="rem-panel m5-panels">{}</section>
+</div></main>"#,
+        esc(pstr(&view.title)),
+        esc(pstr(&view.header_line)),
+        m3_tabs_html(view),
+        edit,
+        search,
+        menu_grid_html(view, atlas, cell_px),
+        m3_rows_html(view),
+        overmap_panels_html(view, atlas, true),
+        esc(pstr(&view.footer)),
+        m1_detail_html_class(view, "m5-detail-inner"),
+        overmap_panels_html(view, atlas, false),
+    ))
+}
+
+/// The Zones document from its payload alone (M4,
+/// mockup 10; M5 footprint MenuGrid): Zones/Zone types
+/// tabs, zone list + footprint sprite grid under it
+/// (terrain sprites under the zone tint, glyph
+/// fallback), detail with edit/rename/enable/delete/
+/// new buttons. Modal modes publish on the same
+/// document (type picker gets the search header).
+fn zones_view_html(
+    view: &MenuViewT,
+    atlas: Option<&billboard::atlas::SpriteAtlas>,
+) -> String {
+    let type_pick = view
+        .flags
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .any(|f| f == "mode:type-pick");
+    let header = if type_pick {
+        m1_header_html(view, "zone-search", "zone types...")
+    } else {
+        m3_tabs_html(view)
+    };
+    rem_doc(&format!(
+        r#"<main class="m1-wrap"><section class="rem-panel m1-list">
+<div class="rem-title">{} <span class="rem-dim">{}</span></div>
+{}{}{}
+<div class="rem-footer">{}</div>
+</section>{}</main>"#,
+        esc(pstr(&view.title)),
+        esc(pstr(&view.header_line)),
+        header,
+        m3_rows_html(view),
+        menu_grid_html(view, atlas, 20),
+        esc(pstr(&view.footer)),
+        m1_detail_html_class(view, "m4-zones-detail")
+    ))
+}
+
 /// The Modern Inventory document from its payload alone
 /// (slice 8): search + match count, category tabs, grouped
 /// rows with weight/volume columns, the pinned worn pane,
@@ -997,10 +2433,12 @@ fn inventory_view_html(view: &MenuViewT) -> String {
                     String::new()
                 };
                 let columns = row.columns.as_deref().unwrap_or(&[]);
+                let star = if row.favorite { "★ " } else { "" };
                 rows_html.push_str(&format!(
-                    r#"<div class="item-row{sel}" id="{}"><span class="item-name">{}{count}</span><span class="item-weight">{}</span><span class="item-volume">{}</span></div>"#,
+                    r#"<div class="item-row{sel}" id="{}"><span class="item-name">{star}{}{count}</span>{}<span class="item-weight">{}</span><span class="item-volume">{}</span></div>"#,
                     escape_html(pstr(&row.id)),
                     escape_html(pstr(&row.label)),
+                    durability_html(row),
                     escape_html(columns.first().map(String::as_str).unwrap_or("")),
                     escape_html(columns.get(1).map(String::as_str).unwrap_or("")),
                 ));
@@ -1035,6 +2473,7 @@ fn inventory_view_html(view: &MenuViewT) -> String {
 <body><main id="inventory">
   <section id="inv-list-panel" class="panel">
     <div class="search-row"><span class="search-label">Search</span><div id="inv-search">{search_inner}<span id="inv-match-count">{matches} {match_word}</span></div></div>
+    {}
     <nav id="inv-tabs">{}</nav>
     <div id="inv-rows">{rows_html}</div>
     <section id="inv-worn"><h3>{}</h3>{worn_html}</section>
@@ -1043,6 +2482,7 @@ fn inventory_view_html(view: &MenuViewT) -> String {
   </section>
   <aside id="inv-detail" class="panel">{detail_html}</aside>
 </main></body></html>"#,
+        source_picker_html(view),
         tabs.join("\n"),
         escape_html(worn_title),
         rich_text(pstr(&view.footer)),
@@ -1074,27 +2514,31 @@ fn inventory_detail_html(detail: Option<&MenuDetailT>) -> String {
     let mut verbs = String::new();
     for button in buttons {
         let primary = if button.selected { " primary" } else { "" };
+        let disabled = if button.enabled { "" } else { " disabled" };
         verbs.push_str(&format!(
-            r#"<div class="verb-button{primary}" id="{}">{}</div>"#,
+            r#"<div class="verb-button{primary}{disabled}" id="{}">{}</div>"#,
             escape_html(pstr(&button.id)),
             escape_html(pstr(&button.label))
         ));
     }
-    let note = detail
+    let notes: Vec<String> = detail
         .notes
         .as_deref()
-        .and_then(|n| n.first())
-        .map(String::as_str)
-        .unwrap_or("");
+        .unwrap_or(&[])
+        .iter()
+        .map(|n| format!(r#"<p class="verb-note">{}</p>"#, escape_html(n)))
+        .collect();
     format!(
         r#"<h1>{}</h1>
 <p id="inv-description">{}</p>
 <div class="detail-stats">{stats}</div>
+{}
 <div id="inv-verbs">{verbs}</div>
-<p class="verb-note">{}</p>"#,
+{}"#,
         escape_html(pstr(&detail.title)),
         escape_html(pstr(&detail.description)),
-        escape_html(note),
+        detail_groups_html(detail),
+        notes.join("\n"),
     )
 }
 
@@ -1331,11 +2775,68 @@ fn crafting_detail_html(view: &MenuViewT) -> String {
         .iter()
         .map(|note| format!(r#"<p class="craft-note">{}</p>"#, escape_html(note)))
         .collect();
+    // M2 batch stepper + totals + related panel.
+    let batch_group: String = groups
+        .iter()
+        .find(|g| pstr(&g.title) == "BATCH")
+        .map(|g| {
+            let lines: String = g
+                .lines
+                .as_deref()
+                .unwrap_or(&[])
+                .iter()
+                .map(stat_line)
+                .collect();
+            format!(
+                r#"<h2>BATCH</h2><div class="detail-stats">{lines}</div><div class="craft-batch-stepper"><span class="qty-button" id="craft-batch-minus">[-]</span><span class="qty-button" id="craft-batch-plus">{}</span></div>"#,
+                escape_html(
+                    buttons
+                        .iter()
+                        .find(|b| pstr(&b.id) == "craft-batch-plus")
+                        .map(|b| pstr(&b.label))
+                        .unwrap_or("Batch x1 [+]")
+                )
+            )
+        })
+        .unwrap_or_default();
+    let related_group: String = groups
+        .iter()
+        .find(|g| pstr(&g.title).contains("RELATED"))
+        .map(|g| {
+            // Section headers only; items are the jump
+            // buttons below (no duplicate lines).
+            let lines: String = g
+                .lines
+                .as_deref()
+                .unwrap_or(&[])
+                .iter()
+                .filter(|l| pstr(&l.value).is_empty())
+                .map(stat_line)
+                .collect();
+            let jumps: String = buttons
+                .iter()
+                .filter(|b| pstr(&b.id).starts_with("craft-related-"))
+                .map(|b| {
+                    format!(
+                        r#"<div class="verb-button" id="{}">{}</div>"#,
+                        escape_html(pstr(&b.id)),
+                        escape_html(pstr(&b.label))
+                    )
+                })
+                .collect();
+            format!(
+                "<h2>{}</h2><div class=\"detail-stats\">{lines}</div>{jumps}",
+                escape_html(pstr(&g.title))
+            )
+        })
+        .unwrap_or_default();
     format!(
         r#"<h1>{}</h1>
 <div id="craft-verdict" class="{verdict_class}">{}</div>
 <div id="craft-favorite">{}</div>
 <div class="detail-stats">{stats}</div>
+{batch_group}
+{related_group}
 <h2>SKILLS</h2>
 {}
 <h2>COMPONENTS</h2>
@@ -1364,6 +2865,498 @@ fn crafting_detail_html(view: &MenuViewT) -> String {
 /// arrive in map layout order), the collapsible sections,
 /// and the selected part's detail pane. Byte-identical to
 /// the pre-slice-8 in-process `character_html`.
+
+/// M2b Equipment document from its payload alone
+/// (mockup 29): slot boxes around the centre paper-doll,
+/// switch/equip candidates with deltas, selected
+/// durability + properties + applicable-only actions.
+/// `doll` is the engine-composited UltiCa composite as a
+/// PNG data URI (from `doll_sprite_ids`); None (no
+/// tileset) renders slot boxes only, per plan §3d.
+fn equipment_view_html(view: &MenuViewT, doll: Option<&str>) -> String {
+    let slots = view.equip_slots.as_deref().unwrap_or(&[]);
+    let slot_html = |idx: usize| -> String {
+        let Some(slot) = slots.get(idx) else {
+            return String::new();
+        };
+        let sel = if slot.selected { " selected" } else { "" };
+        let hp = if slot.hp_pct >= 0 {
+            let pct = slot.hp_pct.clamp(0, 100);
+            let class = if pct <= 25 {
+                " critical"
+            } else if pct <= 50 {
+                " hurt"
+            } else {
+                ""
+            };
+            format!(
+                r#"<span class="eq-hp-bar"><span class="eq-hp-fill{class}" style="width: {pct}%"></span></span><span class="eq-hp-pct">{pct}%</span>"#
+            )
+        } else {
+            String::new()
+        };
+        let rows = slot.rows.as_deref().unwrap_or(&[]);
+        let items = if rows.is_empty() {
+            r#"<div class="eq-empty">(empty - click to equip)</div>"#.to_string()
+        } else {
+            rows.iter()
+                .map(|row| {
+                    let rsel = if row.selected { " selected" } else { "" };
+                    format!(
+                        r#"<div class="eq-item{rsel}" id="{}"><span class="eq-item-name">{}</span>{}</div>"#,
+                        escape_html(pstr(&row.id)),
+                        escape_html(pstr(&row.label)),
+                        durability_html(row),
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        format!(
+            r#"<section class="eq-slot{sel}" id="eq-slot-{}">
+<div class="eq-slot-head"><span class="eq-slot-name">{}</span>{hp}</div>
+<div class="eq-slot-summary">{}</div>
+{items}
+</section>"#,
+            escape_html(pstr(&slot.slot_id)),
+            escape_html(pstr(&slot.label)),
+            escape_html(pstr(&slot.summary)),
+        )
+    };
+    // Mockup 29 layout: Head/Torso/L arm/L leg left of the
+    // doll, Wielded/R arm/R leg right of it.
+    let left = [0usize, 1, 2, 4]
+        .iter()
+        .map(|&i| slot_html(i))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let right = [6usize, 3, 5]
+        .iter()
+        .map(|&i| slot_html(i))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let doll_html = match doll {
+        Some(uri) => format!(
+            r#"<div id="eq-doll"><img id="eq-doll-img" src="{uri}"><div class="eq-doll-note">you - UltiCa composite:<br>player_male + worn overlays<br>in worn order, wielded last</div></div>"#
+        ),
+        None => r#"<div id="eq-doll"><div class="eq-doll-note">no tileset -<br>slot boxes only</div></div>"#
+            .to_string(),
+    };
+    let detail = view.detail.as_deref();
+    let switch_title = detail.map(|d| pstr(&d.title)).unwrap_or("");
+    let switch_sub = detail.map(|d| pstr(&d.description)).unwrap_or("");
+    let candidates = view.rows.as_deref().unwrap_or(&[]);
+    let cand_html = if candidates.is_empty() {
+        format!(
+            r#"<div id="eq-empty-fit">{}</div>"#,
+            escape_html(pstr(&view.list_note))
+        )
+    } else {
+        candidates
+            .iter()
+            .map(|row| {
+                let sel = if row.selected { " selected" } else { "" };
+                let delta = row
+                    .columns
+                    .as_deref()
+                    .and_then(|c| c.first())
+                    .map(String::as_str)
+                    .unwrap_or("");
+                format!(
+                    r#"<div class="eq-candidate{sel}" id="{}">
+<div class="eq-cand-top"><span class="eq-cand-name">{}</span>{}<span class="eq-cand-delta">{}</span></div>
+<div class="eq-cand-sub">{}</div>
+</div>"#,
+                    escape_html(pstr(&row.id)),
+                    escape_html(pstr(&row.label)),
+                    durability_html(row),
+                    escape_html(delta),
+                    escape_html(pstr(&row.detail)),
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let groups_html = detail.map(detail_groups_html).unwrap_or_default();
+    let buttons_html = detail
+        .and_then(|d| d.buttons.as_deref())
+        .unwrap_or(&[])
+        .iter()
+        .map(|button| {
+            let primary = if button.selected { " primary" } else { "" };
+            let disabled = if button.enabled { "" } else { " disabled" };
+            format!(
+                r#"<div class="verb-button{primary}{disabled}" id="{}">{}</div>"#,
+                escape_html(pstr(&button.id)),
+                escape_html(pstr(&button.label))
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let notes_html = detail
+        .and_then(|d| d.notes.as_deref())
+        .unwrap_or(&[])
+        .iter()
+        .map(|n| format!(r#"<p class="verb-note">{}</p>"#, escape_html(n)))
+        .collect::<Vec<_>>()
+        .join("\n");
+    format!(
+        r#"<!DOCTYPE html>
+<html><head><style>{EQUIPMENT_CSS}</style></head>
+<body><main id="equipment">
+  <section id="eq-main-panel" class="panel">
+    <h1>{}</h1>
+    <div id="eq-header">{}</div>
+    <div id="eq-body">
+      <div class="eq-column">{left}</div>
+      {doll_html}
+      <div class="eq-column">{right}</div>
+    </div>
+    <footer>{}</footer>
+  </section>
+  <aside id="eq-side-panel" class="panel">
+    <div id="eq-switch-title">{}</div>
+    <div id="eq-switch-sub">{}</div>
+    <div id="eq-candidates">{cand_html}</div>
+    {groups_html}
+    <div id="eq-actions">{buttons_html}</div>
+    {notes_html}
+  </aside>
+</main></body></html>"#,
+        escape_html(pstr(&view.title)),
+        rich_text(pstr(&view.header_line)),
+        rich_text(pstr(&view.footer)),
+        escape_html(switch_title),
+        escape_html(switch_sub),
+    )
+}
+
+/// Composite the published doll sprite ids from the
+/// tileset atlas (base + worn overlays inner-first +
+/// wielded last, per-sprite offsets from tile_info via
+/// the atlas — overlays sit +8y against the base) and
+/// encode as a PNG data URI for the document. None when
+/// no atlas / no ids / the base sprite is missing
+/// (no-tileset fallback: slot boxes only).
+pub fn doll_data_uri(
+    view: &MenuViewT,
+    atlas: Option<&billboard::atlas::SpriteAtlas>,
+) -> Option<String> {
+    let atlas = atlas?;
+    let ids = view.doll_sprite_ids.as_deref()?;
+    if ids.is_empty() {
+        return None;
+    }
+    let (composite, missing) =
+        billboard::composite::compose(atlas, ids, billboard::composite::Facing::None);
+    if missing.iter().any(|m| Some(m) == ids.first()) {
+        return None;
+    }
+    // Scale 4x nearest so the doll reads at capture size
+    // (32x48 base -> 128x192, the CSS box).
+    let scaled = image::imageops::resize(
+        &composite.image,
+        composite.image.width() * 4,
+        composite.image.height() * 4,
+        image::imageops::FilterType::Nearest,
+    );
+    let mut png: Vec<u8> = Vec::new();
+    let encoder = image::codecs::png::PngEncoder::new(&mut png);
+    image::ImageEncoder::write_image(
+        encoder,
+        scaled.as_raw(),
+        scaled.width(),
+        scaled.height(),
+        image::ExtendedColorType::Rgba8,
+    )
+    .ok()?;
+    Some(format!("data:image/png;base64,{}", base64_encode(&png)))
+}
+
+/// Minimal base64 (standard alphabet, padded) for the
+/// doll data URI — no new dependency for one image.
+fn base64_encode(data: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] =
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for chunk in data.chunks(3) {
+        let b = [
+            chunk[0] as u32,
+            *chunk.get(1).unwrap_or(&0) as u32,
+            *chunk.get(2).unwrap_or(&0) as u32,
+        ];
+        let n = (b[0] << 16) | (b[1] << 8) | b[2];
+        out.push(ALPHABET[(n >> 18) as usize & 63] as char);
+        out.push(ALPHABET[(n >> 12) as usize & 63] as char);
+        out.push(if chunk.len() > 1 {
+            ALPHABET[(n >> 6) as usize & 63] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            ALPHABET[n as usize & 63] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+
+/// Blitz loads `<img>` resources through the document's
+/// NetProvider (none seated = image never arrives). The
+/// doll rides as a `data:image/png;base64` URI in the
+/// document; this provider decodes exactly that and
+/// refuses everything else (menus fetch nothing).
+struct DollNetProvider;
+
+impl NetProvider for DollNetProvider {
+    fn fetch(&self, _doc_id: usize, request: Request, handler: Box<dyn NetHandler>) {
+        let url = request.url.to_string();
+        match url
+            .strip_prefix("data:image/png;base64,")
+            .and_then(base64_decode)
+        {
+            Some(bytes) => handler.bytes(url, Bytes::from(bytes)),
+            None => handler.error(url, "menus fetch no resources".to_string()),
+        }
+    }
+}
+
+fn base64_decode(text: &str) -> Option<Vec<u8>> {
+    fn val(c: u8) -> Option<u32> {
+        match c {
+            b'A'..=b'Z' => Some((c - b'A') as u32),
+            b'a'..=b'z' => Some((c - b'a' + 26) as u32),
+            b'0'..=b'9' => Some((c - b'0' + 52) as u32),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    }
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len() * 3 / 4);
+    for chunk in bytes.chunks(4) {
+        if chunk.len() < 2 {
+            return None;
+        }
+        let mut n = 0u32;
+        let mut pad = 0;
+        for (i, &c) in chunk.iter().enumerate() {
+            if c == b'=' {
+                pad += 1;
+            } else {
+                n |= val(c)? << (18 - 6 * i);
+            }
+        }
+        out.push((n >> 16) as u8);
+        if pad < 2 {
+            out.push((n >> 8) as u8);
+        }
+        if pad < 1 {
+            out.push(n as u8);
+        }
+    }
+    Some(out)
+}
+
+/// Equipment document with the doll composited from the
+/// atlas when one is seated (live loop / capture); the
+/// payload-only `menu_view_html` renders slot boxes only.
+
+/// M9 edit prompt line (wish count / text entry /
+/// custom minesweeper), when the payload carries one.
+fn m9_edit_html(view: &MenuViewT) -> String {
+    match (&view.edit_prompt, &view.edit_text) {
+        (Some(prompt), Some(text)) => format!(
+            r#"<div class="rem-search m9-edit">{} {}▌</div>"#,
+            esc(prompt),
+            esc(text)
+        ),
+        _ => String::new(),
+    }
+}
+
+/// The Action menu document (M9 final sweep): rows +
+/// detail, no search (Classic action list is short).
+fn action_menu_view_html(view: &MenuViewT) -> String {
+    rem_doc(&format!(
+        r#"<main class="m1-wrap"><section class="rem-panel m1-list">
+<div class="rem-title">{} <span class="rem-dim">{}</span></div>
+{}
+<div class="rem-footer">{}</div>
+</section>{}</main>"#,
+        esc(pstr(&view.title)),
+        esc(pstr(&view.header_line)),
+        m3_rows_html(view),
+        esc(pstr(&view.footer)),
+        m1_detail_html(view)
+    ))
+}
+
+/// The Debug document (M9, mockup 23): Debug/Edit map/
+/// Wish tabs; search + categorized rows (unavailable
+/// grey with named reason) or the editmap MenuGrid
+/// (UltiCa sprites when an atlas is seated, glyph
+/// fallback); detail pane with applicable verbs.
+fn debug_view_html(
+    view: &MenuViewT,
+    atlas: Option<&billboard::atlas::SpriteAtlas>,
+) -> String {
+    if view.grid.is_some() {
+        let width = view.grid.as_deref().map(|g| g.width).unwrap_or(25).max(1);
+        let cell_px = (600 / width as u32).clamp(16, 32);
+        return rem_doc(&format!(
+            r#"<main class="m1-wrap"><section class="rem-panel m5-map-panel">
+<div class="rem-title">{} <span class="rem-dim">{}</span></div>
+{}{}{}
+<div class="rem-footer">{}</div>
+</section>{}</main>"#,
+            esc(pstr(&view.title)),
+            esc(pstr(&view.header_line)),
+            m3_tabs_html(view),
+            m9_edit_html(view),
+            menu_grid_html(view, atlas, cell_px),
+            esc(pstr(&view.footer)),
+            m1_detail_html_class(view, "m9-detail")
+        ));
+    }
+    rem_doc(&format!(
+        r#"<main class="m1-wrap"><section class="rem-panel m1-list">
+<div class="rem-title">{} <span class="rem-dim">{}</span></div>
+{}{}{}
+<div class="rem-footer">{}</div>
+</section>{}</main>"#,
+        esc(pstr(&view.title)),
+        esc(pstr(&view.header_line)),
+        m1_header_html(view, "dbg-search", "debug actions..."),
+        m9_edit_html(view),
+        m3_rows_html(view),
+        esc(pstr(&view.footer)),
+        m1_detail_html_class(view, "m9-detail")
+    ))
+}
+
+/// The Minigame document (M9, mockups 24-26): choice /
+/// difficulty rows, or a MenuGrid board (glyph/class
+/// cells) with the detail pane carrying moves/pushes/
+/// mines, direction pad, size picker and quit.
+fn minigame_view_html(view: &MenuViewT) -> String {
+    if let Some(grid) = view.grid.as_deref() {
+        let w = grid.width.max(1) as u32;
+        let h = grid.height.max(1) as u32;
+        let cell_px = (600 / w).min(520 / h).clamp(18, 96);
+        return rem_doc(&format!(
+            r#"<main class="m1-wrap"><section class="rem-panel m5-map-panel m9-board-panel">
+<div class="rem-title">{} <span class="rem-dim">{}</span></div>
+{}{}
+<div class="rem-footer">{}</div>
+</section>{}</main>"#,
+            esc(pstr(&view.title)),
+            esc(pstr(&view.header_line)),
+            m9_edit_html(view),
+            menu_grid_html(view, None, cell_px),
+            esc(pstr(&view.footer)),
+            m1_detail_html_class(view, "m9-detail")
+        ));
+    }
+    rem_doc(&format!(
+        r#"<main class="m1-wrap"><section class="rem-panel m1-list">
+<div class="rem-title">{} <span class="rem-dim">{}</span></div>
+{}{}
+<div class="rem-footer">{}</div>
+</section>{}</main>"#,
+        esc(pstr(&view.title)),
+        esc(pstr(&view.header_line)),
+        m9_edit_html(view),
+        m3_rows_html(view),
+        esc(pstr(&view.footer)),
+        m1_detail_html_class(view, "m9-detail")
+    ))
+}
+
+/// In-process M9 documents (doc-gate shape): sim payload
+/// builder + payload template, byte-identical to live.
+pub fn action_menu_html(world: &World, reg: &DefRegistry) -> String {
+    let view = world.ui_view(reg);
+    menu_view_html(&world.ui.action_menu_view(&view))
+}
+
+pub fn debug_html(
+    world: &World,
+    reg: &DefRegistry,
+    atlas: Option<&billboard::atlas::SpriteAtlas>,
+) -> String {
+    let view = world.ui_view(reg);
+    menu_view_html_with_atlas(&world.ui.debug_menu_view(&view), atlas)
+}
+
+pub fn minigame_html(world: &World, reg: &DefRegistry) -> String {
+    let view = world.ui_view(reg);
+    menu_view_html(&world.ui.minigame_menu_view(&view))
+}
+
+pub fn build_action_menu_document(
+    world: &World,
+    reg: &DefRegistry,
+    w: u32,
+    h: u32,
+) -> HtmlDocument {
+    build_remaining_document(&action_menu_html(world, reg), w, h)
+}
+
+pub fn build_debug_document(
+    world: &World,
+    reg: &DefRegistry,
+    w: u32,
+    h: u32,
+) -> HtmlDocument {
+    build_remaining_document(&debug_html(world, reg, None), w, h)
+}
+
+pub fn build_minigame_document(
+    world: &World,
+    reg: &DefRegistry,
+    w: u32,
+    h: u32,
+) -> HtmlDocument {
+    build_remaining_document(&minigame_html(world, reg), w, h)
+}
+
+
+pub fn menu_view_html_with_atlas(
+    view: &MenuViewT,
+    atlas: Option<&billboard::atlas::SpriteAtlas>,
+) -> String {
+    match view.menu_id.as_deref() {
+        Some("equipment") => {
+            let doll = doll_data_uri(view, atlas);
+            equipment_view_html(view, doll.as_deref())
+        }
+        // M5: MenuGrid surfaces composite UltiCa sprites
+        // from the seated atlas (glyph fallback per cell
+        // when an id has no sprite).
+        Some("overmap") => overmap_view_html(view, atlas),
+        Some("zones") => zones_view_html(view, atlas),
+        // M9 editmap MenuGrid sprites (glyph fallback).
+        Some("debug") => debug_view_html(view, atlas),
+        _ => menu_view_html(view),
+    }
+}
+
+/// In-process Equipment document (doc-gate shape): the
+/// sim payload builder + payload template, doll from the
+/// atlas when given — byte-identical to the live document
+/// for the same state and atlas.
+pub fn equipment_html(
+    world: &mut World,
+    reg: &DefRegistry,
+    atlas: Option<&billboard::atlas::SpriteAtlas>,
+) -> String {
+    let view = world.ui_view(reg);
+    menu_view_html_with_atlas(&world.ui.equipment_menu_view(&view), atlas)
+}
+
 fn character_view_html(view: &MenuViewT) -> String {
     let tabs: Vec<String> = view
         .tabs
@@ -1551,6 +3544,15 @@ fn character_detail_html(view: &MenuViewT, body_lines: &[MenuLineT]) -> String {
             .collect::<Vec<_>>()
             .join("\n")
     };
+    // M2b: Equipment entry on the encumbrance tab.
+    let equip_button = detail_button(view, "char-equipment")
+        .map(|b| {
+            format!(
+                r#"<div class="verb-button" id="char-equipment">{}</div>"#,
+                escape_html(pstr(&b.label))
+            )
+        })
+        .unwrap_or_default();
     format!(
         r#"<h1>{}</h1>
 <div class="hp-bar"><div class="hp-fill{fill_class}" style="width: {}%"></div></div>
@@ -1560,7 +3562,8 @@ fn character_detail_html(view: &MenuViewT, body_lines: &[MenuLineT]) -> String {
 <h2>ARMOR ON THIS PART</h2>
 {}
 <h2>EFFECTS</h2>
-{}"#,
+{}
+{equip_button}"#,
         escape_html(pstr(&detail.title)),
         hp.clamp(0, 100),
         stat_lines.join("\n"),
@@ -2041,6 +4044,32 @@ pub fn build_menu_document(view: &MenuViewT, width: u32, height: u32) -> HtmlDoc
     doc
 }
 
+/// Build a menu document with the tileset atlas seated
+/// (M2b: the Equipment doll composites from it; every
+/// other menu ignores it).
+pub fn build_menu_document_with_atlas(
+    view: &MenuViewT,
+    width: u32,
+    height: u32,
+    atlas: Option<&billboard::atlas::SpriteAtlas>,
+) -> HtmlDocument {
+    let config = DocumentConfig {
+        viewport: Some(Viewport {
+            window_size: (width, height),
+            hidpi_scale: 1.0,
+            zoom: 1.0,
+            ..Default::default()
+        }),
+        // M2b: serves the doll data URI; nothing else.
+        net_provider: Some(std::sync::Arc::new(DollNetProvider)),
+        ..Default::default()
+    };
+    let mut doc =
+        HtmlDocument::from_html(&menu_view_html_with_atlas(view, atlas), config);
+    doc.resolve_and_settle(0.0, None);
+    doc
+}
+
 fn escape_html(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
@@ -2069,15 +4098,31 @@ fn escape_html(text: &str) -> String {
 /// there is no volume capacity (no worn-container model), so
 /// the capacity line carries no volume denominator.
 pub fn inventory_html(world: &mut World, reg: &DefRegistry) -> String {
-    let view = world.ui_view(reg);
+    let mut view = world.ui_view(reg);
     // Verb entries for the cursor item, after the display
     // model settles (the payload builder re-ensures;
     // cursor_source must read the settled model) — the
     // same sequence the sim's publish path uses.
     world.ui.sel_ensure(&view);
-    let entries = match world.ui.cursor_source() {
-        Some(src) => world.item_action_entries(reg, src),
-        None => Vec::new(),
+    // M2: mirror publish — ground source has no carried
+    // verbs; repair offer on the settled cursor.
+    let ground = world.ui.uni_source() == sim::ui::InvSource::Ground;
+    let entries = if ground {
+        Vec::new()
+    } else {
+        match world.ui.cursor_source() {
+            Some(src) => world.item_action_entries(reg, src),
+            None => Vec::new(),
+        }
+    };
+    view.repair_offer = if ground {
+        None
+    } else {
+        world
+            .ui
+            .cursor_source()
+            .and_then(|src| world.carried_items().get(src).copied())
+            .and_then(|(id, _)| world.repair_offer_for(reg, id))
     };
     menu_view_html(&world.ui.inventory_menu_view(&view, &entries))
 }
@@ -2907,6 +4952,136 @@ pub fn workspace_root() -> Option<std::path::PathBuf> {
 /// Returns `(menu, hud)` frames for
 /// `CaptureArgs::blitz_ui` / `blitz_hud`, built through
 /// the live publish path (slice 8b).
+
+/// M9 capture staging: debug via ActionMenu click,
+/// editmap via tab + armed furniture brush, minigames
+/// via Apply portable_game (real inputs throughout).
+fn open_m9_lab_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+) -> Result<(World, DefRegistry), String> {
+    let reg = DefRegistry::load(defs_path).map_err(|e| format!("defs load: {e}"))?;
+    let scene = sim::Scene::load_file(scene_path).map_err(|e| format!("scene load: {e}"))?;
+    let mut world = World::from_scene(&reg, &scene).map_err(|e| format!("world: {e}"))?;
+    world.snapshot(&reg);
+    world.ui.set_menu_style(MenuStyle::Modern);
+    Ok((world, reg))
+}
+
+pub fn open_debug_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+) -> Result<(World, DefRegistry), String> {
+    let (mut world, reg) = open_m9_lab_world(defs_path, scene_path)?;
+    world.apply_input(&reg, &enter_input());
+    let idx = world
+        .ui
+        .action_menu_rows()
+        .iter()
+        .position(|e| e.label.starts_with("Debug"))
+        .ok_or("no Debug action row")?;
+    world.apply_input(&reg, &menu_action_input(&format!("act-row-{idx}")));
+    if world.ui_state() != sim::ui::UiState::DebugMenu {
+        return Err("staging did not leave DebugMenu open".to_string());
+    }
+    Ok((world, reg))
+}
+
+pub fn open_editmap_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+) -> Result<(World, DefRegistry), String> {
+    let (mut world, reg) = open_debug_world(defs_path, scene_path)?;
+    world.apply_input(&reg, &menu_action_input("dbg-tab-editmap"));
+    world.apply_input(&reg, &menu_action_input("edit-brush-furniture"));
+    for c in "/f_table".chars() {
+        world.apply_input(&reg, &key_input(c));
+    }
+    world.apply_input(&reg, &enter_input());
+    for _ in 0..80 {
+        let view = world.ui_view(&reg);
+        let rows = world.ui.pick_display_rows(&view);
+        if rows
+            .get(world.ui.cursor())
+            .is_some_and(|r| r.detail == "f_table")
+        {
+            break;
+        }
+        world.apply_input(&reg, &key_input('j'));
+    }
+    world.apply_input(&reg, &menu_action_input("dbg-pick-choose"));
+    if world.ui_state() != sim::ui::UiState::EditMap {
+        return Err("staging did not leave EditMap open".to_string());
+    }
+    Ok((world, reg))
+}
+
+pub fn open_minigame_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+    choice_row: usize,
+) -> Result<(World, DefRegistry), String> {
+    let (mut world, reg) = open_m9_lab_world(defs_path, scene_path)?;
+    let id = reg.id_of(sim::Kind::Item, "portable_game");
+    world.carried_add(id);
+    world.apply_input(&reg, &key_input('a'));
+    for _ in 0..40 {
+        if world
+            .ui_grid()
+            .row_strings()
+            .iter()
+            .any(|r| r.contains("> handheld game system"))
+        {
+            break;
+        }
+        world.apply_input(&reg, &key_input('j'));
+    }
+    world.apply_input(&reg, &enter_input());
+    world.apply_input(
+        &reg,
+        &menu_action_input(&format!("game-row-{choice_row}")),
+    );
+    Ok((world, reg))
+}
+
+pub fn open_sokoban_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+) -> Result<(World, DefRegistry), String> {
+    let (mut world, reg) = open_minigame_world(defs_path, scene_path, 2)?;
+    world.apply_input(&reg, &menu_action_input("game-pad-right"));
+    if world.ui_state() != sim::ui::UiState::Sokoban {
+        return Err("staging did not leave Sokoban open".to_string());
+    }
+    Ok((world, reg))
+}
+
+pub fn open_minesweeper_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+) -> Result<(World, DefRegistry), String> {
+    let (mut world, reg) = open_minigame_world(defs_path, scene_path, 3)?;
+    world.apply_input(&reg, &menu_action_input("game-row-0"));
+    world.apply_input(&reg, &menu_action_input("game-flag-0-0"));
+    if world.ui_state() != sim::ui::UiState::Minesweeper {
+        return Err("staging did not leave Minesweeper open".to_string());
+    }
+    Ok((world, reg))
+}
+
+pub fn open_lights_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+) -> Result<(World, DefRegistry), String> {
+    let (mut world, reg) = open_minigame_world(defs_path, scene_path, 4)?;
+    world.apply_input(&reg, &menu_action_input("game-cell-0-0"));
+    if world.ui_state() != sim::ui::UiState::LightsOn {
+        return Err("staging did not leave LightsOn open".to_string());
+    }
+    Ok((world, reg))
+}
+
+
 pub fn render_menu_frame(
     instance: &wgpu::Instance,
     adapter: &wgpu::Adapter,
@@ -2946,6 +5121,10 @@ pub fn render_menu_frame(
             open_options_video_confirm_world(&defs, &scene, size)?
         }
         "inventory" => open_inventory_world(&defs, &scene)?,
+        "inventory-repair" => open_inventory_repair_world(&defs, &scene)?,
+        "equipment" => open_equipment_world(&defs, &scene)?,
+        "equipment-empty" => open_equipment_empty_world(&defs, &scene)?,
+        "crafting-batch" => open_crafting_batch_world(&defs, &scene)?,
         "inventory-collapsed" => {
             let (mut world, reg) = open_inventory_world(&defs, &scene)?;
             world.ui.toggle_inventory_section("spare_parts");
@@ -2999,9 +5178,36 @@ pub fn render_menu_frame(
         "log" => open_log_world(&defs, &scene)?,
         "main-menu" => open_main_menu_world(&defs, &scene)?,
         "context" => open_context_world(&defs, &scene)?,
+        "help" => open_help_world(&defs, &scene)?,
+        "list-items" => open_list_world(&defs, &scene)?,
+        "bionics" => open_bionics_world(&defs, &scene)?,
+        "mutations" => open_mutations_world(&defs, &scene)?,
+        "medical" => open_medical_world(&defs, &scene)?,
+        "construction" => open_construction_world(&defs, &scene)?,
+        "zones" => open_zones_world(&defs, &scene)?,
+        "overmap" => open_overmap_world(&defs, &scene)?,
+        "missions" => open_missions_world(&defs, &scene, false)?,
+        "missions-populated" => open_missions_world(&defs, &scene, true)?,
+        "factions" => open_factions_world(&defs, &scene)?,
+        "dialogue" => open_dialogue_world(&defs, &scene)?,
+        "trade" => open_trade_world(&defs, &scene)?,
+        "managers" => open_managers_world(&defs, &scene, false)?,
+        "managers-safemode" => open_managers_world(&defs, &scene, true)?,
+        "diary" => open_diary_world(&defs, &scene)?,
+        "chargen-stats" => open_chargen_world(&defs, &scene, "stats")?,
+        "chargen-traits" => open_chargen_world(&defs, &scene, "traits")?,
+        "worldgen" => open_worldgen_world(&defs, &scene)?,
+        "two-source-adjacent" => open_two_source_world(&defs, &scene, false)?,
+        "two-source-vehicle" => open_two_source_world(&defs, &scene, true)?,
+        // M9 Debug/editmap/minigames (mockups 23-26).
+        "debug" => open_debug_world(&defs, &scene)?,
+        "editmap" => open_editmap_world(&defs, &scene)?,
+        "sokoban" => open_sokoban_world(&defs, &scene)?,
+        "minesweeper" => open_minesweeper_world(&defs, &scene)?,
+        "lights-on" => open_lights_world(&defs, &scene)?,
         other => {
             return Err(format!(
-                "unknown Blitz menu {other:?} (\"options\", \"options-video\", \"options-video-confirm\", \"inventory\", \"inventory-collapsed\", \"crafting\", \"crafting-req-materials\", \"crafting-req-skill\", \"character\", \"hud\", \"hud-moved\", \"pickup\", \"transfer\", \"transfer-amount\", \"selector\", \"item-action\", \"palette\", \"look\", \"extended-desc\", \"targeting\", \"wait\", \"log\", \"main-menu\" or \"context\")"
+                "unknown Blitz menu {other:?} (\"options\", \"options-video\", \"options-video-confirm\", \"inventory\", \"inventory-repair\", \"inventory-collapsed\", \"crafting\", \"crafting-batch\", \"crafting-req-materials\", \"crafting-req-skill\", \"character\", \"hud\", \"hud-moved\", \"pickup\", \"transfer\", \"transfer-amount\", \"selector\", \"item-action\", \"palette\", \"look\", \"extended-desc\", \"targeting\", \"wait\", \"log\", \"main-menu\", \"context\", \"help\", \"list-items\", \"bionics\", \"mutations\", \"medical\", \"construction\", \"zones\", \"overmap\", \"missions\", \"missions-populated\", \"factions\", \"dialogue\", \"trade\", \"managers\", \"managers-safemode\", \"diary\", \"chargen-stats\", \"chargen-traits\", \"worldgen\", \"two-source-adjacent\", \"two-source-vehicle\", \"equipment\", \"equipment-empty\", \"debug\", \"editmap\", \"sokoban\", \"minesweeper\" or \"lights-on\")"
             ))
         }
     };
@@ -3045,9 +5251,21 @@ pub fn render_menu_frame(
         }
         None => None,
     };
+    // M2b: seat the UltiCa atlas for the doll composite
+    // (repo pack, $CDDA_ULTICA_DIR, or the sibling main
+    // checkout's pack for worktree captures).
+    let atlas = [
+        std::env::var_os("CDDA_ULTICA_DIR").map(std::path::PathBuf::from),
+        Some(root.join("assets/ultica_run1")),
+        Some(root.join("../cdda-voxel/assets/ultica_run1")),
+    ]
+    .into_iter()
+    .flatten()
+    .find_map(|dir| billboard::atlas::SpriteAtlas::load(&dir).ok());
     let menu_frame = match &menu_payload {
         Some(payload) => {
-            let mut doc = build_menu_document(payload, size.0, size.1);
+            let mut doc =
+                build_menu_document_with_atlas(payload, size.0, size.1, atlas.as_ref());
             Some(render_doc(&mut doc)?)
         }
         None => None,
@@ -3178,6 +5396,11 @@ fn payload_elements(view: &MenuViewT) -> Vec<&MenuRowT> {
     out.extend(view.tabs.as_deref().unwrap_or(&[]));
     out.extend(view.subtabs.as_deref().unwrap_or(&[]));
     out.extend(view.rows.as_deref().unwrap_or(&[]));
+    out.extend(view.rows_b.as_deref().unwrap_or(&[]));
+    // M2b: worn/wielded rows inside the slot boxes.
+    for slot in view.equip_slots.as_deref().unwrap_or(&[]) {
+        out.extend(slot.rows.as_deref().unwrap_or(&[]));
+    }
     if let Some(detail) = view.detail.as_deref() {
         out.extend(detail.buttons.as_deref().unwrap_or(&[]));
     }
@@ -3197,6 +5420,21 @@ fn known_element_id(view: &MenuViewT, id: &str) -> bool {
     if payload_elements(view).iter().any(|el| pstr(&el.id) == id) {
         return true;
     }
+    // M5 MenuGrid cells (overmap inspect clicks; zones
+    // footprint cells are inert preview).
+    if (id.starts_with("ovm-cell_")
+        || id.starts_with("edit-cell_")
+        || id.starts_with("game-cell-"))
+        && view
+            .grid
+            .as_deref()
+            .and_then(|g| g.cells.as_deref())
+            .unwrap_or(&[])
+            .iter()
+            .any(|cell| pstr(&cell.id) == id)
+    {
+        return true;
+    }
     if view.panels.as_deref().unwrap_or(&[]).iter().any(|panel| {
         panel
             .lines
@@ -3213,7 +5451,21 @@ fn known_element_id(view: &MenuViewT, id: &str) -> bool {
         // Slice 8b fixed template ids: selector search,
         // the amount popup (modal backdrop), log search.
         | "sel-search" | "sel-match-count" | "tr-prompt-backdrop" | "tr-prompt"
-        | "rem-log-search" => {
+        | "rem-log-search"
+        // M1 fixed template ids: Help/List search boxes.
+        | "help-search" | "list-search"
+        // M3 fixed template ids: Bionics/Mutations search.
+        | "bio-search" | "mut-search"
+        // M4 fixed template ids: Construction/Zones search.
+        | "con-search" | "zone-search"
+        // M6 fixed template ids: Missions/Factions search.
+        | "mis-search" | "fac-search"
+        // M7 fixed template ids: Managers hub search.
+        | "mgr-search"
+        // M8 fixed template ids: chargen/worldgen search.
+        | "cg-search" | "wg-search"
+        // M9 fixed template id: debug search box.
+        | "dbg-search" => {
             return true
         }
         _ => {}
@@ -3235,6 +5487,66 @@ fn known_element_id(view: &MenuViewT, id: &str) -> bool {
                 .iter()
                 .any(|row| pstr(&row.id) == heading_id);
         }
+    }
+    // M2b slot boxes: eq-slot-<slot_id>.
+    if let Some(slug) = id.strip_prefix("eq-slot-") {
+        return view
+            .equip_slots
+            .as_deref()
+            .unwrap_or(&[])
+            .iter()
+            .any(|slot| pstr(&slot.slot_id) == slug);
+    }
+    // M8 inline steppers: cg-stat-{i}-minus/plus and
+    // cg-skill-{i}-minus/plus ride their rows;
+    // wg-slider-{i}-minus/plus, wg-opt-{row}-minus/plus
+    // and wg-seed-minus/plus likewise.
+    if matches!(id, "wg-seed-minus" | "wg-seed-plus") {
+        return view
+            .rows
+            .as_deref()
+            .unwrap_or(&[])
+            .iter()
+            .any(|row| pstr(&row.id) == "wg-seed");
+    }
+    for (prefix, row_prefix) in [
+        ("cg-stat-", "cg-row-"),
+        ("cg-skill-", "cg-row-"),
+        ("wg-opt-", "wg-opt-"),
+    ] {
+        if let Some(rest) = id.strip_prefix(prefix) {
+            let n = rest
+                .strip_suffix("-minus")
+                .or_else(|| rest.strip_suffix("-plus"))
+                .and_then(|n| n.parse::<i32>().ok());
+            return match n {
+                Some(n) => view
+                    .rows
+                    .as_deref()
+                    .unwrap_or(&[])
+                    .iter()
+                    .any(|row| {
+                        row.ordinal == n
+                            && pstr(&row.id).starts_with(row_prefix)
+                    }),
+                None => false,
+            };
+        }
+    }
+    if let Some(rest) = id.strip_prefix("wg-slider-") {
+        let n = rest
+            .strip_suffix("-minus")
+            .or_else(|| rest.strip_suffix("-plus"))
+            .and_then(|n| n.parse::<i32>().ok());
+        return match n {
+            Some(n) => view
+                .rows
+                .as_deref()
+                .unwrap_or(&[])
+                .iter()
+                .any(|row| pstr(&row.id) == format!("wg-slider-{n}")),
+            None => false,
+        };
     }
     // Recipe favourite stars: craft-fav-{ordinal}.
     if let Some(n) = id
@@ -3382,6 +5694,15 @@ pub fn menu_click_inputs(
         .into_iter()
         .find(|el| pstr(&el.id) == id);
     if button == 2 {
+        // M9 Minesweeper: right-click a board cell flags
+        // it (mockup 25) instead of backing out.
+        if view.menu_id.as_deref() == Some("minigame") {
+            if let Some(rest) = id.strip_prefix("game-cell-") {
+                return Some(vec![menu_action_input(&format!(
+                    "game-flag-{rest}"
+                ))]);
+            }
+        }
         let is_inventory_row = view.menu_id.as_deref() == Some("inventory")
             && view
                 .rows
@@ -3406,6 +5727,20 @@ pub fn menu_click_inputs(
     if let Some(element) = element {
         let keys = element.action_keys.as_deref().unwrap_or(&[]);
         if !keys.is_empty() {
+            // M2: verb buttons carry [Enter, hotkey]; when
+            // detail verbs are already focused, Enter would
+            // execute the first verb — send hotkey only.
+            let focused = view
+                .flags
+                .as_deref()
+                .unwrap_or(&[])
+                .iter()
+                .any(|f| f == "verbs-focused");
+            let keys = if focused && keys.len() > 1 && keys[0] == 0x1002 {
+                &keys[1..]
+            } else {
+                keys
+            };
             return Some(keys.iter().map(|&code| key_code_input(code)).collect());
         }
         if element.grid_row >= 0 && view.cell_w > 0 && view.cell_h > 0 {
@@ -3614,7 +5949,9 @@ pub fn forward_inventory_click(
                 .item_action_entries(reg, src)
                 .into_iter()
                 .find(|e| e.verb == verb)?;
-            world.apply_input(reg, &enter_input());
+            if !world.ui.uni_verbs_focused() {
+                world.apply_input(reg, &enter_input());
+            }
             world.apply_input(reg, &key_input(entry.key));
         }
         InventoryHit::Examine => {
@@ -4218,6 +6555,199 @@ pub fn build_log_document(world: &World, reg: &DefRegistry, w: u32, h: u32) -> H
     build_remaining_document(&log_html(world, reg), w, h)
 }
 
+/// M1 Help: search + context tabs + detail pane.
+pub fn help_html(world: &World, _reg: &DefRegistry) -> String {
+    menu_view_html(&world.ui.help_menu_view())
+}
+
+pub fn build_help_document(world: &World, reg: &DefRegistry, w: u32, h: u32) -> HtmlDocument {
+    build_remaining_document(&help_html(world, reg), w, h)
+}
+
+/// M1 List items: search + tabs + distance columns +
+/// detail pane.
+pub fn list_html(world: &World, reg: &DefRegistry) -> String {
+    let view = world.ui_view(reg);
+    menu_view_html(&world.ui.list_menu_view(&view))
+}
+
+pub fn build_list_document(world: &World, reg: &DefRegistry, w: u32, h: u32) -> HtmlDocument {
+    build_remaining_document(&list_html(world, reg), w, h)
+}
+
+/// M3 Bionics: search + tabs + sections + detail.
+pub fn bionics_html(world: &World, reg: &DefRegistry) -> String {
+    let view = world.ui_view(reg);
+    menu_view_html(&world.ui.bionics_menu_view(&view))
+}
+
+pub fn build_bionics_document(world: &World, reg: &DefRegistry, w: u32, h: u32) -> HtmlDocument {
+    build_remaining_document(&bionics_html(world, reg), w, h)
+}
+
+/// M3 Mutations: search + tabs + sections + detail.
+pub fn mutations_html(world: &World, reg: &DefRegistry) -> String {
+    let view = world.ui_view(reg);
+    menu_view_html(&world.ui.mutations_menu_view(&view))
+}
+
+pub fn build_mutations_document(world: &World, reg: &DefRegistry, w: u32, h: u32) -> HtmlDocument {
+    build_remaining_document(&mutations_html(world, reg), w, h)
+}
+
+/// M3 Medical/body: tabs + HP bars + detail/treatment.
+pub fn medical_html(world: &World, reg: &DefRegistry) -> String {
+    let view = world.ui_view(reg);
+    menu_view_html(&world.ui.medical_menu_view(&view))
+}
+
+pub fn build_medical_document(world: &World, reg: &DefRegistry, w: u32, h: u32) -> HtmlDocument {
+    build_remaining_document(&medical_html(world, reg), w, h)
+}
+
+/// M4 Construction: search + category tabs + sections.
+pub fn construction_html(world: &World, reg: &DefRegistry) -> String {
+    let view = world.ui_view(reg);
+    menu_view_html(&world.ui.construction_menu_view(&view))
+}
+
+pub fn build_construction_document(world: &World, reg: &DefRegistry, w: u32, h: u32) -> HtmlDocument {
+    build_remaining_document(&construction_html(world, reg), w, h)
+}
+
+/// M4 Zones: tabs + list + footprint + detail.
+pub fn zones_html(world: &World, reg: &DefRegistry) -> String {
+    let view = world.ui_view(reg);
+    menu_view_html(&world.ui.zones_menu_view(&view))
+}
+
+/// M5 Zones with the footprint sprites composited.
+pub fn zones_html_with_atlas(
+    world: &World,
+    reg: &DefRegistry,
+    atlas: Option<&billboard::atlas::SpriteAtlas>,
+) -> String {
+    let view = world.ui_view(reg);
+    menu_view_html_with_atlas(&world.ui.zones_menu_view(&view), atlas)
+}
+
+/// M5 Overmap: tabs + MenuGrid + detail/panels.
+pub fn overmap_html(world: &World, reg: &DefRegistry) -> String {
+    let view = world.ui_view(reg);
+    menu_view_html(&world.ui.overmap_menu_view(&view))
+}
+
+/// M5 Overmap with UltiCa sprites composited.
+pub fn overmap_html_with_atlas(
+    world: &World,
+    reg: &DefRegistry,
+    atlas: Option<&billboard::atlas::SpriteAtlas>,
+) -> String {
+    let view = world.ui_view(reg);
+    menu_view_html_with_atlas(&world.ui.overmap_menu_view(&view), atlas)
+}
+
+pub fn build_overmap_document(world: &World, reg: &DefRegistry, w: u32, h: u32) -> HtmlDocument {
+    build_remaining_document(&overmap_html(world, reg), w, h)
+}
+
+/// M6 Missions: tabs + search + detail.
+pub fn missions_html(world: &World, reg: &DefRegistry) -> String {
+    let view = world.ui_view(reg);
+    menu_view_html(&world.ui.missions_menu_view(&view))
+}
+
+pub fn build_missions_document(world: &World, reg: &DefRegistry, w: u32, h: u32) -> HtmlDocument {
+    build_remaining_document(&missions_html(world, reg), w, h)
+}
+
+/// M6 Factions: five tabs + search + standing detail.
+pub fn factions_html(world: &World, reg: &DefRegistry) -> String {
+    let view = world.ui_view(reg);
+    menu_view_html(&world.ui.factions_menu_view(&view))
+}
+
+pub fn build_factions_document(world: &World, reg: &DefRegistry, w: u32, h: u32) -> HtmlDocument {
+    build_remaining_document(&factions_html(world, reg), w, h)
+}
+
+/// M6 Chat menu.
+pub fn chat_html(world: &World, reg: &DefRegistry) -> String {
+    let view = world.ui_view(reg);
+    menu_view_html(&world.ui.chat_menu_view(&view))
+}
+
+/// M6 NPC dialogue: speech + responses + side panel.
+pub fn dialogue_html(world: &World, reg: &DefRegistry) -> String {
+    let view = world.ui_view(reg);
+    menu_view_html(&world.ui.dialogue_menu_view(&view))
+}
+
+pub fn build_dialogue_document(world: &World, reg: &DefRegistry, w: u32, h: u32) -> HtmlDocument {
+    build_remaining_document(&dialogue_html(world, reg), w, h)
+}
+
+/// M6 Trade: two panes + Classic balance detail. The
+/// builder ensures marks, so it takes `&mut World`.
+pub fn trade_html(world: &mut World, reg: &DefRegistry) -> String {
+    let view = world.ui_view(reg);
+    menu_view_html(&world.ui.trade_menu_view(&view))
+}
+
+pub fn build_trade_document(world: &mut World, reg: &DefRegistry, w: u32, h: u32) -> HtmlDocument {
+    build_remaining_document(&trade_html(world, reg), w, h)
+}
+
+/// M6 examine-NPC menu.
+pub fn npc_menu_html(world: &World, reg: &DefRegistry) -> String {
+    let view = world.ui_view(reg);
+    menu_view_html(&world.ui.npc_menu_menu_view(&view))
+}
+
+/// M7 Managers hub: five tabs + search + detail editor.
+pub fn managers_html(world: &World, reg: &DefRegistry) -> String {
+    let view = world.ui_view(reg);
+    menu_view_html(&world.ui.managers_menu_view(&view))
+}
+
+pub fn build_managers_document(world: &World, reg: &DefRegistry, w: u32, h: u32) -> HtmlDocument {
+    build_remaining_document(&managers_html(world, reg), w, h)
+}
+
+/// M7 Diary: Diary/Scores/Kills tabs + entry detail.
+pub fn diary_html(world: &World, reg: &DefRegistry) -> String {
+    let view = world.ui_view(reg);
+    menu_view_html(&world.ui.diary_menu_view(&view))
+}
+
+pub fn build_diary_document(world: &World, reg: &DefRegistry, w: u32, h: u32) -> HtmlDocument {
+    build_remaining_document(&diary_html(world, reg), w, h)
+}
+
+/// M8 Chargen: step tabs + points + steppers.
+pub fn chargen_html(world: &World, reg: &DefRegistry) -> String {
+    let view = world.ui_view(reg);
+    menu_view_html(&world.ui.chargen_menu_view(&view))
+}
+
+pub fn build_chargen_document(world: &World, reg: &DefRegistry, w: u32, h: u32) -> HtmlDocument {
+    build_remaining_document(&chargen_html(world, reg), w, h)
+}
+
+/// M8 Worldgen: category tabs + option steppers.
+pub fn worldgen_html(world: &World, reg: &DefRegistry) -> String {
+    let view = world.ui_view(reg);
+    menu_view_html(&world.ui.worldgen_menu_view(&view))
+}
+
+pub fn build_worldgen_document(world: &World, reg: &DefRegistry, w: u32, h: u32) -> HtmlDocument {
+    build_remaining_document(&worldgen_html(world, reg), w, h)
+}
+
+pub fn build_zones_document(world: &World, reg: &DefRegistry, w: u32, h: u32) -> HtmlDocument {
+    build_remaining_document(&zones_html(world, reg), w, h)
+}
+
 
 
 /// Main menu: same tabs/sub-items/text as Classic,
@@ -4449,6 +6979,539 @@ pub fn open_targeting_world(
     Ok((world, reg))
 }
 
+/// Capture staging (M1): Modern Help, searched for
+/// "drop" so the match rows + detail pane show real
+/// filtered content (mockup 12 shape).
+pub fn open_help_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+) -> Result<(World, DefRegistry), String> {
+    let reg = DefRegistry::load(defs_path).map_err(|e| format!("defs load: {e}"))?;
+    let scene = sim::Scene::load_file(scene_path).map_err(|e| format!("scene load: {e}"))?;
+    let mut world = World::from_scene(&reg, &scene).map_err(|e| format!("world: {e}"))?;
+    world.snapshot(&reg);
+    world.ui.set_menu_style(MenuStyle::Modern);
+    for c in "?/drop".chars() {
+        world.apply_input(&reg, &key_input(c));
+    }
+    world.apply_input(&reg, &enter_input());
+    if world.ui_state() != sim::ui::UiState::Help {
+        return Err("staging did not leave Help open".to_string());
+    }
+    Ok((world, reg))
+}
+
+/// Capture staging (M1): Modern List items on the Both
+/// tab with the cursor entry examined (mockup 11
+/// shape); the Both tab goes through the real
+/// menu-action path, examine through its key.
+pub fn open_list_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+) -> Result<(World, DefRegistry), String> {
+    let reg = DefRegistry::load(defs_path).map_err(|e| format!("defs load: {e}"))?;
+    let scene = sim::Scene::load_file(scene_path).map_err(|e| format!("scene load: {e}"))?;
+    let mut world = World::from_scene(&reg, &scene).map_err(|e| format!("world: {e}"))?;
+    world.snapshot(&reg);
+    world.ui.set_menu_style(MenuStyle::Modern);
+    world.apply_input(&reg, &key_input('V'));
+    let mut both = InputT::default();
+    both.kind = InputKind::Text;
+    both.text = Some("menu-action:list-tab-both".to_string());
+    both.pressed = true;
+    world.apply_input(&reg, &both);
+    world.apply_input(&reg, &key_input('e'));
+    if world.ui_state() != sim::ui::UiState::ListItems {
+        return Err("staging did not leave ListItems open".to_string());
+    }
+    Ok((world, reg))
+}
+
+/// Capture staging (M3): Modern Bionics with real defs
+/// seeded (toggled ADS activated through Enter, passive
+/// storage, fueled battery system + carried batteries,
+/// faulty Taste Fouler), power partially spent.
+pub fn open_bionics_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+) -> Result<(World, DefRegistry), String> {
+    let reg = DefRegistry::load(defs_path).map_err(|e| format!("defs load: {e}"))?;
+    let scene = sim::Scene::load_file(scene_path).map_err(|e| format!("scene load: {e}"))?;
+    let mut world = World::from_scene(&reg, &scene).map_err(|e| format!("world: {e}"))?;
+    world.snapshot(&reg);
+    world.ui.set_menu_style(MenuStyle::Modern);
+    for id in [
+        "bio_ads",
+        "bio_adrenaline",
+        "bio_batteries",
+        "bio_power_storage",
+        "bio_faulty_grossfood",
+    ] {
+        world.add_player_bionic(id);
+    }
+    world.set_player_power(6_500, 10_000);
+    let battery = reg.id_of(sim::defs::Kind::Item, "battery");
+    for _ in 0..3 {
+        world.carried_add(battery);
+    }
+    world.apply_input(&reg, &key_input('p'));
+    world.apply_input(&reg, &enter_input());
+    if world.ui_state() != sim::ui::UiState::Bionics {
+        return Err("staging did not leave Bionics open".to_string());
+    }
+    Ok((world, reg))
+}
+
+/// Capture staging (M3): Modern Mutations with real
+/// traits seeded (activatable photophore selected,
+/// powered night vision, passive tough, negative
+/// near-sighted).
+pub fn open_mutations_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+) -> Result<(World, DefRegistry), String> {
+    let reg = DefRegistry::load(defs_path).map_err(|e| format!("defs load: {e}"))?;
+    let scene = sim::Scene::load_file(scene_path).map_err(|e| format!("scene load: {e}"))?;
+    let mut world = World::from_scene(&reg, &scene).map_err(|e| format!("world: {e}"))?;
+    world.snapshot(&reg);
+    world.ui.set_menu_style(MenuStyle::Modern);
+    for id in ["BIOLUM1", "NIGHTVISION", "TOUGH", "MYOPIC"] {
+        world.add_player_trait(id);
+    }
+    world.player_traits[1].powered = true;
+    world.apply_input(&reg, &key_input('['));
+    if world.ui_state() != sim::ui::UiState::Mutations {
+        return Err("staging did not leave Mutations open".to_string());
+    }
+    Ok((world, reg))
+}
+
+/// Capture staging (M3): Modern Medical on the Body tab
+/// (`{`): varied part HP, a bleed effect, worn Kevlar,
+/// carried bandages + disinfectant for the treatment
+/// buttons, torso selected.
+pub fn open_medical_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+) -> Result<(World, DefRegistry), String> {
+    let reg = DefRegistry::load(defs_path).map_err(|e| format!("defs load: {e}"))?;
+    let scene = sim::Scene::load_file(scene_path).map_err(|e| format!("scene load: {e}"))?;
+    let mut world = World::from_scene(&reg, &scene).map_err(|e| format!("world: {e}"))?;
+    world.snapshot(&reg);
+    world.ui.set_menu_style(MenuStyle::Modern);
+    world.player_parts = [82, 40, 100, 64, 78, 100];
+    world.player_vitals.pain = 12;
+    world.add_player_effect(sim::world::EffectEntry {
+        id: "bleed".to_string(),
+        name: "bleed".to_string(),
+        intensity: 3,
+        duration_seconds: None,
+    });
+    let kevlar = reg.id_of(sim::defs::Kind::Item, "kevlar");
+    world.carried_add(kevlar);
+    world.set_worn(kevlar, true);
+    for id in ["bandages", "disinfectant"] {
+        world.carried_add(reg.id_of(sim::defs::Kind::Item, id));
+    }
+    world.apply_input(&reg, &key_input('{'));
+    if world.ui_state() != sim::ui::UiState::BodyStatus {
+        return Err("staging did not leave BodyStatus open".to_string());
+    }
+    Ok((world, reg))
+}
+
+/// Capture staging (M4): Modern Construction searched
+/// for "chair" with a carried chair_wood, so CAN BUILD
+/// NOW + MISSING sections and the requirements detail
+/// show real evaluated state (mockup 09 shape).
+pub fn open_construction_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+) -> Result<(World, DefRegistry), String> {
+    let reg = DefRegistry::load(defs_path).map_err(|e| format!("defs load: {e}"))?;
+    let scene = sim::Scene::load_file(scene_path).map_err(|e| format!("scene load: {e}"))?;
+    let mut world = World::from_scene(&reg, &scene).map_err(|e| format!("world: {e}"))?;
+    world.snapshot(&reg);
+    world.ui.set_menu_style(MenuStyle::Modern);
+    world.carried_add(reg.id_of(sim::defs::Kind::Item, "chair_wood"));
+    for c in "*/chair".chars() {
+        world.apply_input(&reg, &key_input(c));
+    }
+    if world.ui_state() != sim::ui::UiState::Construction {
+        return Err("staging did not leave Construction open".to_string());
+    }
+    Ok((world, reg))
+}
+
+/// Capture staging (M4): Modern Zones with two real zones
+/// created through the manager flow (No Auto Pickup rect
+/// east of the player, personal Loot: Ammo), footprint
+/// preview + detail buttons up (mockup 10 shape).
+pub fn open_zones_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+) -> Result<(World, DefRegistry), String> {
+    let reg = DefRegistry::load(defs_path).map_err(|e| format!("defs load: {e}"))?;
+    let scene = sim::Scene::load_file(scene_path).map_err(|e| format!("scene load: {e}"))?;
+    let mut world = World::from_scene(&reg, &scene).map_err(|e| format!("world: {e}"))?;
+    world.snapshot(&reg);
+    world.ui.set_menu_style(MenuStyle::Modern);
+    for c in "Ya/No Auto Pickup".chars() {
+        world.apply_input(&reg, &key_input(c));
+    }
+    world.apply_input(&reg, &enter_input()); // commit picker filter
+    world.apply_input(&reg, &enter_input()); // pick type
+    world.apply_input(&reg, &enter_input()); // name
+    world.apply_input(&reg, &enter_input()); // first point
+    for c in "llj".chars() {
+        world.apply_input(&reg, &key_input(c));
+    }
+    world.apply_input(&reg, &enter_input()); // second point
+    for c in "p/Loot: Ammo".chars() {
+        world.apply_input(&reg, &key_input(c));
+    }
+    world.apply_input(&reg, &enter_input());
+    world.apply_input(&reg, &enter_input());
+    world.apply_input(&reg, &enter_input());
+    world.apply_input(&reg, &enter_input());
+    world.apply_input(&reg, &key_input('l'));
+    world.apply_input(&reg, &enter_input());
+    if world.ui_state() != sim::ui::UiState::Zones {
+        return Err("staging did not leave Zones open".to_string());
+    }
+    Ok((world, reg))
+}
+
+/// Capture staging (M5): Modern Overmap with a danger
+/// note + destination marker placed through the Classic
+/// key paths, cursor back on the player, zoomed in one
+/// step (mockup 01 shape: sprite grid, cursor detail,
+/// legend/overlays). Loads the city scene (6x6 explored
+/// omt) beside the given scene: parity_lab is a single
+/// omt, so its overmap is one explored cell in a field
+/// of unexplored glyphs.
+pub fn open_overmap_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+) -> Result<(World, DefRegistry), String> {
+    let reg = DefRegistry::load(defs_path).map_err(|e| format!("defs load: {e}"))?;
+    let city = scene_path.with_file_name("city.toml");
+    let scene = sim::Scene::load_file(&city).map_err(|e| format!("scene load: {e}"))?;
+    let mut world = World::from_scene(&reg, &scene).map_err(|e| format!("world: {e}"))?;
+    world.snapshot(&reg);
+    world.ui.set_menu_style(MenuStyle::Modern);
+    // Cursor north into the explored block first (the
+    // player starts on its south edge), then note/danger
+    // east, destination further east, cursor back west.
+    for c in "mkllNdanger".chars() {
+        world.apply_input(&reg, &key_input(c));
+    }
+    world.apply_input(&reg, &enter_input());
+    for c in "R1".chars() {
+        world.apply_input(&reg, &key_input(c));
+    }
+    world.apply_input(&reg, &enter_input());
+    for c in "llWhhhhz".chars() {
+        world.apply_input(&reg, &key_input(c));
+    }
+    if world.ui_state() != sim::ui::UiState::Overmap {
+        return Err("staging did not leave Overmap open".to_string());
+    }
+    Ok((world, reg))
+}
+
+/// Capture staging (M6): Modern Missions, empty (fresh
+/// world) or populated with real bounded missions seeded
+/// through `add_mission` (active tracked + completed),
+/// mockup 03 shape.
+pub fn open_missions_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+    populated: bool,
+) -> Result<(World, DefRegistry), String> {
+    let reg = DefRegistry::load(defs_path).map_err(|e| format!("defs load: {e}"))?;
+    let scene = sim::Scene::load_file(scene_path).map_err(|e| format!("scene load: {e}"))?;
+    let mut world = World::from_scene(&reg, &scene).map_err(|e| format!("world: {e}"))?;
+    world.snapshot(&reg);
+    world.ui.set_menu_style(MenuStyle::Modern);
+    if populated {
+        world.add_mission(sim::missions::MissionSpec {
+            name: "A bite to eat".to_string(),
+            description: "Bring me a cracker and I will trade you apples for it."
+                .to_string(),
+            origin: "Mara Voss".to_string(),
+            faction: "free_merchants".to_string(),
+            target: "crackers x1".to_string(),
+            reward: "apple x2".to_string(),
+            deadline_turn: Some(world.game_turn + 86_400),
+            ..Default::default()
+        });
+        let done = world.add_mission(sim::missions::MissionSpec {
+            name: "Old errand".to_string(),
+            origin: "Mara Voss".to_string(),
+            ..Default::default()
+        });
+        world.complete_mission(done);
+    }
+    world.apply_input(&reg, &key_input('M'));
+    if populated {
+        world.apply_input(&reg, &enter_input()); // track objective
+    }
+    if world.ui_state() != sim::ui::UiState::Missions {
+        return Err("staging did not leave Missions open".to_string());
+    }
+    Ok((world, reg))
+}
+
+/// Capture staging (M6): Modern Factions on Other
+/// Factions with Free Merchants marked known (real
+/// faction state) beside the seeded Prisoners, mockup
+/// 04 shape.
+pub fn open_factions_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+) -> Result<(World, DefRegistry), String> {
+    let reg = DefRegistry::load(defs_path).map_err(|e| format!("defs load: {e}"))?;
+    let scene = sim::Scene::load_file(scene_path).map_err(|e| format!("scene load: {e}"))?;
+    let mut world = World::from_scene(&reg, &scene).map_err(|e| format!("world: {e}"))?;
+    world.snapshot(&reg);
+    world.ui.set_menu_style(MenuStyle::Modern);
+    world.set_faction_known("free_merchants", true);
+    for c in "#ll".chars() {
+        world.apply_input(&reg, &key_input(c));
+    }
+    if world.ui_state() != sim::ui::UiState::Factions {
+        return Err("staging did not leave Factions open".to_string());
+    }
+    Ok((world, reg))
+}
+
+/// Capture staging (M6): Modern NPC dialogue with Mara
+/// Voss (npc_lab beside the given scene), greeting topic
+/// up — Trade/Ask/Follow live, Wait/Give grey (mockup
+/// 22 shape).
+pub fn open_dialogue_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+) -> Result<(World, DefRegistry), String> {
+    let reg = DefRegistry::load(defs_path).map_err(|e| format!("defs load: {e}"))?;
+    let npc_lab = scene_path.with_file_name("npc_lab.toml");
+    let scene = sim::Scene::load_file(&npc_lab).map_err(|e| format!("scene load: {e}"))?;
+    let mut world = World::from_scene(&reg, &scene).map_err(|e| format!("world: {e}"))?;
+    world.snapshot(&reg);
+    world.ui.set_menu_style(MenuStyle::Modern);
+    for c in "Ct".chars() {
+        world.apply_input(&reg, &key_input(c));
+    }
+    if world.ui_state() != sim::ui::UiState::Dialogue {
+        return Err("staging did not leave Dialogue open".to_string());
+    }
+    Ok((world, reg))
+}
+
+/// Capture staging (M6): Modern Trade with Mara Voss,
+/// an apple marked on her pane so the Classic balance
+/// shows a debt.
+pub fn open_trade_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+) -> Result<(World, DefRegistry), String> {
+    let (mut world, reg) = open_dialogue_world(defs_path, scene_path)?;
+    world.apply_input(&reg, &key_input('d')); // Care to trade?
+    world.apply_input(&reg, &key_input('l')); // mark first NPC row
+    if world.ui_state() != sim::ui::UiState::Trade {
+        return Err("staging did not leave Trade open".to_string());
+    }
+    Ok((world, reg))
+}
+
+
+/// Capture staging (M7): Modern managers hub. Default
+/// tab Auto-pickup populated through the Classic add
+/// keys (bandage/9x19mm pick up, rock ignore — mockup
+/// 13 shape); `safemode` lands on the Safemode tab
+/// with the default ruleset added (~).
+pub fn open_managers_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+    safemode: bool,
+) -> Result<(World, DefRegistry), String> {
+    let reg = DefRegistry::load(defs_path).map_err(|e| format!("defs load: {e}"))?;
+    let scene = sim::Scene::load_file(scene_path).map_err(|e| format!("scene load: {e}"))?;
+    let mut world = World::from_scene(&reg, &scene).map_err(|e| format!("world: {e}"))?;
+    world.snapshot(&reg);
+    world.ui.set_menu_style(MenuStyle::Modern);
+    // Palette entry, as a player reaches it in Modern.
+    world.apply_input(&reg, &key_code_input(0x1101 + 3));
+    for c in "auto pickup".chars() {
+        world.apply_input(&reg, &key_input(c));
+    }
+    world.apply_input(&reg, &enter_input());
+    if world.ui_state() != sim::ui::UiState::AutoPickup {
+        return Err("staging did not leave AutoPickup open".to_string());
+    }
+    if safemode {
+        // Hub tab click, then the default ruleset key.
+        let mut input = InputT::default();
+        input.kind = InputKind::Text;
+        input.text = Some("menu-action:mgr-tab-safemode".to_string());
+        input.pressed = true;
+        world.apply_input(&reg, &input);
+        world.apply_input(&reg, &key_input('~'));
+        if world.ui_state() != sim::ui::UiState::Safemode {
+            return Err("staging did not leave Safemode open".to_string());
+        }
+        return Ok((world, reg));
+    }
+    for rule in ["bandage", "9x19mm ammo", "rock"] {
+        world.apply_input(&reg, &key_input('a'));
+        for c in rule.chars() {
+            world.apply_input(&reg, &key_input(c));
+        }
+        world.apply_input(&reg, &enter_input());
+    }
+    // rock -> ignore (column Enter), cursor back to top.
+    world.apply_input(&reg, &key_input('l'));
+    world.apply_input(&reg, &enter_input());
+    world.apply_input(&reg, &key_input('h'));
+    world.apply_input(&reg, &key_input('k'));
+    world.apply_input(&reg, &key_input('k'));
+    Ok((world, reg))
+}
+
+/// Capture staging (M7): Modern Diary with one real
+/// page written through the Classic n/Enter edit keys
+/// (mockup 14 populated shape).
+pub fn open_diary_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+) -> Result<(World, DefRegistry), String> {
+    let reg = DefRegistry::load(defs_path).map_err(|e| format!("defs load: {e}"))?;
+    let scene = sim::Scene::load_file(scene_path).map_err(|e| format!("scene load: {e}"))?;
+    let mut world = World::from_scene(&reg, &scene).map_err(|e| format!("world: {e}"))?;
+    world.snapshot(&reg);
+    world.ui.set_menu_style(MenuStyle::Modern);
+    world.apply_input(&reg, &key_input(')'));
+    world.apply_input(&reg, &key_input('n'));
+    world.apply_input(&reg, &enter_input());
+    for c in "Woke up in the shelter. Found a hammer and a backpack.".chars() {
+        world.apply_input(&reg, &key_input(c));
+    }
+    world.apply_input(&reg, &enter_input());
+    if world.ui_state() != sim::ui::UiState::Diary {
+        return Err("staging did not leave Diary open".to_string());
+    }
+    Ok((world, reg))
+}
+
+
+/// Capture staging (M8): Modern chargen on the Stats
+/// or Traits step, reached through the MainMenu New
+/// Game click path (menu-action item, worldgen Create
+/// confirm, step tab click, stat steppers for the
+/// mockup-20 shape).
+pub fn open_chargen_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+    step: &str,
+) -> Result<(World, DefRegistry), String> {
+    let reg = DefRegistry::load(defs_path).map_err(|e| format!("defs load: {e}"))?;
+    let mut scene = sim::Scene::load_file(scene_path).map_err(|e| format!("scene load: {e}"))?;
+    scene.ui_start = Some("main-menu".to_string());
+    let mut world = World::from_scene(&reg, &scene).map_err(|e| format!("world: {e}"))?;
+    world.snapshot(&reg);
+    world.ui.set_menu_style(MenuStyle::Modern);
+    let action = |world: &mut World, id: &str| {
+        let mut input = InputT::default();
+        input.kind = InputKind::Text;
+        input.text = Some(format!("menu-action:{id}"));
+        input.pressed = true;
+        world.apply_input(&reg, &input);
+    };
+    world.apply_input(&reg, &key_input('n'));
+    action(&mut world, "rem-menu-item-0");
+    action(&mut world, "wg-create");
+    action(&mut world, "wg-confirm-yes");
+    if world.ui_state() != sim::ui::UiState::CharGen {
+        return Err("staging did not leave CharGen open".to_string());
+    }
+    action(&mut world, &format!("cg-step-{step}"));
+    if step == "stats" {
+        action(&mut world, "cg-stat-0-plus");
+        action(&mut world, "cg-stat-0-plus");
+        action(&mut world, "cg-stat-1-plus");
+        action(&mut world, "cg-stat-1-plus");
+    }
+    Ok((world, reg))
+}
+
+/// Capture staging (M8): Modern worldgen on the
+/// Monsters tab (advanced options + steppers, mockup
+/// 21 shape), via the MainMenu World click path.
+pub fn open_worldgen_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+) -> Result<(World, DefRegistry), String> {
+    let reg = DefRegistry::load(defs_path).map_err(|e| format!("defs load: {e}"))?;
+    let mut scene = sim::Scene::load_file(scene_path).map_err(|e| format!("scene load: {e}"))?;
+    scene.ui_start = Some("main-menu".to_string());
+    let mut world = World::from_scene(&reg, &scene).map_err(|e| format!("world: {e}"))?;
+    world.snapshot(&reg);
+    world.ui.set_menu_style(MenuStyle::Modern);
+    let action = |world: &mut World, id: &str| {
+        let mut input = InputT::default();
+        input.kind = InputKind::Text;
+        input.text = Some(format!("menu-action:{id}"));
+        input.pressed = true;
+        world.apply_input(&reg, &input);
+    };
+    world.apply_input(&reg, &key_input('w'));
+    action(&mut world, "rem-menu-item-0");
+    if world.ui_state() != sim::ui::UiState::WorldGen {
+        return Err("staging did not leave WorldGen open".to_string());
+    }
+    action(&mut world, "wg-slider-0-plus");
+    action(&mut world, "wg-tab-monsters");
+    if world.ui_state() != sim::ui::UiState::WorldGenOptions {
+        return Err("staging did not leave advanced options open".to_string());
+    }
+    Ok((world, reg))
+}
+
+/// Capture staging (M4): Modern two-source mode with the
+/// Adjacent source live on the right pane (surrounding
+/// stacks), or the Vehicle source clicked so its Classic
+/// refusal notice shows (mockup 27b shape).
+pub fn open_two_source_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+    vehicle: bool,
+) -> Result<(World, DefRegistry), String> {
+    let reg = DefRegistry::load(defs_path).map_err(|e| format!("defs load: {e}"))?;
+    let scene = sim::Scene::load_file(scene_path).map_err(|e| format!("scene load: {e}"))?;
+    let mut world = World::from_scene(&reg, &scene).map_err(|e| format!("world: {e}"))?;
+    world.snapshot(&reg);
+    world.ui.set_menu_style(MenuStyle::Modern);
+    world.apply_input(&reg, &key_input('/'));
+    world.apply_input(&reg, &key_input('l')); // focus right pane
+    let mut input = InputT::default();
+    input.kind = InputKind::Text;
+    input.text = Some(
+        if vehicle {
+            "menu-action:uni-adv-src-vehicle"
+        } else {
+            "menu-action:uni-adv-src-adjacent"
+        }
+        .to_string(),
+    );
+    input.pressed = true;
+    world.apply_input(&reg, &input);
+    if world.ui_state() != sim::ui::UiState::AdvancedInventory {
+        return Err("staging did not leave two-source open".to_string());
+    }
+    Ok((world, reg))
+}
+
 /// Capture staging: Modern main menu (Settings tab).
 pub fn open_main_menu_world(
     defs_path: &std::path::Path,
@@ -4593,8 +7656,128 @@ pub fn open_item_action_world(
 ) -> Result<(World, DefRegistry), String> {
     let (mut world, reg) = open_inventory_world(defs_path, scene_path)?;
     world.apply_input(&reg, &enter_input());
-    if world.ui_state() != sim::ui::UiState::ItemAction {
-        return Err("staging did not leave ItemAction open".to_string());
+    // M2: Enter focuses detail verbs on the unified
+    // screen (no separate ItemAction state in Modern).
+    if world.ui_state() != sim::ui::UiState::Inventory || !world.ui.uni_verbs_focused() {
+        return Err("staging did not leave unified verbs focused".to_string());
+    }
+    Ok((world, reg))
+}
+
+/// M2 capture staging: unified browse with a damaged
+/// repairable t-shirt (durability/properties/repair
+/// visible), sewing kit + patches carried, tailor skill.
+pub fn open_inventory_repair_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+) -> Result<(World, DefRegistry), String> {
+    let reg = DefRegistry::load(defs_path).map_err(|e| format!("defs load: {e}"))?;
+    let scene = sim::Scene::load_file(scene_path).map_err(|e| format!("scene load: {e}"))?;
+    let mut world = World::from_scene(&reg, &scene).map_err(|e| format!("world: {e}"))?;
+    world.snapshot(&reg);
+    world.ui.set_menu_style(MenuStyle::Modern);
+    let tshirt = reg.id_of(sim::Kind::Item, "tshirt");
+    world.carried_add(reg.id_of(sim::Kind::Item, "sewing_kit"));
+    world.carried_add(reg.id_of(sim::Kind::Item, "cotton_patchwork"));
+    world.carried_add(reg.id_of(sim::Kind::Item, "cotton_patchwork"));
+    world.set_item_damage(tshirt, 2000);
+    world.set_player_skill("tailor", 10);
+    world.apply_input(&reg, &key_input('i'));
+    for c in "/t-shirt".chars() {
+        world.apply_input(&reg, &key_input(c));
+    }
+    world.apply_input(&reg, &enter_input());
+    if world.ui_state() != sim::ui::UiState::Inventory {
+        return Err(format!("staging did not leave Inventory open: {:?}", world.ui_state()));
+    }
+    Ok((world, reg))
+}
+
+/// M2 capture staging: crafting batch x3 + related panel.
+/// M2b capture staging: Equipment switch state (mockup 29
+/// fixture gear, real defs): worn dress shirt / Kevlar vest
+/// (61%) / backpack / jeans / sneakers, stone hammer
+/// wielded, leather vest + trenchcoat candidates, Kevlar
+/// clicked so the switch panel + repair button show.
+pub fn open_equipment_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+) -> Result<(World, DefRegistry), String> {
+    let reg = DefRegistry::load(defs_path).map_err(|e| format!("defs load: {e}"))?;
+    let scene = sim::Scene::load_file(scene_path).map_err(|e| format!("scene load: {e}"))?;
+    let mut world = World::from_scene(&reg, &scene).map_err(|e| format!("world: {e}"))?;
+    world.snapshot(&reg);
+    world.ui.set_menu_style(MenuStyle::Modern);
+    let id = |s: &str| reg.id_of(sim::Kind::Item, s);
+    for s in [
+        "kevlar", "vest_leather", "trenchcoat", "jeans", "sneakers",
+        "dress_shirt", "primitive_hammer", "crowbar", "sewing_kit",
+        "nylon",
+    ] {
+        world.carried_add(id(s));
+    }
+    world.carried_add(id("nylon"));
+    for s in ["dress_shirt", "kevlar", "backpack", "jeans", "sneakers"] {
+        world.set_worn(id(s), true);
+    }
+    world.set_wielded(Some(id("primitive_hammer")));
+    world.set_item_damage(id("kevlar"), 1560);
+    world.set_item_damage(id("sneakers"), 2120);
+    world.set_player_skill("tailor", 10);
+    // Entry through the real path: inventory Worn source ->
+    // Equipment button, then click the worn Kevlar vest.
+    world.apply_input(&reg, &key_input('i'));
+    world.apply_input(&reg, &menu_action_input("uni-src-worn"));
+    world.apply_input(&reg, &menu_action_input("uni-equipment"));
+    let kevlar_src = world
+        .carried_items()
+        .iter()
+        .position(|&(i, _)| i == id("kevlar"))
+        .ok_or("kevlar not carried")?;
+    world.apply_input(
+        &reg,
+        &menu_action_input(&format!("eq-item-torso-{kevlar_src}")),
+    );
+    if world.ui_state() != sim::ui::UiState::Equipment {
+        return Err(format!(
+            "staging did not leave Equipment open: {:?}",
+            world.ui_state()
+        ));
+    }
+    Ok((world, reg))
+}
+
+/// M2b capture staging: Equipment empty-slot state
+/// (mockup 29b): same gear plus head candidates, Head
+/// slot clicked so the equip panel shows.
+pub fn open_equipment_empty_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+) -> Result<(World, DefRegistry), String> {
+    let (mut world, reg) = open_equipment_world(defs_path, scene_path)?;
+    for s in ["helmet_motor", "hat_hard", "hat_wool", "hat_ball"] {
+        let item = reg.id_of(sim::Kind::Item, s);
+        if item != 0 {
+            world.carried_add(item);
+        }
+    }
+    world.apply_input(&reg, &menu_action_input("eq-slot-head"));
+    if world.ui_state() != sim::ui::UiState::Equipment {
+        return Err("staging did not leave Equipment open".to_string());
+    }
+    Ok((world, reg))
+}
+
+pub fn open_crafting_batch_world(
+    defs_path: &std::path::Path,
+    scene_path: &std::path::Path,
+) -> Result<(World, DefRegistry), String> {
+    let (mut world, reg) = open_crafting_world(defs_path, scene_path)?;
+    world.apply_input(&reg, &key_input('b'));
+    world.apply_input(&reg, &key_input('j'));
+    world.apply_input(&reg, &key_input('j'));
+    if world.ui_state() != sim::ui::UiState::Crafting || world.ui.craft_batch_size() != 3 {
+        return Err("staging did not leave batch x3 open".to_string());
     }
     Ok((world, reg))
 }

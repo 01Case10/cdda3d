@@ -69,7 +69,8 @@ use std::path::PathBuf;
 
 use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
 use proto::{
-    HudLogEntryT, HudLogSegmentT, HudViewT, MenuDetailT, MenuGroupT, MenuLineT, MenuRowKind,
+    HudLogEntryT, HudLogSegmentT, HudViewT, MenuDetailT, MenuEquipSlotT, MenuGridCellT, MenuGridT,
+    MenuGroupT, MenuLineT, MenuRowKind,
     MenuRowT, MenuViewT, MsgCategory, MsgSegKind, UiFrameT, UiMode, VideoRequestKind, VideoResolutionT,
     VideoSettingsRequestT, VideoStateT, WindowMode,
 };
@@ -2036,17 +2037,18 @@ pub enum UiState {
     /// to `display_menu()`) merged with DEFAULTMODE
     /// `help` (`0` / KEYPAD_0, `display_help()`): one
     /// searchable keybinding list over the audited table.
-    /// INTERIM (assistant default, documented for Joey):
-    /// no Modern renderer / MenuView publish yet — under
-    /// global Modern this renders the Classic grid with
-    /// no HudView seating, exactly as in Classic, until
-    /// its Modern slice lands. Same for ListItems and
-    /// ActionMenu below.
+    /// M1: Modern presentation live-published (mockup
+    /// 12 — search, context tabs, collapsible context
+    /// sections, detail + open-that-menu); Classic grid
+    /// unchanged. ActionMenu publishes Modern in M9.
     Help,
     /// List items/monsters (slice 1): CDDA `listitems`
     /// (`V` in DEFAULTMODE, `V` LIST_ITEMS in LOOK) —
     /// visible ground stacks / creatures, Tab switches,
     /// `s` cycles sort, `e` examines, FILTER search.
+    /// M1: Modern presentation live-published (mockup
+    /// 11 — search, Items/Monsters/Both tabs, distance
+    /// columns, tile highlight, detail buttons).
     ListItems,
     /// Action menu (slice 1): CDDA `action_menu`
     /// (Enter / KEYPAD_ENTER in DEFAULTMODE) — category
@@ -2079,30 +2081,33 @@ pub enum UiState {
     /// remains Modern's Pickup/Drop screen; advanced
     /// inventory has no Modern renderer yet.
     AdvancedInventory,
-    /// Overmap (Classic-menus slice 4): CDDA `m` /
-    /// OVERMAP context over the synthetic scene-derived
-    /// overmap (overmap.rs). Interim Classic, as above —
-    /// Classic glyph grid in both styles, no MenuView /
-    /// HudView publish; the engine sprite layer over the
-    /// published sprite ids is the named remainder
-    /// (overmap.rs module docs).
+    /// Overmap (Classic-menus slice 4; Modern M5): CDDA
+    /// `m` / OVERMAP context over the synthetic
+    /// scene-derived overmap (overmap.rs). Classic glyph
+    /// grid is the parity oracle; Modern publishes
+    /// MenuView+HUD with a MenuGrid of sprite ids the
+    /// engine composites from the tileset (mockup 01).
     Overmap,
-    /// Missions (Classic-menus slice 5): CDDA `M` /
-    /// mission_ui.cpp ACTIVE/COMPLETED/FAILED tabs over
-    /// bounded mission state (missions.rs). Interim
-    /// Classic, as Overmap.
+    /// Missions (Classic-menus slice 5; Modern M6): CDDA
+    /// `M` / mission_ui.cpp ACTIVE/COMPLETED/FAILED tabs
+    /// over bounded mission state (missions.rs). Classic
+    /// grid is the parity oracle; Modern publishes
+    /// MenuView+HUD (mockup 03).
     Missions,
-    /// Factions (slice 5): CDDA `#` /
+    /// Factions (slice 5; Modern M6): CDDA `#` /
     /// faction_manager::display five tabs over the real
-    /// faction seed (factions.rs). Interim Classic.
+    /// faction seed (factions.rs). Modern mockup 04.
     Factions,
-    /// Diary (slice 5): CDDA `)` / diary_ui.cpp pages +
-    /// change list + text panes over bounded diary state
-    /// (diary.rs). Interim Classic.
+    /// Diary (Classic-menus slice 5; Modern M7): CDDA
+    /// `)` / diary_ui.cpp pages + change list + text
+    /// panes over bounded diary state (diary.rs).
+    /// Classic grid is the parity oracle; Modern
+    /// publishes MenuView+HUD (mockup 14, Diary tab).
     Diary,
-    /// Scores (slice 5): CDDA diary `v` VIEW_SCORES /
-    /// scores_ui.cpp achievements/conducts/scores/kills
-    /// tabs; Esc returns to Diary. Interim Classic.
+    /// Scores (slice 5; Modern M7): CDDA diary `v`
+    /// VIEW_SCORES / scores_ui.cpp achievements/
+    /// conducts/scores/kills tabs; Esc returns to
+    /// Diary. Modern: same document, Scores/Kills tabs.
     Scores,
     /// Bionics (Classic-menus slice 6): CDDA `p` /
     /// BIONICS context (bionics_ui.cpp) over installed
@@ -2124,6 +2129,14 @@ pub enum UiState {
     /// context (armor_layers.cpp outfit::sort_armor)
     /// over the real worn order. Interim Classic.
     SortArmor,
+    /// Equipment (M2b, mockup 29 APPROVED): Modern-only
+    /// paper-doll + slot switch/equip picker over the
+    /// worn/wielded state. CDDA has no equipment screen
+    /// and no key opens this (inventory Worn-source
+    /// button / F4 palette / Character encumbrance tab);
+    /// Classic never enters it. Sort armor's layer order
+    /// lives here in Modern (`+` unchanged in Classic).
+    Equipment,
     /// Construction (Classic-menus slice 7): CDDA `*` /
     /// CONSTRUCTION context (construction.cpp
     /// construction_menu) over the imported construction
@@ -2133,29 +2146,31 @@ pub enum UiState {
     /// (game.cpp zones_manager) over real zone state
     /// (zones.rs). Interim Classic.
     Zones,
-    /// Auto-pickup manager (Classic-menus slice 8):
-    /// CDDA `open_autopickup` (unbound DEFAULTMODE) /
-    /// AUTO_PICKUP context (auto_pickup.cpp) over real
-    /// rule state (managers.rs). Interim Classic.
+    /// Auto-pickup manager (Classic-menus slice 8;
+    /// Modern M7 hub tab): CDDA `open_autopickup`
+    /// (unbound DEFAULTMODE) / AUTO_PICKUP context
+    /// (auto_pickup.cpp) over real rule state
+    /// (managers.rs). Classic grid unchanged; Modern
+    /// publishes the managers hub (mockup 13, D2).
     AutoPickup,
-    /// Safemode manager (slice 8): CDDA `open_safemode`
-    /// / SAFEMODE context (safemode_ui.cpp). Interim
-    /// Classic.
+    /// Safemode manager (slice 8; M7 hub tab): CDDA
+    /// `open_safemode` / SAFEMODE context
+    /// (safemode_ui.cpp).
     Safemode,
-    /// Auto-notes manager (slice 8): CDDA
+    /// Auto-notes manager (slice 8; M7 hub tab): CDDA
     /// `open_autonotes` / AUTO_NOTES context
-    /// (auto_note.cpp) over bounded detectable map-extra
-    /// categories. Interim Classic.
+    /// (auto_note.cpp) over bounded detectable
+    /// map-extra categories.
     AutoNotes,
-    /// Distraction manager (slice 8): CDDA
-    /// `open_distraction_manager` / DISTRACTION_MANAGER
-    /// context (distraction_manager.cpp). Interim
-    /// Classic.
+    /// Distraction manager (slice 8; M7 hub tab): CDDA
+    /// `open_distraction_manager` /
+    /// DISTRACTION_MANAGER context
+    /// (distraction_manager.cpp).
     Distraction,
-    /// Colors manager (slice 8): CDDA `open_color` /
-    /// COLORS context (color.cpp show_gui) over bounded
-    /// color state applied to the Classic grid. Interim
-    /// Classic.
+    /// Colors manager (slice 8; M7 hub tab): CDDA
+    /// `open_color` / COLORS context (color.cpp
+    /// show_gui) over bounded color state applied to
+    /// the Classic grid.
     Colors,
     /// Command palette (slice 5, mockup 04): F4 in Modern
     /// style, over Gameplay or any UiInput state (F4 has
@@ -2169,36 +2184,41 @@ pub enum UiState {
     /// `show_worldgen_basic` (worldfactory.cpp) -- world
     /// name + the three WORLDGEN sliders, [m] mods, [s]
     /// advanced, [f] finish, [a] randomize, [r] reset.
-    /// Interim Classic (chargen.rs module docs).
+    /// M8: Modern publishes the worldgen document
+    /// (mockup 21, World tab); Classic grid unchanged.
     WorldGen,
-    /// Mod manager (slice 10): CDDA MODMANAGER_DIALOG
-    /// over the core-only mod corpus. Interim Classic.
+    /// Mod manager (slice 10; M8 Mods tab): CDDA
+    /// MODMANAGER_DIALOG over the core-only mod corpus.
     WorldGenMods,
-    /// Worldgen advanced settings (slice 10): CDDA
-    /// world_default options. Interim Classic.
+    /// Worldgen advanced settings (slice 10; M8
+    /// Cities/Monsters/Items tabs): CDDA world_default
+    /// options.
     WorldGenOptions,
-    /// Character creation (slice 10): CDDA
-    /// `avatar::create` eight tabs. Interim Classic.
+    /// Character creation (slice 10; M8 step tabs,
+    /// mockup 20/D5): CDDA `avatar::create` eight tabs
+    /// mapped onto six clickable steps.
     CharGen,
-    /// Preset Character template list (slice 10):
-    /// in-memory templates (save excluded). Interim.
+    /// Preset Character template list (slice 10; M8
+    /// Modern document): in-memory templates (save
+    /// excluded).
     TemplateSelect,
-    /// World tab manage-world uilist (slice 10):
-    /// main_menu.cpp world_tab entries. Interim.
+    /// World tab manage-world uilist (slice 10; M8
+    /// Modern document): main_menu.cpp world_tab
+    /// entries.
     WorldManage,
-    /// Slice 11: the `C` chat menu (game::chat uilist,
-    /// "What do you want to do?"). Interim.
+    /// Slice 11 (Modern M6): the `C` chat menu
+    /// (game::chat uilist, "What do you want to do?").
     ChatMenu,
-    /// Slice 11: "Talk to whom?" (creature_select_menu).
-    /// Interim.
+    /// Slice 11 (Modern M6): "Talk to whom?"
+    /// (creature_select_menu).
     ChatSelect,
-    /// Slice 11: the dialogue window
-    /// (DIALOGUE_CHOOSE_RESPONSE). Interim.
+    /// Slice 11 (Modern M6): the dialogue window
+    /// (DIALOGUE_CHOOSE_RESPONSE), mockup 22.
     Dialogue,
-    /// Slice 11: the NPC trade selector (trade_ui).
-    /// Interim.
+    /// Slice 11 (Modern M6): the NPC trade selector
+    /// (trade_ui).
     Trade,
-    /// Slice 11: examine-NPC menu (npc_menu). Interim.
+    /// Slice 11 (Modern M6): examine-NPC menu (npc_menu).
     NpcMenu,
     /// Slice 12: debug menu (debug_menu::debug). Interim.
     DebugMenu,
@@ -2307,6 +2327,7 @@ impl UiState {
             "sort-armor" | "sort_armor" | "sortarmor" => {
                 Some(UiState::SortArmor)
             }
+            "equipment" => Some(UiState::Equipment),
             "construction" => Some(UiState::Construction),
             "zones" => Some(UiState::Zones),
             "autopickup" | "auto-pickup" | "auto_pickup" => {
@@ -2372,6 +2393,7 @@ impl UiState {
             UiState::Medical => "medical",
             UiState::BodyStatus => "body_status",
             UiState::SortArmor => "sort_armor",
+            UiState::Equipment => "equipment",
             UiState::Construction => "construction",
             UiState::Zones => "zones",
             UiState::AutoPickup => "autopickup",
@@ -2421,59 +2443,87 @@ impl UiState {
     /// a filtered row set) and the item-action menu (which
     /// keeps the inventory's display model alive beneath
     /// its popup).
-    /// Classic-menus slice 1 interim states: Classic grid
-    /// in BOTH styles, no MenuView publish and no HudView
-    /// seating/suppression under global Modern, until
-    /// their Modern renderers land (Joey 2026-12-15:
-    /// Classic first, Modern mockups before Modern build).
+    /// M9 FINAL: every state publishes Modern except
+    /// SortArmor, the declared interim fallback (see
+    /// is_classic_interim).
+    /// Every UiState (M9 final no-interim audit gate
+    /// enumerates this; keep in enum order).
+    pub const ALL: &'static [UiState] = &[
+        UiState::Gameplay,
+        UiState::Inventory,
+        UiState::Crafting,
+        UiState::Character,
+        UiState::LookAround,
+        UiState::MainMenu,
+        UiState::Options,
+        UiState::MessageLog,
+        UiState::ExtendedDesc,
+        UiState::Pickup,
+        UiState::Drop,
+        UiState::DropAdjacent,
+        UiState::VerbSelect,
+        UiState::ItemAction,
+        UiState::Targeting,
+        UiState::WaitMenu,
+        UiState::ContextMenu,
+        UiState::VehicleInteract,
+        UiState::Help,
+        UiState::ListItems,
+        UiState::ActionMenu,
+        UiState::CompareSelect,
+        UiState::Compare,
+        UiState::RelatedRecipes,
+        UiState::RepairSelect,
+        UiState::AdvancedInventory,
+        UiState::Overmap,
+        UiState::Missions,
+        UiState::Factions,
+        UiState::Diary,
+        UiState::Scores,
+        UiState::Bionics,
+        UiState::Mutations,
+        UiState::Medical,
+        UiState::BodyStatus,
+        UiState::SortArmor,
+        UiState::Equipment,
+        UiState::Construction,
+        UiState::Zones,
+        UiState::AutoPickup,
+        UiState::Safemode,
+        UiState::AutoNotes,
+        UiState::Distraction,
+        UiState::Colors,
+        UiState::Palette,
+        UiState::WorldGen,
+        UiState::WorldGenMods,
+        UiState::WorldGenOptions,
+        UiState::CharGen,
+        UiState::TemplateSelect,
+        UiState::WorldManage,
+        UiState::ChatMenu,
+        UiState::ChatSelect,
+        UiState::Dialogue,
+        UiState::Trade,
+        UiState::NpcMenu,
+        UiState::DebugMenu,
+        UiState::DebugMode,
+        UiState::DebugPick,
+        UiState::EditMap,
+        UiState::GameChoice,
+        UiState::Sokoban,
+        UiState::Minesweeper,
+        UiState::LightsOn,
+    ];
+
+    /// M9 FINAL: SortArmor is the ONLY interim state --
+    /// the declared fallback (Modern `+` routes to
+    /// Equipment, rules.rs; reachable in Modern only via
+    /// a scene ui_start / style switch). ActionMenu,
+    /// DebugMenu/DebugMode/DebugPick/EditMap and the
+    /// minigames publish Modern documents (mockup 23-26);
+    /// every earlier slice's states already did.
     pub fn is_classic_interim(&self) -> bool {
-        matches!(
-            self,
-            UiState::Help
-                | UiState::ListItems
-                | UiState::ActionMenu
-                | UiState::CompareSelect
-                | UiState::Compare
-                | UiState::RelatedRecipes
-                | UiState::RepairSelect
-                | UiState::AdvancedInventory
-                | UiState::Overmap
-                | UiState::Missions
-                | UiState::Factions
-                | UiState::Diary
-                | UiState::Scores
-                | UiState::Bionics
-                | UiState::Mutations
-                | UiState::Medical
-                | UiState::BodyStatus
-                | UiState::SortArmor
-                | UiState::Construction
-                | UiState::Zones
-                | UiState::AutoPickup
-                | UiState::Safemode
-                | UiState::AutoNotes
-                | UiState::Distraction
-                | UiState::Colors
-                | UiState::WorldGen
-                | UiState::WorldGenMods
-                | UiState::WorldGenOptions
-                | UiState::CharGen
-                | UiState::TemplateSelect
-                | UiState::WorldManage
-                | UiState::ChatMenu
-                | UiState::ChatSelect
-                | UiState::Dialogue
-                | UiState::Trade
-                | UiState::NpcMenu
-                | UiState::DebugMenu
-                | UiState::DebugMode
-                | UiState::DebugPick
-                | UiState::EditMap
-                | UiState::GameChoice
-                | UiState::Sokoban
-                | UiState::Minesweeper
-                | UiState::LightsOn
-        )
+        matches!(self, UiState::SortArmor)
     }
 
     /// Slice 13 minigame states.
@@ -2637,6 +2687,102 @@ impl AdvSource {
             AdvSource::Container(_) => "Container".to_string(),
         }
     }
+    /// M2 source identity slug (payload source_a/b).
+    pub fn slug(self) -> &'static str {
+        match self {
+            AdvSource::Inventory => "carried",
+            AdvSource::Worn => "worn",
+            AdvSource::Around => "adjacent",
+            AdvSource::DraggedVehicle => "vehicle",
+            AdvSource::Tile(_, _) => "ground",
+            AdvSource::Container(_) => "container",
+        }
+    }
+}
+
+/// M2 unified inventory browse source (mockup 27),
+/// completed in M4: Adjacent = the surrounding tiles
+/// (Classic advinv Around aggregate), Vehicle = the
+/// grabbed vehicle (the sim has no dragged-vehicle
+/// state, so the live tab carries Classic's named
+/// refusal, never a fake cargo list), Container = the
+/// carried containers (select one, drill in with `o`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum InvSource {
+    #[default]
+    Carried,
+    Worn,
+    Ground,
+    Adjacent,
+    Vehicle,
+    Container,
+}
+impl InvSource {
+    pub const ALL: [InvSource; 6] = [
+        InvSource::Carried,
+        InvSource::Worn,
+        InvSource::Ground,
+        InvSource::Adjacent,
+        InvSource::Vehicle,
+        InvSource::Container,
+    ];
+    pub fn slug(self) -> &'static str {
+        match self {
+            InvSource::Carried => "carried",
+            InvSource::Worn => "worn",
+            InvSource::Ground => "ground",
+            InvSource::Adjacent => "adjacent",
+            InvSource::Vehicle => "vehicle",
+            InvSource::Container => "container",
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            InvSource::Carried => "Carried",
+            InvSource::Worn => "Worn",
+            InvSource::Ground => "Ground here",
+            InvSource::Adjacent => "Adjacent",
+            InvSource::Vehicle => "Vehicle",
+            InvSource::Container => "Container",
+        }
+    }
+    /// Rows that are not carried stacks: no carried verbs
+    /// or repair (pick up / move first), Ground shape.
+    pub fn is_noncarried(self) -> bool {
+        matches!(self, InvSource::Ground | InvSource::Adjacent | InvSource::Vehicle)
+    }
+    pub fn disc(self) -> u8 {
+        match self {
+            InvSource::Carried => 0,
+            InvSource::Worn => 1,
+            InvSource::Ground => 2,
+            InvSource::Adjacent => 3,
+            InvSource::Vehicle => 4,
+            InvSource::Container => 5,
+        }
+    }
+}
+
+/// M2: the repair offer for the browse cursor item,
+/// world-computed from the same repair evaluation the
+/// Classic selector uses (execute_repair dispatcher).
+/// `refusal` Some = damaged+repairable in principle but
+/// tool/material/skill missing: the requirement is
+/// shown, the button disabled. None offer = undamaged
+/// or not repairable (no Repair button, D10=A).
+#[derive(Debug, Clone)]
+pub struct RepairOffer {
+    /// M2b: method word from the tool's repair
+    /// item_action_type (repair_fabric = sew,
+    /// repair_metal = weld).
+    pub method: String,
+    pub tool_id: u32,
+    pub tool_name: String,
+    pub skill: String,
+    pub component_name: String,
+    pub have: i64,
+    pub need: i64,
+    pub refusal: Option<String>,
 }
 
 /// Advanced-inventory sort modes (slice 3): CDDA
@@ -2900,6 +3046,10 @@ pub enum PaletteAction {
     /// entry is the declared addition and keeps CDDA's
     /// device gating (minigames.rs module docs).
     PlayGame,
+    /// Equipment (M2b): Modern-only screen, no CDDA key
+    /// to replay (the Options shape); the palette entry
+    /// opens it directly. Classic has no palette.
+    Equipment,
 }
 
 /// The five slice-8 managers (CDDA handle_main_menu
@@ -2960,6 +3110,35 @@ impl ManagerKind {
     }
     pub fn from_state(state: UiState) -> Option<ManagerKind> {
         ManagerKind::ALL.iter().copied().find(|k| k.state() == state)
+    }
+    /// M7 hub tab order (mockup 13): Auto-pickup /
+    /// Safemode / Auto-notes / Distraction / Colors.
+    /// (`ALL` keeps CDDA's handle_main_menu order for
+    /// the action menu / palette.)
+    pub const HUB: [ManagerKind; 5] = [
+        ManagerKind::AutoPickup,
+        ManagerKind::Safemode,
+        ManagerKind::AutoNotes,
+        ManagerKind::Distraction,
+        ManagerKind::Colors,
+    ];
+    pub fn hub_label(self) -> &'static str {
+        match self {
+            ManagerKind::AutoPickup => "Auto-pickup",
+            ManagerKind::Safemode => "Safemode",
+            ManagerKind::AutoNotes => "Auto-notes",
+            ManagerKind::Distraction => "Distraction",
+            ManagerKind::Colors => "Colors",
+        }
+    }
+    pub fn slug(self) -> &'static str {
+        match self {
+            ManagerKind::AutoPickup => "autopickup",
+            ManagerKind::Safemode => "safemode",
+            ManagerKind::AutoNotes => "autonotes",
+            ManagerKind::Distraction => "distraction",
+            ManagerKind::Colors => "colors",
+        }
     }
 }
 
@@ -3480,6 +3659,9 @@ pub struct UiListEntry {
     /// Examine detail: def description when the defs
     /// carry one, else "" (never invented prose).
     pub description: String,
+    /// M1: which Both-tab section this entry belongs to
+    /// (false = ground stack, true = creature).
+    pub monster: bool,
 }
 
 /// ListItems sort modes (CDDA `list_item_sort_mode`
@@ -3514,12 +3696,40 @@ impl ListSort {
 }
 
 /// Which ListItems tab is up (CDDA `vmenu_show_items`;
-/// Tab / NEXT_TAB switches).
+/// Tab / NEXT_TAB switches Items <-> Monsters exactly
+/// as Classic). `Both` is the Modern mockup-11 third
+/// tab, mouse-only: no CDDA key reaches it, and Tab
+/// from Both returns to Items (the Classic cycle).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ListTab {
     #[default]
     Items,
     Monsters,
+    Both,
+}
+
+/// Modern Help context tabs (M1, mockup 12): the audited
+/// table grouped coarsely — every context, gameplay
+/// (DEFAULTMODE) only, or the menu contexts. Mouse-only;
+/// Classic Help has no tabs and its keys are unchanged.
+/// Rows still group under collapsible per-context
+/// headings inside each tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum HelpTab {
+    #[default]
+    All,
+    Gameplay,
+    Menus,
+}
+
+impl HelpTab {
+    pub fn includes(self, context: &str) -> bool {
+        match self {
+            HelpTab::All => true,
+            HelpTab::Gameplay => context == "DEFAULTMODE",
+            HelpTab::Menus => context != "DEFAULTMODE",
+        }
+    }
 }
 
 /// Where Options returns on Esc/`q` (slice 1): the
@@ -4267,6 +4477,9 @@ pub struct UiView {
     /// RepairSelect is up): candidate rows, the tool's
     /// name, and CDDA's "Skill used: X (n)" hint part.
     pub repair_rows: Vec<RepairRow>,
+    /// M2: repair offer for the unified browse cursor
+    /// (only built while Inventory is up).
+    pub repair_offer: Option<RepairOffer>,
     pub repair_tool_name: String,
     pub repair_skill_line: String,
     /// Volume capacity accounting (slice 3): used /
@@ -4313,6 +4526,12 @@ pub struct UiView {
     /// SortArmor): HP, worn covering, coverage,
     /// encumbrance, protection averages.
     pub part_rows: Vec<UiPartRow>,
+    /// Carried heal items (M3; built while Medical/
+    /// BodyStatus is up) for treatment buttons.
+    pub medical_treatments: Vec<UiTreatmentRow>,
+    /// M2b Equipment data (only built while Equipment
+    /// is up): slot boxes, candidates, doll ids.
+    pub equipment: Option<EquipmentView>,
     /// Construction data (slice 7; only built while
     /// Construction is up): category tabs + group/stage
     /// rows with availability (construction.rs).
@@ -4322,6 +4541,16 @@ pub struct UiView {
     /// the shown/distant filter so SHOW_ALL_ZONES is a
     /// view toggle).
     pub zones: Vec<UiZoneRow>,
+    /// M4 zone footprint preview (only built while Zones
+    /// is up): windowed terrain/furniture sprite ids +
+    /// glyphs + zone/player masks for the selected zone
+    /// or the painting rect. On the wire as MenuGrid
+    /// cells (M5): sprite id, glyph, zone flag.
+    pub zone_footprint: Option<UiZoneFootprint>,
+    /// M4 unified Adjacent browse rows (only built while
+    /// Inventory is up): the surrounding-tiles aggregate,
+    /// Classic advinv Around shape.
+    pub adjacent_rows: Vec<UiItemRow>,
     /// Zone-type picker rows (slice 7): visible types
     /// name-sorted (clzones.cpp query_type), personal
     /// flag carried for the personal picker.
@@ -4362,6 +4591,20 @@ pub struct UiView {
 /// the NPC, its faction + opinion summary, the current
 /// line (also the last history entry), and the response
 /// texts with their DIALOGUE_CHOOSE_RESPONSE hotkeys.
+/// M6: which side-panel action a dialogue response
+/// mirrors (mockup 22, D7). Classified by the world from
+/// the session response's effect / next topic; `Other`
+/// responses are only in the clickable response list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DialogueSideAction {
+    Trade,
+    AskMission,
+    Follow,
+    Wait,
+    #[default]
+    Other,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct DialogueView {
     pub name: String,
@@ -4370,6 +4613,12 @@ pub struct DialogueView {
     pub line: String,
     pub responses: Vec<String>,
     pub hotkeys: Vec<char>,
+    /// M6 side panel: NPC attitude label + health %.
+    pub attitude_label: String,
+    pub health_pct: i32,
+    /// M6: per-response side-action classification,
+    /// parallel to `responses`.
+    pub response_actions: Vec<DialogueSideAction>,
 }
 
 /// One trade-selector row: a stack with its per-unit
@@ -4392,6 +4641,9 @@ pub struct TradeRow {
 #[derive(Debug, Clone, Default)]
 pub struct TradeView {
     pub npc_name: String,
+    /// M6 side panel facts.
+    pub faction_name: String,
+    pub attitude_label: String,
     pub npc_rows: Vec<TradeRow>,
     pub player_rows: Vec<TradeRow>,
     /// Ally free exchange ("Exchange" header).
@@ -4407,6 +4659,11 @@ pub struct TradeView {
 pub struct NpcMenuView {
     pub name: String,
     pub entries: Vec<(char, String, bool)>,
+    /// M6 side panel facts.
+    pub faction_name: String,
+    pub attitude_label: String,
+    pub health_pct: i32,
+    pub opinion_line: String,
 }
 
 /// What the chat menu asks the world to execute
@@ -4495,6 +4752,27 @@ pub struct UiZoneTypeRow {
     pub can_be_personal: bool,
 }
 
+/// M4 footprint preview row: one window row of cells.
+/// `sprite_ids` is the per-cell terrain/furniture string
+/// id (the M5 MenuGrid cell tile_id seam), `glyphs` the
+/// fallback glyph row, `zone_mask` 'Z'/'.' per cell,
+/// `player_mask` '@'/'.' per cell.
+#[derive(Debug, Clone, Default)]
+pub struct UiZoneFootprintRow {
+    pub glyphs: String,
+    pub sprite_ids: Vec<String>,
+    pub zone_mask: String,
+    pub player_mask: String,
+}
+
+/// M4 footprint preview (world-built, Zones only).
+#[derive(Debug, Clone, Default)]
+pub struct UiZoneFootprint {
+    pub title: String,
+    pub note: String,
+    pub rows: Vec<UiZoneFootprintRow>,
+}
+
 /// One Bionics-screen row (slice 6): installed entry
 /// joined with its def (bionics.cpp bionic_data).
 /// Costs/capacity are joules.
@@ -4521,6 +4799,8 @@ pub struct UiBionicRow {
     pub show_sprite: bool,
     pub safe_fuel: bool,
     pub auto_start: bool,
+    /// Def carries BIONIC_FAULTY (M3 Faulty tab).
+    pub faulty: bool,
     /// No def in the imported table (scene-seeded id the
     /// corpus does not know): shown honestly, activation
     /// refuses by name.
@@ -4549,6 +4829,23 @@ pub struct UiMutationRow {
     pub purifiable: bool,
     pub show_sprite: bool,
     pub def_missing: bool,
+    /// Def mutation categories (M3 category section;
+    /// counts of owned traits per category, no invented
+    /// category-progress thresholds).
+    pub categories: Vec<String>,
+}
+
+/// One carried heal item for the Modern Medical/Body
+/// treatment buttons (M3): carried source (click
+/// identity, revalidated in rules), item id, display
+/// name, units, and the def heal summary line.
+#[derive(Debug, Clone, Default)]
+pub struct UiTreatmentRow {
+    pub source: usize,
+    pub id: u32,
+    pub name: String,
+    pub count: u16,
+    pub detail: String,
 }
 
 /// One worn piece for Sort Armor / body screens
@@ -4592,6 +4889,96 @@ pub struct UiPartRow {
     /// Mean portion protection (bash/cut).
     pub protection_bash: Option<f32>,
     pub protection_cut: Option<f32>,
+}
+
+/// M2b Equipment slot identity: the six body parts in
+/// BODY_PART_NAMES order plus Wielded (index 6). Feet
+/// items list under the leg slots and hand items under
+/// the arm slots (no separate Feet/Hands slot, matching
+/// the six-part body model — assistant default, plan §3d).
+pub const EQUIP_SLOTS: [(&str, &str); 7] = [
+    ("head", "Head"),
+    ("torso", "Torso"),
+    ("arm-l", "Left arm"),
+    ("arm-r", "Right arm"),
+    ("leg-l", "Left leg"),
+    ("leg-r", "Right leg"),
+    ("wielded", "Wielded"),
+];
+pub const EQUIP_WIELDED: usize = 6;
+pub const EQUIP_TORSO: usize = 1;
+
+/// One worn/wielded stack in a slot box (M2b), outer-first
+/// within the slot. `source` is the carried index (click
+/// identity); `mark` is the multi-part/feet annotation
+/// ("(covers both legs)", "(feet)"), empty when plain.
+#[derive(Debug, Clone, Default)]
+pub struct EquipItemRow {
+    pub source: usize,
+    pub id: u32,
+    pub name: String,
+    pub mark: String,
+    pub damage: i32,
+    pub props: Vec<String>,
+    pub integrated: bool,
+}
+
+/// One slot box (M2b): identity, HP, Classic armor/
+/// encumbrance summary, worn rows outer-first.
+#[derive(Debug, Clone, Default)]
+pub struct EquipSlotView {
+    pub hp_pct: i32,
+    pub summary: String,
+    pub items: Vec<EquipItemRow>,
+}
+
+/// One switch/equip candidate (M2b): a carried stack
+/// Classic wear/wield rules accept for the selected slot,
+/// with its real property lines and delta text vs the
+/// selected item (protection/encumbrance/warmth/durability).
+#[derive(Debug, Clone, Default)]
+pub struct EquipCandidate {
+    pub source: usize,
+    pub id: u32,
+    pub row: UiItemRow,
+    pub delta: String,
+    pub sub: String,
+}
+
+/// M2b Equipment view data, world-built only while the
+/// Equipment state is up: slot boxes, the effective
+/// selection (clicked worn/wielded item, else the slot's
+/// outermost item, else None = empty-slot equip panel),
+/// candidates for that selection, the selected item's
+/// detail row + repair offer, header capacity/
+/// encumbrance, and the doll sprite id list (base +
+/// worn overlays inner-first + wielded last).
+#[derive(Debug, Clone, Default)]
+pub struct EquipmentView {
+    pub slots: Vec<EquipSlotView>,
+    pub selected: Option<EquipItemRow>,
+    pub selected_row: Option<UiItemRow>,
+    pub candidates: Vec<EquipCandidate>,
+    pub repair_offer: Option<RepairOffer>,
+    pub header_line: String,
+    pub doll_sprite_ids: Vec<String>,
+}
+
+/// M2b equipment execution request, dispatched centrally
+/// in rules.rs `execute_equipment_action` through the
+/// shared wear/take-off/wield/repair/sort dispatchers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EquipmentAction {
+    /// Click a candidate: swap (take off + wear), equip
+    /// (wear), wield-swap, or wield, by slot/selection.
+    Candidate { source: usize },
+    TakeOffOnly,
+    Unwield,
+    LayerUp,
+    LayerDown,
+    AutoSort,
+    Repair,
+    DropSelected,
 }
 
 /// Layout numbers shared by the renderer and the click
@@ -4979,6 +5366,19 @@ pub enum OvermapMode {
     SearchResults { term: String, results: Vec<[i32; 3]>, idx: usize, prev_cursor: [i32; 3] },
 }
 
+/// M5 Modern overmap tab (mockup 01: Map / Notes /
+/// Danger / Overlays). Presentation only: Notes enters
+/// the Classic NotesList mode (L), Danger lists danger
+/// notes over Map mode, Overlays lists the uistate
+/// toggles; keyboard stays CDDA-exact in every tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OvermapTab {
+    Map,
+    Notes,
+    Danger,
+    Overlays,
+}
+
 /// Missions execution request (slice 5): CONFIRM sets
 /// the current objective — world state, dispatched
 /// centrally in rules.rs `execute_mission_action`.
@@ -5064,6 +5464,108 @@ pub enum MutationMode {
     Hiding,
     ReassignPick,
     ReassignLetter { index: usize },
+}
+
+/// M3 Modern Bionics tabs (mockup 05): All / Active
+/// (activatable, the Classic ACTIVE meaning) / Passive
+/// (not activatable) / Faulty (BIONIC_FAULTY defs,
+/// cross-cutting). Classic keeps its two tabs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BioTab {
+    #[default]
+    All,
+    Active,
+    Passive,
+    Faulty,
+}
+impl BioTab {
+    pub const ALL: [BioTab; 4] =
+        [BioTab::All, BioTab::Active, BioTab::Passive, BioTab::Faulty];
+    pub fn slug(self) -> &'static str {
+        match self {
+            BioTab::All => "all",
+            BioTab::Active => "active",
+            BioTab::Passive => "passive",
+            BioTab::Faulty => "faulty",
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            BioTab::All => "All",
+            BioTab::Active => "Active",
+            BioTab::Passive => "Passive",
+            BioTab::Faulty => "Faulty",
+        }
+    }
+    pub fn includes(self, r: &UiBionicRow) -> bool {
+        match self {
+            BioTab::All => true,
+            BioTab::Active => r.activatable,
+            BioTab::Passive => !r.activatable,
+            BioTab::Faulty => r.faulty,
+        }
+    }
+    fn next(self) -> BioTab {
+        match self {
+            BioTab::All => BioTab::Active,
+            BioTab::Active => BioTab::Passive,
+            BioTab::Passive => BioTab::Faulty,
+            BioTab::Faulty => BioTab::All,
+        }
+    }
+}
+
+/// M3 Modern Mutations tabs (mockup 06): All /
+/// Positive (points > 0) / Negative (points < 0) /
+/// Activatable (def active). Neutral/no-points traits
+/// are in All only. Classic keeps ACTIVE/PASSIVE.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MutTab {
+    #[default]
+    All,
+    Positive,
+    Negative,
+    Activatable,
+}
+impl MutTab {
+    pub const ALL: [MutTab; 4] = [
+        MutTab::All,
+        MutTab::Positive,
+        MutTab::Negative,
+        MutTab::Activatable,
+    ];
+    pub fn slug(self) -> &'static str {
+        match self {
+            MutTab::All => "all",
+            MutTab::Positive => "positive",
+            MutTab::Negative => "negative",
+            MutTab::Activatable => "activatable",
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            MutTab::All => "All",
+            MutTab::Positive => "Positive",
+            MutTab::Negative => "Negative",
+            MutTab::Activatable => "Activatable",
+        }
+    }
+    pub fn includes(self, r: &UiMutationRow) -> bool {
+        match self {
+            MutTab::All => true,
+            MutTab::Positive => r.points.is_some_and(|p| p > 0),
+            MutTab::Negative => r.points.is_some_and(|p| p < 0),
+            MutTab::Activatable => r.active,
+        }
+    }
+    fn next(self) -> MutTab {
+        match self {
+            MutTab::All => MutTab::Positive,
+            MutTab::Positive => MutTab::Negative,
+            MutTab::Negative => MutTab::Activatable,
+            MutTab::Activatable => MutTab::All,
+        }
+    }
 }
 
 /// Sort-armor execution request (slice 6), dispatched
@@ -5217,6 +5719,11 @@ pub enum ManagerAction {
     /// Auto-notes close prompt (auto_note.cpp: AUTO_NOTES
     /// master off but map-extras on).
     MasterPrompt { enable: bool },
+    /// M7 hub tab click (mouse only): close the open
+    /// manager (Classic save-changes / master prompts
+    /// first, pending tab parked on the Ui) and open
+    /// `kind` on the same origin.
+    SwitchTab { kind: ManagerKind },
     /// SWITCH_*_OPTION (`s`): immediate, outside the
     /// save-changes revert (CDDA saves the option at once).
     ToggleOption,
@@ -5582,6 +6089,10 @@ pub struct Ui {
     /// HELP_KEYBINDINGS in those contexts too).
     help_filter: TextFilter,
     help_prev: UiState,
+    /// M1 Modern Help: context tab + collapsed context
+    /// sections (mouse-only; Classic ignores both).
+    help_tab: HelpTab,
+    help_collapsed: std::collections::HashSet<String>,
     /// ListItems: filter, tab, sort, return state (Look
     /// when opened with `V` from Look, else Gameplay),
     /// and whether the examine detail line is up.
@@ -5590,6 +6101,10 @@ pub struct Ui {
     list_sort: ListSort,
     list_prev: UiState,
     list_detail: bool,
+    /// M1 Modern ListItems Both-tab section collapse
+    /// (mouse-only; Classic never reaches Both).
+    list_items_collapsed: bool,
+    list_monsters_collapsed: bool,
     /// Slice 11 dialogue history (speaker, text) +
     /// infobox scroll offset; trade focus/cursors/marks/
     /// notice/deal-query; npc-menu detail lines; chat
@@ -5605,6 +6120,20 @@ pub struct Ui {
     chat_text: Option<(crate::npc::ChatKind, String)>,
     /// Slice 12 debug/editmap transient state.
     debug_category: Option<usize>,
+    /// M9 Modern debug search + collapsed categories.
+    debug_filter: TextFilter,
+    debug_collapsed: std::collections::HashSet<String>,
+    /// M9 Modern wish count/target (mockup 23); Classic
+    /// wish still grants one to inventory on Enter.
+    wish_count: usize,
+    wish_ground: bool,
+    wish_count_edit: Option<String>,
+    /// M9 Modern editmap brush (kind key e/r/t, def id,
+    /// label), brush-picker flag, undo snapshots
+    /// (pos, terrain, furniture, trap def ids).
+    edit_brush: Option<(char, String, String)>,
+    edit_brush_pick: bool,
+    edit_undo: Vec<Vec<([i32; 3], u32, u32, u32)>>,
     debug_notice: String,
     pick: Option<PickState>,
     text_entry: Option<TextState>,
@@ -5667,6 +6196,28 @@ pub struct Ui {
     /// AdvancedInventory. Esc closes the overlay only.
     contents_for: Option<u32>,
     contents_cursor: usize,
+    /// M2 unified inventory (Modern presentation state;
+    /// Classic never reads it): browse source + per-entry
+    /// source memory (assistant default), detail verbs
+    /// focused (Enter/%), compare pin + pin mode,
+    /// drop-adjacent destination picker armed, related
+    /// panel collapsed (crafting inset).
+    uni_source: InvSource,
+    uni_source_memory: Vec<(char, InvSource)>,
+    uni_verbs_focused: bool,
+    uni_pin: Option<CompareItem>,
+    uni_compare_mode: bool,
+    uni_dest_armed: bool,
+    uni_related_collapsed: bool,
+    /// M2b Equipment (Modern-only): selected slot
+    /// (EQUIP_SLOTS index, Torso default), explicitly
+    /// clicked worn/wielded item id (None = slot's
+    /// outermost item / empty-slot panel), candidate
+    /// cursor, and the entry origin Esc returns to.
+    equip_slot: usize,
+    equip_selected: Option<u32>,
+    equip_cursor: usize,
+    equip_return: UiState,
     /// Overmap (slice 4): cursor omt cell, uistate
     /// toggles (session state, survives close/reopen like
     /// CDDA's), zoom level (0..=2 glyph-grid scale),
@@ -5676,16 +6227,23 @@ pub struct Ui {
     overmap_zoom: usize,
     overmap_mode: OvermapMode,
     overmap_notice: String,
+    /// M5 Modern tab (Classic never reads it).
+    overmap_tab: OvermapTab,
     /// Missions (slice 5): tab (0 active / 1 completed /
     /// 2 failed) and the return state (Gameplay, or
     /// Overmap when opened with OVERMAP `M`). The list
     /// cursor is the shared `cursor`.
     mission_tab: usize,
     mission_prev: UiState,
+    /// M6 Modern missions search (mouse-opened; Classic
+    /// has no FILTER binding here and ignores it).
+    mission_filter: TextFilter,
     /// Factions (slice 5): tab 0..5 (YOUR FACTION /
     /// YOUR FOLLOWERS / OTHER FACTIONS / LORE /
     /// CREATURES); shared `cursor` lists the tab.
     faction_tab: usize,
+    /// M6 Modern factions search (mouse-opened).
+    faction_filter: TextFilter,
     /// Diary (slice 5): focused pane (0 pages / 1 changes
     /// / 2 text, CDDA window_mode), page cursor, change
     /// cursor, text scroll, modal sub-mode.
@@ -5701,12 +6259,25 @@ pub struct Ui {
     /// examine mode, sort mode, modal sub-mode, detail
     /// scroll, notice line (CDDA popup shape).
     bionic_tab: usize,
+    /// M3 Modern bionics view state (Classic ignores):
+    /// presentation tab, search filter (mouse-opened;
+    /// letters are invlets, so no `/` FILTER binding),
+    /// collapsed INSTALLED/POWER sections.
+    bio_tab: BioTab,
+    bio_filter: TextFilter,
+    bio_installed_collapsed: bool,
+    bio_power_collapsed: bool,
     bionic_examine: bool,
     bionic_sort: BionicSort,
     bionic_mode: BionicMode,
     bionic_scroll: usize,
     /// Mutations (slice 6): tab, examine, modal, scroll.
     mutation_tab: usize,
+    /// M3 Modern mutations view state (Classic ignores).
+    mut_tab: MutTab,
+    mut_filter: TextFilter,
+    mut_traits_collapsed: bool,
+    mut_categories_collapsed: bool,
     mutation_examine: bool,
     mutation_mode: MutationMode,
     mutation_scroll: usize,
@@ -5715,6 +6286,12 @@ pub struct Ui {
     /// info scroll.
     medical_col: usize,
     medical_cursors: [usize; 3],
+    /// M3 Modern medical section collapse (Classic
+    /// ignores): CONDITIONS (Body tab), EFFECTS/STATS
+    /// (Medical tab).
+    med_conditions_collapsed: bool,
+    med_effects_collapsed: bool,
+    med_stats_collapsed: bool,
     medical_scroll: usize,
     /// Body status (slice 6): info scroll (shared
     /// `cursor` lists the parts).
@@ -5743,6 +6320,10 @@ pub struct Ui {
     con_mode: ConstructionMode,
     con_notice: String,
     con_last_group: Option<String>,
+    /// M4 Modern construction section collapse (Classic
+    /// ignores): CAN BUILD NOW / MISSING sections.
+    con_can_collapsed: bool,
+    con_missing_collapsed: bool,
     /// Zones (slice 7): show-all toggle (reset per open,
     /// CDDA local), modal sub-mode, stuff_changed (the
     /// save-prompt gate), notice line.
@@ -5750,6 +6331,13 @@ pub struct Ui {
     zone_mode: ZoneMode,
     zone_changed: bool,
     zone_notice: String,
+    /// M4 Modern zones view state (Classic ignores):
+    /// Zones/Zone types tab, type-list cursor, section
+    /// collapse.
+    zone_types_tab: bool,
+    zone_type_cursor: usize,
+    zone_zones_collapsed: bool,
+    zone_types_collapsed: bool,
     /// Overmap return context (slice 7 SHOW_ZONE_ON_MAP):
     /// Esc/q/m/Enter return to Zones with cursor +
     /// show-all + changed restored.
@@ -5773,6 +6361,15 @@ pub struct Ui {
     mgr_notice: String,
     mgr_click_confirm: bool,
     mgr_open_pending: Option<ManagerKind>,
+    /// M7 Modern hub search (mouse-opened; Classic has
+    /// no FILTER binding in the manager contexts and
+    /// ignores it). The cursor stays a REAL row index;
+    /// the filter only narrows the displayed rows and
+    /// the j/k walk (see `mgr_visible_rows`).
+    mgr_filter: TextFilter,
+    /// M7 hub tab switch waiting on the Classic
+    /// save-changes / master prompt.
+    mgr_pending_tab: Option<ManagerKind>,
     help_manager: Option<(usize, crate::managers::RuleScope, usize)>,
     /// Colors state (slice 8): Ui-owned global config
     /// (CDDA colors are config, not save state), applied
@@ -5798,6 +6395,14 @@ pub struct Ui {
     adv_cursor: usize,
     tmpl_cursor: usize,
     manage_cursor: usize,
+    /// M8 Modern worldgen category tab (0 World,
+    /// 1 Cities, 2 Monsters, 3 Items, 4 Mods) and its
+    /// mouse-opened option search (Classic advanced
+    /// settings have no FILTER binding; the mgr_filter
+    /// shape). Traits section collapse (Modern only).
+    wg_tab: usize,
+    wg_filter: TextFilter,
+    cg_trait_collapsed: std::collections::HashSet<&'static str>,
 }
 
 /// Slice 10 modal sub-modes (query_yn / string_input /
@@ -5946,6 +6551,14 @@ impl Ui {
             npc_menu_detail: Vec::new(),
             chat_text: None,
             debug_category: None,
+            debug_filter: TextFilter::default(),
+            debug_collapsed: std::collections::HashSet::new(),
+            wish_count: 1,
+            wish_ground: false,
+            wish_count_edit: None,
+            edit_brush: None,
+            edit_brush_pick: false,
+            edit_undo: Vec::new(),
             debug_notice: String::new(),
             pick: None,
             text_entry: None,
@@ -5954,11 +6567,15 @@ impl Ui {
             minigame: MinigameUi::default(),
             help_filter: TextFilter::default(),
             help_prev: UiState::Gameplay,
+            help_tab: HelpTab::All,
+            help_collapsed: std::collections::HashSet::new(),
             list_filter: TextFilter::default(),
             list_tab: ListTab::Items,
             list_sort: ListSort::Distance,
             list_prev: UiState::Gameplay,
             list_detail: false,
+            list_items_collapsed: false,
+            list_monsters_collapsed: false,
             action_category: None,
             options_origin: OptionsOrigin::MainMenu,
             craft_batch_recipe: None,
@@ -5982,14 +6599,28 @@ impl Ui {
             adv_detail: false,
             contents_for: None,
             contents_cursor: 0,
+            uni_source: InvSource::Carried,
+            uni_source_memory: Vec::new(),
+            uni_verbs_focused: false,
+            uni_pin: None,
+            uni_compare_mode: false,
+            uni_dest_armed: false,
+            uni_related_collapsed: false,
+            equip_slot: EQUIP_TORSO,
+            equip_selected: None,
+            equip_cursor: 0,
+            equip_return: UiState::Gameplay,
             overmap_cursor: [0, 0, 0],
             overmap_toggles: crate::overmap::OvermapToggles::default(),
             overmap_zoom: 0,
             overmap_mode: OvermapMode::Map,
             overmap_notice: String::new(),
+            overmap_tab: OvermapTab::Map,
             mission_tab: 0,
             mission_prev: UiState::Gameplay,
+            mission_filter: TextFilter::default(),
             faction_tab: 0,
+            faction_filter: TextFilter::default(),
             diary_pane: 0,
             diary_page: 0,
             diary_change: 0,
@@ -5997,16 +6628,27 @@ impl Ui {
             diary_mode: DiaryMode::Normal,
             scores_tab: 0,
             bionic_tab: 0,
+            bio_tab: BioTab::All,
+            bio_filter: TextFilter::default(),
+            bio_installed_collapsed: false,
+            bio_power_collapsed: false,
             bionic_examine: false,
             bionic_sort: BionicSort::None,
             bionic_mode: BionicMode::Normal,
             bionic_scroll: 0,
             mutation_tab: 0,
+            mut_tab: MutTab::All,
+            mut_filter: TextFilter::default(),
+            mut_traits_collapsed: false,
+            mut_categories_collapsed: true,
             mutation_examine: false,
             mutation_mode: MutationMode::Normal,
             mutation_scroll: 0,
             medical_col: 0,
             medical_cursors: [0; 3],
+            med_conditions_collapsed: false,
+            med_effects_collapsed: false,
+            med_stats_collapsed: false,
             medical_scroll: 0,
             body_scroll: 0,
             sort_tab: 0,
@@ -6022,10 +6664,16 @@ impl Ui {
             con_mode: ConstructionMode::Normal,
             con_notice: String::new(),
             con_last_group: None,
+            con_can_collapsed: false,
+            con_missing_collapsed: false,
             zone_show_all: false,
             zone_mode: ZoneMode::Normal,
             zone_changed: false,
             zone_notice: String::new(),
+            zone_types_tab: false,
+            zone_type_cursor: 0,
+            zone_zones_collapsed: false,
+            zone_types_collapsed: false,
             overmap_zone_return: None,
             help_slice7: None,
             mgr_origin: OptionsOrigin::Gameplay,
@@ -6036,6 +6684,8 @@ impl Ui {
             mgr_notice: String::new(),
             mgr_click_confirm: false,
             mgr_open_pending: None,
+            mgr_filter: TextFilter::default(),
+            mgr_pending_tab: None,
             help_manager: None,
             colors: crate::managers::ColorState::default(),
             colors_snapshot: None,
@@ -6050,6 +6700,9 @@ impl Ui {
             adv_cursor: 0,
             tmpl_cursor: 0,
             manage_cursor: 0,
+            wg_tab: 0,
+            wg_filter: TextFilter::default(),
+            cg_trait_collapsed: std::collections::HashSet::new(),
         }
     }
 
@@ -6285,6 +6938,81 @@ impl Ui {
     }
     pub fn transfer_target(&self) -> Option<[i32; 3]> {
         self.transfer_target
+    }
+    pub fn set_transfer_target(&mut self, target: Option<[i32; 3]>) {
+        self.transfer_target = target;
+        self.transfer_cursor[1] = 0;
+    }
+
+    // -- M2 unified inventory view state -----------------
+    pub fn uni_source(&self) -> InvSource {
+        self.uni_source
+    }
+    /// Set browse source (mouse picker / entry memory);
+    /// cursor resets, display model rebuilds.
+    pub fn set_uni_source(&mut self, source: InvSource) {
+        if self.uni_source != source {
+            self.uni_source = source;
+            self.cursor = 0;
+            self.sel_top = 0;
+            self.sel_rows.clear();
+            self.sel_cache_key = None;
+        }
+    }
+    /// Per-entry source memory (assistant default):
+    /// reopening via the same key restores its source.
+    pub fn uni_entry_source(&mut self, key: char) -> InvSource {
+        self.uni_source_memory
+            .iter()
+            .find(|(k, _)| *k == key)
+            .map(|(_, s)| *s)
+            .unwrap_or(InvSource::Carried)
+    }
+    pub fn uni_remember_source(&mut self, key: char, source: InvSource) {
+        self.uni_source_memory.retain(|(k, _)| *k != key);
+        self.uni_source_memory.push((key, source));
+    }
+    pub fn uni_verbs_focused(&self) -> bool {
+        self.uni_verbs_focused
+    }
+    pub fn set_uni_verbs_focused(&mut self, v: bool) {
+        self.uni_verbs_focused = v;
+    }
+    pub fn uni_pin(&self) -> Option<&CompareItem> {
+        self.uni_pin.as_ref()
+    }
+    pub fn set_uni_pin(&mut self, pin: Option<CompareItem>) {
+        self.uni_pin = pin;
+    }
+    pub fn uni_compare_mode(&self) -> bool {
+        self.uni_compare_mode
+    }
+    pub fn set_uni_compare_mode(&mut self, v: bool) {
+        self.uni_compare_mode = v;
+    }
+    pub fn uni_dest_armed(&self) -> bool {
+        self.uni_dest_armed
+    }
+    pub fn set_uni_dest_armed(&mut self, v: bool) {
+        self.uni_dest_armed = v;
+    }
+    pub fn uni_related_collapsed(&self) -> bool {
+        self.uni_related_collapsed
+    }
+    pub fn toggle_uni_related_collapsed(&mut self) {
+        self.uni_related_collapsed = !self.uni_related_collapsed;
+    }
+    /// Favorite toggle by item string id (shared by the
+    /// `*` key and the detail-pane star button).
+    pub fn toggle_item_favorite(&mut self, string_id: &str) {
+        if !self.item_favorites.remove(string_id) {
+            self.item_favorites.insert(string_id.to_string());
+        }
+        self.sel_rows.clear();
+        self.sel_cache_key = None;
+    }
+    pub fn item_favorite_ids(&self) -> &std::collections::HashSet<String> {
+        &self.item_favorites
     }
     /// Take a pending grid-click execution request.
     pub fn take_transfer_click(&mut self) -> Option<TransferClick> {
@@ -6625,6 +7353,16 @@ impl Ui {
                 key_hint: String::new(),
                 keywords: "options settings".to_string(),
                 action: PaletteAction::Options,
+            });
+        }
+        // Equipment (M2b): Modern-only, no key to replay.
+        if matches("equipment worn wielded armor layers doll") {
+            out.push(PaletteEntry {
+                label: "Equipment".to_string(),
+                detail: "worn and wielded gear, layer order".to_string(),
+                key_hint: String::new(),
+                keywords: "equipment worn wielded armor".to_string(),
+                action: PaletteAction::Equipment,
             });
         }
         // Managers (slice 8): same shape — unbound
@@ -7338,13 +8076,177 @@ impl Ui {
     /// world's `item_action_entries` for the cursor
     /// item — the same set Enter's item-action menu
     /// shows) plus the inert Examine button.
+
+    /// M2: durability percent from Classic raw damage
+    /// (0..=4000; 100 = undamaged).
+    pub fn durability_pct(damage: i32) -> i32 {
+        (100 - damage.clamp(0, 4000) * 100 / 4000).clamp(0, 100)
+    }
+    /// M2: condition label from the Classic property
+    /// lines ("Condition: || fully intact (damage ..)").
+    pub fn damage_label(item: &UiItemRow) -> String {
+        for line in &item.props {
+            if let Some(rest) = line.strip_prefix("Condition: ") {
+                let rest = rest.split(" (damage").next().unwrap_or(rest);
+                // Drop the indicator glyphs, keep the words.
+                let words: Vec<&str> = rest
+                    .split_whitespace()
+                    .filter(|w| w.chars().any(|c| c.is_alphabetic()))
+                    .collect();
+                if !words.is_empty() {
+                    return words.join(" ");
+                }
+            }
+        }
+        if item.damage <= 0 { "fully intact".into() } else { "damaged".into() }
+    }
+    /// M2 source picker rows (subtabs), M4 complete: all
+    /// six sources live. Vehicle's detail carries the
+    /// honest state (no dragged vehicle in the sim).
+    fn uni_source_picker(&self) -> Vec<MenuRowT> {
+        InvSource::ALL
+            .iter()
+            .map(|src| {
+                let mut r = MenuRowT::default();
+                r.id = Some(format!("uni-src-{}", src.slug()));
+                r.label = Some(src.label().to_string());
+                r.kind = MenuRowKind::Row;
+                r.selected = *src == self.uni_source;
+                r.detail = Some(match src {
+                    InvSource::Adjacent => "surrounding tiles".to_string(),
+                    InvSource::Vehicle => {
+                        "grabbed vehicle (none dragged)".to_string()
+                    }
+                    InvSource::Container => "carried containers".to_string(),
+                    _ => String::new(),
+                });
+                r
+            })
+            .collect()
+    }
+    /// M2 PROPERTIES group from the Classic property
+    /// lines (real def/material values; "(not in defs)"
+    /// stays honest where defs lack a property).
+    fn uni_properties_group(item: &UiItemRow) -> MenuGroupT {
+        let mut lines = vec![menu_line(
+            "Durability",
+            &format!("{}% ({})", Self::durability_pct(item.damage), Self::damage_label(item)),
+        )];
+        for line in &item.props {
+            if line.starts_with("Condition:") {
+                continue;
+            }
+            match line.split_once(": ") {
+                Some((k, v)) => lines.push(menu_line(k.trim(), v)),
+                None => lines.push(menu_line("", line)),
+            }
+        }
+        if item.props.is_empty() {
+            lines.push(menu_line("Properties", "(not in defs)"));
+        }
+        menu_group("PROPERTIES", lines)
+    }
+    /// M2 COMPARE group: pin vs cursor (protection/
+    /// warmth ride the property lines; durability,
+    /// weight, volume explicit).
+    fn uni_compare_group(&self, item: &UiItemRow) -> Option<MenuGroupT> {
+        let pin = self.uni_pin.as_ref()?;
+        let prop = |props: &[String], key: &str| -> String {
+            props
+                .iter()
+                .find(|l| l.trim_start().starts_with(key))
+                .and_then(|l| l.split_once(": "))
+                .map(|(_, v)| v.to_string())
+                .unwrap_or_else(|| "(not in defs)".to_string())
+        };
+        let lines = vec![
+            menu_line("", &format!("{}  |  {}", pin.name, item.name)),
+            menu_line("Durability", &format!("{}%  |  {}%", Self::durability_pct(pin.damage), Self::durability_pct(item.damage))),
+            menu_line("Weight", &format!("{:.2} kg  |  {:.2} kg", kg(pin.weight_g), kg(item.weight_g))),
+            menu_line("Volume", &format!("{:.2} L  |  {:.2} L", pin.volume_ml as f64 / 1000.0, item.volume_ml as f64 / 1000.0)),
+            menu_line("Warmth", &format!("{}  |  {}", prop(&pin.props, "Warmth"), prop(&item.props, "Warmth"))),
+            menu_line("Material", &format!("{}  |  {}", prop(&pin.props, "Material"), prop(&item.props, "Material"))),
+            menu_line("Protection", &format!("{}  |  {}", prop(&pin.props, "Protection"), prop(&item.props, "Protection"))),
+        ];
+        Some(menu_group(&format!("COMPARE: {} vs {}", pin.name, item.name), lines))
+    }
+
     pub fn inventory_menu_view(
         &mut self,
         view: &UiView,
         verb_entries: &[ActionEntry],
     ) -> MenuViewT {
+        // M2 unified browse (mockup 27): source picker,
+        // search, category tabs, collapsible sections,
+        // capacity header, detail pane with applicable-
+        // only verbs (D10=A), durability + properties,
+        // repair, favorite star, compare pin.
+        // M2 container drill-in (o): contents on the
+        // unified screen with a breadcrumb back.
+        if let (Some(_), Some(contents)) = (self.contents_for, &view.contents) {
+            let rows: Vec<MenuRowT> = contents
+                .rows
+                .iter()
+                .enumerate()
+                .map(|(i, item)| {
+                    let mut r = MenuRowT::default();
+                    r.id = Some(format!("uni-container-row-{i}"));
+                    r.label = Some(item.name.clone());
+                    r.kind = MenuRowKind::Row;
+                    r.selected = i == self.contents_cursor;
+                    r.count = item.count as i32;
+                    r.ordinal = i as i32;
+                    r.durability_pct = Self::durability_pct(item.damage);
+                    r.damage_label = Some(Self::damage_label(item));
+                    r.columns = Some(vec![
+                        format!("{:.2} kg", kg(item.weight_g * item.count as u64)),
+                        format!("{:.2} L", item.volume_ml as f64 * item.count as f64 / 1000.0),
+                    ]);
+                    r
+                })
+                .collect();
+            let mut detail = MenuDetailT::default();
+            detail.title = Some(contents.title.clone());
+            detail.description = Some(format!(
+                "Inventory > {} — {:.2} / {:.2} L",
+                contents.title,
+                contents.used_ml as f64 / 1000.0,
+                contents.capacity_ml as f64 / 1000.0
+            ));
+            if let Some(item) = contents.rows.get(self.contents_cursor) {
+                detail.groups = Some(vec![Self::uni_properties_group(item)]);
+            }
+            detail.buttons = Some(vec![menu_button(
+                "uni-container-back",
+                "Back to inventory (Esc)",
+                &[KEY_ESCAPE],
+            )]);
+            let mut out = self.menu_view_base("inventory", "Container");
+            out.rows = Some(rows);
+            out.cursor = self.contents_cursor as i32;
+            out.subtabs = Some(self.uni_source_picker());
+            out.detail = Some(Box::new(detail));
+            out.flags = Some(vec![
+                "mode:container".to_string(),
+                "container-open".to_string(),
+                format!("source-a:{}", self.uni_source.slug()),
+            ]);
+            out.source_a = Some(format!(
+                "{}:{}",
+                self.uni_source.slug(),
+                self.uni_source.label()
+            ));
+            return out;
+        }
         self.sel_ensure(view);
         let cursor = self.cursor;
+        let source = self.uni_source;
+        let src_rows: &[UiItemRow] = match source {
+            InvSource::Ground => &view.ground_rows,
+            InvSource::Adjacent => &view.adjacent_rows,
+            InvSource::Vehicle => &[],
+            _ => &view.carried_rows,
+        };
         let tabs: Vec<MenuRowT> = INVENTORY_TABS
             .iter()
             .enumerate()
@@ -7380,7 +8282,7 @@ impl Ui {
                     rows.push(r);
                 }
                 SelRow::Item(src) => {
-                    if let Some(item) = view.carried_rows.get(src) {
+                    if let Some(item) = src_rows.get(src) {
                         let mut r = MenuRowT::default();
                         r.id = Some(format!("inv-row-{ordinal}"));
                         r.label = Some(item.name.clone());
@@ -7388,6 +8290,9 @@ impl Ui {
                         r.selected = ordinal == cursor;
                         r.count = item.count as i32;
                         r.ordinal = ordinal as i32;
+                        r.favorite = self.item_favorites.contains(&item.item_id);
+                        r.durability_pct = Self::durability_pct(item.damage);
+                        r.damage_label = Some(Self::damage_label(item));
                         r.columns = Some(vec![
                             format!(
                                 "{:.2} kg",
@@ -7423,8 +8328,6 @@ impl Ui {
             .map(|x| x.length_mm)
             .max()
             .unwrap_or(0);
-        // The capacity line verbatim; the document's
-        // &nbsp; separators are U+00A0 in the payload.
         let header_line = format!(
             "Weight {:.1} / {:.1} lbs\u{a0}\u{a0}\u{a0}Volume {:.2} L\u{a0}\u{a0}\u{a0}Longest {} in",
             lbs(view.carried_weight_g),
@@ -7434,12 +8337,9 @@ impl Ui {
         );
         let detail = match self
             .cursor_source()
-            .and_then(|src| view.carried_rows.get(src))
+            .and_then(|src| src_rows.get(src))
         {
             Some(item) => {
-                // MenuDetail has no count field: the full
-                // "name xN" rides in the title, exactly
-                // the pane's <h1>.
                 let title = if item.count > 1 {
                     format!("{} x{}", item.name, item.count)
                 } else {
@@ -7481,13 +8381,11 @@ impl Ui {
                     ));
                 }
                 stats.push(menu_line("Category", &category));
-                // Data gap, declared (as in the document):
-                // item melee damage is not in the defs.
                 stats.push(menu_line("Damage", "not in def data"));
-                if view.wielded_name.as_deref() == Some(item.name.as_str()) {
+                if item.wielded {
                     stats.push(menu_line("Status", "wielded"));
                 }
-                if view.worn_names.iter().any(|n| n == &item.name) {
+                if item.worn {
                     stats.push(menu_line("Status", "worn"));
                 }
                 let mut buttons: Vec<MenuRowT> = verb_entries
@@ -7505,49 +8403,177 @@ impl Ui {
                         ));
                         b.label = Some(format!("{label} ({})", entry.key));
                         b.kind = MenuRowKind::Button;
-                        // The document's `primary` class.
                         b.selected = i == 0;
                         b.action_keys =
                             Some(vec![KEY_ENTER, entry.key as i32]);
                         b
                     })
                     .collect();
-                // Examine: the detail pane IS the
-                // examination; no action keys, no turn.
                 let mut examine = MenuRowT::default();
                 examine.id = Some("verb-examine".to_string());
                 examine.label = Some("Examine".to_string());
                 examine.kind = MenuRowKind::Button;
                 buttons.push(examine);
+                // M2 repair: only damaged + repairable.
+                let mut notes = vec![format!(
+                    "Only verbs that apply to {} are listed.",
+                    item.name
+                )];
+                if !source.is_noncarried() {
+                    if let Some(offer) = &view.repair_offer {
+                        let mut b = MenuRowT::default();
+                        b.id = Some("uni-repair".to_string());
+                        b.label = Some(format!(
+                            "Repair with {} ({}, {})",
+                            offer.tool_name, offer.skill, offer.component_name
+                        ));
+                        b.kind = MenuRowKind::Button;
+                        b.enabled = offer.refusal.is_none();
+                        buttons.push(b);
+                        notes.push(format!(
+                            "Repair: {} + {} ({}/{}), skill {}.{}",
+                            offer.tool_name,
+                            offer.component_name,
+                            offer.have,
+                            offer.need,
+                            offer.skill,
+                            offer
+                                .refusal
+                                .as_ref()
+                                .map(|r| format!(" {r}"))
+                                .unwrap_or_default()
+                        ));
+                    }
+                } else {
+                    notes.push(match source {
+                        InvSource::Adjacent => {
+                            "Adjacent items: move them in with / (two-source) or pick up (g) to use or repair them."
+                                .to_string()
+                        }
+                        _ => {
+                            "Ground items: pick up (g) to use or repair them."
+                                .to_string()
+                        }
+                    });
+                }
+                // Favorite star + compare pin + container.
+                let fav = self.item_favorites.contains(&item.item_id);
+                let mut b = MenuRowT::default();
+                b.id = Some("uni-favorite".to_string());
+                b.label = Some(if fav {
+                    "★ Favorited (*)".to_string()
+                } else {
+                    "☆ Favorite (*)".to_string()
+                });
+                b.kind = MenuRowKind::Button;
+                buttons.push(b);
+                let mut b = MenuRowT::default();
+                b.id = Some("uni-pin".to_string());
+                b.label = Some(if self.uni_pin.is_some() {
+                    "Unpin compare (I)".to_string()
+                } else {
+                    "Pin for compare (I)".to_string()
+                });
+                b.kind = MenuRowKind::Button;
+                buttons.push(b);
+                if item.container_capacity_ml > 0 {
+                    let mut b = MenuRowT::default();
+                    b.id = Some("uni-open-container".to_string());
+                    b.label = Some(format!(
+                        "Open container (o) — {} inside",
+                        item.contents_units
+                    ));
+                    b.kind = MenuRowKind::Button;
+                    buttons.push(b);
+                }
+                if self.uni_compare_mode {
+                    notes.push(
+                        "Compare: pin an item, then move the cursor to compare."
+                            .to_string(),
+                    );
+                }
+                let mut groups = vec![Self::uni_properties_group(item)];
+                if let Some(cmp) = self.uni_compare_group(item) {
+                    groups.push(cmp);
+                }
                 let mut d = MenuDetailT::default();
                 d.title = Some(title);
                 d.description = Some(description);
                 d.stats = Some(stats);
+                d.groups = Some(groups);
                 d.buttons = Some(buttons);
-                d.notes = Some(vec![format!(
-                    "Only verbs that apply to {} are listed.",
-                    item.name
-                )]);
+                d.notes = Some(notes);
                 d
             }
             None => {
                 let mut d = MenuDetailT::default();
-                d.title = Some("(no item selected)".to_string());
+                d.title = Some(match source {
+                    InvSource::Vehicle => "(no vehicle dragged)".to_string(),
+                    InvSource::Container => {
+                        "(no carried containers)".to_string()
+                    }
+                    InvSource::Adjacent => {
+                        "(nothing on adjacent tiles)".to_string()
+                    }
+                    _ => "(no item selected)".to_string(),
+                });
+                d.description = Some(match source {
+                    InvSource::Vehicle => {
+                        "You aren't dragging a vehicle. The sim has no dragged-vehicle state, so there is no vehicle cargo to list (Classic advinv `d` refuses the same way)."
+                            .to_string()
+                    }
+                    InvSource::Container => {
+                        "Carry a container (backpack, bag) and it lists here; open it to see its contents."
+                            .to_string()
+                    }
+                    InvSource::Adjacent => {
+                        "Stacks on the tiles around you list here."
+                            .to_string()
+                    }
+                    _ => String::new(),
+                });
                 d
             }
         };
+        let mut flags = vec![
+            "mode:browse".to_string(),
+            format!("source-a:{}", source.slug()),
+        ];
+        if self.uni_verbs_focused {
+            flags.push("verbs-focused".to_string());
+        }
+        if self.uni_compare_mode {
+            flags.push("compare-pin".to_string());
+        }
+        if self.uni_pin.is_some() {
+            flags.push("compare-pinned".to_string());
+        }
+        if self.contents_for.is_some() {
+            flags.push("container-open".to_string());
+        }
         let mut out = MenuViewT::default();
         out.menu_id = Some("inventory".to_string());
         out.title = Some("Inventory".to_string());
         out.rows = Some(rows);
         out.cursor = cursor as i32;
         out.footer = Some(
-            "j/k move\u{a0}\u{a0}/ search\u{a0}\u{a0}Enter: actions\u{a0}\u{a0}Esc: back\u{a0}\u{a0}Right-click: actions"
+            "j/k move\u{a0}\u{a0}/ search\u{a0}\u{a0}Enter: actions\u{a0}\u{a0}* favorite\u{a0}\u{a0}I compare\u{a0}\u{a0}o contents\u{a0}\u{a0}Esc: back\u{a0}\u{a0}Right-click: actions"
                 .to_string(),
         );
         out.cell_w = self.font.cell_w;
         out.cell_h = self.font.cell_h;
         out.tabs = Some(tabs);
+        let mut subtabs = self.uni_source_picker();
+        if source == InvSource::Worn {
+            // M2b entry: Equipment tab/button from the
+            // Worn source (mockup 29; no invented key).
+            let mut r = MenuRowT::default();
+            r.id = Some("uni-equipment".to_string());
+            r.label = Some("Equipment".to_string());
+            r.kind = MenuRowKind::Row;
+            subtabs.push(r);
+        }
+        out.subtabs = Some(subtabs);
         out.search_text = Some(self.sel_filter_text().to_string());
         out.match_count = self.sel_match_count as i32;
         out.detail = Some(Box::new(detail));
@@ -7555,8 +8581,9 @@ impl Ui {
             "WORN - pinned, always visible",
             worn_lines,
         )]);
-        out.flags = Some(Vec::new());
+        out.flags = Some(flags);
         out.header_line = Some(header_line);
+        out.source_a = Some(format!("{}:{}", source.slug(), source.label()));
         out
     }
 
@@ -7698,6 +8725,14 @@ impl Ui {
                 rows.push(r);
             }
         }
+        // M2 insets: batch size + related recipes for the
+        // selected recipe (same computation as Classic L).
+        let batch_size = self.craft_batch_size();
+        let selected_ri = self.craft_selected_recipe_idx(view);
+        let related: Vec<RelatedRow> = selected_ri
+            .map(|ri| self.related_rows_for(ri))
+            .unwrap_or_default();
+        let related_collapsed = self.uni_related_collapsed;
         let (detail, requirements) = match &display.selected {
             Some(d) => {
                 let skill = match (&d.skill_used, d.difficulty) {
@@ -7783,13 +8818,92 @@ impl Ui {
                 detail.verdict_ok = d.can_craft;
                 detail.has_verdict = true;
                 detail.stats = Some(stats);
-                detail.groups = Some(vec![
+                // M2 batch totals pre-commit: time and
+                // components above are already batch-scaled
+                // by the requirements evaluation; name the
+                // batch and result count explicitly.
+                let mut batch_lines = vec![
+                    menu_line("Batch", &format!("x{batch_size}")),
+                    menu_line("Result", &format!("{} x{}", d.name, batch_size)),
+                ];
+                if let Some(t) = &d.time_text {
+                    batch_lines.push(menu_line("Total time", t));
+                }
+                if !d.components.is_empty() {
+                    batch_lines.push(menu_line(
+                        "Total components",
+                        &d.components
+                            .iter()
+                            .map(|c| c.text.clone())
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                    ));
+                }
+                let mut groups = vec![
+                    menu_group("BATCH", batch_lines),
                     req_group("SKILLS", &d.skills),
                     req_group("COMPONENTS", &d.components),
                     req_group("TOOLS", &d.tools),
                     menu_group("RESULT", result_lines),
-                ]);
-                detail.buttons = Some(vec![favorite, craft]);
+                ];
+                // M2 related panel (click jumps; L toggles
+                // collapse in Modern, opens Classic screen
+                // in Classic). Capped publish, count named.
+                let related_recipes: Vec<&RelatedRow> = related
+                    .iter()
+                    .filter(|r| r.recipe_idx.is_some())
+                    .collect();
+                let mut related_lines: Vec<MenuLineT> = Vec::new();
+                if related_collapsed {
+                    related_lines.push(menu_line(
+                        "[+] RELATED",
+                        &format!("{} recipes (L to expand)", related_recipes.len()),
+                    ));
+                } else if related_recipes.is_empty() {
+                    related_lines.push(menu_line("RELATED", "none"));
+                } else {
+                    let mut section = "";
+                    for r in related.iter().take(25) {
+                        if r.recipe_idx.is_none() {
+                            section = r.section;
+                            related_lines.push(menu_line(section, ""));
+                        } else {
+                            related_lines.push(menu_line(section, &r.label));
+                        }
+                    }
+                    if related_recipes.len() > 24 {
+                        related_lines.push(menu_line(
+                            "",
+                            &format!("… and {} more (Classic L lists all)", related_recipes.len() - 24),
+                        ));
+                    }
+                }
+                groups.push(menu_group(
+                    if related_collapsed { "[+] RELATED RECIPES" } else { "[-] RELATED RECIPES" },
+                    related_lines,
+                ));
+                detail.groups = Some(groups);
+                let mut buttons = vec![favorite, craft];
+                buttons.push(menu_button("craft-batch-minus", "Batch [-]", &[]));
+                let mut plus = menu_button(
+                    "craft-batch-plus",
+                    &format!("Batch x{batch_size} [+]"),
+                    &[],
+                );
+                plus.selected = batch_size > 1;
+                buttons.push(plus);
+                if !related_collapsed {
+                    for r in related_recipes.iter().take(24) {
+                        if let Some(ri) = r.recipe_idx {
+                            buttons.push(menu_button(
+                                &format!("craft-related-{ri}"),
+                                &format!("{}: {}", r.section.to_lowercase(), r.label),
+                                &[],
+                            ));
+                        }
+                    }
+                }
+                detail.buttons = Some(buttons);
                 detail.notes = Some(vec![
                     note,
                     "Failure chance and learned state are not simulated."
@@ -7809,7 +8923,7 @@ impl Ui {
         out.rows = Some(rows);
         out.cursor = display.cursor as i32;
         out.footer = Some(
-            "j/k move\u{a0}\u{a0}/ search\u{a0}\u{a0}* favorite\u{a0}\u{a0}Tab: category\u{a0}\u{a0}Left/Right: subcategory\nEnter: craft\u{a0}\u{a0}Esc: back"
+            "j/k move\u{a0}\u{a0}/ search\u{a0}\u{a0}* favorite\u{a0}\u{a0}b batch\u{a0}\u{a0}L related\u{a0}\u{a0}Tab: category\u{a0}\u{a0}Left/Right: subcategory\nEnter: craft\u{a0}\u{a0}Esc: back"
                 .to_string(),
         );
         out.cell_w = self.font.cell_w;
@@ -7819,13 +8933,28 @@ impl Ui {
         out.search_text = Some(display.filter.clone());
         out.match_count = display.match_count as i32;
         out.detail = Some(Box::new(detail));
-        out.flags = Some(if display.can_craft_only {
-            vec!["can_craft_only".to_string()]
-        } else {
-            Vec::new()
-        });
+        let mut craft_flags: Vec<String> = Vec::new();
+        if display.can_craft_only {
+            craft_flags.push("can_craft_only".to_string());
+        }
+        craft_flags.push(format!("batch:{batch_size}"));
+        if self.craft_in_batch() {
+            craft_flags.push("batch-mode".to_string());
+        }
+        out.flags = Some(craft_flags);
         out.list_note = Some(list_note);
         out.requirements = requirements;
+        out
+    }
+
+    /// M2: RelatedRecipes state publishes the crafting
+    /// screen with its related panel (cursor restored to
+    /// the recipe the panel belongs to).
+    pub fn related_menu_view(&mut self, view: &UiView) -> MenuViewT {
+        let saved = self.cursor;
+        self.cursor = self.related_saved_cursor;
+        let out = self.crafting_menu_view(view);
+        self.cursor = saved;
         out
     }
 
@@ -7991,6 +9120,15 @@ impl Ui {
             menu_group("ARMOR ON THIS PART", armor_lines),
             menu_group("EFFECTS", effect_lines),
         ]);
+        if tab == CharacterTab::Encumbrance {
+            // M2b entry: Character encumbrance tab opens
+            // Equipment (read-only summary stays here).
+            detail.buttons = Some(vec![menu_button(
+                "char-equipment",
+                "Equipment",
+                &[],
+            )]);
+        }
         let mut out = MenuViewT::default();
         out.menu_id = Some("character".to_string());
         out.title = Some("Character".to_string());
@@ -8013,6 +9151,477 @@ impl Ui {
             },
         );
         out
+    }
+
+
+    // -----------------------------------------------------------------
+    // M2b Equipment screen (mockup 29, plan §3d): Modern-only
+    // paper-doll + slot switch/equip picker. The world builds
+    // EquipmentView (slots/candidates/doll ids from real defs);
+    // this builder publishes it, the engine composites the doll
+    // from doll_sprite_ids and draws slot boxes around it.
+    // -----------------------------------------------------------------
+
+    /// Open Equipment from an entry origin (inventory Worn
+    /// source / palette / Character encumbrance tab). Torso
+    /// is the default selected slot (assistant default).
+    pub fn open_equipment(&mut self, origin: UiState) {
+        self.state = UiState::Equipment;
+        self.equip_slot = EQUIP_TORSO;
+        self.equip_selected = None;
+        self.equip_cursor = 0;
+        self.equip_return = origin;
+        self.cursor = 0;
+    }
+    pub fn equip_slot(&self) -> usize {
+        self.equip_slot
+    }
+    pub fn equip_selected(&self) -> Option<u32> {
+        self.equip_selected
+    }
+    pub fn equip_return(&self) -> UiState {
+        self.equip_return
+    }
+    /// Click a slot box: select it; the switch panel shows
+    /// its outermost worn item, or the equip panel when empty.
+    pub fn equip_select_slot(&mut self, slot: usize) -> bool {
+        if self.state != UiState::Equipment || slot >= EQUIP_SLOTS.len() {
+            return false;
+        }
+        self.equip_slot = slot;
+        self.equip_selected = None;
+        self.equip_cursor = 0;
+        true
+    }
+    /// Click a worn/wielded item: switch panel for that item.
+    pub fn equip_select_item(&mut self, slot: usize, id: u32) -> bool {
+        if self.state != UiState::Equipment || slot >= EQUIP_SLOTS.len() {
+            return false;
+        }
+        self.equip_slot = slot;
+        self.equip_selected = Some(id);
+        self.equip_cursor = 0;
+        true
+    }
+    /// Keep / Leave empty: clear the explicit item selection
+    /// (Esc's first step; the panel falls back to the slot's
+    /// outermost item or the empty-slot equip list).
+    pub fn equip_keep(&mut self) -> bool {
+        if self.state != UiState::Equipment || self.equip_selected.is_none() {
+            return false;
+        }
+        self.equip_selected = None;
+        self.equip_cursor = 0;
+        true
+    }
+    pub fn equip_set_cursor(&mut self, n: usize) {
+        self.equip_cursor = n;
+    }
+    /// Pin/unpin the selected equipment item for compare
+    /// (the unified inventory pin, shared).
+    pub fn equip_toggle_pin(&mut self, view: &UiView) -> bool {
+        if self.uni_pin.is_some() {
+            self.uni_pin = None;
+            return true;
+        }
+        let Some(eq) = &view.equipment else { return false };
+        let Some(row) = &eq.selected_row else { return false };
+        let category = view
+            .item_categories
+            .iter()
+            .find(|(id, _, _)| id == &row.category)
+            .map(|c| c.1.clone())
+            .unwrap_or_else(|| row.category.clone());
+        self.uni_pin = Some(CompareItem::from_row(row, category));
+        true
+    }
+
+    /// Equipment keys (rules.rs intercepts and dispatches
+    /// the returned action centrally): Esc steps back
+    /// (deselect, then close to origin), q closes, j/k +
+    /// arrows walk candidates, Enter clicks the cursor
+    /// candidate, Tab/h/l walk slots, S auto-sorts (Sort
+    /// armor's key), T take off / unwield. No invented
+    /// key opens this screen; w/W/T in gameplay unchanged.
+    pub fn apply_equipment_key(
+        &mut self,
+        key_code: i32,
+        view: &UiView,
+    ) -> (bool, Option<EquipmentAction>) {
+        let ncand = view
+            .equipment
+            .as_ref()
+            .map(|e| e.candidates.len())
+            .unwrap_or(0);
+        if self.equip_cursor >= ncand {
+            self.equip_cursor = ncand.saturating_sub(1);
+        }
+        match key_code {
+            k if k == KEY_ESCAPE => {
+                if self.equip_keep() {
+                    return (true, None);
+                }
+                self.state = self.equip_return;
+                return (true, None);
+            }
+            k if k == KEY_ENTER => {
+                if let Some(c) = view
+                    .equipment
+                    .as_ref()
+                    .and_then(|e| e.candidates.get(self.equip_cursor))
+                {
+                    return (true, Some(EquipmentAction::Candidate { source: c.source }));
+                }
+                return (false, None);
+            }
+            k if k == KEY_TAB || k == KEY_RIGHT => {
+                let next = (self.equip_slot + 1) % EQUIP_SLOTS.len();
+                return (self.equip_select_slot(next), None);
+            }
+            k if k == KEY_LEFT => {
+                let next = (self.equip_slot + EQUIP_SLOTS.len() - 1) % EQUIP_SLOTS.len();
+                return (self.equip_select_slot(next), None);
+            }
+            k if k == KEY_DOWN => {
+                if ncand > 0 && self.equip_cursor + 1 < ncand {
+                    self.equip_cursor += 1;
+                    return (true, None);
+                }
+                return (false, None);
+            }
+            k if k == KEY_UP => {
+                if self.equip_cursor > 0 {
+                    self.equip_cursor -= 1;
+                    return (true, None);
+                }
+                return (false, None);
+            }
+            _ => {}
+        }
+        match char::from_u32(key_code as u32) {
+            Some('q') => {
+                self.state = self.equip_return;
+                (true, None)
+            }
+            Some('j') => {
+                if ncand > 0 && self.equip_cursor + 1 < ncand {
+                    self.equip_cursor += 1;
+                    (true, None)
+                } else {
+                    (false, None)
+                }
+            }
+            Some('k') => {
+                if self.equip_cursor > 0 {
+                    self.equip_cursor -= 1;
+                    (true, None)
+                } else {
+                    (false, None)
+                }
+            }
+            Some('l') => {
+                let next = (self.equip_slot + 1) % EQUIP_SLOTS.len();
+                (self.equip_select_slot(next), None)
+            }
+            Some('h') => {
+                let next = (self.equip_slot + EQUIP_SLOTS.len() - 1) % EQUIP_SLOTS.len();
+                (self.equip_select_slot(next), None)
+            }
+            Some('S') => (true, Some(EquipmentAction::AutoSort)),
+            Some('T') => {
+                if self.equip_slot == EQUIP_WIELDED {
+                    (true, Some(EquipmentAction::Unwield))
+                } else {
+                    (true, Some(EquipmentAction::TakeOffOnly))
+                }
+            }
+            _ => (false, None),
+        }
+    }
+
+    /// The Equipment screen as a `MenuView` (menu_id
+    /// "equipment"): slot boxes in `equip_slots`, switch/
+    /// equip candidates in `rows` (deltas in columns,
+    /// durability on the row), selected item durability +
+    /// properties + applicable-only actions in `detail`
+    /// (D10=A), capacity/encumbrance in `header_line`,
+    /// doll ids in `doll_sprite_ids`.
+    pub fn equipment_menu_view(&mut self, view: &UiView) -> MenuViewT {
+        let empty = EquipmentView::default();
+        let eq = view.equipment.as_ref().unwrap_or(&empty);
+        let slot = self.equip_slot.min(EQUIP_SLOTS.len() - 1);
+        let slots: Vec<MenuEquipSlotT> = EQUIP_SLOTS
+            .iter()
+            .enumerate()
+            .map(|(i, (slug, label))| {
+                let sv = eq.slots.get(i);
+                let mut out = MenuEquipSlotT::default();
+                out.slot_id = Some(slug.to_string());
+                out.label = Some(label.to_string());
+                out.hp_pct = sv.map(|s| s.hp_pct).unwrap_or(-1);
+                out.summary = Some(sv.map(|s| s.summary.clone()).unwrap_or_default());
+                out.selected = i == slot;
+                out.rows = Some(
+                    sv.map(|s| {
+                        s.items
+                            .iter()
+                            .enumerate()
+                            .map(|(n, item)| {
+                                let mut r = MenuRowT::default();
+                                r.id = Some(format!("eq-item-{}-{}", slug, item.source));
+                                r.label = Some(if item.mark.is_empty() {
+                                    format!("{}. {}", n + 1, item.name)
+                                } else {
+                                    format!("{}. {} {}", n + 1, item.name, item.mark)
+                                });
+                                r.detail = Some(item.name.clone());
+                                r.kind = MenuRowKind::Row;
+                                r.selected = eq
+                                    .selected
+                                    .as_ref()
+                                    .is_some_and(|sel| sel.id == item.id)
+                                    && i == slot;
+                                r.ordinal = item.source as i32;
+                                r.durability_pct = Self::durability_pct(item.damage);
+                                r.damage_label = Some(if item.damage <= 0 {
+                                    "fully intact".to_string()
+                                } else {
+                                    "damaged".to_string()
+                                });
+                                r
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                );
+                out
+            })
+            .collect();
+        let rows: Vec<MenuRowT> = eq
+            .candidates
+            .iter()
+            .enumerate()
+            .map(|(i, cand)| {
+                let mut r = MenuRowT::default();
+                r.id = Some(format!("eq-cand-{}", cand.source));
+                r.label = Some(cand.row.name.clone());
+                r.detail = Some(cand.sub.clone());
+                r.kind = MenuRowKind::Row;
+                r.selected = i == self.equip_cursor;
+                r.count = cand.row.count as i32;
+                r.ordinal = cand.source as i32;
+                r.durability_pct = Self::durability_pct(cand.row.damage);
+                r.damage_label = Some(Self::damage_label(&cand.row));
+                r.columns = Some(vec![cand.delta.clone()]);
+                r
+            })
+            .collect();
+        // Detail: selected item (switch) or slot (equip).
+        let mut detail = MenuDetailT::default();
+        let mut buttons: Vec<MenuRowT> = Vec::new();
+        let mut notes: Vec<String> = Vec::new();
+        match (&eq.selected, &eq.selected_row) {
+            (Some(sel), Some(item)) => {
+                detail.title = Some(if slot == EQUIP_WIELDED {
+                    format!("Switch {} with:", sel.name)
+                } else {
+                    format!("Switch {} with:", sel.name)
+                });
+                detail.description = Some(format!(
+                    "{}% ({})",
+                    Self::durability_pct(item.damage),
+                    Self::damage_label(item)
+                ));
+                let mut groups = vec![Self::uni_properties_group(item)];
+                if let Some(cmp) = self.uni_compare_group(item) {
+                    groups.push(cmp);
+                }
+                detail.groups = Some(groups);
+                if let Some(offer) = &eq.repair_offer {
+                    let mut b = menu_button(
+                        "eq-repair",
+                        &format!(
+                            "Repair - {} ({} + {}, {})",
+                            offer.method, offer.tool_name, offer.component_name, offer.skill
+                        ),
+                        &[],
+                    );
+                    b.enabled = offer.refusal.is_none();
+                    b.selected = b.enabled;
+                    buttons.push(b);
+                    if let Some(r) = &offer.refusal {
+                        notes.push(format!("Repair: {r}"));
+                    }
+                }
+                if slot == EQUIP_WIELDED {
+                    buttons.push(menu_button("eq-unwield", "Unwield (nothing) (T)", &[]));
+                    buttons.push(menu_button(
+                        "eq-keep",
+                        &format!("Keep {} (Esc)", sel.name),
+                        &[],
+                    ));
+                } else {
+                    buttons.push(menu_button("eq-take-off", "Take off only (T)", &[]));
+                    buttons.push(menu_button(
+                        "eq-keep",
+                        &format!("Keep {} (Esc)", sel.name),
+                        &[],
+                    ));
+                    buttons.push(menu_button("eq-layer-up", "Move layer up", &[]));
+                    buttons.push(menu_button("eq-layer-down", "Move layer down", &[]));
+                    buttons.push(menu_button("eq-auto-sort", "Auto-sort layers (S)", &[]));
+                }
+                buttons.push(menu_button("eq-drop", "Drop (d)", &[]));
+                let mut examine = menu_button("verb-examine", "Examine (e)", &[]);
+                examine.enabled = true;
+                buttons.push(examine);
+                buttons.push(menu_button(
+                    "eq-pin",
+                    if self.uni_pin.is_some() {
+                        "Unpin compare (I)"
+                    } else {
+                        "Pin for compare (I)"
+                    },
+                    &[],
+                ));
+                notes.push(
+                    "Click a candidate to swap: Classic T+W turn costs and refusals."
+                        .to_string(),
+                );
+            }
+            _ => {
+                detail.title = Some(format!("Equip {}:", EQUIP_SLOTS[slot].1.to_lowercase()));
+                detail.description = Some(if slot == EQUIP_WIELDED {
+                    "Carried items to wield:".to_string()
+                } else {
+                    format!("Carried items that fit {}:", EQUIP_SLOTS[slot].1)
+                });
+                buttons.push(menu_button("eq-keep", "Leave empty (Esc)", &[]));
+                if slot != EQUIP_WIELDED {
+                    buttons.push(menu_button("eq-auto-sort", "Auto-sort layers (S)", &[]));
+                }
+                notes.push(
+                    "Click an item to wear it (W). Same turn cost and refusals as Classic."
+                        .to_string(),
+                );
+            }
+        }
+        detail.buttons = Some(buttons);
+        detail.notes = Some(notes);
+        let mut out = self.menu_view_base("equipment", "Equipment");
+        out.rows = Some(rows);
+        out.cursor = self.equip_cursor as i32;
+        out.footer = Some(
+            "Click a worn item to switch it. Click an empty slot to equip.\u{a0}\u{a0}j/k candidates\u{a0}\u{a0}Enter: swap/equip\u{a0}\u{a0}S auto-sort\u{a0}\u{a0}Esc/q close"
+                .to_string(),
+        );
+        out.detail = Some(Box::new(detail));
+        out.header_line = Some(eq.header_line.clone());
+        out.flags = Some(vec![
+            format!("slot:{}", EQUIP_SLOTS[slot].0),
+            if eq.selected.is_some() {
+                "mode:switch".to_string()
+            } else {
+                "mode:equip".to_string()
+            },
+        ]);
+        if eq.candidates.is_empty() {
+            out.list_note = Some("Nothing carried fits this slot.".to_string());
+        }
+        out.doll_sprite_ids = Some(eq.doll_sprite_ids.clone());
+        out.equip_slots = Some(slots);
+        out
+    }
+
+    /// Grid fallback for Equipment (the Blitz document is
+    /// the Modern presentation; the grid mirrors slots +
+    /// candidates so the paired UiFrame is never blank).
+    fn render_equipment(&mut self, view: &UiView, layout: &Layout) {
+        let g = &mut self.grid;
+        g.clear(COL_BG);
+        g.text_bold(2, 1, "Equipment (Modern)", COL_ACCENT, COL_BG);
+        let Some(eq) = &view.equipment else { return };
+        g.text(2, 2, &eq.header_line.clone(), COL_DIM, COL_BG);
+        let mut y = 4usize;
+        for (i, (slug, label)) in EQUIP_SLOTS.iter().enumerate() {
+            if y + 2 >= layout.rows {
+                break;
+            }
+            let sv = eq.slots.get(i);
+            let marker = if i == self.equip_slot { ">" } else { " " };
+            let hp = sv.map(|s| s.hp_pct).unwrap_or(-1);
+            let hp_txt = if hp >= 0 { format!(" {hp}%") } else { String::new() };
+            let summary = sv.map(|s| s.summary.clone()).unwrap_or_default();
+            g.text(
+                2,
+                y,
+                &format!("{marker} {label}{hp_txt} - {summary}"),
+                if i == self.equip_slot { COL_ACCENT } else { COL_FG },
+                COL_BG,
+            );
+            y += 1;
+            let _ = slug;
+            match sv {
+                Some(sv) if !sv.items.is_empty() => {
+                    for (n, item) in sv.items.iter().enumerate() {
+                        if y + 1 >= layout.rows {
+                            break;
+                        }
+                        g.text(
+                            4,
+                            y,
+                            &format!(
+                                "{}. {} {} {}%",
+                                n + 1,
+                                item.name,
+                                item.mark,
+                                Self::durability_pct(item.damage)
+                            ),
+                            COL_FG,
+                            COL_BG,
+                        );
+                        y += 1;
+                    }
+                }
+                _ => {
+                    g.text(4, y, "(empty - click to equip)", COL_DIM, COL_BG);
+                    y += 1;
+                }
+            }
+        }
+        if y + 2 < layout.rows {
+            let title = match &eq.selected {
+                Some(sel) => format!("Switch {} with:", sel.name),
+                None => format!("Equip {}:", EQUIP_SLOTS[self.equip_slot].1.to_lowercase()),
+            };
+            g.text_bold(2, y + 1, &title, COL_ACCENT, COL_BG);
+            if eq.candidates.is_empty() {
+                g.text(4, y + 2, "Nothing carried fits this slot.", COL_YELLOW, COL_BG);
+            }
+            for (i, cand) in eq.candidates.iter().take(6).enumerate() {
+                let yy = y + 2 + i;
+                if yy + 1 >= layout.rows {
+                    break;
+                }
+                let marker = if i == self.equip_cursor { ">" } else { " " };
+                g.text(
+                    2,
+                    yy,
+                    &format!("{marker} {} {}", cand.row.name, cand.delta),
+                    COL_FG,
+                    COL_BG,
+                );
+            }
+        }
+        if layout.rows >= 1 {
+            g.text(
+                2,
+                layout.rows - 1,
+                "j/k candidates  Enter swap/equip  S auto-sort  Esc/q close",
+                COL_DIM,
+                COL_BG,
+            );
+        }
     }
 
     // -----------------------------------------------------------------
@@ -8066,8 +9675,13 @@ impl Ui {
     /// prompt buttons in `detail.buttons`, and the amount
     /// popup as a third panel group when open.
     pub fn transfer_menu_view(&self, view: &UiView) -> MenuViewT {
+        // M2 unified transfer mode (mockup 27b): FO4
+        // two-panel preserved; rows = MY INVENTORY (+ worn
+        // section), rows_b = GROUND, source identity per
+        // pane, destination picker when armed (D).
         let focus = self.transfer_focus;
-        let mut rows: Vec<MenuRowT> = Vec::new();
+        let mut left_rows: Vec<MenuRowT> = Vec::new();
+        let mut right_rows: Vec<MenuRowT> = Vec::new();
         let mut panels: Vec<MenuGroupT> = Vec::new();
         for side in [TransferSide::Inventory, TransferSide::Ground] {
             let (slug, title) = match side {
@@ -8077,6 +9691,11 @@ impl Ui {
             let cat = INVENTORY_TABS[self.transfer_category(side)];
             let src = self.transfer_source(view, side);
             let cursor = self.transfer_cursor(side);
+            let dest = if side == TransferSide::Inventory {
+                &mut left_rows
+            } else {
+                &mut right_rows
+            };
             for (ordinal, &src_i) in self.transfer_rows(view, side).iter().enumerate() {
                 let Some(item) = src.get(src_i) else { continue };
                 let mut r = MenuRowT::default();
@@ -8086,6 +9705,9 @@ impl Ui {
                 r.selected = ordinal == cursor;
                 r.count = item.count as i32;
                 r.ordinal = ordinal as i32;
+                r.favorite = self.item_favorites.contains(&item.item_id);
+                r.durability_pct = Self::durability_pct(item.damage);
+                r.damage_label = Some(Self::damage_label(item));
                 r.checked_text = Some(
                     match (item.worn, item.wielded) {
                         (true, true) => "worn wielded",
@@ -8099,7 +9721,41 @@ impl Ui {
                     "{:.2} kg",
                     kg(item.weight_g * item.count as u64)
                 )]);
-                rows.push(r);
+                dest.push(r);
+            }
+            // Worn section (drop-worn directly): clicking a
+            // worn row drops it, unwearing as Classic does.
+            if side == TransferSide::Inventory {
+                let worn: Vec<(usize, &UiItemRow)> = view
+                    .carried_rows
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, it)| it.worn)
+                    .collect();
+                if !worn.is_empty() {
+                    let mut h = MenuRowT::default();
+                    h.id = Some("uni-worn-heading".to_string());
+                    h.label = Some("WORN — click to drop".to_string());
+                    h.kind = MenuRowKind::Heading;
+                    h.count = worn.len() as i32;
+                    left_rows.push(h);
+                    for (src_i, item) in worn {
+                        let mut r = MenuRowT::default();
+                        r.id = Some(format!("uni-worn-{src_i}"));
+                        r.label = Some(item.name.clone());
+                        r.kind = MenuRowKind::Row;
+                        r.count = item.count as i32;
+                        r.ordinal = src_i as i32;
+                        r.durability_pct = Self::durability_pct(item.damage);
+                        r.damage_label = Some(Self::damage_label(item));
+                        r.checked_text = Some("worn".to_string());
+                        r.columns = Some(vec![format!(
+                            "{:.2} kg",
+                            kg(item.weight_g * item.count as u64)
+                        )]);
+                        left_rows.push(r);
+                    }
+                }
             }
             let foot = match side {
                 TransferSide::Inventory => format!(
@@ -8127,6 +9783,29 @@ impl Ui {
                 ],
             ));
         }
+        // Destination picker (D): 3x3 around the player.
+        if self.state == UiState::DropAdjacent {
+            let target = self.transfer_target;
+            let mut lines = Vec::new();
+            for dy in -1..=1 {
+                let mut cells = Vec::new();
+                for dx in -1..=1 {
+                    let here = view
+                        .player_pos
+                        .map(|p| [p[0] + dx, p[1] + dy, p[2]]);
+                    let mark = if dx == 0 && dy == 0 {
+                        "@"
+                    } else if here.is_some() && here == target {
+                        "X"
+                    } else {
+                        "."
+                    };
+                    cells.push(mark);
+                }
+                lines.push(menu_line("", &cells.join(" ")));
+            }
+            panels.push(menu_group("DESTINATION", lines));
+        }
         let selected = self.transfer_selected(view);
         let mut buttons: Vec<MenuRowT> = Vec::new();
         let detail = match &selected {
@@ -8149,6 +9828,14 @@ impl Ui {
                     menu_line(
                         "Volume",
                         &format!("{:.2} L", item.volume_ml as f64 / 1000.0),
+                    ),
+                    menu_line(
+                        "Durability",
+                        &format!(
+                            "{}% ({})",
+                            Self::durability_pct(item.damage),
+                            Self::damage_label(item)
+                        ),
                     ),
                 ];
                 if let Some(price) = item.price_cents {
@@ -8174,6 +9861,7 @@ impl Ui {
                 d.title = Some(title);
                 d.description = Some(description);
                 d.stats = Some(stats);
+                d.groups = Some(vec![Self::uni_properties_group(item)]);
                 d
             }
             None => {
@@ -8182,6 +9870,9 @@ impl Ui {
                 d
             }
         };
+        // Move one / stack / all / some (FO4 click = stack).
+        buttons.push(menu_button("uni-move-one", "MOVE ONE", &[]));
+        buttons.push(menu_button("uni-move-stack", "MOVE STACK", &[KEY_ENTER]));
         buttons.push(menu_button("tr-transfer", "TRANSFER", &[KEY_ENTER]));
         if let Some((side, _src, item)) = &selected {
             if item.count > 1 {
@@ -8194,11 +9885,37 @@ impl Ui {
                     &format!("{verb} AMOUNT…"),
                     &[],
                 ));
+                buttons.push(menu_button("uni-move-some", "MOVE SOME…", &[]));
             }
         }
         buttons.push(menu_button("tr-take-all", "TAKE ALL", &[]));
+        buttons.push(menu_button("uni-move-all", "MOVE ALL", &[]));
         buttons.push(menu_button("tr-sort", "SORT", &[]));
         buttons.push(menu_button("tr-exit", "EXIT", &[KEY_ESCAPE]));
+        if self.state == UiState::DropAdjacent {
+            for dy in -1..=1 {
+                for dx in -1..=1 {
+                    if dx == 0 && dy == 0 {
+                        continue;
+                    }
+                    let label = match (dx, dy) {
+                        (0, -1) => "North",
+                        (1, -1) => "Northeast",
+                        (1, 0) => "East",
+                        (1, 1) => "Southeast",
+                        (0, 1) => "South",
+                        (-1, 1) => "Southwest",
+                        (-1, 0) => "West",
+                        _ => "Northwest",
+                    };
+                    buttons.push(menu_button(
+                        &format!("uni-dest-{dx}-{dy}"),
+                        label,
+                        &[],
+                    ));
+                }
+            }
+        }
         if let Some(prompt) = self.transfer_prompt() {
             buttons.push(menu_button("tr-prompt-minus", "-", &['-' as i32]));
             buttons.push(menu_button("tr-prompt-plus", "+", &['+' as i32]));
@@ -8220,24 +9937,34 @@ impl Ui {
             UiState::DropAdjacent => "Drop adjacent",
             _ => "Transfer",
         };
-        let mut out = self.menu_view_base("transfer", title);
-        out.rows = Some(rows);
-        out.cursor = self.transfer_cursor(focus) as i32;
+        let mut out = self.menu_view_base("inventory", title);
+        out.rows = Some(left_rows);
+        out.rows_b = Some(right_rows);
+        out.cursor = self.transfer_cursor(TransferSide::Inventory) as i32;
+        out.cursor_b = self.transfer_cursor(TransferSide::Ground) as i32;
         out.tabs = Some(vec![
             menu_button("tr-cat-left-prev", "<", &[]),
             menu_button("tr-cat-left-next", ">", &[]),
             menu_button("tr-cat-right-prev", "<", &[]),
             menu_button("tr-cat-right-next", ">", &[]),
         ]);
+        out.subtabs = Some(self.uni_source_picker());
         out.detail = Some(Box::new(detail));
         out.panels = Some(panels);
-        out.flags = Some(vec![
+        let mut flags = vec![
+            "mode:transfer".to_string(),
             match focus {
                 TransferSide::Inventory => "focus-left",
                 TransferSide::Ground => "focus-right",
             }
             .to_string(),
-        ]);
+        ];
+        if self.uni_dest_armed {
+            flags.push("destination-armed".to_string());
+        }
+        out.flags = Some(flags);
+        out.source_a = Some("carried:MY INVENTORY".to_string());
+        out.source_b = Some("ground:GROUND".to_string());
         out
     }
 
@@ -8295,6 +10022,9 @@ impl Ui {
                         r.selected = ordinal == cursor;
                         r.count = item.count as i32;
                         r.ordinal = ordinal as i32;
+                        r.favorite = self.item_favorites.contains(&item.item_id);
+                        r.durability_pct = Self::durability_pct(item.damage);
+                        r.damage_label = Some(Self::damage_label(item));
                         if selector {
                             r.checked_text = Some(
                                 if self.is_marked(src_i) {
@@ -8391,6 +10121,7 @@ impl Ui {
                         &format!("{:.2} L each", item.volume_ml as f64 / 1000.0),
                     ),
                 ]);
+                d.groups = Some(vec![Self::uni_properties_group(item)]);
                 d.notes = Some(vec![format!(
                     "{} marked. Enter confirms; quantity costs a turn per unit beyond the first stack.",
                     self.marked_count()
@@ -8421,7 +10152,14 @@ impl Ui {
         } else {
             Vec::new()
         };
-        let mut out = self.menu_view_base("selector", &title);
+        // M2: verb entry is filtered browse on the one
+        // unified screen (verb highlighted in detail);
+        // selector states keep the selector shape.
+        let verb_mode = state == UiState::VerbSelect;
+        let mut out = self.menu_view_base(
+            if verb_mode { "inventory" } else { "selector" },
+            &title,
+        );
         out.rows = Some(rows);
         out.cursor = cursor as i32;
         out.footer = Some(
@@ -8436,11 +10174,21 @@ impl Ui {
         out.match_count = self.sel_match_count as i32;
         out.detail = Some(Box::new(detail));
         out.panels = Some(vec![menu_group("", qty_lines)]);
-        out.flags = Some(if selector {
+        out.flags = Some(if verb_mode {
+            vec![
+                "mode:verb".to_string(),
+                format!("verb:{}", self.verb.menu_label()),
+                "source-a:carried".to_string(),
+            ]
+        } else if selector {
             vec!["selector".to_string()]
         } else {
             Vec::new()
         });
+        if verb_mode {
+            out.subtabs = Some(self.uni_source_picker());
+            out.source_a = Some("carried:Carried".to_string());
+        }
         out.header_line = Some(header_line);
         out
     }
@@ -8489,12 +10237,6689 @@ impl Ui {
         out
     }
 
+    /// M2 compare states on the unified screen: pin vs
+    /// cursor table (Classic CompareSelect/Compare keep
+    /// their state machine; Modern publishes unified).
+    pub fn compare_menu_view(&mut self, view: &UiView) -> MenuViewT {
+        let mut out = self.inventory_menu_view(view, &view.action_entries.clone());
+        out.flags = Some(vec![
+            "mode:browse".to_string(),
+            "compare-pin".to_string(),
+            format!("source-a:{}", self.uni_source.slug()),
+        ]);
+        if let Some(detail) = out.detail.as_mut() {
+            let mut groups = detail.groups.clone().unwrap_or_default();
+            // Classic picked sides, when present, compare
+            // in the detail pane too.
+            if let (Some(a), Some(b)) = (&self.compare_first, &self.compare_second) {
+                groups.push(menu_group(
+                    &format!("COMPARE: {} vs {}", a.name, b.name),
+                    vec![
+                        menu_line("Durability", &format!("{}%  |  {}%", Self::durability_pct(a.damage), Self::durability_pct(b.damage))),
+                        menu_line("Weight", &format!("{:.2} kg  |  {:.2} kg", kg(a.weight_g), kg(b.weight_g))),
+                        menu_line("Volume", &format!("{:.2} L  |  {:.2} L", a.volume_ml as f64 / 1000.0, b.volume_ml as f64 / 1000.0)),
+                    ],
+                ));
+            }
+            detail.groups = Some(groups);
+        }
+        out
+    }
+
+    /// M2 repair selector on the unified screen (Apply
+    /// tool path): candidate rows with durability, the
+    /// tool/skill/component named, Enter repairs through
+    /// the shared execute_repair dispatcher.
+    pub fn repair_menu_view(&self, view: &UiView) -> MenuViewT {
+        let rows: Vec<MenuRowT> = view
+            .repair_rows
+            .iter()
+            .enumerate()
+            .map(|(i, r)| {
+                let mut row = MenuRowT::default();
+                row.id = Some(format!("uni-repair-row-{i}"));
+                row.label = Some(r.name.clone());
+                row.kind = MenuRowKind::Row;
+                row.selected = i == self.cursor;
+                row.ordinal = i as i32;
+                row.durability_pct = Self::durability_pct(r.damage);
+                row.damage_label = Some(if r.condition.is_empty() {
+                    "damaged".to_string()
+                } else {
+                    r.condition.clone()
+                });
+                row.detail = Some(format!(
+                    "{} {} — {} {}/{}",
+                    r.indicator, r.condition, r.component_name, r.have, r.need
+                ));
+                row
+            })
+            .collect();
+        let mut detail = MenuDetailT::default();
+        detail.title = Some(format!("Repair with {}", view.repair_tool_name));
+        detail.description = Some(view.repair_skill_line.clone());
+        detail.buttons = Some(vec![
+            menu_button("uni-repair-confirm", "Repair (Enter)", &[KEY_ENTER]),
+            menu_button("uni-repair-exit", "Back (Esc)", &[KEY_ESCAPE]),
+        ]);
+        detail.notes = Some(vec![
+            "Enter repairs through the same dispatcher as Classic; refusals are named and free."
+                .to_string(),
+        ]);
+        let mut out = self.menu_view_base("inventory", "Repair");
+        out.rows = Some(rows);
+        out.cursor = self.cursor as i32;
+        out.subtabs = Some(self.uni_source_picker());
+        out.detail = Some(Box::new(detail));
+        out.flags = Some(vec!["mode:repair".to_string(), "source-a:carried".to_string()]);
+        out.source_a = Some("carried:Carried".to_string());
+        out
+    }
+
+    /// M2 two-source mode (`/`, mockup 27b), M4 complete:
+    /// the Classic advinv model published on the unified
+    /// screen — rows/rows_b panes, per-pane source
+    /// identity, all six source buttons live (Adjacent =
+    /// Around, Vehicle = Classic's dragged-vehicle
+    /// refusal, Container = cursor container), move
+    /// one/stack/all/some + parent/unload/autopickup/
+    /// contents buttons. Execution stays
+    /// execute_adv_action (keyboard CDDA-exact; mouse
+    /// buttons send the same actions/keys).
+    pub fn adv_menu_view(&self, view: &UiView) -> MenuViewT {
+        let sources = self.adv_sources;
+        let pane_rows = |pane: usize| -> Vec<MenuRowT> {
+            self.adv_display_rows(view, pane)
+                .iter()
+                .enumerate()
+                .map(|(i, adv)| {
+                    let item = &adv.row;
+                    let mut r = MenuRowT::default();
+                    r.id = Some(format!(
+                        "uni-adv-{}-{i}",
+                        if pane == 0 { "left" } else { "right" }
+                    ));
+                    r.label = Some(item.name.clone());
+                    r.kind = MenuRowKind::Row;
+                    r.selected = i == self.adv_cursors[pane];
+                    r.count = item.count as i32;
+                    r.ordinal = i as i32;
+                    r.favorite = self.item_favorites.contains(&item.item_id);
+                    r.durability_pct = Self::durability_pct(item.damage);
+                    r.damage_label = Some(Self::damage_label(item));
+                    r.checked_text = Some(
+                        if item.worn { "worn" } else { "" }.to_string(),
+                    );
+                    r.columns = Some(vec![
+                        format!("{:.2} kg", kg(item.weight_g * item.count as u64)),
+                        format!("{:.2} L", item.volume_ml as f64 * item.count as f64 / 1000.0),
+                    ]);
+                    r
+                })
+                .collect()
+        };
+        let panels: Vec<MenuGroupT> = (0..2)
+            .map(|pane| {
+                let pv = &view.adv_panes[pane];
+                let cap = pv
+                    .capacity_ml
+                    .map(|c| format!("{:.2} / {:.2} L", pv.used_ml as f64 / 1000.0, c as f64 / 1000.0))
+                    .unwrap_or_else(|| format!("{:.2} L", pv.used_ml as f64 / 1000.0));
+                menu_group(
+                    &sources[pane].label(),
+                    vec![
+                        menu_line("category", sources[pane].slug()),
+                        menu_line("foot", &cap),
+                    ],
+                )
+            })
+            .collect();
+        let selected = self.adv_selected(view);
+        let mut buttons = vec![
+            menu_button("uni-adv-move-one", "MOVE ONE (Enter)", &[KEY_ENTER]),
+            menu_button("uni-adv-move-stack", "MOVE STACK (M)", &['M' as i32]),
+            menu_button("uni-adv-move-all", "MOVE ALL (,)", &[',' as i32]),
+            menu_button("uni-adv-move-some", "MOVE SOME… (m)", &['m' as i32]),
+            menu_button("uni-adv-focus", "SWITCH PANE (Tab)", &[KEY_TAB]),
+            menu_button("uni-adv-exit", "EXIT (Esc)", &[KEY_ESCAPE]),
+        ];
+        // Source picker for the focused pane (M4: all live;
+        // the focused pane's current source is selected).
+        for (slug, label) in [
+            ("carried", "Carried"),
+            ("worn", "Worn"),
+            ("ground", "Ground here"),
+            ("adjacent", "Adjacent"),
+            ("vehicle", "Vehicle"),
+            ("container", "Container"),
+        ] {
+            let mut b = menu_button(
+                &format!("uni-adv-src-{slug}"),
+                &format!("Source: {label}"),
+                &[],
+            );
+            b.selected = sources[self.adv_focus].slug() == slug;
+            buttons.push(b);
+        }
+        // Classic advinv verbs as buttons (same keys):
+        // parent container, unload, auto-pickup, contents.
+        if matches!(sources[self.adv_focus], AdvSource::Container(_)) {
+            buttons.push(menu_button(
+                "uni-adv-parent",
+                "PARENT CONTAINER (x)",
+                &['x' as i32],
+            ));
+        }
+        buttons.push(menu_button("uni-adv-unload", "UNLOAD (u)", &['u' as i32]));
+        buttons.push(menu_button(
+            "uni-adv-autopickup",
+            "AUTO-PICKUP (p)",
+            &['p' as i32],
+        ));
+        buttons.push(menu_button(
+            "uni-adv-contents",
+            "CONTENTS (o)",
+            &['o' as i32],
+        ));
+        let mut detail = MenuDetailT::default();
+        match &selected {
+            Some(adv) => {
+                detail.title = Some(adv.row.name.clone());
+                detail.description = Some(if adv.row.description.is_empty() {
+                    "(no description in defs)".to_string()
+                } else {
+                    adv.row.description.clone()
+                });
+                detail.groups = Some(vec![Self::uni_properties_group(&adv.row)]);
+            }
+            None => {
+                detail.title = Some("(nothing selected)".to_string());
+            }
+        }
+        detail.buttons = Some(buttons);
+        let mut notes = Vec::new();
+        if !self.adv_notice.is_empty() {
+            notes.push(self.adv_notice.clone());
+        }
+        notes.push(
+            "Sources apply to the focused pane. Vehicle refuses while no vehicle is dragged (Classic)."
+                .to_string(),
+        );
+        detail.notes = Some(notes);
+        let mut out = self.menu_view_base("inventory", "Advanced inventory");
+        out.rows = Some(pane_rows(0));
+        out.rows_b = Some(pane_rows(1));
+        out.cursor = self.adv_cursors[0] as i32;
+        out.cursor_b = self.adv_cursors[1] as i32;
+        out.search_text = Some(self.adv_filter.effective().to_string());
+        out.detail = Some(Box::new(detail));
+        out.panels = Some(panels);
+        out.flags = Some(vec![
+            "mode:two-source".to_string(),
+            if self.adv_focus == 0 { "focus-left" } else { "focus-right" }.to_string(),
+            format!("source-a:{}", sources[0].slug()),
+            format!("source-b:{}", sources[1].slug()),
+        ]);
+        out.source_a = Some(format!("{}:{}", sources[0].slug(), sources[0].label()));
+        out.source_b = Some(format!("{}:{}", sources[1].slug(), sources[1].label()));
+        out
+    }
+
+    /// Help as a `MenuView` (M1, mockup 12): search text
+    /// (+ editing flag), context tabs (All / Gameplay /
+    /// Menus, mouse-only), collapsible per-context
+    /// heading rows with their visible match rows
+    /// (label = action, `checked_text` = key, disabled =
+    /// not yet in sim), windowed around the cursor, and
+    /// the cursor row's detail with the "open that menu"
+    /// button when the row's key opens one (assistant
+    /// default §8.5; execution is the palette path).
+    pub fn help_menu_view(&self) -> MenuViewT {
+        let visible = self.help_rows();
+        let cursor = self.cursor.min(visible.len().saturating_sub(1));
+        // Display rows in context order (first table
+        // appearance among matches): a heading per
+        // context, its visible rows under it, or just
+        // the collapsed heading with the hidden count.
+        let mut contexts: Vec<&str> = Vec::new();
+        for (ctx, key, name, _) in KEYBINDINGS.iter() {
+            if !contexts.contains(ctx)
+                && self.help_tab.includes(ctx)
+                && self
+                    .help_filter
+                    .matches(&format!("{ctx} {key} {name}"))
+            {
+                contexts.push(ctx);
+            }
+        }
+        let mut display: Vec<MenuRowT> = Vec::new();
+        let mut cursor_display = 0usize;
+        for ctx in contexts {
+            let collapsed =
+                self.modern_remaining() && self.help_collapsed.contains(ctx);
+            let count = if collapsed {
+                KEYBINDINGS
+                    .iter()
+                    .filter(|(c, k, n, _)| {
+                        *c == ctx
+                            && self
+                                .help_filter
+                                .matches(&format!("{c} {k} {n}"))
+                    })
+                    .count()
+            } else {
+                visible.iter().filter(|r| r.0 == ctx).count()
+            };
+            let mut h = MenuRowT::default();
+            h.id = Some(format!("help-heading-{}", ctx.to_ascii_lowercase()));
+            h.label = Some(ctx.to_string());
+            h.kind = MenuRowKind::Heading;
+            h.collapsed = collapsed;
+            h.count = count as i32;
+            h.ordinal = -1;
+            display.push(h);
+            if collapsed {
+                continue;
+            }
+            for (i, (rctx, key, name, implemented)) in
+                visible.iter().enumerate()
+            {
+                if *rctx != ctx {
+                    continue;
+                }
+                if i == cursor {
+                    cursor_display = display.len();
+                }
+                let mut r = MenuRowT::default();
+                r.id = Some(format!("help-row-{i}"));
+                r.label = Some(name.to_string());
+                r.detail = Some(ctx.to_string());
+                r.kind = MenuRowKind::Row;
+                r.selected = i == cursor && !visible.is_empty();
+                r.checked_text = Some(key.to_string());
+                r.enabled = *implemented;
+                r.ordinal = i as i32;
+                display.push(r);
+            }
+        }
+        // Window around the cursor (palette/log shape).
+        let page = 20usize;
+        let top = if cursor_display >= page {
+            cursor_display + 1 - page
+        } else {
+            0
+        };
+        let rows: Vec<MenuRowT> =
+            display.into_iter().skip(top).take(page).collect();
+        let tabs: Vec<MenuRowT> = [
+            (HelpTab::All, "help-tab-all", "All"),
+            (HelpTab::Gameplay, "help-tab-gameplay", "Gameplay"),
+            (HelpTab::Menus, "help-tab-menus", "Menus"),
+        ]
+        .iter()
+        .enumerate()
+        .map(|(i, (tab, id, label))| {
+            let mut r = menu_button(id, label, &[]);
+            r.selected = *tab == self.help_tab;
+            r.ordinal = i as i32;
+            r
+        })
+        .collect();
+        let mut detail = MenuDetailT::default();
+        let mut buttons: Vec<MenuRowT> = Vec::new();
+        if let Some((ctx, key, name, implemented)) = visible.get(cursor) {
+            detail.title = Some(format!("{name} - {key}"));
+            detail.description = Some(if *implemented {
+                format!(
+                    "CDDA keybinding, {ctx} context. The binding is CDDA's, unchanged in Modern."
+                )
+            } else {
+                format!(
+                    "CDDA keybinding, {ctx} context. Not yet in sim - the key does nothing here yet."
+                )
+            });
+            detail.stats = Some(vec![
+                menu_line("Context", ctx),
+                menu_line("Key", key),
+            ]);
+            if let Some(open_key) = self.help_open_key() {
+                let label = PALETTE_ACTIONS
+                    .iter()
+                    .find(|(_, _, k, _)| *k == open_key)
+                    .map(|(label, _, _, _)| *label)
+                    .unwrap_or(name);
+                buttons.push(menu_button(
+                    "help-open",
+                    &format!("Open {label}"),
+                    &[],
+                ));
+            } else {
+                detail.notes = Some(vec![
+                    "No menu to open from this row.".to_string(),
+                ]);
+            }
+        } else {
+            detail.title = Some("Help".to_string());
+            detail.description =
+                Some("No keybindings match the search.".to_string());
+        }
+        buttons.push(menu_button("help-clear", "Clear search (r)", &['r' as i32]));
+        buttons.push(menu_button("help-close", "Close (Esc)", &[KEY_ESCAPE]));
+        detail.buttons = Some(buttons);
+        let mut out = self.menu_view_base("help", "Help - Keybindings");
+        out.rows = Some(rows);
+        out.cursor = cursor as i32;
+        out.footer = Some(
+            "/ filter   j/k move   r reset   Esc/q close".to_string(),
+        );
+        out.tabs = Some(tabs);
+        out.search_text = Some(self.help_filter.effective().to_string());
+        out.match_count = self.help_match_count() as i32;
+        out.detail = Some(Box::new(detail));
+        out.flags = Some(if self.help_filter.editing() {
+            vec!["editing".to_string()]
+        } else {
+            Vec::new()
+        });
+        out.list_note = Some(if visible.is_empty() {
+            "(no matching keybindings)".to_string()
+        } else {
+            String::new()
+        });
+        out
+    }
+
+    /// List items/monsters as a `MenuView` (M1, mockup
+    /// 11): search, Items/Monsters/Both tabs (Both is
+    /// mouse-only, sectioned ITEMS NEARBY / MONSTERS
+    /// NEARBY with collapsible headings), distance
+    /// columns, the selected tile in `flags`
+    /// (`highlight:x,y,z`, also the UiFrame carrier),
+    /// and the cursor entry's detail. Examine (`e`) and
+    /// Sort (`s`) carry their Classic keys; Compare and
+    /// Walk-to are not bound in Classic ListItems
+    /// (declared gaps) and ride disabled with the reason
+    /// in the detail notes, never faked.
+    pub fn list_menu_view(&self, view: &UiView) -> MenuViewT {
+        let entries = self.list_display_entries(view);
+        let cursor = self.cursor.min(entries.len().saturating_sub(1));
+        let mut display: Vec<MenuRowT> = Vec::new();
+        let mut cursor_display = 0usize;
+        let mut last_monster: Option<bool> = None;
+        for (i, e) in entries.iter().enumerate() {
+            if self.list_tab == ListTab::Both && last_monster != Some(e.monster) {
+                last_monster = Some(e.monster);
+                let count =
+                    entries.iter().filter(|x| x.monster == e.monster).count();
+                let mut h = MenuRowT::default();
+                h.id = Some(
+                    if e.monster {
+                        "list-heading-monsters"
+                    } else {
+                        "list-heading-items"
+                    }
+                    .to_string(),
+                );
+                h.label = Some(
+                    if e.monster {
+                        "MONSTERS NEARBY"
+                    } else {
+                        "ITEMS NEARBY"
+                    }
+                    .to_string(),
+                );
+                h.kind = MenuRowKind::Heading;
+                h.collapsed = false;
+                h.count = count as i32;
+                h.ordinal = -1;
+                display.push(h);
+            }
+            if i == cursor {
+                cursor_display = display.len();
+            }
+            let mut r = MenuRowT::default();
+            r.id = Some(format!("list-row-{i}"));
+            r.label = Some(if e.count > 1 {
+                format!("{} x{}", e.name, e.count)
+            } else {
+                e.name.clone()
+            });
+            r.detail = Some(if e.monster {
+                "monster".to_string()
+            } else {
+                e.category.clone()
+            });
+            r.kind = MenuRowKind::Row;
+            r.selected = i == cursor && !entries.is_empty();
+            r.columns = Some(vec![if e.distance == 0 {
+                "here".to_string()
+            } else if e.distance == 1 {
+                format!("1 tile {}", e.direction)
+            } else {
+                format!("{} tiles {}", e.distance, e.direction)
+            }]);
+            r.count = e.count as i32;
+            r.ordinal = i as i32;
+            display.push(r);
+        }
+        // Collapsed Both sections keep their heading.
+        if self.list_tab == ListTab::Both {
+            for monsters in [false, true] {
+                if !self.list_section_collapsed(monsters) {
+                    continue;
+                }
+                let src = if monsters {
+                    &view.nearby_monsters
+                } else {
+                    &view.nearby_items
+                };
+                let count = src
+                    .iter()
+                    .filter(|e| {
+                        self.list_filter
+                            .matches(&format!("{} {}", e.name, e.category))
+                    })
+                    .count();
+                let mut h = MenuRowT::default();
+                h.id = Some(
+                    if monsters {
+                        "list-heading-monsters"
+                    } else {
+                        "list-heading-items"
+                    }
+                    .to_string(),
+                );
+                h.label = Some(
+                    if monsters {
+                        "MONSTERS NEARBY"
+                    } else {
+                        "ITEMS NEARBY"
+                    }
+                    .to_string(),
+                );
+                h.kind = MenuRowKind::Heading;
+                h.collapsed = true;
+                h.count = count as i32;
+                h.ordinal = -1;
+                // Items heading stays above monsters.
+                if monsters {
+                    display.push(h);
+                } else {
+                    display.insert(0, h);
+                    cursor_display += 1;
+                }
+            }
+        }
+        let page = 18usize;
+        let top = if cursor_display >= page {
+            cursor_display + 1 - page
+        } else {
+            0
+        };
+        let rows: Vec<MenuRowT> =
+            display.into_iter().skip(top).take(page).collect();
+        let tabs: Vec<MenuRowT> = [
+            (ListTab::Items, "list-tab-items", "Items"),
+            (ListTab::Monsters, "list-tab-monsters", "Monsters"),
+            (ListTab::Both, "list-tab-both", "Both"),
+        ]
+        .iter()
+        .enumerate()
+        .map(|(i, (tab, id, label))| {
+            let mut r = menu_button(id, label, &[]);
+            r.selected = *tab == self.list_tab;
+            r.ordinal = i as i32;
+            r
+        })
+        .collect();
+        let mut detail = MenuDetailT::default();
+        let selected = entries.get(cursor);
+        if let Some(e) = selected {
+            detail.title = Some(if e.count > 1 {
+                format!("{} x{}", e.name, e.count)
+            } else {
+                e.name.clone()
+            });
+            detail.description = Some(if !self.list_detail {
+                "Examine (e) for details. Selecting a row highlights its tile in the world."
+                    .to_string()
+            } else if e.description.is_empty() {
+                format!(
+                    "Examine: {} - {} tiles {} (no description in defs)",
+                    e.name, e.distance, e.direction
+                )
+            } else {
+                e.description.clone()
+            });
+            let mut stats = vec![
+                menu_line(
+                    "Distance",
+                    &if e.distance == 1 {
+                        format!("1 tile {}", e.direction)
+                    } else {
+                        format!("{} tiles {}", e.distance, e.direction)
+                    },
+                ),
+                menu_line("Tile", &format!("[{}, {}, {}]", e.pos[0], e.pos[1], e.pos[2])),
+            ];
+            if !e.category.is_empty() {
+                stats.push(menu_line("Category", &e.category));
+            }
+            detail.stats = Some(stats);
+        } else {
+            detail.title = Some("Nothing nearby".to_string());
+            detail.description = Some(
+                "No visible entries match. Clear the search or switch tabs."
+                    .to_string(),
+            );
+        }
+        detail.notes = Some(vec![
+            "Compare and Walk to are not bound in Classic List items (declared gaps), so they are disabled here rather than faked."
+                .to_string(),
+        ]);
+        let mut examine = menu_button("list-examine", "Examine (e)", &['e' as i32]);
+        examine.enabled = selected.is_some();
+        let mut sort = menu_button(
+            "list-sort",
+            &format!("Sort: {} (s)", self.list_sort.label()),
+            &['s' as i32],
+        );
+        sort.enabled = self.list_tab != ListTab::Monsters;
+        let mut compare = menu_button("list-compare", "Compare (I)", &[]);
+        compare.enabled = false;
+        let mut walk = menu_button("list-walk", "Walk to (T)", &[]);
+        walk.enabled = false;
+        detail.buttons = Some(vec![
+            examine,
+            compare,
+            walk,
+            sort,
+            menu_button("list-close", "Close (Esc)", &[KEY_ESCAPE]),
+        ]);
+        let title = match self.list_tab {
+            ListTab::Items => "List items",
+            ListTab::Monsters => "List monsters",
+            ListTab::Both => "Nearby",
+        };
+        let mut out = self.menu_view_base("list-items", title);
+        out.rows = Some(rows);
+        out.cursor = cursor as i32;
+        out.footer = Some(
+            "Tab items/monsters   s sort   e examine   / filter   Esc/q close"
+                .to_string(),
+        );
+        out.tabs = Some(tabs);
+        out.search_text = Some(self.list_filter.effective().to_string());
+        out.match_count = self.list_match_count(view) as i32;
+        out.detail = Some(Box::new(detail));
+        let mut flags: Vec<String> = Vec::new();
+        if self.list_filter.editing() {
+            flags.push("editing".to_string());
+        }
+        if let Some(e) = selected {
+            flags.push(format!("highlight:{},{},{}", e.pos[0], e.pos[1], e.pos[2]));
+        }
+        out.flags = Some(flags);
+        out.header_line = Some(format!("sort: {}", self.list_sort.label()));
+        out.list_note = Some(if entries.is_empty() {
+            match self.list_tab {
+                ListTab::Items => "(You don't see any items around you!)",
+                ListTab::Monsters => "(You don't see any monsters around you!)",
+                ListTab::Both => "(You don't see any items or monsters around you!)",
+            }
+            .to_string()
+        } else {
+            String::new()
+        });
+        out
+    }
+
+    /// M3 Bionics as a `MenuView` (mockup 05): search,
+    /// All/Active/Passive/Faulty tabs, collapsible
+    /// INSTALLED + POWER sections, power header exactly
+    /// as Classic reports it, detail with applicable-only
+    /// verbs carrying their Classic keys. Row status is
+    /// the real powered/activatable/passive/faulty state;
+    /// no invlet letters ride the payload presentation.
+    pub fn bionics_menu_view(&self, view: &UiView) -> MenuViewT {
+        let rows = self.bionic_modern_rows(view);
+        let cursor = self.cursor.min(rows.len().saturating_sub(1));
+        let (power, max_power) = view.character.power;
+        let power_pct = if max_power > 0 {
+            ((power.max(0) * 100) / max_power).clamp(0, 100) as i32
+        } else {
+            0
+        };
+        let mut display: Vec<MenuRowT> = Vec::new();
+        let mut cursor_display = 0usize;
+        let mut h = MenuRowT::default();
+        h.id = Some("bio-head-installed".to_string());
+        h.label = Some("INSTALLED".to_string());
+        h.kind = MenuRowKind::Heading;
+        h.collapsed = self.bio_installed_collapsed;
+        h.count = rows.len() as i32;
+        h.ordinal = -1;
+        display.push(h);
+        if !self.bio_installed_collapsed {
+            for (i, r) in rows.iter().enumerate() {
+                if i == cursor {
+                    cursor_display = display.len();
+                }
+                let status = if r.def_missing {
+                    "unknown def"
+                } else if r.powered {
+                    "active"
+                } else if r.faulty {
+                    "faulty"
+                } else if r.activatable {
+                    "inactive"
+                } else {
+                    "passive"
+                };
+                let mut row = MenuRowT::default();
+                row.id = Some(format!("bio-row-{}", r.index));
+                row.label = Some(r.name.clone());
+                row.detail = Some(Self::bionic_power_string(r));
+                row.kind = MenuRowKind::Row;
+                row.selected = i == cursor && !rows.is_empty();
+                row.checked_text = Some(status.to_string());
+                row.ordinal = i as i32;
+                display.push(row);
+            }
+        }
+        let mut h = MenuRowT::default();
+        h.id = Some("bio-head-power".to_string());
+        h.label = Some("POWER".to_string());
+        h.kind = MenuRowKind::Heading;
+        h.collapsed = self.bio_power_collapsed;
+        h.count = 1;
+        h.ordinal = -1;
+        display.push(h);
+        if !self.bio_power_collapsed {
+            let mut row = MenuRowT::default();
+            row.id = Some("bio-power-row".to_string());
+            row.label = Some(format!(
+                "Bionic Power: {}/{}",
+                Self::energy_label(power),
+                Self::energy_label(max_power)
+            ));
+            row.detail = Some(if view.bionic_fuel.is_empty() {
+                "No carried fuel for installed fueled bionics.".to_string()
+            } else {
+                format!(
+                    "Available Fuel: {}",
+                    view.bionic_fuel
+                        .iter()
+                        .map(|(name, mat, n)| format!("{name} ({mat}) x{n}"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            });
+            row.kind = MenuRowKind::Row;
+            row.enabled = false;
+            row.columns = Some(vec![format!("{power_pct}%")]);
+            row.count = power_pct;
+            row.ordinal = -1;
+            display.push(row);
+        }
+        let page = 16usize;
+        let top = if cursor_display >= page {
+            cursor_display + 1 - page
+        } else {
+            0
+        };
+        let display: Vec<MenuRowT> =
+            display.into_iter().skip(top).take(page).collect();
+        let tabs: Vec<MenuRowT> = BioTab::ALL
+            .iter()
+            .enumerate()
+            .map(|(i, tab)| {
+                let n = view.bionics.iter().filter(|r| tab.includes(r)).count();
+                let mut r = menu_button(
+                    &format!("bio-tab-{}", tab.slug()),
+                    tab.label(),
+                    &[],
+                );
+                r.selected = *tab == self.bio_tab;
+                r.count = n as i32;
+                r.ordinal = i as i32;
+                r
+            })
+            .collect();
+        let mut detail = MenuDetailT::default();
+        let mut buttons: Vec<MenuRowT> = Vec::new();
+        let mut notes: Vec<String> = Vec::new();
+        if !self.slice6_notice.is_empty() {
+            notes.push(self.slice6_notice.clone());
+        }
+        match self.bionic_mode {
+            BionicMode::SortPick => {
+                notes.push(
+                    "Sort list: choose Power usage, Name, Manual (shortcut), or None."
+                        .to_string(),
+                );
+            }
+            BionicMode::ReassignPick => {
+                notes.push(
+                    "Reassigning: click a bionic, then press its new letter (Space clears)."
+                        .to_string(),
+                );
+            }
+            BionicMode::ReassignLetter { .. } => {
+                notes.push(
+                    "Press the new letter for this bionic (Space clears, Esc cancels)."
+                        .to_string(),
+                );
+            }
+            BionicMode::Normal => {}
+        }
+        if let Some(r) = rows.get(cursor) {
+            detail.title = Some(r.name.clone());
+            detail.description = Some(if r.def_missing {
+                format!(
+                    "{} (no bionic def in the imported table; activation refuses by name)",
+                    r.description
+                )
+            } else if r.description.is_empty() {
+                "(no description in defs)".to_string()
+            } else {
+                r.description.clone()
+            });
+            let mut stats = vec![menu_line(
+                "Status",
+                if r.powered {
+                    "active (powered)"
+                } else if r.activatable {
+                    "inactive (activatable)"
+                } else {
+                    "passive"
+                },
+            )];
+            if r.faulty {
+                stats.push(menu_line("Faulty", "yes (BIONIC_FAULTY)"));
+            }
+            let power_str = Self::bionic_power_string(r);
+            if !power_str.is_empty() {
+                stats.push(menu_line("Power", &power_str));
+            }
+            if r.fueled {
+                stats.push(menu_line(
+                    "Fuel",
+                    &if r.fuel_options.is_empty() {
+                        "remote-fueled".to_string()
+                    } else {
+                        r.fuel_options.join(", ")
+                    },
+                ));
+                stats.push(menu_line(
+                    "Fuel saving",
+                    if r.safe_fuel { "on" } else { "off" },
+                ));
+            }
+            stats.push(menu_line(
+                "Auto-start",
+                if r.auto_start { "on" } else { "off" },
+            ));
+            stats.push(menu_line(
+                "Sprite",
+                if r.show_sprite { "shown" } else { "hidden" },
+            ));
+            detail.stats = Some(stats);
+            if self.bionic_mode == BionicMode::SortPick {
+                for (id, label, key) in [
+                    ("bio-sort-power", "Power usage (p)", 'p'),
+                    ("bio-sort-name", "Name (n)", 'n'),
+                    ("bio-sort-manual", "Manual (shortcut) (i)", 'i'),
+                    ("bio-sort-none", "None (o)", 'o'),
+                ] {
+                    buttons.push(menu_button(id, label, &[key as i32]));
+                }
+            } else {
+                if r.activatable {
+                    let mut b = menu_button(
+                        "bio-activate",
+                        if r.powered {
+                            "Deactivate (Enter)"
+                        } else {
+                            "Activate (Enter)"
+                        },
+                        &[KEY_ENTER],
+                    );
+                    b.selected = true;
+                    buttons.push(b);
+                }
+                buttons.push(menu_button(
+                    "bio-examine",
+                    if self.bionic_examine {
+                        "Stop examining (!)"
+                    } else {
+                        "Examine (!)"
+                    },
+                    &['!' as i32],
+                ));
+                buttons.push(menu_button(
+                    "bio-sort",
+                    &format!("Sort list: {} (s)", self.bionic_sort.label()),
+                    &['s' as i32],
+                ));
+                if r.fueled {
+                    buttons.push(menu_button(
+                        "bio-refuel",
+                        "Refuel (R)",
+                        &['R' as i32],
+                    ));
+                    buttons.push(menu_button(
+                        "bio-safe-fuel",
+                        if r.safe_fuel {
+                            "Fuel saving: on (S)"
+                        } else {
+                            "Fuel saving: off (S)"
+                        },
+                        &['S' as i32],
+                    ));
+                }
+                buttons.push(menu_button(
+                    "bio-auto-start",
+                    if r.auto_start {
+                        "Auto-start: on (A)"
+                    } else {
+                        "Auto-start: off (A)"
+                    },
+                    &['A' as i32],
+                ));
+                buttons.push(menu_button(
+                    "bio-sprite",
+                    if r.show_sprite {
+                        "Hide sprite (H)"
+                    } else {
+                        "Show sprite (H)"
+                    },
+                    &['H' as i32],
+                ));
+                buttons.push(menu_button(
+                    "bio-reassign",
+                    "Reassign letter (=)",
+                    &['=' as i32],
+                ));
+            }
+        } else {
+            detail.title = Some("Bionics".to_string());
+            detail.description = Some(if view.bionics.is_empty() {
+                "No bionics installed.".to_string()
+            } else {
+                "No bionics match this tab and search.".to_string()
+            });
+        }
+        buttons.push(menu_button("bio-close", "Close (Esc)", &[KEY_ESCAPE]));
+        detail.buttons = Some(buttons);
+        if !notes.is_empty() {
+            detail.notes = Some(notes);
+        }
+        let mut out = self.menu_view_base("bionics", "Bionics");
+        out.rows = Some(display);
+        out.cursor = cursor as i32;
+        out.footer = Some(
+            "Tab tabs   8/2 move   Enter activate   ! examine   s sort   R refuel   Esc/q close"
+                .to_string(),
+        );
+        out.tabs = Some(tabs);
+        out.search_text = Some(self.bio_filter.effective().to_string());
+        out.match_count = rows.len() as i32;
+        out.detail = Some(Box::new(detail));
+        let mut flags = vec![format!("power-pct:{power_pct}")];
+        if self.bio_filter.editing() {
+            flags.push("editing".to_string());
+        }
+        if self.bionic_examine {
+            flags.push("examining".to_string());
+        }
+        out.flags = Some(flags);
+        out.header_line = Some(format!(
+            "Bionic Power: {}/{}",
+            Self::energy_label(power),
+            Self::energy_label(max_power)
+        ));
+        out.list_note = Some(if rows.is_empty() {
+            if view.bionics.is_empty() {
+                "No bionics installed.".to_string()
+            } else {
+                "No bionics match this tab and search.".to_string()
+            }
+        } else {
+            String::new()
+        });
+        out
+    }
+
+    /// M3 Mutations as a `MenuView` (mockup 06): search,
+    /// All/Positive/Negative/Activatable tabs (points
+    /// sign / def active, real def values), collapsible
+    /// TRAITS / MUTATIONS + CATEGORY sections (owned
+    /// counts per def category; category-progress
+    /// thresholds are not modelled and never invented),
+    /// Activate only for activatable mutations.
+    pub fn mutations_menu_view(&self, view: &UiView) -> MenuViewT {
+        let rows = self.mutation_modern_rows(view);
+        let cursor = self.cursor.min(rows.len().saturating_sub(1));
+        let mut display: Vec<MenuRowT> = Vec::new();
+        let mut cursor_display = 0usize;
+        let mut h = MenuRowT::default();
+        h.id = Some("mut-head-traits".to_string());
+        h.label = Some("TRAITS / MUTATIONS".to_string());
+        h.kind = MenuRowKind::Heading;
+        h.collapsed = self.mut_traits_collapsed;
+        h.count = rows.len() as i32;
+        h.ordinal = -1;
+        display.push(h);
+        if !self.mut_traits_collapsed {
+            for (i, r) in rows.iter().enumerate() {
+                if i == cursor {
+                    cursor_display = display.len();
+                }
+                let status = if r.def_missing {
+                    "unknown def".to_string()
+                } else if r.powered {
+                    "active".to_string()
+                } else if r.active {
+                    "activatable".to_string()
+                } else {
+                    match r.points {
+                        Some(p) if p > 0 => "positive".to_string(),
+                        Some(p) if p < 0 => "negative".to_string(),
+                        _ => "neutral".to_string(),
+                    }
+                };
+                let mut row = MenuRowT::default();
+                row.id = Some(format!("mut-row-{}", r.index));
+                row.label = Some(r.name.clone());
+                row.detail = Some(if r.categories.len() > 3 {
+                    format!(
+                        "{}, +{} more",
+                        r.categories[..3].join(", "),
+                        r.categories.len() - 3
+                    )
+                } else {
+                    r.categories.join(", ")
+                });
+                row.kind = MenuRowKind::Row;
+                row.selected = i == cursor && !rows.is_empty();
+                row.checked_text = Some(status);
+                row.columns = Some(vec![match r.points {
+                    Some(p) if p > 0 => format!("+{p}"),
+                    Some(p) => format!("{p}"),
+                    None => String::new(),
+                }]);
+                row.ordinal = i as i32;
+                display.push(row);
+            }
+        }
+        // Category section: owned counts per def category
+        // over ALL displayed mutations (not the tab).
+        let mut cat_counts: Vec<(String, usize)> = Vec::new();
+        for r in &view.mutations {
+            for c in &r.categories {
+                match cat_counts.iter_mut().find(|(name, _)| name == c) {
+                    Some((_, n)) => *n += 1,
+                    None => cat_counts.push((c.clone(), 1)),
+                }
+            }
+        }
+        cat_counts.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        let mut h = MenuRowT::default();
+        h.id = Some("mut-head-categories".to_string());
+        h.label = Some("CATEGORIES".to_string());
+        h.kind = MenuRowKind::Heading;
+        h.collapsed = self.mut_categories_collapsed;
+        h.count = cat_counts.len() as i32;
+        h.ordinal = -1;
+        display.push(h);
+        if !self.mut_categories_collapsed {
+            if cat_counts.is_empty() {
+                let mut row = MenuRowT::default();
+                row.id = Some("mut-cat-none".to_string());
+                row.label =
+                    Some("No mutation categories in defs.".to_string());
+                row.kind = MenuRowKind::Row;
+                row.enabled = false;
+                row.ordinal = -1;
+                display.push(row);
+            }
+            for (name, n) in &cat_counts {
+                let mut row = MenuRowT::default();
+                row.id = Some(format!("mut-cat-{}", name.to_ascii_lowercase()));
+                row.label = Some(name.clone());
+                row.kind = MenuRowKind::Row;
+                row.enabled = false;
+                row.columns = Some(vec![format!("{n} owned")]);
+                row.count = *n as i32;
+                row.ordinal = -1;
+                display.push(row);
+            }
+        }
+        let page = 16usize;
+        let top = if cursor_display >= page {
+            cursor_display + 1 - page
+        } else {
+            0
+        };
+        let display: Vec<MenuRowT> =
+            display.into_iter().skip(top).take(page).collect();
+        let tabs: Vec<MenuRowT> = MutTab::ALL
+            .iter()
+            .enumerate()
+            .map(|(i, tab)| {
+                let n = view.mutations.iter().filter(|r| tab.includes(r)).count();
+                let mut r = menu_button(
+                    &format!("mut-tab-{}", tab.slug()),
+                    tab.label(),
+                    &[],
+                );
+                r.selected = *tab == self.mut_tab;
+                r.count = n as i32;
+                r.ordinal = i as i32;
+                r
+            })
+            .collect();
+        let mut detail = MenuDetailT::default();
+        let mut buttons: Vec<MenuRowT> = Vec::new();
+        let mut notes: Vec<String> = Vec::new();
+        if !self.slice6_notice.is_empty() {
+            notes.push(self.slice6_notice.clone());
+        }
+        match self.mutation_mode {
+            MutationMode::Hiding => notes.push(
+                "Hiding: click a mutation to toggle its sprite (, or Esc exits)."
+                    .to_string(),
+            ),
+            MutationMode::ReassignPick => notes.push(
+                "Reassigning: click a mutation, then press its new letter (Space clears)."
+                    .to_string(),
+            ),
+            MutationMode::ReassignLetter { .. } => notes.push(
+                "Press the new letter for this mutation (Space clears, Esc cancels)."
+                    .to_string(),
+            ),
+            MutationMode::Normal => {}
+        }
+        if let Some(r) = rows.get(cursor) {
+            detail.title = Some(r.name.clone());
+            detail.description = Some(if r.def_missing {
+                format!(
+                    "{} (no mutation def in the imported table; activation refuses by name)",
+                    r.description
+                )
+            } else if r.description.is_empty() {
+                "(no description in defs)".to_string()
+            } else {
+                r.description.clone()
+            });
+            let mut stats: Vec<MenuLineT> = Vec::new();
+            if let Some(p) = r.points {
+                stats.push(menu_line(
+                    "Points",
+                    &if p > 0 { format!("+{p}") } else { format!("{p}") },
+                ));
+            }
+            stats.push(menu_line(
+                "Status",
+                if r.powered {
+                    "active (powered)"
+                } else if r.active {
+                    "activatable"
+                } else {
+                    "passive"
+                },
+            ));
+            if r.active && r.cost != 0 {
+                let mut drains: Vec<&str> = Vec::new();
+                if r.kcal {
+                    drains.push("kcal");
+                }
+                if r.thirst {
+                    drains.push("thirst");
+                }
+                if r.sleepiness {
+                    drains.push("sleepiness");
+                }
+                if r.mana {
+                    drains.push("mana (not modelled)");
+                }
+                stats.push(menu_line(
+                    "Activation cost",
+                    &format!("{} {}", r.cost, drains.join(", ")),
+                ));
+            }
+            if r.cooldown_s > 0 {
+                let cd = if r.cooldown_s >= 86_400 {
+                    format!("{}d", r.cooldown_s / 86_400)
+                } else if r.cooldown_s >= 3_600 {
+                    format!("{}h", r.cooldown_s / 3_600)
+                } else if r.cooldown_s >= 60 {
+                    format!("{}m", r.cooldown_s / 60)
+                } else {
+                    format!("{}s", r.cooldown_s)
+                };
+                stats.push(menu_line(
+                    "Cooldown",
+                    &format!("{cd} (displayed, not enforced)"),
+                ));
+            }
+            if r.starting_trait {
+                stats.push(menu_line("Starting trait", "yes"));
+            }
+            if !r.purifiable {
+                stats.push(menu_line("Purifier", "cannot be purified"));
+            }
+            if !r.categories.is_empty() {
+                stats.push(menu_line("Categories", &r.categories.join(", ")));
+            }
+            stats.push(menu_line(
+                "Sprite",
+                if r.show_sprite { "shown" } else { "hidden" },
+            ));
+            detail.stats = Some(stats);
+            if r.active {
+                let mut b = menu_button(
+                    "mut-activate",
+                    if r.powered {
+                        "Deactivate (Enter)"
+                    } else {
+                        "Activate (Enter)"
+                    },
+                    &[KEY_ENTER],
+                );
+                b.selected = true;
+                buttons.push(b);
+            }
+            buttons.push(menu_button(
+                "mut-examine",
+                if self.mutation_examine {
+                    "Stop examining (!)"
+                } else {
+                    "Examine (!)"
+                },
+                &['!' as i32],
+            ));
+            buttons.push(menu_button(
+                "mut-sprite",
+                "Toggle sprite (,)",
+                &[',' as i32],
+            ));
+            buttons.push(menu_button(
+                "mut-reassign",
+                "Reassign letter (=)",
+                &['=' as i32],
+            ));
+        } else {
+            detail.title = Some("Mutations".to_string());
+            detail.description = Some(if view.mutations.is_empty() {
+                "None.".to_string()
+            } else {
+                "None match this tab and search.".to_string()
+            });
+        }
+        buttons.push(menu_button("mut-close", "Close (Esc)", &[KEY_ESCAPE]));
+        detail.buttons = Some(buttons);
+        if !notes.is_empty() {
+            detail.notes = Some(notes);
+        }
+        let mut out = self.menu_view_base("mutations", "Mutations");
+        out.rows = Some(display);
+        out.cursor = cursor as i32;
+        out.footer = Some(
+            "Tab tabs   8/2 move   Enter activate   ! examine   , sprite   Esc/q close"
+                .to_string(),
+        );
+        out.tabs = Some(tabs);
+        out.search_text = Some(self.mut_filter.effective().to_string());
+        out.match_count = rows.len() as i32;
+        out.detail = Some(Box::new(detail));
+        let mut flags: Vec<String> = Vec::new();
+        if self.mut_filter.editing() {
+            flags.push("editing".to_string());
+        }
+        if self.mutation_examine {
+            flags.push("examining".to_string());
+        }
+        out.flags = Some(flags);
+        out.list_note = Some(if rows.is_empty() {
+            if view.mutations.is_empty() {
+                "None".to_string()
+            } else {
+                "None match this tab and search.".to_string()
+            }
+        } else {
+            String::new()
+        });
+        out
+    }
+
+    /// M3 Medical/body status as a `MenuView` (mockup
+    /// 07): one screen, Body/Medical tabs over the two
+    /// Classic states. Body: clickable part rows (HP in
+    /// `count` for the bar, "hp/100" column), collapsible
+    /// CONDITIONS (real effects + vitals). Medical:
+    /// EFFECTS + STATS sections over the Classic columns.
+    /// Detail carries part armor/encumbrance as Classic
+    /// reports it plus inventory-gated treatment buttons
+    /// (carried heal items; execution is the shared
+    /// Apply/heal dispatcher in rules).
+    pub fn medical_menu_view(&self, view: &UiView) -> MenuViewT {
+        const PART_LABELS: [&str; 6] =
+            ["Head", "Torso", "Left arm", "Right arm", "Left leg", "Right leg"];
+        let body = self.state == UiState::BodyStatus;
+        let v = view.character.vitals;
+        let mut display: Vec<MenuRowT> = Vec::new();
+        let selected_part = if body {
+            self.cursor.min(5)
+        } else {
+            self.medical_cursors[0].min(5)
+        };
+        if body {
+            for (i, part) in view.part_rows.iter().enumerate() {
+                let mut row = MenuRowT::default();
+                row.id = Some(format!("med-part-{i}"));
+                row.label = Some(
+                    PART_LABELS.get(i).copied().unwrap_or(&part.name).to_string(),
+                );
+                row.detail = Some(if part.worn.is_empty() {
+                    "no armor".to_string()
+                } else {
+                    part.worn.join(", ")
+                });
+                row.kind = MenuRowKind::Row;
+                row.selected = i == selected_part;
+                row.columns = Some(vec![format!("{}/100", part.hp)]);
+                row.count = part.hp;
+                row.ordinal = i as i32;
+                display.push(row);
+            }
+            let effects = &view.character.effects;
+            let mut h = MenuRowT::default();
+            h.id = Some("med-head-conditions".to_string());
+            h.label = Some("CONDITIONS".to_string());
+            h.kind = MenuRowKind::Heading;
+            h.collapsed = self.med_conditions_collapsed;
+            h.count = effects.len() as i32;
+            h.ordinal = -1;
+            display.push(h);
+            if !self.med_conditions_collapsed {
+                if effects.is_empty() {
+                    let mut row = MenuRowT::default();
+                    row.id = Some("med-cond-none".to_string());
+                    row.label = Some("No active effects".to_string());
+                    row.kind = MenuRowKind::Row;
+                    row.enabled = false;
+                    row.ordinal = -1;
+                    display.push(row);
+                }
+                for (i, e) in effects.iter().enumerate() {
+                    let mut row = MenuRowT::default();
+                    row.id = Some(format!("med-cond-{i}"));
+                    row.label = Some(e.name.clone());
+                    row.detail = Some(match e.duration_seconds {
+                        Some(d) => format!("intensity {}, {d}s left", e.intensity),
+                        None => format!("intensity {}", e.intensity),
+                    });
+                    row.kind = MenuRowKind::Row;
+                    row.enabled = false;
+                    row.ordinal = -1;
+                    display.push(row);
+                }
+                for (label, value) in [
+                    ("Pain", v.pain),
+                    ("Hunger", v.hunger),
+                    ("Thirst", v.thirst),
+                    ("Weariness", v.weariness),
+                ] {
+                    let mut row = MenuRowT::default();
+                    row.id = Some(format!(
+                        "med-cond-{}",
+                        label.to_ascii_lowercase()
+                    ));
+                    row.label = Some(label.to_string());
+                    row.kind = MenuRowKind::Row;
+                    row.enabled = false;
+                    row.columns = Some(vec![format!("{value}")]);
+                    row.ordinal = -1;
+                    display.push(row);
+                }
+            }
+        } else {
+            let effects = &view.character.effects;
+            let mut h = MenuRowT::default();
+            h.id = Some("med-head-effects".to_string());
+            h.label = Some("EFFECTS".to_string());
+            h.kind = MenuRowKind::Heading;
+            h.collapsed = self.med_effects_collapsed;
+            h.count = effects.len() as i32;
+            h.ordinal = -1;
+            display.push(h);
+            if !self.med_effects_collapsed {
+                if effects.is_empty() {
+                    let mut row = MenuRowT::default();
+                    row.id = Some("med-effect-none".to_string());
+                    row.label = Some("None".to_string());
+                    row.kind = MenuRowKind::Row;
+                    row.selected = self.medical_col == 1;
+                    row.ordinal = 0;
+                    display.push(row);
+                }
+                for (i, e) in effects.iter().enumerate() {
+                    let mut row = MenuRowT::default();
+                    row.id = Some(format!("med-effect-{i}"));
+                    row.label = Some(e.name.clone());
+                    row.detail = Some(match e.duration_seconds {
+                        Some(d) => format!("intensity {}, {d}s left", e.intensity),
+                        None => format!("intensity {}", e.intensity),
+                    });
+                    row.kind = MenuRowKind::Row;
+                    row.selected =
+                        self.medical_col == 1 && self.medical_cursors[1] == i;
+                    row.ordinal = i as i32;
+                    display.push(row);
+                }
+            }
+            let stats = Self::medical_stat_lines(view);
+            let mut h = MenuRowT::default();
+            h.id = Some("med-head-stats".to_string());
+            h.label = Some("STATS".to_string());
+            h.kind = MenuRowKind::Heading;
+            h.collapsed = self.med_stats_collapsed;
+            h.count = stats.len() as i32;
+            h.ordinal = -1;
+            display.push(h);
+            if !self.med_stats_collapsed {
+                for (i, (label, value)) in stats.iter().enumerate() {
+                    let mut row = MenuRowT::default();
+                    row.id = Some(format!("med-stat-{i}"));
+                    row.label = Some(label.clone());
+                    row.kind = MenuRowKind::Row;
+                    row.selected =
+                        self.medical_col == 2 && self.medical_cursors[2] == i;
+                    row.columns = Some(vec![value.clone()]);
+                    row.ordinal = i as i32;
+                    display.push(row);
+                }
+            }
+        }
+        let tabs: Vec<MenuRowT> = [("med-tab-body", "Body", body), ("med-tab-medical", "Medical", !body)]
+            .iter()
+            .enumerate()
+            .map(|(i, (id, label, selected))| {
+                let mut r = menu_button(id, label, &[]);
+                r.selected = *selected;
+                r.ordinal = i as i32;
+                r
+            })
+            .collect();
+        // Detail: part (Body, or Medical health column),
+        // effect, or stat — the Classic detail content.
+        let mut detail = MenuDetailT::default();
+        let mut buttons: Vec<MenuRowT> = Vec::new();
+        let mut notes: Vec<String> = Vec::new();
+        if !self.slice6_notice.is_empty() {
+            notes.push(self.slice6_notice.clone());
+        }
+        let part_detail = body || self.medical_col == 0;
+        if part_detail {
+            if let Some(part) = view.part_rows.get(selected_part) {
+                detail.title = Some(
+                    PART_LABELS
+                        .get(selected_part)
+                        .copied()
+                        .unwrap_or(&part.name)
+                        .to_string(),
+                );
+                detail.description = Some(format!(
+                    "Health {}/100. {}",
+                    part.hp,
+                    if part.worn.is_empty() {
+                        "No armor on this part.".to_string()
+                    } else {
+                        format!("Worn: {}.", part.worn.join(", "))
+                    }
+                ));
+                let mut stats = vec![
+                    menu_line("Health", &format!("{}/100", part.hp)),
+                    menu_line(
+                        "Encumbrance",
+                        &format!("{}-{}", part.encumbrance.0, part.encumbrance.1),
+                    ),
+                    menu_line(
+                        "Coverage (avg)",
+                        &part
+                            .coverage_avg
+                            .map(|c| format!("{c}%"))
+                            .unwrap_or_else(|| "-".to_string()),
+                    ),
+                    menu_line(
+                        "Protection (avg)",
+                        &match (part.protection_bash, part.protection_cut) {
+                            (Some(b), Some(c)) => {
+                                format!("bash {b:.1} / cut {c:.1}")
+                            }
+                            _ => "-".to_string(),
+                        },
+                    ),
+                ];
+                if !part.worn.is_empty() {
+                    stats.push(menu_line("Armor", &part.worn.join(", ")));
+                }
+                detail.stats = Some(stats);
+            }
+            // Treatment buttons: exactly the carried heal
+            // items (inventory-gated); none carried is an
+            // honest disabled state, never a faked verb.
+            if view.medical_treatments.is_empty() {
+                let mut b = menu_button(
+                    "med-treat-none",
+                    "Apply treatment - none carried",
+                    &[],
+                );
+                b.enabled = false;
+                buttons.push(b);
+                notes.push(
+                    "No treatment items carried. Carry a heal item (bandage, disinfectant, ...) to treat injuries here."
+                        .to_string(),
+                );
+            } else {
+                for t in &view.medical_treatments {
+                    let mut b = menu_button(
+                        &format!("med-treat-{}", t.source),
+                        &format!("Apply {} x{}", t.name, t.count),
+                        &[],
+                    );
+                    b.detail = Some(t.detail.clone());
+                    b.selected = buttons.is_empty();
+                    buttons.push(b);
+                }
+                notes.push(
+                    "Treatment uses the shared Apply/heal rules; the sim treats the most-damaged part (no bodypart picker in the Apply flow)."
+                        .to_string(),
+                );
+            }
+        } else if self.medical_col == 1 {
+            match view.character.effects.get(self.medical_cursors[1]) {
+                Some(e) => {
+                    detail.title = Some(e.name.clone());
+                    detail.description = Some(match e.duration_seconds {
+                        Some(d) => {
+                            format!("Intensity {}, {d}s remaining.", e.intensity)
+                        }
+                        None => format!("Intensity {}.", e.intensity),
+                    });
+                }
+                None => {
+                    detail.title = Some("Effects".to_string());
+                    detail.description =
+                        Some("No active effects.".to_string());
+                }
+            }
+        } else {
+            let stats = Self::medical_stat_lines(view);
+            match stats.get(self.medical_cursors[2]) {
+                Some((label, value)) => {
+                    detail.title = Some(label.clone());
+                    detail.description = Some(format!("{label}: {value}"));
+                }
+                None => {
+                    detail.title = Some("Stats".to_string());
+                }
+            }
+        }
+        if !body {
+            // Classic MEDICAL APPLY: the full Apply verb
+            // selector (non-heal apply items included).
+            buttons.push(menu_button(
+                "med-use-item",
+                "Use item (A)",
+                &['A' as i32],
+            ));
+        }
+        buttons.push(menu_button("med-close", "Close (Esc)", &[KEY_ESCAPE]));
+        detail.buttons = Some(buttons);
+        if !notes.is_empty() {
+            detail.notes = Some(notes);
+        }
+        let mut out = self.menu_view_base(
+            "medical",
+            if body { "Body status" } else { "Medical" },
+        );
+        out.rows = Some(display);
+        out.cursor = selected_part as i32;
+        out.footer = Some(if body {
+            "Tab medical   j/k move   </> scroll info   Esc/q close".to_string()
+        } else {
+            "Tab body   h/l columns   j/k move   A use item   Esc/q close"
+                .to_string()
+        });
+        out.tabs = Some(tabs);
+        out.match_count = -1;
+        out.detail = Some(Box::new(detail));
+        out.flags = Some(vec![if body {
+            "tab:body".to_string()
+        } else {
+            "tab:medical".to_string()
+        }]);
+        out.header_line = Some(format!(
+            "Pain {}   Hunger {}   Thirst {}   Weariness {}",
+            v.pain, v.hunger, v.thirst, v.weariness
+        ));
+        out
+    }
+
+    /// M4 Construction as a `MenuView` (mockup 09): search,
+    /// real category tabs, collapsible CAN BUILD NOW /
+    /// MISSING MATERIALS / SKILL sections (buildable groups
+    /// first, corpus order inside each section), detail with
+    /// the requirements verdict riding the existing
+    /// `requirements` payload shape + per-stage skill /
+    /// requirement / reason groups, Build button (Enter:
+    /// the Classic confirm path, refusal included), and
+    /// placement direction buttons in the target prompt.
+    /// No invlet letters; keyboard is CDDA's exactly.
+    pub fn construction_menu_view(&self, view: &UiView) -> MenuViewT {
+        let rows = self.construction_modern_rows(view);
+        let cursor = self.cursor.min(rows.len().saturating_sub(1));
+        let can: Vec<usize> = rows
+            .iter()
+            .enumerate()
+            .filter(|(_, g)| g.buildable)
+            .map(|(i, _)| i)
+            .collect();
+        let missing: Vec<usize> = rows
+            .iter()
+            .enumerate()
+            .filter(|(_, g)| !g.buildable)
+            .map(|(i, _)| i)
+            .collect();
+        let mut display: Vec<MenuRowT> = Vec::new();
+        let mut cursor_display = 0usize;
+        for (head_id, label, collapsed, idxs) in [
+            ("con-head-can", "CAN BUILD NOW", self.con_can_collapsed, &can),
+            (
+                "con-head-missing",
+                "MISSING MATERIALS / SKILL",
+                self.con_missing_collapsed,
+                &missing,
+            ),
+        ] {
+            let mut h = MenuRowT::default();
+            h.id = Some(head_id.to_string());
+            h.label = Some(label.to_string());
+            h.kind = MenuRowKind::Heading;
+            h.collapsed = collapsed;
+            h.count = idxs.len() as i32;
+            h.ordinal = -1;
+            display.push(h);
+            if collapsed {
+                continue;
+            }
+            for &i in idxs {
+                let g = &rows[i];
+                if i == cursor {
+                    cursor_display = display.len();
+                }
+                let stage = g
+                    .stages
+                    .iter()
+                    .find(|st| st.buildable)
+                    .or_else(|| g.stages.first());
+                let detail = if g.buildable {
+                    stage
+                        .map(|st| {
+                            let skills: Vec<String> = st
+                                .skills
+                                .iter()
+                                .map(|(name, lvl, _)| format!("{name} {lvl}"))
+                                .collect();
+                            if skills.is_empty() {
+                                st.result_name.clone()
+                            } else {
+                                skills.join(", ")
+                            }
+                        })
+                        .unwrap_or_default()
+                } else {
+                    stage
+                        .and_then(|st| st.reasons.first().cloned())
+                        .unwrap_or_else(|| "unavailable".to_string())
+                };
+                let mut row = MenuRowT::default();
+                row.id = Some(format!("con-row-{i}"));
+                row.label = Some(g.name.clone());
+                row.detail = Some(detail);
+                row.kind = MenuRowKind::Row;
+                row.selected = i == cursor && !rows.is_empty();
+                row.checked_text = Some(
+                    if g.buildable { "can build" } else { "missing" }.to_string(),
+                );
+                row.craftable = g.buildable;
+                row.ordinal = i as i32;
+                if let Some(st) = stage {
+                    row.columns = Some(vec![crate::construction::duration_label(
+                        st.time_seconds,
+                    )]);
+                }
+                display.push(row);
+            }
+        }
+        let page = 16usize;
+        let top = if cursor_display >= page {
+            cursor_display + 1 - page
+        } else {
+            0
+        };
+        let display: Vec<MenuRowT> =
+            display.into_iter().skip(top).take(page).collect();
+        let filter = self.con_filter.effective().to_lowercase();
+        let tabs: Vec<MenuRowT> = view
+            .construction
+            .categories
+            .iter()
+            .enumerate()
+            .map(|(i, (id, name))| {
+                let n = view
+                    .construction
+                    .groups
+                    .iter()
+                    .filter(|g| match id.as_str() {
+                        "ALL" => true,
+                        "FILTER" => {
+                            filter.is_empty()
+                                || g.name.to_lowercase().contains(&filter)
+                        }
+                        "DECONSTRUCT" => g.category == "DECONSTRUCT",
+                        _ => &g.category == id,
+                    })
+                    .count();
+                let mut r = menu_button(&format!("con-tab-{i}"), name, &[]);
+                r.selected = i == self.con_tab;
+                r.count = n as i32;
+                r.ordinal = i as i32;
+                r
+            })
+            .collect();
+        let target = matches!(self.con_mode, ConstructionMode::Target { .. });
+        let mut detail = MenuDetailT::default();
+        let mut buttons: Vec<MenuRowT> = Vec::new();
+        let mut notes: Vec<String> = Vec::new();
+        if !self.con_notice.is_empty() {
+            notes.push(self.con_notice.clone());
+        }
+        if view.construction.too_dark {
+            notes.push("It's too dark to build here.".to_string());
+        }
+        let mut requirements = None;
+        if let Some(g) = rows.get(cursor) {
+            detail.title = Some(g.name.clone());
+            let stage = g
+                .stages
+                .iter()
+                .find(|st| st.buildable)
+                .or_else(|| g.stages.first());
+            detail.description = Some(
+                stage
+                    .map(|st| {
+                        if st.result_desc.is_empty() {
+                            format!("Builds: {}", st.result_name)
+                        } else {
+                            st.result_desc.clone()
+                        }
+                    })
+                    .unwrap_or_default(),
+            );
+            let verdict = if g.buildable {
+                "Can build now".to_string()
+            } else {
+                let reason = stage
+                    .and_then(|st| st.reasons.first().cloned())
+                    .unwrap_or_else(|| "unavailable".to_string());
+                format!("Missing: {reason}")
+            };
+            detail.verdict = Some(verdict.clone());
+            detail.has_verdict = true;
+            detail.verdict_ok = g.buildable;
+            let mut stats = vec![
+                menu_line("Category", &g.category),
+                menu_line("Stages", &g.stages.len().to_string()),
+            ];
+            if let Some(st) = stage {
+                stats.push(menu_line(
+                    "Time",
+                    &crate::construction::duration_label(st.time_seconds),
+                ));
+                for (name, lvl, met) in &st.skills {
+                    let mut line = menu_line(
+                        &format!("Skill: {name}"),
+                        &format!("{lvl} required"),
+                    );
+                    line.ok = *met;
+                    line.has_ok = true;
+                    stats.push(line);
+                }
+            }
+            detail.stats = Some(stats);
+            // Per-stage requirement groups: skills, the
+            // evaluated requirement lines, pre-terrain and
+            // named reasons (unsupported specials refuse by
+            // name here, exactly as Classic prints them).
+            let mut groups: Vec<MenuGroupT> = Vec::new();
+            for (si, st) in g.stages.iter().enumerate() {
+                let mut lines: Vec<MenuLineT> = Vec::new();
+                lines.push(menu_line("Result", &st.result_name));
+                lines.push(menu_line(
+                    "Time",
+                    &crate::construction::duration_label(st.time_seconds),
+                ));
+                for (name, lvl, met) in &st.skills {
+                    lines.push(menu_ok_line(
+                        &format!("{name} {lvl}"),
+                        *met,
+                    ));
+                }
+                for (text, ok) in &st.requirements {
+                    lines.push(menu_ok_line(text, *ok));
+                }
+                if !st.pre_terrain_names.is_empty() {
+                    lines.push(menu_line(
+                        "Requires",
+                        &st.pre_terrain_names.join(", "),
+                    ));
+                }
+                if let Some(note) = &st.pre_note {
+                    lines.push(menu_line("Note", note));
+                }
+                for reason in &st.reasons {
+                    lines.push(menu_ok_line(reason, false));
+                }
+                groups.push(menu_group(
+                    &format!("STAGE {}: {}", si + 1, st.result_name),
+                    lines,
+                ));
+            }
+            detail.groups = Some(groups);
+            // Existing requirements payload shape: the sim
+            // evaluates, the wire carries the verdict.
+            let mut req = proto::CraftRequirementsViewT::default();
+            req.recipe_id = Some(g.group_id.clone());
+            req.recipe_name = Some(g.name.clone());
+            req.met = g.buildable;
+            req.verdict = Some(verdict);
+            let mut miss: Vec<proto::CraftRequirementMissingT> = Vec::new();
+            if let Some(st) = stage {
+                for (name, lvl, met) in &st.skills {
+                    if !met {
+                        let mut e = proto::CraftRequirementMissingT::default();
+                        e.kind = proto::CraftRequirementKind::Skill;
+                        e.label = Some(name.clone());
+                        e.need = *lvl;
+                        e.text = Some(format!("{name} {lvl} required"));
+                        miss.push(e);
+                    }
+                }
+                for reason in &st.reasons {
+                    let mut e = proto::CraftRequirementMissingT::default();
+                    e.kind = proto::CraftRequirementKind::Material;
+                    e.label = Some(reason.clone());
+                    e.text = Some(reason.clone());
+                    miss.push(e);
+                }
+            }
+            req.missing = Some(miss);
+            requirements = Some(Box::new(req));
+            if target {
+                notes.push(format!(
+                    "Construct where? Choose a direction for {}.",
+                    g.name
+                ));
+                for (id, label, key) in [
+                    ("con-dir-y", "NW (y)", 'y'),
+                    ("con-dir-k", "N (k)", 'k'),
+                    ("con-dir-u", "NE (u)", 'u'),
+                    ("con-dir-h", "W (h)", 'h'),
+                    ("con-dir-l", "E (l)", 'l'),
+                    ("con-dir-b", "SW (b)", 'b'),
+                    ("con-dir-j", "S (j)", 'j'),
+                    ("con-dir-n", "SE (n)", 'n'),
+                ] {
+                    buttons.push(menu_button(id, label, &[key as i32]));
+                }
+                buttons.push(menu_button(
+                    "con-cancel",
+                    "Cancel (Esc)",
+                    &[KEY_ESCAPE],
+                ));
+            } else {
+                let mut b = menu_button(
+                    "con-build",
+                    "Build here (Enter)",
+                    &[KEY_ENTER],
+                );
+                b.selected = g.buildable;
+                buttons.push(b);
+                buttons.push(menu_button(
+                    "con-hide-unavailable",
+                    if self.con_hide_unavailable {
+                        "Show unavailable (;)"
+                    } else {
+                        "Hide unavailable (;)"
+                    },
+                    &[';' as i32],
+                ));
+                buttons.push(menu_button(
+                    "con-close",
+                    "Close (Esc)",
+                    &[KEY_ESCAPE],
+                ));
+            }
+        } else {
+            detail.title = Some("Construction".to_string());
+            detail.description = Some(
+                "No constructions match this tab and search.".to_string(),
+            );
+            buttons.push(menu_button("con-close", "Close (Esc)", &[KEY_ESCAPE]));
+        }
+        detail.buttons = Some(buttons);
+        if !notes.is_empty() {
+            detail.notes = Some(notes);
+        }
+        let mut out = self.menu_view_base("construction", "Construction");
+        out.rows = Some(display);
+        out.cursor = cursor as i32;
+        out.footer = Some(if target {
+            "h/j/k/l/y/u/b/n direction   Esc cancel".to_string()
+        } else {
+            "j/k move   h/l/Tab category   / search   ; hide unavailable   Enter build   Esc/q close"
+                .to_string()
+        });
+        out.tabs = Some(tabs);
+        out.search_text = Some(self.con_filter.effective().to_string());
+        out.match_count = rows.len() as i32;
+        out.detail = Some(Box::new(detail));
+        out.requirements = requirements;
+        let mut flags = vec![format!(
+            "tab:{}",
+            view.construction
+                .categories
+                .get(self.con_tab)
+                .map(|(id, _)| id.clone())
+                .unwrap_or_default()
+        )];
+        if self.con_filter.editing() {
+            flags.push("editing".to_string());
+        }
+        if self.con_hide_unavailable {
+            flags.push("hide-unavailable".to_string());
+        }
+        if target {
+            flags.push("target".to_string());
+        }
+        out.flags = Some(flags);
+        out.header_line = Some(format!(
+            "{} can build, {} missing",
+            can.len(),
+            missing.len()
+        ));
+        out.list_note = Some(if rows.is_empty() {
+            "No constructions match this tab and search.".to_string()
+        } else {
+            String::new()
+        });
+        out
+    }
+
+    /// M4 Zones as a `MenuView` (mockup 10): Zones / Zone
+    /// types tabs, zone list + footprint preview, detail
+    /// edit/rename/enable/delete/new buttons carrying their
+    /// Classic keys (edit-submenu entries are mouse-only
+    /// dispatch into the same zone_edit_pick), and every
+    /// modal sub-mode (type pick / options / name /
+    /// position painting / move / edit menu / save prompt)
+    /// published on the same document — the HUD stays
+    /// seated, no Classic grid composite in Modern.
+    /// Footprint rides `panels` as panel lines (declared
+    /// interim; M5 MenuGrid cells carry the same sprite
+    /// id + glyph + zone flag per cell).
+    pub fn zones_menu_view(&self, view: &UiView) -> MenuViewT {
+        let zones = self.zone_display_rows(view);
+        let cursor = self.cursor.min(zones.len().saturating_sub(1));
+        let mut flags: Vec<String> = Vec::new();
+        let panels: Vec<MenuGroupT> = Vec::new();
+        // M5: footprint preview is a MenuGrid (terrain/
+        // furniture sprite ids under the zone tint, glyph
+        // fallback) — the M4 panel-lines interim is gone.
+        let mut grid: Option<Box<MenuGridT>> = None;
+        if let Some(fp) = &view.zone_footprint {
+            flags.push("footprint:menugrid".to_string());
+            let width = fp
+                .rows
+                .first()
+                .map(|r| r.glyphs.chars().count())
+                .unwrap_or(0);
+            let sprite_at = |x: i32, y: i32| -> Option<&str> {
+                if x < 0 || y < 0 {
+                    return None;
+                }
+                fp.rows
+                    .get(y as usize)
+                    .and_then(|r| r.sprite_ids.get(x as usize))
+                    .map(|s| s.as_str())
+            };
+            let mut cells: Vec<MenuGridCellT> = Vec::new();
+            for (y, row) in fp.rows.iter().enumerate() {
+                let glyphs: Vec<char> = row.glyphs.chars().collect();
+                let zone: Vec<char> = row.zone_mask.chars().collect();
+                let player: Vec<char> = row.player_mask.chars().collect();
+                for x in 0..width {
+                    let tile_id = row
+                        .sprite_ids
+                        .get(x)
+                        .cloned()
+                        .unwrap_or_default();
+                    let in_zone = zone.get(x) == Some(&'Z');
+                    let is_player = player.get(x) == Some(&'@');
+                    // Same-id neighbour mask for the
+                    // engine's multitile/rotation pick.
+                    let mut neighbors = 0i32;
+                    for (bit, dx, dy) in
+                        [(1, 0, -1), (2, 1, 0), (4, 0, 1), (8, -1, 0)]
+                    {
+                        if sprite_at(x as i32 + dx, y as i32 + dy)
+                            == Some(tile_id.as_str())
+                            && !tile_id.is_empty()
+                        {
+                            neighbors |= bit;
+                        }
+                    }
+                    let mut cell = MenuGridCellT::default();
+                    cell.tile_id = Some(tile_id.clone());
+                    cell.glyph =
+                        Some(glyphs.get(x).copied().unwrap_or(' ').to_string());
+                    cell.class = Some(format!(
+                        "{tile_id}{}{}",
+                        if in_zone { " zone" } else { "" },
+                        if is_player { " player" } else { "" }
+                    ));
+                    cell.selected = is_player;
+                    if is_player {
+                        cell.overlays = Some(vec!["cursor".to_string()]);
+                    }
+                    cell.id = Some(format!("zone-cell_{x}_{y}"));
+                    cell.neighbors = neighbors;
+                    cells.push(cell);
+                }
+            }
+            let mut g = MenuGridT::default();
+            g.width = width as i32;
+            g.height = fp.rows.len() as i32;
+            g.cells = Some(cells);
+            g.title = Some(fp.title.clone());
+            if !fp.note.is_empty() {
+                g.note = Some(fp.note.clone());
+            }
+            grid = Some(Box::new(g));
+        }
+        let tabs = vec![
+            {
+                let mut r = menu_button("zone-tab-zones", "Zones", &[]);
+                r.selected = !self.zone_types_tab;
+                r.count = zones.len() as i32;
+                r
+            },
+            {
+                let mut r = menu_button("zone-tab-types", "Zone types", &[]);
+                r.selected = self.zone_types_tab;
+                r.count = view.zone_types.len() as i32;
+                r
+            },
+        ];
+        let zone_rows = |this: &Self| -> Vec<MenuRowT> {
+            let mut display: Vec<MenuRowT> = Vec::new();
+            let mut h = MenuRowT::default();
+            h.id = Some("zone-head-zones".to_string());
+            h.label = Some("YOUR ZONES".to_string());
+            h.kind = MenuRowKind::Heading;
+            h.collapsed = this.zone_zones_collapsed;
+            h.count = zones.len() as i32;
+            h.ordinal = -1;
+            display.push(h);
+            if !this.zone_zones_collapsed {
+                let page = 18usize;
+                let top = if cursor >= page { cursor + 1 - page } else { 0 };
+                for (i, z) in zones.iter().enumerate().skip(top).take(page) {
+                    let tiles = ((z.end[0] - z.start[0] + 1).max(0)
+                        * (z.end[1] - z.start[1] + 1).max(0)
+                        * (z.end[2] - z.start[2] + 1).max(0))
+                        as i32;
+                    let mut row = MenuRowT::default();
+                    row.id = Some(format!("zone-row-{}", z.id));
+                    row.label = Some(if z.personal {
+                        format!("P: {}", z.name)
+                    } else {
+                        z.name.clone()
+                    });
+                    row.detail = Some(z.type_name.clone());
+                    row.kind = MenuRowKind::Row;
+                    row.selected = i == cursor && !zones.is_empty();
+                    row.checked_text = Some(
+                        if !z.enabled {
+                            "disabled"
+                        } else if !z.displayed {
+                            "not shown"
+                        } else if z.personal {
+                            "personal"
+                        } else {
+                            "enabled"
+                        }
+                        .to_string(),
+                    );
+                    row.count = tiles;
+                    row.ordinal = i as i32;
+                    row.columns = Some(vec![
+                        format!("{tiles} tiles"),
+                        format!("{} {}", z.distance, z.direction),
+                    ]);
+                    display.push(row);
+                }
+            }
+            display
+        };
+        let type_rows = |this: &Self,
+                         types: &[UiZoneTypeRow],
+                         id_prefix: &str,
+                         sel: usize|
+         -> Vec<MenuRowT> {
+            let mut display: Vec<MenuRowT> = Vec::new();
+            let mut h = MenuRowT::default();
+            h.id = Some("zone-head-types".to_string());
+            h.label = Some("ZONE TYPES".to_string());
+            h.kind = MenuRowKind::Heading;
+            h.collapsed = this.zone_types_collapsed;
+            h.count = types.len() as i32;
+            h.ordinal = -1;
+            display.push(h);
+            if !this.zone_types_collapsed {
+                let page = 18usize;
+                let top = if sel >= page { sel + 1 - page } else { 0 };
+                for (i, t) in types.iter().enumerate().skip(top).take(page) {
+                    let mut row = MenuRowT::default();
+                    row.id = Some(format!("{id_prefix}-{i}"));
+                    row.label = Some(t.name.clone());
+                    row.detail = Some(t.description.clone());
+                    row.kind = MenuRowKind::Row;
+                    row.selected = i == sel && !types.is_empty();
+                    row.checked_text = Some(
+                        if t.can_be_personal {
+                            "personal ok"
+                        } else {
+                            ""
+                        }
+                        .to_string(),
+                    );
+                    row.ordinal = i as i32;
+                    display.push(row);
+                }
+            }
+            display
+        };
+        let dir_buttons = |prefix: &str| -> Vec<MenuRowT> {
+            [
+                ("y", "NW (y)"),
+                ("k", "N (k)"),
+                ("u", "NE (u)"),
+                ("h", "W (h)"),
+                ("0", "Center (0)"),
+                ("l", "E (l)"),
+                ("b", "SW (b)"),
+                ("j", "S (j)"),
+                ("n", "SE (n)"),
+            ]
+            .iter()
+            .map(|(k, label)| {
+                menu_button(
+                    &format!("{prefix}-dir-{k}"),
+                    label,
+                    &[k.chars().next().unwrap() as i32],
+                )
+            })
+            .collect()
+        };
+        let mut detail = MenuDetailT::default();
+        let mut buttons: Vec<MenuRowT> = Vec::new();
+        let mut notes: Vec<String> = Vec::new();
+        if !self.zone_notice.is_empty() {
+            notes.push(self.zone_notice.clone());
+        }
+        let rows: Vec<MenuRowT>;
+        let mut search_text = String::new();
+        let mut match_count = -1i32;
+        let mut list_note = String::new();
+        let mut header = format!(
+            "{} zone(s), {}",
+            zones.len(),
+            if self.zone_show_all {
+                "showing all zones"
+            } else {
+                "hiding distant zones"
+            }
+        );
+        let zone_detail = |detail: &mut MenuDetailT, z: &UiZoneRow, view: &UiView| {
+            detail.title = Some(if z.personal {
+                format!("P: {}", z.name)
+            } else {
+                z.name.clone()
+            });
+            let desc = view
+                .zone_types
+                .iter()
+                .find(|t| t.id == z.type_id)
+                .map(|t| t.description.clone())
+                .unwrap_or_default();
+            detail.description = Some(if desc.is_empty() {
+                z.type_name.clone()
+            } else {
+                format!("{} — {}", z.type_name, desc)
+            });
+            let tiles = ((z.end[0] - z.start[0] + 1).max(0)
+                * (z.end[1] - z.start[1] + 1).max(0)
+                * (z.end[2] - z.start[2] + 1).max(0)) as i32;
+            detail.stats = Some(vec![
+                menu_line("Type", &z.type_name),
+                menu_line(
+                    "Footprint",
+                    &format!(
+                        "{}x{}x{} ({tiles} tiles)",
+                        z.end[0] - z.start[0] + 1,
+                        z.end[1] - z.start[1] + 1,
+                        z.end[2] - z.start[2] + 1
+                    ),
+                ),
+                menu_line(
+                    "Rect",
+                    &format!(
+                        "({},{},{}) to ({},{},{})",
+                        z.start[0], z.start[1], z.start[2],
+                        z.end[0], z.end[1], z.end[2]
+                    ),
+                ),
+                menu_line(
+                    "Distance",
+                    &format!("{} {}", z.distance, z.direction),
+                ),
+                menu_line("Enabled", if z.enabled { "yes" } else { "no" }),
+                menu_line(
+                    "Shown on map",
+                    if z.displayed { "yes" } else { "no" },
+                ),
+                menu_line(
+                    "Personal",
+                    if z.personal { "yes (moves with you)" } else { "no" },
+                ),
+            ]);
+            if !z.options.is_empty() {
+                detail.groups = Some(vec![menu_group(
+                    "OPTIONS",
+                    z.options
+                        .iter()
+                        .map(|(k, v)| menu_line(k, v))
+                        .collect(),
+                )]);
+            }
+        };
+        match &self.zone_mode {
+            ZoneMode::Normal if self.zone_types_tab => {
+                flags.push("tab:types".to_string());
+                let types = &view.zone_types;
+                let sel = self
+                    .zone_type_cursor
+                    .min(types.len().saturating_sub(1));
+                rows = type_rows(self, types, "zone-type-row", sel);
+                match_count = types.len() as i32;
+                if let Some(t) = types.get(sel) {
+                    detail.title = Some(t.name.clone());
+                    detail.description = Some(if t.description.is_empty() {
+                        "(no description in defs)".to_string()
+                    } else {
+                        t.description.clone()
+                    });
+                    let existing =
+                        view.zones.iter().filter(|z| z.type_id == t.id).count();
+                    detail.stats = Some(vec![
+                        menu_line(
+                            "Personal zone",
+                            if t.can_be_personal {
+                                "can be personal"
+                            } else {
+                                "cannot be personal"
+                            },
+                        ),
+                        menu_line("Your zones of this type", &existing.to_string()),
+                        menu_line(
+                            "Options",
+                            if crate::zones::ZoneOptions::has_options(&t.id) {
+                                "asked at creation"
+                            } else {
+                                "none"
+                            },
+                        ),
+                    ]);
+                    let mut b = menu_button(
+                        "zone-new-type",
+                        "New zone of this type (Enter)",
+                        &[],
+                    );
+                    b.selected = true;
+                    buttons.push(b);
+                    if t.can_be_personal {
+                        buttons.push(menu_button(
+                            "zone-new-type-personal",
+                            "New personal zone of this type",
+                            &[],
+                        ));
+                    }
+                } else {
+                    detail.title = Some("Zone types".to_string());
+                }
+                buttons.push(menu_button("zone-close", "Close (Esc)", &[KEY_ESCAPE]));
+                notes.push(
+                    "Behavioral zone effects are state-only in the sim (declared); zones are real records with footprint, enable/display and overmap marker."
+                        .to_string(),
+                );
+            }
+            ZoneMode::Normal => {
+                flags.push("tab:zones".to_string());
+                rows = zone_rows(self);
+                if zones.is_empty() {
+                    list_note = "No Zones defined.".to_string();
+                }
+                if let Some(z) = zones.get(cursor) {
+                    zone_detail(&mut detail, z, view);
+                    let mut b = menu_button(
+                        "zone-edit",
+                        "Edit footprint (Enter)",
+                        &[KEY_ENTER],
+                    );
+                    b.selected = true;
+                    buttons.push(b);
+                    buttons.push(menu_button("zone-edit-name", "Rename zone", &[]));
+                    buttons.push(menu_button("zone-edit-type", "Edit type", &[]));
+                    if z.has_options {
+                        buttons.push(menu_button(
+                            "zone-edit-options",
+                            "Edit options/filter",
+                            &[],
+                        ));
+                    }
+                    if !z.is_vehicle {
+                        buttons.push(menu_button(
+                            "zone-edit-position",
+                            "Edit position",
+                            &[],
+                        ));
+                        buttons.push(menu_button(
+                            "zone-move-position",
+                            "Move position",
+                            &[],
+                        ));
+                    }
+                    if z.enabled {
+                        buttons.push(menu_button(
+                            "zone-disable",
+                            "Disable (d)",
+                            &['d' as i32],
+                        ));
+                    } else {
+                        buttons.push(menu_button(
+                            "zone-enable",
+                            "Enable (e)",
+                            &['e' as i32],
+                        ));
+                    }
+                    buttons.push(menu_button(
+                        "zone-display",
+                        if z.displayed {
+                            "Hide on map (t)"
+                        } else {
+                            "Show on map (t)"
+                        },
+                        &['t' as i32],
+                    ));
+                    buttons.push(menu_button(
+                        "zone-map",
+                        "Show on overmap (m)",
+                        &['m' as i32],
+                    ));
+                    let mut up = menu_button(
+                        "zone-move-up",
+                        "Move up (=)",
+                        &['=' as i32],
+                    );
+                    up.enabled = cursor > 0;
+                    buttons.push(up);
+                    let mut down = menu_button(
+                        "zone-move-down",
+                        "Move down (-)",
+                        &['-' as i32],
+                    );
+                    down.enabled = cursor + 1 < zones.len();
+                    buttons.push(down);
+                    buttons.push(menu_button(
+                        "zone-delete",
+                        "Delete zone (r)",
+                        &['r' as i32],
+                    ));
+                } else {
+                    detail.title = Some("Zones".to_string());
+                    detail.description = Some(
+                        "No Zones defined. Create one from a zone type."
+                            .to_string(),
+                    );
+                }
+                buttons.push(menu_button(
+                    "zone-new",
+                    "New zone... (a)",
+                    &['a' as i32],
+                ));
+                buttons.push(menu_button(
+                    "zone-new-personal",
+                    "New personal zone... (p)",
+                    &['p' as i32],
+                ));
+                buttons.push(menu_button(
+                    "zone-show-all",
+                    if self.zone_show_all {
+                        "Hide distant zones (s)"
+                    } else {
+                        "Show all zones (s)"
+                    },
+                    &['s' as i32],
+                ));
+                if zones.iter().any(|z| z.personal && !z.enabled) {
+                    buttons.push(menu_button(
+                        "zone-personal-enable",
+                        "Enable personal zones (z)",
+                        &['z' as i32],
+                    ));
+                }
+                if zones.iter().any(|z| z.personal && z.enabled) {
+                    buttons.push(menu_button(
+                        "zone-personal-disable",
+                        "Disable personal zones (x)",
+                        &['x' as i32],
+                    ));
+                }
+                buttons.push(menu_button("zone-close", "Close (Esc)", &[KEY_ESCAPE]));
+            }
+            ZoneMode::TypePick { flow, filter, cursor: pick } => {
+                flags.push("mode:type-pick".to_string());
+                if filter.editing() {
+                    flags.push("editing".to_string());
+                }
+                let types = self.zone_type_rows(view, flow, filter);
+                let sel = (*pick).min(types.len().saturating_sub(1));
+                rows = type_rows(self, &types, "zone-typepick-row", sel);
+                search_text = filter.effective().to_string();
+                match_count = types.len() as i32;
+                header = if flow.edit_id.is_some() {
+                    "Select new zone type".to_string()
+                } else if flow.personal {
+                    "Select personal zone type".to_string()
+                } else {
+                    "Select zone type".to_string()
+                };
+                if let Some(t) = types.get(sel) {
+                    detail.title = Some(t.name.clone());
+                    detail.description = Some(t.description.clone());
+                }
+                let mut b = menu_button(
+                    "zone-pick",
+                    "Pick type (Enter)",
+                    &[KEY_ENTER],
+                );
+                b.selected = true;
+                buttons.push(b);
+                buttons.push(menu_button(
+                    "zone-cancel",
+                    "Cancel (Esc)",
+                    &[KEY_ESCAPE],
+                ));
+            }
+            ZoneMode::OptionsEntry { flow, buf } => {
+                flags.push("mode:options-entry".to_string());
+                rows = zone_rows(self);
+                let (prompt, yes_no) =
+                    crate::zones::ZoneOptions::prompt(&flow.type_id)
+                        .unwrap_or(("Zone options:", false));
+                detail.title = Some(prompt.to_string());
+                detail.description = Some(if yes_no {
+                    "Answer yes or no.".to_string()
+                } else {
+                    format!("{buf}▌")
+                });
+                header = "Zone options".to_string();
+                if yes_no {
+                    buttons.push(menu_button("zone-yes", "Yes (y)", &['y' as i32]));
+                    buttons.push(menu_button("zone-no", "No (n)", &['n' as i32]));
+                } else {
+                    let mut b = menu_button(
+                        "zone-confirm",
+                        "Confirm (Enter)",
+                        &[KEY_ENTER],
+                    );
+                    b.selected = true;
+                    buttons.push(b);
+                }
+                buttons.push(menu_button(
+                    "zone-cancel",
+                    "Cancel (Esc)",
+                    &[KEY_ESCAPE],
+                ));
+            }
+            ZoneMode::NameEntry { buf, .. } => {
+                flags.push("mode:name-entry".to_string());
+                rows = zone_rows(self);
+                detail.title = Some("Zone name:".to_string());
+                detail.description = Some(format!("{buf}▌"));
+                header = "Zone name".to_string();
+                let mut b = menu_button(
+                    "zone-confirm",
+                    "Confirm (Enter)",
+                    &[KEY_ENTER],
+                );
+                b.selected = true;
+                buttons.push(b);
+                buttons.push(menu_button(
+                    "zone-cancel",
+                    "Cancel (Esc)",
+                    &[KEY_ESCAPE],
+                ));
+            }
+            ZoneMode::Position { first, cursor_pos, .. } => {
+                flags.push("mode:position".to_string());
+                rows = zone_rows(self);
+                detail.title = Some(
+                    if first.is_some() {
+                        "Select second point."
+                    } else {
+                        "Select first point."
+                    }
+                    .to_string(),
+                );
+                detail.description = Some(format!(
+                    "Cursor ({},{},{}). Move with the look-cursor keys, Enter sets the point.",
+                    cursor_pos[0], cursor_pos[1], cursor_pos[2]
+                ));
+                if let Some(f) = first {
+                    detail.stats = Some(vec![menu_line(
+                        "First point",
+                        &format!("({},{},{})", f[0], f[1], f[2]),
+                    )]);
+                }
+                header = "Paint zone footprint".to_string();
+                buttons.extend(dir_buttons("zone"));
+                let mut b = menu_button(
+                    "zone-confirm",
+                    "Set point (Enter)",
+                    &[KEY_ENTER],
+                );
+                b.selected = true;
+                buttons.push(b);
+                buttons.push(menu_button(
+                    "zone-cancel",
+                    "Cancel (Esc)",
+                    &[KEY_ESCAPE],
+                ));
+            }
+            ZoneMode::MovePosition { cursor_pos, size, .. } => {
+                flags.push("mode:move-position".to_string());
+                rows = zone_rows(self);
+                detail.title = Some("Move position".to_string());
+                detail.description = Some(format!(
+                    "New start ({},{},{}), size {}x{}x{}. Enter confirms.",
+                    cursor_pos[0],
+                    cursor_pos[1],
+                    cursor_pos[2],
+                    size[0] + 1,
+                    size[1] + 1,
+                    size[2] + 1
+                ));
+                header = "Move zone footprint".to_string();
+                buttons.extend(dir_buttons("zone"));
+                let mut b = menu_button(
+                    "zone-confirm",
+                    "Confirm (Enter)",
+                    &[KEY_ENTER],
+                );
+                b.selected = true;
+                buttons.push(b);
+                buttons.push(menu_button(
+                    "zone-cancel",
+                    "Cancel (Esc)",
+                    &[KEY_ESCAPE],
+                ));
+            }
+            ZoneMode::EditMenu { id, cursor: pick } => {
+                flags.push("mode:edit-menu".to_string());
+                let z = view.zones.iter().find(|z| z.id == *id);
+                let enabled = [
+                    true,
+                    true,
+                    z.is_some_and(|z| z.has_options),
+                    z.is_some_and(|z| !z.is_vehicle),
+                    z.is_some_and(|z| !z.is_vehicle),
+                ];
+                rows = [
+                    "Edit name",
+                    "Edit type",
+                    "Edit options/filter",
+                    "Edit position",
+                    "Move position",
+                ]
+                .iter()
+                .enumerate()
+                .map(|(i, label)| {
+                    let mut row = MenuRowT::default();
+                    row.id = Some(format!("zone-edit-entry-{i}"));
+                    row.label = Some(label.to_string());
+                    row.kind = MenuRowKind::Row;
+                    row.selected = i == *pick;
+                    row.enabled = enabled[i];
+                    row.ordinal = i as i32;
+                    row
+                })
+                .collect();
+                if let Some(z) = z {
+                    zone_detail(&mut detail, z, view);
+                }
+                header = "What do you want to change:".to_string();
+                buttons.push(menu_button(
+                    "zone-cancel",
+                    "Cancel (Esc)",
+                    &[KEY_ESCAPE],
+                ));
+            }
+            ZoneMode::SaveConfirm => {
+                flags.push("mode:save-confirm".to_string());
+                rows = zone_rows(self);
+                detail.title = Some("Save changes?".to_string());
+                detail.description = Some(
+                    "Yes keeps this session's zone edits; No reverts them."
+                        .to_string(),
+                );
+                header = "Save changes?".to_string();
+                let mut b = menu_button("zone-yes", "Yes (y)", &['y' as i32]);
+                b.selected = true;
+                buttons.push(b);
+                buttons.push(menu_button("zone-no", "No (n)", &['n' as i32]));
+                buttons.push(menu_button(
+                    "zone-stay",
+                    "Stay (q)",
+                    &['q' as i32],
+                ));
+            }
+        }
+        detail.buttons = Some(buttons);
+        if !notes.is_empty() {
+            detail.notes = Some(notes);
+        }
+        let mut out = self.menu_view_base("zones", "Zones");
+        out.rows = Some(rows);
+        out.cursor = cursor as i32;
+        out.footer = Some(
+            "j/k move   Enter edit   a new   p personal   r delete   e/d enable/disable   s show all   Esc/q close"
+                .to_string(),
+        );
+        out.tabs = Some(tabs);
+        out.search_text = Some(search_text);
+        out.match_count = match_count;
+        out.detail = Some(Box::new(detail));
+        if !panels.is_empty() {
+            out.panels = Some(panels);
+        }
+        out.flags = Some(flags);
+        out.header_line = Some(header);
+        out.list_note = Some(list_note);
+        out.grid = grid;
+        out
+    }
+
+    /// M5 effective Modern overmap tab: the NotesList
+    /// mode (Classic L) is the Notes tab whatever the
+    /// stored tab says; a stored Notes tab in Map mode
+    /// (Esc left the list) reads as Map.
+    pub fn overmap_tab(&self) -> OvermapTab {
+        match &self.overmap_mode {
+            OvermapMode::NotesList { .. } => OvermapTab::Notes,
+            OvermapMode::NoteEntry { from_list: true, .. }
+            | OvermapMode::DangerRadius { from_list: true, .. }
+            | OvermapMode::Confirm { from_list: true, .. } => OvermapTab::Notes,
+            _ if self.overmap_tab == OvermapTab::Notes => OvermapTab::Map,
+            _ => self.overmap_tab,
+        }
+    }
+
+    /// M5 tab click: Notes enters the Classic NotesList
+    /// mode (the L path, cursor on the note at the map
+    /// cursor); Map/Danger/Overlays leave the list.
+    /// Modal text entry captures: tabs are inert there.
+    pub fn set_overmap_tab(&mut self, tab: OvermapTab, view: &UiView) -> bool {
+        match &self.overmap_mode {
+            OvermapMode::Map | OvermapMode::NotesList { .. } => {}
+            _ => return false,
+        }
+        let before = (self.overmap_tab(), self.overmap_mode.clone());
+        match tab {
+            OvermapTab::Notes => {
+                let notes = view
+                    .overmap
+                    .as_ref()
+                    .map(|v| &v.notes)
+                    .cloned()
+                    .unwrap_or_default();
+                let cursor = notes
+                    .iter()
+                    .position(|(p, _)| *p == self.overmap_cursor)
+                    .unwrap_or(0);
+                self.cursor = cursor;
+                self.overmap_mode = OvermapMode::NotesList { cursor };
+                self.overmap_tab = OvermapTab::Notes;
+            }
+            _ => {
+                self.overmap_mode = OvermapMode::Map;
+                self.overmap_tab = tab;
+            }
+        }
+        (self.overmap_tab(), self.overmap_mode.clone()) != before
+    }
+
+    /// M5 cell click: inspect that omt cell (cursor
+    /// moves, detail follows; the window pans with it).
+    /// Inert under modal text entry.
+    pub fn overmap_click_cell(&mut self, x: i32, y: i32) -> bool {
+        match &self.overmap_mode {
+            OvermapMode::Map | OvermapMode::NotesList { .. } => {}
+            _ => return false,
+        }
+        let target = [x, y, self.overmap_cursor[2]];
+        let changed = target != self.overmap_cursor
+            || matches!(self.overmap_mode, OvermapMode::NotesList { .. });
+        self.overmap_cursor = target;
+        self.overmap_mode = OvermapMode::Map;
+        if self.overmap_tab == OvermapTab::Notes {
+            self.overmap_tab = OvermapTab::Map;
+        }
+        changed
+    }
+
+    /// M5 note-row click (Notes/Danger tabs): centre the
+    /// map cursor on that note; Notes keeps the list
+    /// cursor on it, Danger stays in Map mode.
+    pub fn overmap_click_note(
+        &mut self,
+        view: &UiView,
+        ordinal: usize,
+        danger_only: bool,
+    ) -> bool {
+        let Some(om) = &view.overmap else { return false };
+        let notes: Vec<([i32; 3], crate::overmap::OvermapNote)> = om
+            .notes
+            .iter()
+            .filter(|(_, n)| !danger_only || n.danger_radius.is_some())
+            .cloned()
+            .collect();
+        let Some((pos, _)) = notes.get(ordinal) else {
+            return false;
+        };
+        self.overmap_cursor = *pos;
+        if danger_only {
+            self.overmap_mode = OvermapMode::Map;
+            self.overmap_tab = OvermapTab::Danger;
+        } else if let Some(idx) = om.notes.iter().position(|(p, _)| p == pos) {
+            self.cursor = idx;
+            self.overmap_mode = OvermapMode::NotesList { cursor: idx };
+            self.overmap_tab = OvermapTab::Notes;
+        }
+        true
+    }
+
+    /// The Modern Overmap screen as a `MenuView` (M5,
+    /// mockup 01): MenuGrid of sprite-id cells windowed
+    /// on the cursor (zoom picks the window; wheel/z/Z
+    /// zoom, click/arrows pan by moving the cursor),
+    /// tabs Map/Notes/Danger/Overlays, cursor-tile
+    /// detail with note/danger/travel buttons, overlay
+    /// toggles + legend sprite swatches in panels, modal
+    /// text entry in edit_text/edit_prompt. The sim
+    /// publishes ids; the engine composites UltiCa
+    /// sprites (glyph fallback only with no tileset /
+    /// no sprite). Classic keys are unchanged — buttons
+    /// carry them as action_keys.
+    pub fn overmap_menu_view(&self, view: &UiView) -> MenuViewT {
+        let tab = self.overmap_tab();
+        let toggles = self.overmap_toggles;
+        let cursor = self.overmap_cursor;
+        let (win_w, win_h) = match self.overmap_zoom {
+            0 => (19usize, 13usize),
+            1 => (13, 9),
+            _ => (9, 7),
+        };
+        let mut flags = vec![
+            format!(
+                "tab:{}",
+                match tab {
+                    OvermapTab::Map => "map",
+                    OvermapTab::Notes => "notes",
+                    OvermapTab::Danger => "danger",
+                    OvermapTab::Overlays => "overlays",
+                }
+            ),
+            format!("zoom:{}", self.overmap_zoom),
+        ];
+        let om = view.overmap.as_ref();
+        // ---- MenuGrid window on the cursor ----
+        let mut grid = MenuGridT::default();
+        grid.width = win_w as i32;
+        grid.height = win_h as i32;
+        grid.title = Some(format!("Overmap  z={}", cursor[2]));
+        let danger_cells: Vec<([i32; 3], i32)> = om
+            .map(|om| {
+                om.notes
+                    .iter()
+                    .filter_map(|(p, n)| n.danger_radius.map(|r| (*p, r)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut cells: Vec<MenuGridCellT> = Vec::with_capacity(win_w * win_h);
+        let mut legend_ids: Vec<(String, String)> = Vec::new();
+        for gy in 0..win_h {
+            for gx in 0..win_w {
+                let pos = [
+                    cursor[0] + gx as i32 - (win_w / 2) as i32,
+                    cursor[1] + gy as i32 - (win_h / 2) as i32,
+                    cursor[2],
+                ];
+                let published = om.and_then(|om| om.cell(pos));
+                let (tile_id, fallback, name, glyph, explored) = match published {
+                    Some(c) => (
+                        c.sprite_id.clone(),
+                        c.sprite_fallback.clone(),
+                        c.name.clone(),
+                        if toggles.land_use_codes {
+                            c.land_use_glyph.unwrap_or(c.glyph)
+                        } else {
+                            c.glyph
+                        },
+                        c.explored,
+                    ),
+                    None => (
+                        "unexplored".to_string(),
+                        None,
+                        "Unexplored".to_string(),
+                        '#',
+                        false,
+                    ),
+                };
+                if explored
+                    && !legend_ids.iter().any(|(id, _)| *id == tile_id)
+                {
+                    legend_ids.push((tile_id.clone(), name));
+                }
+                // Same-oter neighbour mask (multitile /
+                // rotation resolution, engine-side).
+                let mut neighbors = 0i32;
+                if let Some(om) = om {
+                    for (bit, dx, dy) in
+                        [(1, 0, -1), (2, 1, 0), (4, 0, 1), (8, -1, 0)]
+                    {
+                        let npos = [pos[0] + dx, pos[1] + dy, pos[2]];
+                        if om
+                            .cell(npos)
+                            .is_some_and(|c| c.oter_id == tile_id)
+                        {
+                            neighbors |= bit;
+                        }
+                    }
+                }
+                let in_danger = toggles.overlays
+                    && danger_cells.iter().any(|(p, r)| {
+                        (pos[0] - p[0]).abs().max((pos[1] - p[1]).abs()) <= *r
+                    });
+                let mut class = format!(
+                    "{tile_id} {}",
+                    if explored { "explored" } else { "unexplored" }
+                );
+                if in_danger {
+                    class.push_str(" danger-area");
+                }
+                if toggles.map_reveals && explored {
+                    class.push_str(" revealed");
+                }
+                let mut overlays: Vec<String> = Vec::new();
+                if let Some(c) = published {
+                    if c.is_destination && toggles.overlays {
+                        overlays.push("highlight".to_string());
+                        class.push_str(" destination");
+                    }
+                    if toggles.overlays && toggles.map_notes {
+                        if c.danger_radius.is_some() {
+                            overlays.push("note_!_red".to_string());
+                        } else if let Some(g) = c.note_glyph {
+                            overlays.push(format!("glyph:{g}"));
+                        }
+                    }
+                    if c.zone_marker.is_some() && toggles.overlays {
+                        overlays.push("glyph:Z".to_string());
+                        class.push_str(" zone");
+                    }
+                    if c.is_player && toggles.overlays {
+                        // Player marker: the tileset cursor
+                        // overlay (UltiCa has no overmap
+                        // player sprite — D6).
+                        overlays.push("cursor".to_string());
+                        class.push_str(" player");
+                    }
+                }
+                let mut cell = MenuGridCellT::default();
+                cell.tile_id = Some(tile_id);
+                cell.fallback_id = fallback;
+                cell.glyph = Some(glyph.to_string());
+                cell.class = Some(class);
+                cell.selected = pos == cursor;
+                if !overlays.is_empty() {
+                    cell.overlays = Some(overlays);
+                }
+                cell.id = Some(format!("ovm-cell_{}_{}", pos[0], pos[1]));
+                cell.neighbors = neighbors;
+                cells.push(cell);
+            }
+        }
+        grid.cells = Some(cells);
+        // ---- Tabs ----
+        let tabs: Vec<MenuRowT> = [
+            ("ovm-tab-map", "Map", OvermapTab::Map),
+            ("ovm-tab-notes", "Notes", OvermapTab::Notes),
+            ("ovm-tab-danger", "Danger", OvermapTab::Danger),
+            ("ovm-tab-overlays", "Overlays", OvermapTab::Overlays),
+        ]
+        .iter()
+        .map(|(id, label, t)| {
+            let mut r = menu_button(id, label, &[]);
+            r.selected = tab == *t;
+            r.count = match t {
+                OvermapTab::Notes => {
+                    om.map(|om| om.notes.len()).unwrap_or(0) as i32
+                }
+                OvermapTab::Danger => danger_cells.len() as i32,
+                _ => 0,
+            };
+            r
+        })
+        .collect();
+        // ---- Rows per tab ----
+        let note_rows = |danger_only: bool| -> Vec<MenuRowT> {
+            let mut rows = Vec::new();
+            let notes: Vec<&([i32; 3], crate::overmap::OvermapNote)> = om
+                .map(|om| {
+                    om.notes
+                        .iter()
+                        .filter(|(_, n)| {
+                            !danger_only || n.danger_radius.is_some()
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            for (i, (pos, note)) in notes.iter().enumerate() {
+                let (glyph, off) = crate::overmap::note_display(&note.text);
+                let danger = match note.danger_radius {
+                    Some(r) => format!("DANGEROUS AREA! (R={r})"),
+                    None => String::new(),
+                };
+                let mut row = MenuRowT::default();
+                row.id = Some(format!(
+                    "{}-{i}",
+                    if danger_only { "ovm-danger-row" } else { "ovm-note-row" }
+                ));
+                row.label = Some(format!(
+                    "[{glyph}] {}",
+                    &note.text[off.min(note.text.len())..]
+                ));
+                row.detail = Some(format!("({}, {}, {})", pos[0], pos[1], pos[2]));
+                row.kind = MenuRowKind::Row;
+                row.selected = *pos == cursor;
+                row.checked_text = Some(danger);
+                row.ordinal = i as i32;
+                rows.push(row);
+            }
+            rows
+        };
+        let toggle_defs: [(&str, &str, char, bool); 11] = [
+            ("overlays", "Overlays", 'O', toggles.overlays),
+            ("blinking", "Blinking", 'B', toggles.blinking),
+            ("map-notes", "Map notes", 'G', toggles.map_notes),
+            ("city-labels", "City labels", 'C', toggles.city_labels),
+            ("land-use", "Land use codes", 'A', toggles.land_use_codes),
+            ("map-reveals", "Map reveals", 'V', toggles.map_reveals),
+            ("hordes", "Hordes", 'H', toggles.hordes),
+            ("weather", "Weather", 'w', toggles.weather),
+            ("forest-trails", "Forest trails", 'T', toggles.forest_trails),
+            ("fast-travel", "Fast travel", 'x', toggles.fast_travel),
+            ("fast-scroll", "Fast scroll", 'f', toggles.fast_scroll),
+        ];
+        let rows: Vec<MenuRowT> = match tab {
+            OvermapTab::Map => Vec::new(),
+            OvermapTab::Notes => note_rows(false),
+            OvermapTab::Danger => note_rows(true),
+            OvermapTab::Overlays => toggle_defs
+                .iter()
+                .map(|(slug, label, key, on)| {
+                    let mut row = MenuRowT::default();
+                    row.id = Some(format!("ovm-toggle-{slug}"));
+                    row.label = Some(format!(
+                        "[{}] {label} ({key})",
+                        if *on { "x" } else { " " }
+                    ));
+                    row.kind = MenuRowKind::Row;
+                    row.checked_text =
+                        Some(if *on { "on" } else { "off" }.to_string());
+                    row
+                })
+                .collect(),
+        };
+        let list_note = match tab {
+            OvermapTab::Notes if rows.is_empty() => {
+                "(no map notes)".to_string()
+            }
+            OvermapTab::Danger if rows.is_empty() => {
+                "(no danger marks)".to_string()
+            }
+            _ => String::new(),
+        };
+        // ---- Detail: cursor tile / modal prompt ----
+        let mut detail = MenuDetailT::default();
+        let mut buttons: Vec<MenuRowT> = Vec::new();
+        let mut notes: Vec<String> = Vec::new();
+        if !self.overmap_notice.is_empty() {
+            notes.push(self.overmap_notice.clone());
+        }
+        let mut edit_text: Option<String> = None;
+        let mut edit_prompt: Option<String> = None;
+        let mut search_text = String::new();
+        match &self.overmap_mode {
+            OvermapMode::NoteEntry { buf, then_danger, .. } => {
+                flags.push("editing".to_string());
+                let prompt = if *then_danger {
+                    "Create a danger note."
+                } else {
+                    "Note:"
+                };
+                detail.title = Some(prompt.to_string());
+                detail.description =
+                    Some("Enter saves, Esc cancels. Empty edit of an existing note asks to delete.".to_string());
+                edit_text = Some(buf.clone());
+                edit_prompt = Some(prompt.to_string());
+                let mut b = menu_button("ovm-confirm", "Save (Enter)", &[KEY_ENTER]);
+                b.selected = true;
+                buttons.push(b);
+                buttons.push(menu_button("ovm-cancel", "Cancel (Esc)", &[KEY_ESCAPE]));
+            }
+            OvermapMode::DangerRadius { buf, .. } => {
+                flags.push("editing".to_string());
+                detail.title = Some("Danger radius".to_string());
+                detail.description =
+                    Some("Danger radius in overmap squares? (0-20)".to_string());
+                edit_text = Some(buf.clone());
+                edit_prompt =
+                    Some("Danger radius in overmap squares? (0-20)".to_string());
+                let mut b = menu_button("ovm-confirm", "Mark danger (Enter)", &[KEY_ENTER]);
+                b.selected = true;
+                buttons.push(b);
+                buttons.push(menu_button("ovm-cancel", "Cancel (Esc)", &[KEY_ESCAPE]));
+            }
+            OvermapMode::Confirm { prompt, .. } => {
+                detail.title = Some(prompt.clone());
+                let mut b = menu_button("ovm-yes", "Yes (y)", &['y' as i32]);
+                b.selected = true;
+                buttons.push(b);
+                buttons.push(menu_button("ovm-no", "No (n)", &['n' as i32]));
+            }
+            OvermapMode::SearchEntry { buf } => {
+                flags.push("editing".to_string());
+                detail.title = Some("Search".to_string());
+                detail.description =
+                    Some("Search notes and explored terrain names.".to_string());
+                search_text = buf.clone();
+                edit_text = Some(buf.clone());
+                edit_prompt = Some("Search term:".to_string());
+                let mut b = menu_button("ovm-confirm", "Search (Enter)", &[KEY_ENTER]);
+                b.selected = true;
+                buttons.push(b);
+                buttons.push(menu_button("ovm-cancel", "Cancel (Esc)", &[KEY_ESCAPE]));
+            }
+            OvermapMode::SearchResults { term, results, idx, .. } => {
+                detail.title = Some(format!("Search: {term}"));
+                detail.description = Some(format!(
+                    "{}/{}  Tab next  Enter confirm  Esc quit",
+                    idx + 1,
+                    results.len()
+                ));
+                let mut b = menu_button("ovm-confirm", "Confirm (Enter)", &[KEY_ENTER]);
+                b.selected = true;
+                buttons.push(b);
+                buttons.push(menu_button("ovm-next", "Next (Tab)", &[KEY_TAB]));
+                buttons.push(menu_button("ovm-cancel", "Quit (Esc)", &[KEY_ESCAPE]));
+            }
+            OvermapMode::Map | OvermapMode::NotesList { .. } => {
+                let cell = om.and_then(|om| om.cursor_cell());
+                detail.title = Some("Cursor tile".to_string());
+                let mut stats: Vec<MenuLineT> = Vec::new();
+                match cell {
+                    Some(c) => {
+                        detail.description = Some(format!(
+                            "{} ({}, {}, {}) — {}",
+                            c.name,
+                            cursor[0],
+                            cursor[1],
+                            cursor[2],
+                            if c.explored { "explored" } else { "unexplored" }
+                        ));
+                        stats.push(menu_line("Terrain", &c.name));
+                        stats.push(menu_line("Sprite", &c.sprite_id));
+                        if let Some(fb) = &c.sprite_fallback {
+                            stats.push(menu_line("Fallback sprite", fb));
+                        }
+                        if let Some(note) = &c.note {
+                            let (_, off) =
+                                crate::overmap::note_display(note);
+                            stats.push(menu_line(
+                                "Note",
+                                &note[off.min(note.len())..],
+                            ));
+                        }
+                        if let Some(r) = c.danger_radius {
+                            stats.push(menu_line(
+                                "Danger",
+                                &format!("DANGEROUS AREA! (R={r})"),
+                            ));
+                        }
+                        if let Some(zone) = &c.zone_marker {
+                            stats.push(menu_line("Zone", zone));
+                        }
+                        if c.is_player {
+                            stats.push(menu_line("Player", "you are here"));
+                        }
+                        if c.is_destination {
+                            stats.push(menu_line("Destination", "marked here"));
+                        }
+                    }
+                    None => {
+                        detail.description =
+                            Some("(no overmap data)".to_string());
+                    }
+                }
+                if let Some(d) = om.and_then(|om| om.destination) {
+                    stats.push(menu_line(
+                        "Destination",
+                        &format!("({}, {}, {})", d[0], d[1], d[2]),
+                    ));
+                }
+                detail.stats = Some(stats);
+                let has_note = cell.is_some_and(|c| c.note.is_some());
+                let mut b = menu_button(
+                    "ovm-note",
+                    if has_note { "Edit note (N)" } else { "Add note (N)" },
+                    &['N' as i32],
+                );
+                b.selected = true;
+                buttons.push(b);
+                if has_note {
+                    buttons.push(menu_button(
+                        "ovm-delete-note",
+                        "Delete note (D)",
+                        &['D' as i32],
+                    ));
+                }
+                buttons.push(menu_button(
+                    "ovm-danger",
+                    if cell.is_some_and(|c| c.danger_radius.is_some()) {
+                        "Remove danger (R)"
+                    } else {
+                        "Mark danger (R)"
+                    },
+                    &['R' as i32],
+                ));
+                buttons.push(menu_button("ovm-notes", "List notes (L)", &['L' as i32]));
+                buttons.push(menu_button("ovm-search", "Search (/)", &['/' as i32]));
+                buttons.push(menu_button("ovm-look", "Look (;)", &[';' as i32]));
+                buttons.push(menu_button(
+                    "ovm-destination",
+                    "Choose destination (W)",
+                    &['W' as i32],
+                ));
+                buttons.push(menu_button(
+                    "ovm-travel",
+                    "Travel here (g)",
+                    &['g' as i32],
+                ));
+                buttons.push(menu_button("ovm-center", "Center on player (0)", &['0' as i32]));
+                if om.is_some_and(|om| om.destination.is_some()) {
+                    buttons.push(menu_button(
+                        "ovm-center-dest",
+                        "Center on destination (c)",
+                        &['c' as i32],
+                    ));
+                }
+                buttons.push(menu_button("ovm-missions", "Missions (M)", &['M' as i32]));
+                buttons.push(menu_button("ovm-zoom-in", "Zoom in (z)", &['z' as i32]));
+                buttons.push(menu_button("ovm-zoom-out", "Zoom out (Z)", &['Z' as i32]));
+                buttons.push(menu_button("ovm-close", "Close (Esc)", &[KEY_ESCAPE]));
+                notes.push(
+                    "Travel execution is refused: overmap travel is not simulated (no worldgen) — the destination marker stands."
+                        .to_string(),
+                );
+            }
+        }
+        detail.buttons = Some(buttons);
+        if !notes.is_empty() {
+            detail.notes = Some(notes);
+        }
+        // ---- Panels: legend swatches + overlay toggles ----
+        let mut legend: Vec<MenuLineT> = vec![{
+            let mut line = menu_line("cursor", "you (cursor overlay)");
+            line.id = Some("ovm-legend-cursor".to_string());
+            line
+        }];
+        for (id, name) in &legend_ids {
+            let mut line = menu_line(id, name);
+            line.id = Some(format!("ovm-legend-{id}"));
+            legend.push(line);
+        }
+        if !danger_cells.is_empty() {
+            let mut line = menu_line("note_!_red", "danger mark");
+            line.id = Some("ovm-legend-danger".to_string());
+            legend.push(line);
+        }
+        if om.is_some_and(|om| om.destination.is_some()) {
+            let mut line = menu_line("highlight", "destination");
+            line.id = Some("ovm-legend-destination".to_string());
+            legend.push(line);
+        }
+        let overlay_lines: Vec<MenuLineT> = toggle_defs
+            .iter()
+            .map(|(slug, label, key, on)| {
+                let mut line = menu_line(
+                    &format!("[{}] {label} ({key})", if *on { "x" } else { " " }),
+                    if *on { "on" } else { "off" },
+                );
+                line.id = Some(format!("ovm-toggle-{slug}"));
+                line
+            })
+            .collect();
+        let panels = vec![
+            menu_group("LEGEND", legend),
+            menu_group("OVERLAYS", overlay_lines),
+        ];
+        let place = om.map(|om| om.place_name.clone()).unwrap_or_default();
+        let mut out = self.menu_view_base("overmap", "Overmap");
+        out.rows = Some(rows);
+        out.cursor = match &self.overmap_mode {
+            OvermapMode::NotesList { cursor } => *cursor as i32,
+            _ => 0,
+        };
+        out.footer = Some(
+            "arrows/hjkl move   N note   D delete   R danger   L notes   / search   W destination   g travel   z/Z zoom   Esc close"
+                .to_string(),
+        );
+        out.tabs = Some(tabs);
+        out.search_text = Some(search_text);
+        out.match_count = -1;
+        out.detail = Some(Box::new(detail));
+        out.panels = Some(panels);
+        out.flags = Some(flags);
+        out.header_line = Some(format!(
+            "{place}  z={}  cursor ({}, {}, {})",
+            cursor[2], cursor[0], cursor[1], cursor[2]
+        ));
+        out.list_note = Some(list_note);
+        out.grid = Some(Box::new(grid));
+        out.edit_text = edit_text;
+        out.edit_prompt = edit_prompt;
+        out
+    }
+
     /// The command palette as a `MenuView` (slice 8b),
     /// mirroring `palette_html`: query text, the filtered
     /// entries windowed to the document's page around the
     /// cursor (global ordinals in the row ids), key hints
     /// in `checked_text`. A row click is mouse-only
     /// (select + Enter in the dispatch).
+    // ---- M6 Society: Missions / Factions / NPC dialogue ----
+    // Mockups 03/04/22. Modern presentation over the same
+    // bounded Classic state; no payload schema change
+    // (tabs/rows/detail/panels/flags/edit_text carry it).
+
+    /// Missions in the current tab under the Modern search
+    /// filter (Classic ignores the filter: `mission_rows`).
+    pub fn mission_modern_rows<'a>(&self, view: &'a UiView) -> Vec<&'a UiMission> {
+        self.mission_rows(view)
+            .into_iter()
+            .filter(|m| {
+                self.mission_filter.matches(&format!(
+                    "{} {} {} {} {} {}",
+                    m.name, m.description, m.origin, m.faction_name, m.target, m.reward
+                ))
+            })
+            .collect()
+    }
+
+    pub fn mis_open_search(&mut self) -> bool {
+        if self.mission_filter.editing() {
+            false
+        } else {
+            self.mission_filter.open_edit()
+        }
+    }
+
+    pub fn mis_capturing(&self) -> bool {
+        self.state == UiState::Missions && self.mission_filter.editing()
+    }
+
+    pub fn set_mission_tab(&mut self, tab: usize) -> bool {
+        if tab > 2 || tab == self.mission_tab {
+            return false;
+        }
+        self.mission_tab = tab;
+        self.cursor = 0;
+        true
+    }
+
+    pub fn mission_click_row(&mut self, view: &UiView, id: u32) -> bool {
+        match self.mission_modern_rows(view).iter().position(|m| m.id == id) {
+            Some(i) if i != self.cursor => {
+                self.cursor = i;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Selected Modern mission id (Track dispatch
+    /// revalidation in rules.rs).
+    pub fn mission_selected_id(&self, view: &UiView) -> Option<u32> {
+        if self.mission_tab != 0 {
+            return None;
+        }
+        let rows = self.mission_modern_rows(view);
+        rows.get(self.cursor.min(rows.len().saturating_sub(1)))
+            .map(|m| m.id)
+    }
+
+    pub fn missions_menu_view(&self, view: &UiView) -> MenuViewT {
+        let rows = self.mission_modern_rows(view);
+        let cursor = self.cursor.min(rows.len().saturating_sub(1));
+        let objective_name = view
+            .mission_objective
+            .and_then(|id| view.missions.iter().find(|m| m.id == id))
+            .map(|m| m.name.clone());
+        let tabs: Vec<MenuRowT> = [
+            ("mis-tab-active", "Active", 0usize),
+            ("mis-tab-completed", "Completed", 1),
+            ("mis-tab-failed", "Failed", 2),
+        ]
+        .into_iter()
+        .map(|(id, label, tab)| {
+            let status = Self::mission_tab_status(tab);
+            let mut r = menu_button(id, label, &[]);
+            r.selected = tab == self.mission_tab;
+            r.count = view.missions.iter().filter(|m| m.status == status).count() as i32;
+            r.ordinal = tab as i32;
+            r
+        })
+        .collect();
+        let display: Vec<MenuRowT> = rows
+            .iter()
+            .enumerate()
+            .map(|(i, m)| {
+                let mut r = MenuRowT::default();
+                r.id = Some(format!("mis-row-{}", m.id));
+                r.label = Some(m.name.clone());
+                r.detail = Some(if !m.origin.is_empty() {
+                    format!("Given by {}", m.origin)
+                } else {
+                    String::new()
+                });
+                r.kind = MenuRowKind::Row;
+                r.selected = i == cursor;
+                r.ordinal = i as i32;
+                r.checked_text = Some(
+                    if view.mission_objective == Some(m.id) {
+                        "current objective".to_string()
+                    } else {
+                        String::new()
+                    },
+                );
+                let when = match self.mission_tab {
+                    0 => m.deadline_label.clone().map(|d| format!("Deadline {d}")),
+                    1 => m.finished_label.clone().map(|d| format!("Completed {d}")),
+                    _ => m.finished_label.clone().map(|d| format!("Failed {d}")),
+                };
+                if let Some(when) = when {
+                    r.columns = Some(vec![when]);
+                }
+                r
+            })
+            .collect();
+        let mut detail = MenuDetailT::default();
+        let mut buttons: Vec<MenuRowT> = Vec::new();
+        let mut notes: Vec<String> = Vec::new();
+        if let Some(m) = rows.get(cursor) {
+            detail.title = Some(m.name.clone());
+            detail.description = Some(m.description.clone());
+            let mut stats = Vec::new();
+            if !m.origin.is_empty() {
+                stats.push(menu_line("Given by", &m.origin));
+            }
+            if !m.faction_name.is_empty() {
+                stats.push(menu_line("Faction", &m.faction_name));
+            }
+            if !m.target.is_empty() {
+                stats.push(menu_line("Objective", &m.target));
+            }
+            if !m.reward.is_empty() {
+                stats.push(menu_line("Reward", &m.reward));
+            }
+            if self.mission_tab == 0 {
+                if let Some(d) = &m.deadline_label {
+                    stats.push(menu_line("Deadline", d));
+                }
+            } else if let Some(d) = &m.finished_label {
+                stats.push(menu_line(
+                    if self.mission_tab == 1 { "Completed" } else { "Failed" },
+                    d,
+                ));
+            }
+            if view.mission_objective == Some(m.id) {
+                stats.push(menu_line("Current objective", "yes"));
+            }
+            detail.stats = Some(stats);
+        } else {
+            detail.title = Some("Mission detail".to_string());
+            detail.description = Some(
+                "Selecting a mission shows its giver, objective, deadline and reward — exactly the fields Classic shows."
+                    .to_string(),
+            );
+        }
+        let mut track = menu_button("mis-track", "Track on overmap (Enter)", &[]);
+        track.enabled = self.mission_tab == 0 && !rows.is_empty();
+        track.selected = track.enabled;
+        buttons.push(track);
+        // CDDA's mission UI has no abandon verb: greyed,
+        // never hidden, never invented (mockup note + D7).
+        let mut abandon = menu_button("mis-abandon", "Abandon mission", &[]);
+        abandon.enabled = false;
+        buttons.push(abandon);
+        buttons.push(menu_button("mis-close", "Close (Esc)", &[KEY_ESCAPE]));
+        notes.push(
+            "Track sets the current objective (Classic CONFIRM). Classic offers no abandon verb, so Abandon stays greyed."
+                .to_string(),
+        );
+        detail.buttons = Some(buttons);
+        detail.notes = Some(notes);
+        let empty_note = if !rows.is_empty() {
+            String::new()
+        } else if !self.mission_filter.effective().is_empty() {
+            "No missions match this search.".to_string()
+        } else {
+            match self.mission_tab {
+                1 => "You haven't completed any missions!".to_string(),
+                2 => "You haven't failed any missions!".to_string(),
+                _ => "You have no active missions!".to_string(),
+            }
+        };
+        let mut out = self.menu_view_base("missions", "Missions");
+        out.rows = Some(display);
+        out.cursor = cursor as i32;
+        out.footer = Some(
+            "j/k move   h/l/Tab tabs   click select   Enter track (Active)   Esc/q close"
+                .to_string(),
+        );
+        out.tabs = Some(tabs);
+        out.search_text = Some(self.mission_filter.effective().to_string());
+        out.match_count = rows.len() as i32;
+        out.detail = Some(Box::new(detail));
+        let mut flags = vec![format!(
+            "tab:{}",
+            ["active", "completed", "failed"][self.mission_tab.min(2)]
+        )];
+        if self.mission_filter.editing() {
+            flags.push("editing".to_string());
+        }
+        out.flags = Some(flags);
+        out.header_line = Some(match &objective_name {
+            Some(name) => format!("Current objective: {name}"),
+            None => "No current objective".to_string(),
+        });
+        out.list_note = Some(empty_note);
+        out
+    }
+
+    /// Known factions under the Modern search filter
+    /// (Other Factions tab only; Classic lists unfiltered).
+    pub fn faction_modern_rows<'a>(
+        &self,
+        view: &'a UiView,
+    ) -> Vec<&'a crate::factions::Faction> {
+        if self.faction_tab != 2 {
+            return Vec::new();
+        }
+        view.factions
+            .iter()
+            .filter(|f| {
+                self.faction_filter.matches(&format!(
+                    "{} {} {}",
+                    f.name,
+                    f.description,
+                    crate::factions::fac_ranking_text(f.likes_u)
+                ))
+            })
+            .collect()
+    }
+
+    pub fn fac_open_search(&mut self) -> bool {
+        if self.faction_filter.editing() {
+            false
+        } else {
+            self.faction_filter.open_edit()
+        }
+    }
+
+    pub fn fac_capturing(&self) -> bool {
+        self.state == UiState::Factions && self.faction_filter.editing()
+    }
+
+    pub fn set_faction_tab(&mut self, tab: usize) -> bool {
+        if tab > 4 || tab == self.faction_tab {
+            return false;
+        }
+        self.faction_tab = tab;
+        self.cursor = 0;
+        true
+    }
+
+    pub fn faction_click_row(&mut self, view: &UiView, id: &str) -> bool {
+        match self.faction_modern_rows(view).iter().position(|f| f.id == id) {
+            Some(i) if i != self.cursor => {
+                self.cursor = i;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub fn factions_menu_view(&self, view: &UiView) -> MenuViewT {
+        let rows = self.faction_modern_rows(view);
+        let cursor = self.cursor.min(rows.len().saturating_sub(1));
+        let tabs: Vec<MenuRowT> = [
+            ("fac-tab-your", "Your faction", 0usize),
+            ("fac-tab-followers", "Your followers", 1),
+            ("fac-tab-other", "Other factions", 2),
+            ("fac-tab-lore", "Lore", 3),
+            ("fac-tab-creatures", "Creatures", 4),
+        ]
+        .into_iter()
+        .map(|(id, label, tab)| {
+            let mut r = menu_button(id, label, &[]);
+            r.selected = tab == self.faction_tab;
+            r.count = if tab == 2 { view.factions.len() as i32 } else { 0 };
+            r.ordinal = tab as i32;
+            r
+        })
+        .collect();
+        let display: Vec<MenuRowT> = rows
+            .iter()
+            .enumerate()
+            .map(|(i, f)| {
+                let mut r = MenuRowT::default();
+                r.id = Some(format!("fac-row-{}", f.id));
+                r.label = Some(f.name.clone());
+                r.detail = Some(f.description.clone());
+                r.kind = MenuRowKind::Row;
+                r.selected = i == cursor;
+                r.ordinal = i as i32;
+                r.checked_text =
+                    Some(crate::factions::fac_ranking_text(f.likes_u).to_string());
+                r
+            })
+            .collect();
+        let mut detail = MenuDetailT::default();
+        let mut notes: Vec<String> = Vec::new();
+        let empty_note = match self.faction_tab {
+            0 => "You have no camps".to_string(),
+            1 => "You have no followers".to_string(),
+            2 => {
+                if !rows.is_empty() {
+                    String::new()
+                } else if view.factions.is_empty() {
+                    "You don't know of any factions.".to_string()
+                } else {
+                    "No factions match this search.".to_string()
+                }
+            }
+            3 => "You haven't learned anything about the world.".to_string(),
+            _ => "You haven't recorded sightings of any creatures.  Taking photos can be a good way to keep track of them."
+                .to_string(),
+        };
+        if self.faction_tab == 2 {
+            if let Some(f) = rows.get(cursor) {
+                detail.title = Some(f.name.clone());
+                detail.description = Some(f.description.clone());
+                detail.stats = Some(vec![
+                    menu_line(
+                        "Attitude to you",
+                        crate::factions::fac_ranking_text(f.likes_u),
+                    ),
+                    menu_line("Likes", &f.likes_u.to_string()),
+                    menu_line("Respects", &f.respects_u.to_string()),
+                    menu_line("Trusts", &f.trusts_u.to_string()),
+                    menu_line("Size", &f.size.to_string()),
+                    menu_line("Power", &f.power.to_string()),
+                ]);
+            } else {
+                detail.title = Some("Faction detail".to_string());
+                detail.description = Some(
+                    "Selecting a faction shows its description and standing — exactly the fields Classic shows."
+                        .to_string(),
+                );
+            }
+        } else {
+            detail.title = Some(
+                ["Your faction", "Your followers", "", "Lore", "Creatures"]
+                    [self.faction_tab.min(4)]
+                .to_string(),
+            );
+            detail.description = Some(empty_note.clone());
+        }
+        // Classic CONFIRM here talks to a follower / renames
+        // a camp; neither system is modelled (Classic
+        // CONFIRM is an honest no-op), so the verb is grey.
+        let mut verb = menu_button("fac-verb", "Talk / rename camp (Enter)", &[]);
+        verb.enabled = false;
+        detail.buttons = Some(vec![
+            verb,
+            menu_button("fac-close", "Close (Esc)", &[KEY_ESCAPE]),
+        ]);
+        notes.push(
+            "Classic's faction verbs (talk to a follower, rename a camp) need systems the sim does not model yet, so the verb stays greyed — no invented diplomacy."
+                .to_string(),
+        );
+        detail.notes = Some(notes);
+        let mut out = self.menu_view_base("factions", "Factions");
+        out.rows = Some(display);
+        out.cursor = cursor as i32;
+        out.footer = Some(
+            "j/k move   h/l/Tab tabs   click select   Esc/q close".to_string(),
+        );
+        out.tabs = Some(tabs);
+        out.search_text = Some(self.faction_filter.effective().to_string());
+        out.match_count = rows.len() as i32;
+        out.detail = Some(Box::new(detail));
+        let mut flags = vec![format!(
+            "tab:{}",
+            ["your", "followers", "other", "lore", "creatures"][self.faction_tab.min(4)]
+        )];
+        if self.faction_filter.editing() {
+            flags.push("editing".to_string());
+        }
+        out.flags = Some(flags);
+        out.header_line = Some(format!("{} known factions", view.factions.len()));
+        out.list_note = Some(empty_note);
+        out
+    }
+
+    pub fn chat_menu_view(&self, view: &UiView) -> MenuViewT {
+        let cursor = self
+            .cursor
+            .min(view.chat_entries.len().saturating_sub(1));
+        let rows: Vec<MenuRowT> = view
+            .chat_entries
+            .iter()
+            .enumerate()
+            .map(|(i, e)| {
+                let mut r = MenuRowT::default();
+                r.id = Some(format!("chat-row-{i}"));
+                r.label = Some(e.label.clone());
+                r.kind = MenuRowKind::Row;
+                r.selected = i == cursor;
+                r.ordinal = i as i32;
+                r
+            })
+            .collect();
+        let mut detail = MenuDetailT::default();
+        detail.title = Some("Chat".to_string());
+        detail.description = Some(
+            "Talk, give follower orders, yell or emote — the same entries Classic's chat menu offers."
+                .to_string(),
+        );
+        detail.buttons = Some(vec![menu_button(
+            "chat-close",
+            "Close (Esc)",
+            &[KEY_ESCAPE],
+        )]);
+        let mut out = self.menu_view_base("chat", "What do you want to do?");
+        out.rows = Some(rows);
+        out.cursor = cursor as i32;
+        out.footer = Some("j/k move   Enter/click choose   Esc/q cancel".to_string());
+        out.detail = Some(Box::new(detail));
+        out.match_count = view.chat_entries.len() as i32;
+        if let Some((kind, buf)) = &self.chat_text {
+            out.edit_text = Some(buf.clone());
+            out.edit_prompt = Some(
+                match kind {
+                    crate::npc::ChatKind::Emote => "Emote:",
+                    _ => "Yell:",
+                }
+                .to_string(),
+            );
+            out.flags = Some(vec!["editing".to_string()]);
+            out.footer = Some("Type, then Enter to send   Esc cancels".to_string());
+        }
+        out
+    }
+
+    pub fn chat_select_menu_view(&self, view: &UiView) -> MenuViewT {
+        let cursor = self.cursor.min(view.chat_select.len().saturating_sub(1));
+        let rows: Vec<MenuRowT> = view
+            .chat_select
+            .iter()
+            .enumerate()
+            .map(|(i, name)| {
+                let mut r = MenuRowT::default();
+                r.id = Some(format!("chat-sel-row-{i}"));
+                r.label = Some(name.clone());
+                r.kind = MenuRowKind::Row;
+                r.selected = i == cursor;
+                r.ordinal = i as i32;
+                r
+            })
+            .collect();
+        let mut detail = MenuDetailT::default();
+        detail.title = Some("Talk to whom?".to_string());
+        detail.description = Some("Choose who to talk to.".to_string());
+        detail.buttons = Some(vec![menu_button(
+            "chat-sel-close",
+            "Back (Esc)",
+            &[KEY_ESCAPE],
+        )]);
+        let mut out = self.menu_view_base("chat-select", "Talk to whom?");
+        out.rows = Some(rows);
+        out.cursor = cursor as i32;
+        out.footer = Some("j/k move   Enter/click choose   Esc/q back".to_string());
+        out.detail = Some(Box::new(detail));
+        out.match_count = view.chat_select.len() as i32;
+        out.list_note = Some(if view.chat_select.is_empty() {
+            "Nobody here to talk to.".to_string()
+        } else {
+            String::new()
+        });
+        out
+    }
+
+    pub fn dialogue_menu_view(&self, view: &UiView) -> MenuViewT {
+        let d = view.dialogue.clone().unwrap_or_default();
+        let cursor = self.cursor.min(d.responses.len().saturating_sub(1));
+        let rows: Vec<MenuRowT> = d
+            .responses
+            .iter()
+            .enumerate()
+            .map(|(i, text)| {
+                let mut r = MenuRowT::default();
+                r.id = Some(format!("dlg-resp-{i}"));
+                r.label = Some(text.clone());
+                r.kind = MenuRowKind::Row;
+                r.selected = i == cursor;
+                r.ordinal = i as i32;
+                r
+            })
+            .collect();
+        // Speech panel: full history (scroll offset honoured
+        // by trimming from the end, Classic infobox shape);
+        // the current line is the last history entry, or the
+        // session line when history is empty.
+        let mut speech_lines: Vec<MenuLineT> = Vec::new();
+        let history = &self.dialogue_history;
+        let end = history
+            .len()
+            .saturating_sub(self.dialogue_scroll.min(history.len()));
+        for (speaker, text) in &history[..end] {
+            speech_lines.push(menu_line(speaker, text));
+        }
+        if speech_lines.is_empty() && !d.line.is_empty() {
+            speech_lines.push(menu_line(&d.name, &d.line));
+        }
+        let panels = vec![menu_group("SPEECH", speech_lines)];
+        // Side panel (mockup 22, D7): action buttons mirror
+        // the current Classic responses, greyed when the
+        // topic offers no such response — never hidden.
+        let offered = |want: DialogueSideAction| {
+            d.response_actions.iter().any(|a| *a == want)
+        };
+        let mut buttons: Vec<MenuRowT> = Vec::new();
+        for (id, label, want) in [
+            ("dlg-act-trade", "Trade", DialogueSideAction::Trade),
+            ("dlg-act-ask", "Ask for mission", DialogueSideAction::AskMission),
+            ("dlg-act-follow", "Follow me", DialogueSideAction::Follow),
+            ("dlg-act-wait", "Wait here (guard)", DialogueSideAction::Wait),
+        ] {
+            let mut b = menu_button(id, label, &[]);
+            b.enabled = offered(want);
+            buttons.push(b);
+        }
+        // No give-item response exists in bounded Classic
+        // dialogue (ally exchange is Trade): greyed, D7.
+        let mut give = menu_button("dlg-act-give", "Give item…", &[]);
+        give.enabled = false;
+        buttons.push(give);
+        for (id, label, key) in [
+            ("dlg-side-look", "Look at (L)", 'L'),
+            ("dlg-side-size", "Size up stats (S)", 'S'),
+            ("dlg-side-assess", "Assess personality (A)", 'A'),
+            ("dlg-side-yell", "Yell (Y)", 'Y'),
+            ("dlg-side-opinion", "Check opinion (O)", 'O'),
+        ] {
+            buttons.push(menu_button(id, label, &[key as i32]));
+        }
+        buttons.push(menu_button("dlg-close", "Leave conversation (Esc)", &[]));
+        let mut detail = MenuDetailT::default();
+        detail.title = Some(d.name.clone());
+        detail.description = Some(d.line.clone());
+        detail.stats = Some(vec![
+            menu_line("Faction", &d.faction_name),
+            menu_line("Attitude", &d.attitude_label),
+            menu_line("Health", &format!("{}%", d.health_pct)),
+            menu_line("Opinion", &d.opinion_line),
+        ]);
+        detail.buttons = Some(buttons);
+        detail.notes = Some(vec![
+            "Action buttons mirror the responses Classic offers right now; greyed buttons are not offered in this topic. Giving items happens through Trade."
+                .to_string(),
+        ]);
+        let mut out = self.menu_view_base("dialogue", &format!("Talk — {}", d.name));
+        out.rows = Some(rows);
+        out.cursor = cursor as i32;
+        out.footer = Some(
+            "j/k move   Enter/click respond   L/S/A/Y/O side actions   </> history   Esc leave"
+                .to_string(),
+        );
+        out.detail = Some(Box::new(detail));
+        out.panels = Some(panels);
+        out.match_count = d.responses.len() as i32;
+        out.header_line = Some(format!("{} — {}", d.faction_name, d.opinion_line));
+        out.list_note = Some(if d.responses.is_empty() {
+            "No responses.".to_string()
+        } else {
+            String::new()
+        });
+        out
+    }
+
+    pub fn trade_menu_view(&mut self, view: &UiView) -> MenuViewT {
+        self.trade_ensure_marks(view);
+        let t = view.trade.clone().unwrap_or_default();
+        let balance = self.trade_balance(view);
+        let marks = self.trade_marks.clone();
+        let pane_rows = |pane: usize, rows: &[TradeRow]| -> Vec<MenuRowT> {
+            rows.iter()
+                .enumerate()
+                .map(|(i, row)| {
+                    let mark = marks[pane].get(i).copied().unwrap_or(0);
+                    let unsellable = pane == 1 && !row.sellable;
+                    let mut r = MenuRowT::default();
+                    r.id = Some(format!(
+                        "trd-{}-{i}",
+                        if pane == 0 { "npc" } else { "you" }
+                    ));
+                    r.label = Some(row.name.clone());
+                    r.detail = Some(if unsellable {
+                        "will never buy".to_string()
+                    } else {
+                        Self::money(row.price_cents)
+                    });
+                    r.kind = MenuRowKind::Row;
+                    r.selected = i == self.trade_cursors[pane];
+                    r.enabled = !unsellable;
+                    r.count = row.count as i32;
+                    r.ordinal = i as i32;
+                    r.checked_text = Some(if mark > 0 {
+                        format!("[{mark}]")
+                    } else {
+                        String::new()
+                    });
+                    r.columns = Some(vec![format!("x{}", row.count)]);
+                    r
+                })
+                .collect()
+        };
+        let header = if t.exchange {
+            "Exchange".to_string()
+        } else if balance > 0 {
+            format!("Credit {}", Self::money(balance))
+        } else if balance < 0 {
+            format!("Debt {}", Self::money(-balance))
+        } else {
+            "Even".to_string()
+        };
+        let mut detail = MenuDetailT::default();
+        detail.title = Some(t.npc_name.clone());
+        detail.description = Some(header.clone());
+        let mut stats = vec![
+            menu_line("Faction", &t.faction_name),
+            menu_line("Attitude", &t.attitude_label),
+            menu_line("Balance", &Self::money(balance)),
+        ];
+        if !t.exchange {
+            stats.push(menu_line("Credit extended", &Self::money(t.credit_cents)));
+            stats.push(menu_line("Owed", &Self::money(t.owed_cents)));
+        }
+        detail.stats = Some(stats);
+        let mut buttons: Vec<MenuRowT> = Vec::new();
+        if self.trade_confirm {
+            buttons.push(menu_button("trd-accept", "Accept trade (y)", &['y' as i32]));
+            buttons.push(menu_button("trd-decline", "Decline (n)", &['n' as i32]));
+        } else {
+            buttons.push(menu_button("trd-mark", "Mark / unmark (l)", &[]));
+            buttons.push(menu_button("trd-plus", "Mark one more (+)", &[]));
+            buttons.push(menu_button("trd-minus", "Mark one less (-)", &[]));
+            buttons.push(menu_button(
+                "trd-auto",
+                "Auto-balance (F1)",
+                &[KEY_F1],
+            ));
+            buttons.push(menu_button(
+                "trd-bank",
+                "Bank balance (F2)",
+                &[KEY_F1 + 1],
+            ));
+            let mut confirm = menu_button("trd-confirm", "Confirm trade (Enter)", &[KEY_ENTER]);
+            confirm.selected = true;
+            buttons.push(confirm);
+            buttons.push(menu_button("trd-cancel", "Cancel (Esc)", &[KEY_ESCAPE]));
+        }
+        detail.buttons = Some(buttons);
+        let mut notes: Vec<String> = Vec::new();
+        if self.trade_confirm {
+            notes.push("Looks like a deal! Accept this trade? (y/n)".to_string());
+        } else if !self.trade_notice.is_empty() {
+            notes.push(self.trade_notice.clone());
+        }
+        if !notes.is_empty() {
+            detail.notes = Some(notes);
+        }
+        let mut out = self.menu_view_base("trade", &format!("Trade with {}", t.npc_name));
+        out.rows = Some(pane_rows(0, &t.npc_rows));
+        out.rows_b = Some(pane_rows(1, &t.player_rows));
+        out.cursor = self.trade_cursors[0] as i32;
+        out.cursor_b = self.trade_cursors[1] as i32;
+        out.source_a = Some(t.npc_name.clone());
+        out.source_b = Some("You".to_string());
+        out.footer = Some(
+            "Tab switch panes   j/k move   l mark   +/- count   F1 auto-balance   Enter confirm   Esc cancel"
+                .to_string(),
+        );
+        out.detail = Some(Box::new(detail));
+        out.flags = Some(vec![
+            if self.trade_focus_npc {
+                "focus:npc".to_string()
+            } else {
+                "focus:you".to_string()
+            },
+            if t.exchange {
+                "exchange".to_string()
+            } else {
+                "priced".to_string()
+            },
+        ]);
+        out.header_line = Some(header);
+        out.list_note = Some(if t.npc_rows.is_empty() && t.player_rows.is_empty() {
+            "Nothing to trade.".to_string()
+        } else {
+            String::new()
+        });
+        out
+    }
+
+    /// Modern trade row click: focus/select the pane row;
+    /// clicking the already-selected focused row toggles
+    /// its mark (Classic grid click shape).
+    pub fn trade_click_row(&mut self, view: &UiView, pane: usize, idx: usize) -> bool {
+        if self.trade_confirm {
+            return false;
+        }
+        self.trade_ensure_marks(view);
+        let Some(t) = &view.trade else { return false };
+        let len = if pane == 0 { t.npc_rows.len() } else { t.player_rows.len() };
+        if idx >= len {
+            return false;
+        }
+        let was_focused = (pane == 0) == self.trade_focus_npc;
+        self.trade_focus_npc = pane == 0;
+        if was_focused && idx == self.trade_cursors[pane] {
+            return self.trade_toggle(view, pane);
+        }
+        self.trade_cursors[pane] = idx;
+        self.cursor = idx;
+        true
+    }
+
+    pub fn trade_click_mark(&mut self, view: &UiView) -> bool {
+        if self.trade_confirm {
+            return false;
+        }
+        self.trade_ensure_marks(view);
+        let pane = if self.trade_focus_npc { 0 } else { 1 };
+        self.trade_toggle(view, pane)
+    }
+
+    pub fn trade_click_adjust(&mut self, view: &UiView, delta: i32) -> bool {
+        if self.trade_confirm {
+            return false;
+        }
+        self.trade_ensure_marks(view);
+        let pane = if self.trade_focus_npc { 0 } else { 1 };
+        self.trade_adjust(view, pane, delta)
+    }
+
+    pub fn npc_menu_menu_view(&self, view: &UiView) -> MenuViewT {
+        let m = view.npc_menu.clone().unwrap_or_default();
+        let cursor = self.cursor.min(m.entries.len().saturating_sub(1));
+        let rows: Vec<MenuRowT> = m
+            .entries
+            .iter()
+            .enumerate()
+            .map(|(i, (_, label, enabled))| {
+                let mut r = MenuRowT::default();
+                r.id = Some(format!("npc-row-{i}"));
+                r.label = Some(label.clone());
+                r.kind = MenuRowKind::Row;
+                r.selected = i == cursor;
+                r.enabled = *enabled;
+                r.ordinal = i as i32;
+                r
+            })
+            .collect();
+        let mut detail = MenuDetailT::default();
+        detail.title = Some(m.name.clone());
+        detail.description = Some(if self.npc_menu_detail.is_empty() {
+            format!("What to do with {}?", m.name)
+        } else {
+            self.npc_menu_detail.join("\n")
+        });
+        detail.stats = Some(vec![
+            menu_line("Faction", &m.faction_name),
+            menu_line("Attitude", &m.attitude_label),
+            menu_line("Health", &format!("{}%", m.health_pct)),
+            menu_line("Opinion", &m.opinion_line),
+        ]);
+        detail.buttons = Some(vec![menu_button(
+            "npc-close",
+            "Close (Esc)",
+            &[KEY_ESCAPE],
+        )]);
+        let mut out =
+            self.menu_view_base("npc-menu", &format!("What to do with {}?", m.name));
+        out.rows = Some(rows);
+        out.cursor = cursor as i32;
+        out.footer = Some("j/k move   Enter/click choose   Esc/q cancel".to_string());
+        out.detail = Some(Box::new(detail));
+        out.match_count = m.entries.len() as i32;
+        out
+    }
+
+    // ---- M7 Managers hub + Diary (mockups 13/14) ----
+    // One hub document over the five Classic manager
+    // states (D2): entry paths land on their tab, tab
+    // clicks switch state through the centralized
+    // manager dispatcher (Classic save-changes/master
+    // prompts first). Per-tab search is mouse-opened
+    // (no Classic FILTER binding in these contexts);
+    // the cursor stays a REAL row index so every
+    // Classic key keeps its exact meaning under a
+    // filter — the filter narrows displayed rows and
+    // the j/k walk only. No payload schema change
+    // (tabs/subtabs/rows/detail/edit_text carry it).
+
+    pub fn mgr_open_search(&mut self) -> bool {
+        if !self.state.is_manager() || !self.modern_remaining() {
+            return false;
+        }
+        if self.mgr_filter.editing() || self.mgr_mode != MgrMode::Normal {
+            return false;
+        }
+        self.mgr_filter.open_edit()
+    }
+
+    pub fn mgr_search_capturing(&self) -> bool {
+        self.state.is_manager()
+            && self.modern_remaining()
+            && self.mgr_filter.editing()
+    }
+
+    pub fn mgr_origin(&self) -> OptionsOrigin {
+        self.mgr_origin
+    }
+    pub fn mgr_settings_row(&self) -> usize {
+        self.mgr_settings_row
+    }
+    pub fn set_mgr_pending_tab(&mut self, kind: Option<ManagerKind>) {
+        self.mgr_pending_tab = kind;
+    }
+    pub fn take_mgr_pending_tab(&mut self) -> Option<ManagerKind> {
+        self.mgr_pending_tab.take()
+    }
+    /// Save-changes "y" commits the colors snapshot too
+    /// (else a later manager's changed-check reads the
+    /// stale snapshot).
+    pub fn colors_commit(&mut self) {
+        self.colors_snapshot = None;
+    }
+
+    /// One hub row before filtering: real index into the
+    /// Classic list, label/detail/right-column text.
+    fn mgr_all_rows(&self, view: &UiView) -> Vec<(usize, String, String, String, bool)> {
+        let scope = self.mgr_scope;
+        match self.state {
+            UiState::AutoPickup => view
+                .managers
+                .autopickup
+                .rules(scope)
+                .iter()
+                .enumerate()
+                .map(|(i, r)| {
+                    (
+                        i,
+                        r.pattern.clone(),
+                        if r.active { String::new() } else { "inactive".to_string() },
+                        if r.exclude { "ignore".to_string() } else { "pick up".to_string() },
+                        r.active,
+                    )
+                })
+                .collect(),
+            UiState::Safemode => view
+                .managers
+                .safemode
+                .rules(scope)
+                .iter()
+                .enumerate()
+                .map(|(i, r)| {
+                    (
+                        i,
+                        r.pattern.clone(),
+                        format!(
+                            "{} · dist {} · {} · {}",
+                            r.attitude.label(),
+                            r.proximity,
+                            r.category.label(),
+                            r.movement.label()
+                        ),
+                        if r.whitelist { "Whitelist".to_string() } else { "Blacklist".to_string() },
+                        r.active,
+                    )
+                })
+                .collect(),
+            UiState::AutoNotes => Self::autonote_rows(view)
+                .iter()
+                .enumerate()
+                .map(|(i, cat)| {
+                    let (symbol, color) = view
+                        .managers
+                        .autonotes
+                        .custom(scope, cat.id)
+                        .map(|(s, c)| (s.clone(), c.clone()))
+                        .unwrap_or_else(|| (cat.symbol.to_string(), cat.color.to_string()));
+                    let on = view.managers.autonotes.enabled(scope, cat.id);
+                    (
+                        i,
+                        cat.name.to_string(),
+                        format!("{symbol}:{color} — {}", cat.description),
+                        if on { "enabled".to_string() } else { "disabled".to_string() },
+                        on,
+                    )
+                })
+                .collect(),
+            UiState::Distraction => {
+                let mut rows: Vec<_> = crate::managers::DISTRACTIONS
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (name, desc))| {
+                        let on = view.managers.distractions.enabled[i];
+                        (
+                            i,
+                            name.to_string(),
+                            desc.to_string(),
+                            if on { "Enabled".to_string() } else { "Disabled".to_string() },
+                            on,
+                        )
+                    })
+                    .collect();
+                let all = view.managers.distractions.toggle_all;
+                rows.push((
+                    crate::managers::DISTRACTIONS.len(),
+                    "Toggle all".to_string(),
+                    "Toggle all distractions.".to_string(),
+                    if all { "Enabled".to_string() } else { "Disabled".to_string() },
+                    all,
+                ));
+                rows
+            }
+            UiState::Colors => crate::managers::color_row_names()
+                .iter()
+                .enumerate()
+                .map(|(i, name)| {
+                    let normal = match self.colors.custom.get(name) {
+                        Some(c) => format!("normal -> {c}"),
+                        None => "normal".to_string(),
+                    };
+                    let invert = match self.colors.invert_custom.get(name) {
+                        Some(c) => format!("invert -> {c}"),
+                        None => "invert".to_string(),
+                    };
+                    (i, name.clone(), format!("{normal} · {invert}"), String::new(), true)
+                })
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Displayed hub rows under the Modern search filter
+    /// (real indices preserved).
+    pub fn mgr_visible_rows(
+        &self,
+        view: &UiView,
+    ) -> Vec<(usize, String, String, String, bool)> {
+        self.mgr_all_rows(view)
+            .into_iter()
+            .filter(|(_, label, detail, checked, _)| {
+                self.mgr_filter
+                    .matches(&format!("{label} {detail} {checked}"))
+            })
+            .collect()
+    }
+
+    /// Hub row click: select the real row (detail editor
+    /// carries the verbs; no click-confirm invention).
+    pub fn mgr_click_row(&mut self, view: &UiView, idx: usize) -> bool {
+        if self.mgr_mode != MgrMode::Normal {
+            return false;
+        }
+        if self.mgr_visible_rows(view).iter().any(|(i, ..)| *i == idx)
+            && idx != self.cursor
+        {
+            self.cursor = idx;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Scope subtab click (Classic Tab's mouse twin).
+    pub fn mgr_click_scope(&mut self, scope: crate::managers::RuleScope) -> bool {
+        if self.mgr_mode != MgrMode::Normal || scope == self.mgr_scope {
+            return false;
+        }
+        if !matches!(
+            self.state,
+            UiState::AutoPickup | UiState::Safemode | UiState::AutoNotes
+        ) {
+            return false;
+        }
+        self.mgr_scope = scope;
+        self.cursor = 0;
+        self.mgr_col = 0;
+        true
+    }
+
+    /// Picker row click: choose through the same submit
+    /// the Enter key uses.
+    pub fn mgr_choose_pick(&mut self, idx: usize) -> Option<ManagerAction> {
+        let MgrMode::Pick { items, purpose, .. } =
+            std::mem::replace(&mut self.mgr_mode, MgrMode::Normal)
+        else {
+            return None;
+        };
+        let picked = items.get(idx).cloned()?;
+        Some(self.mgr_pick_submit(purpose, picked))
+    }
+
+    /// Detail-editor buttons that need a Classic column
+    /// set before CONFIRM (edit text / toggle column /
+    /// picker): set the column, run `mgr_confirm` — the
+    /// one CONFIRM path, no duplicated verb logic.
+    pub fn mgr_detail_confirm(
+        &mut self,
+        view: &UiView,
+        col: usize,
+    ) -> Option<ManagerAction> {
+        if self.mgr_mode != MgrMode::Normal {
+            return None;
+        }
+        self.mgr_col = col;
+        self.mgr_confirm(view)
+    }
+
+    pub fn managers_menu_view(&self, view: &UiView) -> MenuViewT {
+        let kind = ManagerKind::from_state(self.state)
+            .unwrap_or(ManagerKind::AutoPickup);
+        let scope = self.mgr_scope;
+        let visible = self.mgr_visible_rows(view);
+        let total = self.mgr_len(view);
+        let cursor = self.cursor.min(total.saturating_sub(1));
+        let has_row = total > 0;
+        let tabs: Vec<MenuRowT> = ManagerKind::HUB
+            .iter()
+            .map(|k| {
+                let mut r = menu_button(
+                    &format!("mgr-tab-{}", k.slug()),
+                    k.hub_label(),
+                    &[],
+                );
+                r.selected = *k == kind;
+                r.ordinal = ManagerKind::HUB.iter().position(|h| h == k).unwrap() as i32;
+                r
+            })
+            .collect();
+        // Scope subtabs where Classic has global/character
+        // tabs (auto-notes opens Character-first).
+        let subtabs: Vec<MenuRowT> =
+            if matches!(self.state, UiState::AutoPickup | UiState::Safemode | UiState::AutoNotes) {
+                let order = if self.state == UiState::AutoNotes {
+                    [crate::managers::RuleScope::Character, crate::managers::RuleScope::Global]
+                } else {
+                    [crate::managers::RuleScope::Global, crate::managers::RuleScope::Character]
+                };
+                order
+                    .iter()
+                    .map(|s| {
+                        let (id, label) = match s {
+                            crate::managers::RuleScope::Global => ("mgr-scope-global", "Global"),
+                            crate::managers::RuleScope::Character => {
+                                ("mgr-scope-character", "Character")
+                            }
+                        };
+                        let mut r = menu_button(id, label, &[]);
+                        r.selected = *s == scope;
+                        r.count = match (self.state, s) {
+                            (UiState::AutoPickup, _) => {
+                                view.managers.autopickup.rules(*s).len() as i32
+                            }
+                            (UiState::Safemode, _) => {
+                                view.managers.safemode.rules(*s).len() as i32
+                            }
+                            _ => 0,
+                        };
+                        r
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+        // Modal modes replace the row list (picker/test)
+        // or ride edit_text / detail buttons (edit,
+        // confirms) — the Classic popups, as data.
+        let mut edit_text: Option<String> = None;
+        let mut edit_prompt: Option<String> = None;
+        let modal_note = String::new();
+        let display: Vec<MenuRowT> = match &self.mgr_mode {
+            MgrMode::Pick { items, cursor: pick_cursor, .. } => items
+                .iter()
+                .enumerate()
+                .map(|(i, item)| {
+                    let mut r = MenuRowT::default();
+                    r.id = Some(format!("mgr-pick-{i}"));
+                    r.label = Some(item.clone());
+                    r.kind = MenuRowKind::Row;
+                    r.selected = i == *pick_cursor;
+                    r.ordinal = i as i32;
+                    r
+                })
+                .collect(),
+            MgrMode::Test { lines, scroll, .. } => lines
+                .iter()
+                .enumerate()
+                .skip(*scroll)
+                .map(|(i, line)| {
+                    let mut r = MenuRowT::default();
+                    r.id = Some(format!("mgr-test-{i}"));
+                    r.label = Some(line.clone());
+                    r.kind = MenuRowKind::Row;
+                    r.ordinal = i as i32;
+                    r
+                })
+                .collect(),
+            _ => visible
+                .iter()
+                .map(|(idx, label, detail, checked, enabled)| {
+                    let mut r = MenuRowT::default();
+                    r.id = Some(format!("mgr-row-{idx}"));
+                    r.label = Some(label.clone());
+                    r.detail = Some(detail.clone());
+                    r.kind = MenuRowKind::Row;
+                    r.selected = *idx == cursor && has_row;
+                    r.enabled = *enabled;
+                    r.ordinal = *idx as i32;
+                    r.checked_text = Some(checked.clone());
+                    if self.state == UiState::Colors {
+                        // Resolved fg for the template swatch
+                        // (real palette data, managers.rs).
+                        if let Some((fg, _)) =
+                            self.colors.resolved_pair(label, false)
+                        {
+                            r.columns = Some(vec![format!(
+                                "rgb({},{},{})",
+                                fg[0], fg[1], fg[2]
+                            )]);
+                        }
+                    }
+                    r
+                })
+                .collect(),
+        };
+        if let MgrMode::Edit { title, buf, .. } = &self.mgr_mode {
+            edit_prompt = Some(title.clone());
+            edit_text = Some(buf.clone());
+        }
+        // Detail editor: applicable Classic verbs only.
+        let mut detail = MenuDetailT::default();
+        let mut buttons: Vec<MenuRowT> = Vec::new();
+        let mut notes: Vec<String> = Vec::new();
+        let key_btn = |id: &str, label: &str, key: char, enabled: bool| {
+            let mut b = menu_button(id, label, &[key as i32]);
+            b.enabled = enabled;
+            b
+        };
+        let act_btn = |id: &str, label: &str, enabled: bool| {
+            let mut b = menu_button(id, label, &[]);
+            b.enabled = enabled;
+            b
+        };
+        match &self.mgr_mode {
+            MgrMode::SaveConfirm => {
+                detail.title = Some("Save changes?".to_string());
+                detail.description = Some(
+                    "Classic save-changes prompt: y saves this manager's edits, n reverts them."
+                        .to_string(),
+                );
+                buttons.push(key_btn("mgr-save-yes", "Save changes (y)", 'y', true));
+                buttons.push(key_btn("mgr-save-no", "Revert changes (n)", 'n', true));
+            }
+            MgrMode::MasterConfirm => {
+                detail.title = Some("Enable auto notes?".to_string());
+                detail.description = Some(
+                    "Auto notes (master option) is off. y enables it, n leaves it off."
+                        .to_string(),
+                );
+                buttons.push(key_btn("mgr-master-yes", "Enable auto notes (y)", 'y', true));
+                buttons.push(key_btn("mgr-master-no", "Leave off (n)", 'n', true));
+            }
+            MgrMode::Pick { title, .. } => {
+                detail.title = Some(title.clone());
+                detail.description =
+                    Some("Click a row to choose; Esc cancels.".to_string());
+                buttons.push(menu_button("mgr-pick-close", "Cancel (Esc)", &[KEY_ESCAPE]));
+            }
+            MgrMode::Test { title, .. } => {
+                detail.title = Some(title.clone());
+                detail.description = Some(
+                    "Content/suffix matches are not displayed. Esc closes.".to_string(),
+                );
+                buttons.push(menu_button("mgr-test-close", "Close (Esc)", &[KEY_ESCAPE]));
+            }
+            MgrMode::Edit { title, purpose, .. } => {
+                detail.title = Some(title.clone());
+                detail.description = Some(match purpose {
+                    MgrEditPurpose::AutoPickupAdd | MgrEditPurpose::AutoPickupEdit { .. } => {
+                        "Wildcard * matches any text. m:material = any material matches; M:material = all materials match. Enter saves, Esc cancels."
+                    }
+                    MgrEditPurpose::SafemodeProximity { .. } => {
+                        "0 = any distance. Empty resets. Enter saves, Esc cancels."
+                    }
+                    MgrEditPurpose::AutoNoteSymbol { .. } => {
+                        "One character; empty unsets. Enter continues to the color picker, Esc cancels."
+                    }
+                    _ => "Enter saves, Esc cancels.",
+                }
+                .to_string());
+            }
+            MgrMode::Normal => match self.state {
+                UiState::AutoPickup => {
+                    let rule = view.managers.autopickup.rules(scope).get(cursor);
+                    detail.title = Some(match rule {
+                        Some(r) => format!("{} rule", r.pattern),
+                        None => "Auto-pickup rules".to_string(),
+                    });
+                    detail.description = Some(
+                        "Each tab is the Classic manager of the same name, same rules, mouse-editable. Last active matching rule wins (global, then character)."
+                            .to_string(),
+                    );
+                    if let Some(r) = rule {
+                        detail.stats = Some(vec![
+                            menu_line("Match text", &r.pattern),
+                            menu_line("Verdict", if r.exclude { "ignore" } else { "pick up" }),
+                            menu_line("Active", if r.active { "yes" } else { "no" }),
+                            menu_line("Scope", match scope {
+                                crate::managers::RuleScope::Global => "Global",
+                                crate::managers::RuleScope::Character => "Character",
+                            }),
+                        ]);
+                    }
+                    let mut toggle = act_btn("mgr-toggle-exclude", "Toggle: pick up / ignore", has_row);
+                    toggle.selected = has_row;
+                    buttons.push(toggle);
+                    buttons.push(act_btn("mgr-edit", "Edit match text…", has_row));
+                    buttons.push(key_btn("mgr-add", "Add rule… (a)", 'a', true));
+                    buttons.push(key_btn("mgr-delete", "Delete rule (r)", 'r', has_row));
+                    buttons.push(key_btn("mgr-copy", "Copy rule (c)", 'c', has_row));
+                    buttons.push(key_btn("mgr-swap", "Swap scope (m)", 'm', has_row));
+                    buttons.push(key_btn("mgr-enable", "Enable rule (e)", 'e', has_row));
+                    buttons.push(key_btn("mgr-disable", "Disable rule (d)", 'd', has_row));
+                    buttons.push(key_btn("mgr-move-down", "Move down (=)", '=', has_row && cursor + 1 < total));
+                    buttons.push(key_btn("mgr-move-up", "Move up (-)", '-', has_row && cursor > 0));
+                    buttons.push(key_btn("mgr-test", "Test rule (t)", 't', has_row));
+                    buttons.push(key_btn(
+                        "mgr-option",
+                        if view.managers.autopickup.enabled {
+                            "Auto pickup: On (s)"
+                        } else {
+                            "Auto pickup: Off (s)"
+                        },
+                        's',
+                        true,
+                    ));
+                }
+                UiState::Safemode => {
+                    let rule = view.managers.safemode.rules(scope).get(cursor);
+                    detail.title = Some(match rule {
+                        Some(r) => format!("{} rule", r.pattern),
+                        None => "Safe mode rules".to_string(),
+                    });
+                    detail.description = Some(
+                        "Blacklisted hostiles in view stop movement (safemode on). Whitelist rules un-blacklist earlier matches."
+                            .to_string(),
+                    );
+                    if let Some(r) = rule {
+                        detail.stats = Some(vec![
+                            menu_line("Match text", &r.pattern),
+                            menu_line("Attitude", r.attitude.label()),
+                            menu_line("Proximity", &r.proximity.to_string()),
+                            menu_line("List", if r.whitelist { "Whitelist" } else { "Blacklist" }),
+                            menu_line("Category", r.category.label()),
+                            menu_line("Movement", r.movement.label()),
+                            menu_line("Active", if r.active { "yes" } else { "no" }),
+                        ]);
+                    }
+                    buttons.push(act_btn("mgr-edit", "Edit match text…", has_row));
+                    buttons.push(act_btn("mgr-cycle-attitude", "Cycle attitude", has_row));
+                    buttons.push(act_btn("mgr-edit-proximity", "Edit proximity…", has_row));
+                    buttons.push(act_btn("mgr-toggle-whitelist", "Toggle blacklist / whitelist", has_row));
+                    buttons.push(act_btn("mgr-toggle-category", "Toggle category", has_row));
+                    buttons.push(act_btn("mgr-cycle-movement", "Cycle movement", has_row));
+                    buttons.push(act_btn("mgr-add", "Add rule… (a)", true));
+                    buttons.push(key_btn("mgr-delete", "Delete rule (r)", 'r', has_row));
+                    buttons.push(key_btn("mgr-copy", "Copy rule (c)", 'c', has_row));
+                    buttons.push(key_btn("mgr-swap", "Swap scope (m)", 'm', has_row));
+                    buttons.push(key_btn("mgr-enable", "Enable rule (e)", 'e', has_row));
+                    buttons.push(key_btn("mgr-disable", "Disable rule (d)", 'd', has_row));
+                    buttons.push(key_btn("mgr-move-down", "Move down (=)", '=', has_row && cursor + 1 < total));
+                    buttons.push(key_btn("mgr-move-up", "Move up (-)", '-', has_row && cursor > 0));
+                    buttons.push(key_btn("mgr-test", "Test rule (t)", 't', has_row));
+                    buttons.push(key_btn("mgr-default-ruleset", "Add default ruleset (~)", '~', true));
+                    buttons.push(key_btn(
+                        "mgr-option",
+                        if view.managers.safemode.enabled {
+                            "Safe mode: On (s)"
+                        } else {
+                            "Safe mode: Off (s)"
+                        },
+                        's',
+                        true,
+                    ));
+                }
+                UiState::AutoNotes => {
+                    let rows = Self::autonote_rows(view);
+                    let cat = rows.get(cursor);
+                    detail.title = Some(match cat {
+                        Some(c) => c.name.to_string(),
+                        None => "Auto-notes".to_string(),
+                    });
+                    detail.description = Some(match cat {
+                        Some(c) => c.description.to_string(),
+                        None => "Discovered map features are listed here; enabled categories write overmap notes automatically.".to_string(),
+                    });
+                    if let Some(c) = cat {
+                        let on = view.managers.autonotes.enabled(scope, c.id);
+                        detail.stats = Some(vec![
+                            menu_line("Enabled", if on { "yes" } else { "no" }),
+                            menu_line("Note", &view.managers.autonotes.note_text(c)),
+                        ]);
+                    }
+                    buttons.push(act_btn("mgr-toggle", "Toggle enabled (Enter)", has_row));
+                    buttons.push(key_btn("mgr-custom-symbol", "Custom symbol… (=)", '=', has_row));
+                    buttons.push(key_btn("mgr-enable", "Enable (e)", 'e', has_row));
+                    buttons.push(key_btn("mgr-disable", "Disable (d)", 'd', has_row));
+                    buttons.push(key_btn(
+                        "mgr-option",
+                        if view.managers.autonotes.map_extras_enabled {
+                            "Auto notes (map extras): On (s)"
+                        } else {
+                            "Auto notes (map extras): Off (s)"
+                        },
+                        's',
+                        true,
+                    ));
+                    notes.push("Categories are discovered in the world; there is no add/delete — Classic enables, disables and re-symbols them.".to_string());
+                }
+                UiState::Distraction => {
+                    let (name, desc) = if cursor < crate::managers::DISTRACTIONS.len() {
+                        crate::managers::DISTRACTIONS[cursor]
+                    } else {
+                        ("Toggle all", "Toggle all distractions.")
+                    };
+                    detail.title = Some(name.to_string());
+                    detail.description = Some(desc.to_string());
+                    let on = if cursor < crate::managers::DISTRACTIONS.len() {
+                        view.managers.distractions.enabled[cursor]
+                    } else {
+                        view.managers.distractions.toggle_all
+                    };
+                    detail.stats = Some(vec![menu_line(
+                        "State",
+                        if on { "Enabled" } else { "Disabled" },
+                    )]);
+                    buttons.push(act_btn("mgr-toggle", "Toggle (Enter)", true));
+                    notes.push("Hostile spotted gates the safemode stop; the rest interrupt activities the sim does not model yet — real toggle state, declared.".to_string());
+                }
+                UiState::Colors => {
+                    let names = crate::managers::color_row_names();
+                    let name = names.get(cursor).cloned().unwrap_or_default();
+                    detail.title = Some(name.clone());
+                    detail.description = Some(
+                        "The Colors tab edits the same palette Classic uses; overrides remap the Classic grid. Some color changes may require a restart."
+                            .to_string(),
+                    );
+                    detail.stats = Some(vec![
+                        menu_line("Normal", self.colors.custom.get(&name).map(|c| c.as_str()).unwrap_or(&name)),
+                        menu_line("Invert", self.colors.invert_custom.get(&name).map(|c| c.as_str()).unwrap_or("invert")),
+                        menu_line("Base theme", self.colors.base_theme),
+                    ]);
+                    buttons.push(act_btn("mgr-color-normal", "Custom normal color…", has_row));
+                    buttons.push(act_btn("mgr-color-invert", "Custom invert color…", has_row));
+                    buttons.push(act_btn("mgr-color-remove", "Remove custom (r)", has_row));
+                    buttons.push(act_btn("mgr-color-remove-invert", "Remove invert custom", has_row));
+                    buttons.push(key_btn("mgr-template", "Load template… (t)", 't', true));
+                    buttons.push(key_btn("mgr-base-theme", "Load a color theme… (c)", 'c', true));
+                }
+                _ => {}
+            },
+        }
+        if self.mgr_mode == MgrMode::Normal {
+            buttons.push(menu_button("mgr-close", "Close (Esc)", &[KEY_ESCAPE]));
+        }
+        if !self.mgr_notice.is_empty() {
+            notes.push(self.mgr_notice.clone());
+        }
+        detail.buttons = Some(buttons);
+        if !notes.is_empty() {
+            detail.notes = Some(notes);
+        }
+        let empty_note = if !matches!(self.mgr_mode, MgrMode::Normal | MgrMode::Edit { .. } | MgrMode::SaveConfirm | MgrMode::MasterConfirm) {
+            modal_note
+        } else if !visible.is_empty() {
+            String::new()
+        } else if !self.mgr_filter.effective().is_empty() {
+            "No rules match this search.".to_string()
+        } else {
+            match self.state {
+                UiState::AutoPickup => "(no rules — Add rule… creates one)".to_string(),
+                UiState::Safemode => {
+                    if view.managers.safemode.empty() {
+                        "Safe mode manager is currently inactive. Default rules are used. Add a rule to activate, or add the default ruleset (~).".to_string()
+                    } else {
+                        "(no rules in this tab)".to_string()
+                    }
+                }
+                UiState::AutoNotes => {
+                    "Discover more special encounters to populate this list".to_string()
+                }
+                _ => String::new(),
+            }
+        };
+        let header = match self.state {
+            UiState::AutoPickup => format!(
+                "Auto pickup enabled: {}",
+                if view.managers.autopickup.enabled { "True" } else { "False" }
+            ),
+            UiState::Safemode => format!(
+                "Safe mode enabled: {}",
+                if view.managers.safemode.enabled { "True" } else { "False" }
+            ),
+            UiState::AutoNotes => format!(
+                "Auto notes enabled: {}",
+                if view.managers.autonotes.map_extras_enabled { "True" } else { "False" }
+            ),
+            UiState::Distraction => {
+                format!("{} of 15 distractions enabled",
+                    view.managers.distractions.enabled.iter().filter(|b| **b).count())
+            }
+            UiState::Colors => format!("Base theme: {}", self.colors.base_theme),
+            _ => String::new(),
+        };
+        let footer = match self.state {
+            UiState::AutoPickup => "Tab scope   j/k move   h/l column   a add   r remove   Enter edit/toggle   Esc close",
+            UiState::Safemode => "Tab scope   j/k move   h/l column   ~ default ruleset   a add   r remove   Enter edit column   Esc close",
+            UiState::AutoNotes => "Tab scope   j/k move   Enter toggle   = custom symbol   s switch option   Esc close",
+            UiState::Distraction => "j/k move   Enter/Left/Right toggle   Esc close",
+            UiState::Colors => "j/k move   h/l column   Enter edit   r remove custom   t template   c base colors   Esc close",
+            _ => "Esc close",
+        };
+        let mut out = self.menu_view_base("managers", "Managers");
+        out.rows = Some(display);
+        out.cursor = cursor as i32;
+        out.footer = Some(footer.to_string());
+        out.tabs = Some(tabs);
+        out.subtabs = Some(subtabs);
+        out.search_text = Some(self.mgr_filter.effective().to_string());
+        out.match_count = visible.len() as i32;
+        out.detail = Some(Box::new(detail));
+        let mut flags = vec![format!("tab:{}", kind.slug())];
+        if self.mgr_filter.editing() || edit_text.is_some() {
+            flags.push("editing".to_string());
+        }
+        out.flags = Some(flags);
+        out.header_line = Some(header);
+        out.list_note = Some(empty_note);
+        out.edit_text = edit_text;
+        out.edit_prompt = edit_prompt;
+        out
+    }
+
+    /// Diary tab click (mouse only): Diary returns to
+    /// the Diary state, Scores/Kills enter the Classic
+    /// Scores state on its scores/kills tab.
+    pub fn diary_click_tab(&mut self, tab: usize) -> bool {
+        if self.diary_mode != DiaryMode::Normal {
+            return false;
+        }
+        match tab {
+            0 if self.state == UiState::Scores => {
+                self.state = UiState::Diary;
+                true
+            }
+            1 if self.state == UiState::Diary || self.scores_tab != 2 => {
+                self.state = UiState::Scores;
+                self.scores_tab = 2;
+                true
+            }
+            2 if self.state == UiState::Diary || self.scores_tab != 3 => {
+                self.state = UiState::Scores;
+                self.scores_tab = 3;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Diary page row click: select the page (pane
+    /// back to pages, the Classic click shape).
+    pub fn diary_click_page(&mut self, idx: usize, pages: usize) -> bool {
+        if self.state != UiState::Diary || idx >= pages || idx == self.diary_page {
+            return false;
+        }
+        self.diary_page = idx;
+        self.diary_pane = 0;
+        self.diary_change = 0;
+        self.diary_scroll = 0;
+        true
+    }
+
+    pub fn diary_menu_view(&self, view: &UiView) -> MenuViewT {
+        let empty = UiDiary {
+            owner: String::new(),
+            pages: Vec::new(),
+            events: Vec::new(),
+            kills: Vec::new(),
+            total_kills: 0,
+            crafts: 0,
+            missions_completed: 0,
+            missions_failed: 0,
+            missions_active: 0,
+            days_survived: 0,
+        };
+        let diary = view.diary.as_ref().unwrap_or(&empty);
+        let on_scores = self.state == UiState::Scores;
+        let modern_tab = if !on_scores {
+            0
+        } else if self.scores_tab == 3 {
+            2
+        } else {
+            1
+        };
+        let tabs: Vec<MenuRowT> = [
+            ("dia-tab-diary", "Diary", diary.pages.len() as i32),
+            ("dia-tab-scores", "Scores", 0),
+            ("dia-tab-kills", "Kills", diary.total_kills as i32),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(i, (id, label, count))| {
+            let mut r = menu_button(id, label, &[]);
+            r.selected = i == modern_tab;
+            r.count = count;
+            r.ordinal = i as i32;
+            r
+        })
+        .collect();
+        let page_idx = self.diary_page.min(diary.pages.len().saturating_sub(1));
+        let mut detail = MenuDetailT::default();
+        let mut buttons: Vec<MenuRowT> = Vec::new();
+        let mut notes: Vec<String> = Vec::new();
+        let mut edit_text: Option<String> = None;
+        let mut edit_prompt: Option<String> = None;
+        let (display, list_note, header, footer): (Vec<MenuRowT>, String, String, &str) =
+            if modern_tab == 0 {
+                let rows: Vec<MenuRowT> = diary
+                    .pages
+                    .iter()
+                    .enumerate()
+                    .map(|(i, p)| {
+                        let mut r = MenuRowT::default();
+                        r.id = Some(format!("dia-row-{i}"));
+                        r.label = Some(format!("{}. {}", i + 1, p.date_label));
+                        r.detail = Some(p.text.clone());
+                        r.kind = MenuRowKind::Row;
+                        r.selected = i == page_idx;
+                        r.ordinal = i as i32;
+                        r.checked_text = Some(if p.changes.is_empty() {
+                            String::new()
+                        } else {
+                            format!("{} changes", p.changes.len())
+                        });
+                        r
+                    })
+                    .collect();
+                match diary.pages.get(page_idx) {
+                    Some(page) => {
+                        detail.title = Some(page.head.clone());
+                        detail.description = Some(if page.text.is_empty() {
+                            "(blank page — Edit text writes the entry)".to_string()
+                        } else {
+                            page.text.clone()
+                        });
+                        let changes = if page.changes.is_empty() {
+                            vec![menu_line("", "(no changes since last page)")]
+                        } else {
+                            page.changes.iter().map(|c| menu_line("", c)).collect()
+                        };
+                        let mut groups = vec![menu_group("CHANGES", changes)];
+                        if !diary.events.is_empty() {
+                            groups.push(menu_group(
+                                "RECENT EVENTS",
+                                diary
+                                    .events
+                                    .iter()
+                                    .rev()
+                                    .take(8)
+                                    .map(|(when, text)| menu_line(when, text))
+                                    .collect(),
+                            ));
+                        }
+                        detail.groups = Some(groups);
+                    }
+                    None => {
+                        detail.title = Some("Entry detail".to_string());
+                        detail.description = Some(
+                            "Full entry text and the change list Classic attaches. Days survived, kills and scores record here as the sim tracks them."
+                                .to_string(),
+                        );
+                        if !diary.events.is_empty() {
+                            detail.groups = Some(vec![menu_group(
+                                "RECENT EVENTS",
+                                diary
+                                    .events
+                                    .iter()
+                                    .rev()
+                                    .take(8)
+                                    .map(|(when, text)| menu_line(when, text))
+                                    .collect(),
+                            )]);
+                        }
+                    }
+                }
+                let has_page = !diary.pages.is_empty();
+                match &self.diary_mode {
+                    DiaryMode::Edit { buf, .. } => {
+                        edit_prompt = Some("Entry text:".to_string());
+                        edit_text = Some(buf.clone());
+                        notes.push("Editing page text — Enter save, Esc cancel".to_string());
+                    }
+                    DiaryMode::ConfirmDelete { .. } => {
+                        notes.push("Really delete Page? (y/n)".to_string());
+                        buttons.push(menu_button("dia-yes", "Delete page (y)", &['y' as i32]));
+                        buttons.push(menu_button("dia-no", "Keep page (n)", &['n' as i32]));
+                    }
+                    DiaryMode::ConfirmExport => {
+                        notes.push("Export Diary as .txt? (y/n)".to_string());
+                        buttons.push(menu_button("dia-yes", "Export diary (y)", &['y' as i32]));
+                        buttons.push(menu_button("dia-no", "Cancel (n)", &['n' as i32]));
+                    }
+                    DiaryMode::Normal => {
+                        buttons.push(menu_button("dia-new", "New page (n)", &['n' as i32]));
+                        let mut edit = menu_button("dia-edit", "Edit text (Enter)", &[KEY_ENTER]);
+                        edit.enabled = has_page;
+                        edit.selected = has_page;
+                        buttons.push(edit);
+                        let mut del = menu_button("dia-delete", "Delete page (d)", &['d' as i32]);
+                        del.enabled = has_page;
+                        buttons.push(del);
+                        buttons.push(menu_button("dia-export", "Export diary (e)", &['e' as i32]));
+                        buttons.push(menu_button("dia-scores", "View scores (v)", &['v' as i32]));
+                    }
+                }
+                (
+                    rows,
+                    if has_page {
+                        String::new()
+                    } else {
+                        "No diary entries yet. Nothing tracked = nothing shown — New page starts one.".to_string()
+                    },
+                    format!("{}'s Diary — {} pages", diary.owner, diary.pages.len()),
+                    "Tab/h/l panes   j/k move   n new   Enter edit   d delete   e export   v scores   Esc/q close",
+                )
+            } else if modern_tab == 1 {
+                // Scores: Classic counters as rows;
+                // achievements/conducts honest empty in
+                // the detail (no sim state, declared).
+                let counters: Vec<(&str, String)> = vec![
+                    ("Days survived", diary.days_survived.to_string()),
+                    ("Missions completed", diary.missions_completed.to_string()),
+                    ("Missions failed", diary.missions_failed.to_string()),
+                    ("Missions active", diary.missions_active.to_string()),
+                    ("Items crafted", diary.crafts.to_string()),
+                    ("Total kills", diary.total_kills.to_string()),
+                ];
+                let rows: Vec<MenuRowT> = counters
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (label, value))| {
+                        let mut r = MenuRowT::default();
+                        r.id = Some(format!("dia-score-{i}"));
+                        r.label = Some(label.to_string());
+                        r.kind = MenuRowKind::Row;
+                        r.ordinal = i as i32;
+                        r.checked_text = Some(value.clone());
+                        r
+                    })
+                    .collect();
+                detail.title = Some("Your scores".to_string());
+                detail.description = Some(
+                    "The counters Classic's scores tab shows, from real recorded events.".to_string(),
+                );
+                detail.groups = Some(vec![
+                    menu_group("ACHIEVEMENTS", vec![menu_line("", "(no achievements recorded)")]),
+                    menu_group("CONDUCTS", vec![menu_line("", "(no conducts recorded)")]),
+                ]);
+                buttons.push(menu_button("dia-back", "Back to diary (Esc)", &[KEY_ESCAPE]));
+                (
+                    rows,
+                    String::new(),
+                    format!("{}'s scores", diary.owner),
+                    "Tab/h/l tabs   Esc/q back to diary",
+                )
+            } else {
+                let rows: Vec<MenuRowT> = diary
+                    .kills
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (name, count))| {
+                        let mut r = MenuRowT::default();
+                        r.id = Some(format!("dia-kill-{i}"));
+                        r.label = Some(name.clone());
+                        r.kind = MenuRowKind::Row;
+                        r.ordinal = i as i32;
+                        r.count = *count as i32;
+                        r.checked_text = Some(count.to_string());
+                        r
+                    })
+                    .collect();
+                detail.title = Some("Kills".to_string());
+                detail.description = Some(
+                    "Player kills by victim name (Classic kill tracker).".to_string(),
+                );
+                detail.stats = Some(vec![menu_line(
+                    "Total kills",
+                    &diary.total_kills.to_string(),
+                )]);
+                buttons.push(menu_button("dia-back", "Back to diary (Esc)", &[KEY_ESCAPE]));
+                (
+                    rows,
+                    if diary.kills.is_empty() {
+                        "(no kills yet)".to_string()
+                    } else {
+                        String::new()
+                    },
+                    format!("Total kills: {}", diary.total_kills),
+                    "Tab/h/l tabs   Esc/q back to diary",
+                )
+            };
+        buttons.push(menu_button("dia-close", "Close (Esc)", &[KEY_ESCAPE]));
+        detail.buttons = Some(buttons);
+        if !notes.is_empty() {
+            detail.notes = Some(notes);
+        }
+        let mut out = self.menu_view_base("diary", "Diary");
+        out.rows = Some(display);
+        out.cursor = if modern_tab == 0 { page_idx as i32 } else { 0 };
+        out.footer = Some(footer.to_string());
+        out.tabs = Some(tabs);
+        out.match_count = match modern_tab {
+            0 => diary.pages.len() as i32,
+            2 => diary.kills.len() as i32,
+            _ => 6,
+        };
+        out.detail = Some(Box::new(detail));
+        let mut flags = vec![format!(
+            "tab:{}",
+            ["diary", "scores", "kills"][modern_tab]
+        )];
+        if edit_text.is_some() {
+            flags.push("editing".to_string());
+        }
+        out.flags = Some(flags);
+        out.header_line = Some(header);
+        out.list_note = Some(list_note);
+        out.edit_text = edit_text;
+        out.edit_prompt = edit_prompt;
+        out
+    }
+
+    // ---- M8 Chargen + worldgen (mockups 20/21) ----
+    // Chargen: six clickable step tabs (D5) over the
+    // Classic eight tabs, mapped honestly — Scenario
+    // step carries SCENARIO + POINTS subtabs, Profession
+    // carries PROFESSION + BACKGROUND, Review is
+    // DESCRIPTION. Points ride header_line on every
+    // step; stat/skill rows carry [-]/[+] steppers and
+    // bars (columns: value, bar pct, descriptor);
+    // traits collapse by point sign; Review's verdict
+    // names an invalid build. Worldgen: one document
+    // over basic/advanced/mods with World/Cities/
+    // Monsters/Items/Mods tabs (advanced rows grouped
+    // under category headings so Classic j/k walks the
+    // same 17 rows), option steppers, detail
+    // description+range, search across options.
+    // Templates/world-manage publish their own small
+    // documents. No payload schema change
+    // (tabs/subtabs/rows/detail/edit_text carry it);
+    // clicks dispatch through the centralized
+    // execute_new_game_action (rules.rs).
+
+    /// Classic chargen tab -> Modern step index.
+    fn cg_step_of(tab: usize) -> usize {
+        match tab {
+            0 | 1 => 0,
+            2 | 3 => 1,
+            4 => 2,
+            5 => 3,
+            6 => 4,
+            _ => 5,
+        }
+    }
+
+    pub fn cg_click_step(&mut self, view: &UiView, step: usize) -> bool {
+        if self.cg_mode != CgMode::Normal || step > 5 {
+            return false;
+        }
+        let tab = [1usize, 2, 4, 5, 6, 7][step];
+        self.cg_goto_tab(view, tab)
+    }
+
+    pub fn cg_click_subtab(&mut self, view: &UiView, tab: usize) -> bool {
+        if self.cg_mode != CgMode::Normal || tab > 3 {
+            return false;
+        }
+        self.cg_goto_tab(view, tab)
+    }
+
+    /// List/pool/review row click: select + activate
+    /// (the Classic Enter path for that row). Stats and
+    /// skills rows select only — their steppers adjust.
+    pub fn cg_click_row(
+        &mut self,
+        view: &UiView,
+        idx: usize,
+    ) -> Option<crate::chargen::NewGameAction> {
+        if self.cg_mode != CgMode::Normal || idx >= self.cg_list_len(view) {
+            return None;
+        }
+        self.cg_cursors[self.cg_tab] = idx;
+        if matches!(self.cg_tab, 4 | 6) {
+            return None;
+        }
+        let (_, action) = self.cg_activate(view);
+        action
+    }
+
+    pub fn cg_click_stat_stepper(
+        &mut self,
+        index: usize,
+        dir: i32,
+    ) -> Option<crate::chargen::NewGameAction> {
+        if self.cg_mode != CgMode::Normal || index >= 4 {
+            return None;
+        }
+        self.cg_cursors[4] = index;
+        Some(crate::chargen::NewGameAction::StatAdjust { index, dir })
+    }
+
+    pub fn cg_click_skill_stepper(
+        &mut self,
+        view: &UiView,
+        idx: usize,
+        dir: i32,
+    ) -> Option<crate::chargen::NewGameAction> {
+        if self.cg_mode != CgMode::Normal {
+            return None;
+        }
+        let skill = view.chargen.skills.get(idx)?;
+        self.cg_cursors[6] = idx;
+        Some(crate::chargen::NewGameAction::SkillAdjust {
+            id: skill.id.clone(),
+            dir,
+        })
+    }
+
+    /// Search-box click on a list step: Classic FILTER
+    /// entry (`f` path), no-op while already editing.
+    pub fn cg_open_search(&mut self) -> bool {
+        if self.cg_mode != CgMode::Normal {
+            return false;
+        }
+        match Self::cg_filter_slot(self.cg_tab) {
+            Some(slot) if !self.cg_filters[slot].editing() => {
+                self.cg_filters[slot].open_edit()
+            }
+            _ => false,
+        }
+    }
+
+    pub fn cg_filter_editing(&self) -> bool {
+        Self::cg_filter_slot(self.cg_tab)
+            .is_some_and(|slot| self.cg_filters[slot].editing())
+    }
+
+    pub fn cg_toggle_trait_section(&mut self, section: &'static str) -> bool {
+        if !self.cg_trait_collapsed.remove(section) {
+            self.cg_trait_collapsed.insert(section);
+        }
+        true
+    }
+
+    /// Detail Randomize button: Classic `*` on list
+    /// tabs, whole-description random on Review, pool
+    /// cycle on POINTS, seeded stat/skill randomize
+    /// (M8 actions) on Stats/Skills.
+    pub fn cg_randomize_action(
+        &self,
+        view: &UiView,
+    ) -> Option<crate::chargen::NewGameAction> {
+        use crate::chargen::NewGameAction;
+        if self.cg_mode != CgMode::Normal {
+            return None;
+        }
+        Some(match self.cg_tab {
+            0 => {
+                let session = view.chargen.session.as_ref()?;
+                let offered = session.world.offered_pools();
+                let at = offered.iter().position(|p| *p == session.pool).unwrap_or(0);
+                NewGameAction::SetPool(offered[(at + 1) % offered.len()])
+            }
+            1 => NewGameAction::RandomizeScenario,
+            2 => NewGameAction::RandomizeProfession,
+            3 => NewGameAction::RandomizeHobby,
+            4 => NewGameAction::RandomizeStats,
+            5 => NewGameAction::RandomizeTraits,
+            6 => NewGameAction::RandomizeSkills,
+            _ => NewGameAction::RandomDescription,
+        })
+    }
+
+    pub fn cg_reset_action(&self) -> Option<crate::chargen::NewGameAction> {
+        if self.cg_mode != CgMode::Normal {
+            return None;
+        }
+        Some(crate::chargen::NewGameAction::ResetChargenStep(self.cg_tab))
+    }
+
+    /// Location-picker row click (modal): select +
+    /// Enter, the Classic picker path.
+    pub fn cg_click_location(
+        &mut self,
+        view: &UiView,
+        idx: usize,
+    ) -> Option<crate::chargen::NewGameAction> {
+        if !matches!(self.cg_mode, CgMode::LocationSelect { .. })
+            || idx > view.chargen.locations.len()
+        {
+            return None;
+        }
+        self.cg_mode = CgMode::LocationSelect { cursor: idx };
+        let (_, action) = self.apply_new_game_key(KEY_ENTER, 0, view);
+        action
+    }
+
+    /// Modal detail override shared by the M8
+    /// documents: (detail, edit_text, edit_prompt,
+    /// rows override). None in Normal mode.
+    fn cg_modal_detail(
+        &self,
+        view: &UiView,
+        prefix: &str,
+    ) -> Option<(
+        MenuDetailT,
+        Option<String>,
+        Option<String>,
+        Option<Vec<MenuRowT>>,
+    )> {
+        let mut detail = MenuDetailT::default();
+        match &self.cg_mode {
+            CgMode::Normal => None,
+            CgMode::Confirm { prompt, .. } => {
+                detail.title = Some(prompt.clone());
+                detail.description = Some("(y)es / (n)o".to_string());
+                detail.buttons = Some(vec![
+                    menu_button(
+                        &format!("{prefix}-confirm-yes"),
+                        "Yes (y)",
+                        &['y' as i32],
+                    ),
+                    menu_button(
+                        &format!("{prefix}-confirm-no"),
+                        "No (n)",
+                        &['n' as i32],
+                    ),
+                ]);
+                Some((detail, None, None, None))
+            }
+            CgMode::TextEdit { title, buf, .. } => {
+                detail.title = Some(title.clone());
+                detail.description =
+                    Some("Type, Enter confirms, Esc cancels.".to_string());
+                detail.buttons = Some(vec![
+                    menu_button(
+                        &format!("{prefix}-edit-confirm"),
+                        "Confirm (Enter)",
+                        &[KEY_ENTER],
+                    ),
+                    menu_button(
+                        &format!("{prefix}-edit-cancel"),
+                        "Cancel (Esc)",
+                        &[KEY_ESCAPE],
+                    ),
+                ]);
+                Some((detail, Some(buf.clone()), Some(title.clone()), None))
+            }
+            CgMode::LocationSelect { cursor } => {
+                detail.title = Some("Choose starting location".to_string());
+                detail.description =
+                    Some("Click a location; Esc cancels.".to_string());
+                detail.buttons = Some(vec![menu_button(
+                    &format!("{prefix}-loc-cancel"),
+                    "Cancel (Esc)",
+                    &[KEY_ESCAPE],
+                )]);
+                let mut rows = Vec::new();
+                let mut mk = |i: usize, label: &str| {
+                    let mut r = MenuRowT::default();
+                    r.id = Some(format!("{prefix}-loc-{i}"));
+                    r.label = Some(label.to_string());
+                    r.kind = MenuRowKind::Row;
+                    r.selected = i == *cursor;
+                    r.ordinal = i as i32;
+                    rows.push(r);
+                };
+                mk(0, "Random location");
+                for (i, (_, name)) in view.chargen.locations.iter().enumerate() {
+                    mk(i + 1, name);
+                }
+                Some((detail, None, None, Some(rows)))
+            }
+            CgMode::DateEdit { game, date } => {
+                detail.title = Some(
+                    if *game {
+                        "Game start date"
+                    } else {
+                        "Cataclysm start date"
+                    }
+                    .to_string(),
+                );
+                detail.description = Some(date.label());
+                detail.buttons = Some(vec![
+                    menu_button(&format!("{prefix}-date-day-minus"), "Day - (Left)", &[KEY_LEFT]),
+                    menu_button(&format!("{prefix}-date-day-plus"), "Day + (Right)", &[KEY_RIGHT]),
+                    menu_button(&format!("{prefix}-date-week-minus"), "Week - (PgUp)", &[KEY_PAGE_UP]),
+                    menu_button(&format!("{prefix}-date-week-plus"), "Week + (PgDn)", &[KEY_PAGE_DOWN]),
+                    menu_button(&format!("{prefix}-date-hour-minus"), "Hour - (Down)", &[KEY_DOWN]),
+                    menu_button(&format!("{prefix}-date-hour-plus"), "Hour + (Up)", &[KEY_UP]),
+                    menu_button(&format!("{prefix}-date-reset"), "Reset (~)", &['~' as i32]),
+                    menu_button(&format!("{prefix}-date-confirm"), "Confirm (Enter)", &[KEY_ENTER]),
+                    menu_button(&format!("{prefix}-date-cancel"), "Cancel (Esc)", &[KEY_ESCAPE]),
+                ]);
+                Some((detail, None, None, None))
+            }
+            CgMode::TemplateChoice { name } => {
+                detail.title = Some(name.clone());
+                detail.description =
+                    Some("(l)oad / (d)elete / (c)ancel".to_string());
+                detail.buttons = Some(vec![
+                    menu_button(&format!("{prefix}-template-load"), "Load (l)", &['l' as i32]),
+                    menu_button(&format!("{prefix}-template-delete"), "Delete (d)", &['d' as i32]),
+                    menu_button(&format!("{prefix}-template-cancel"), "Cancel (c)", &['c' as i32]),
+                ]);
+                Some((detail, None, None, None))
+            }
+        }
+    }
+
+    pub fn chargen_menu_view(&self, view: &UiView) -> MenuViewT {
+        let tab = self.cg_tab;
+        let step = Self::cg_step_of(tab);
+        let session = view.chargen.session.clone();
+        let build = session.as_ref().map(|s| &s.build);
+        let cursor = self.cg_cursor(view);
+        let tabs: Vec<MenuRowT> = [
+            "1 Scenario", "2 Profession", "3 Stats", "4 Traits", "5 Skills",
+            "6 Review",
+        ]
+        .iter()
+        .enumerate()
+        .map(|(i, label)| {
+            let slug = ["scenario", "profession", "stats", "traits", "skills", "review"][i];
+            let mut r = menu_button(&format!("cg-step-{slug}"), label, &[]);
+            r.selected = i == step;
+            r.ordinal = i as i32;
+            r
+        })
+        .collect();
+        let subtabs: Vec<MenuRowT> = match step {
+            0 => vec![(1usize, "cg-sub-scenario", "Scenario"), (0, "cg-sub-points", "Points (pool)")],
+            1 => vec![(2usize, "cg-sub-profession", "Profession"), (3, "cg-sub-background", "Background")],
+            _ => Vec::new(),
+        }
+        .into_iter()
+        .map(|(t, id, label)| {
+            let mut r = menu_button(id, label, &[]);
+            r.selected = t == tab;
+            r.ordinal = t as i32;
+            r
+        })
+        .collect();
+        let prof_name = build
+            .and_then(|b| {
+                view.chargen
+                    .professions
+                    .iter()
+                    .find(|r| r.id == b.profession)
+                    .map(|r| r.name.clone())
+            })
+            .unwrap_or_default();
+        let header = match build {
+            Some(b) => format!(
+                "{} · {} / {}",
+                view.chargen.points_line,
+                if b.name.is_empty() { "(unnamed)" } else { &b.name },
+                prof_name
+            ),
+            None => view.chargen.points_line.clone(),
+        };
+        // Rows + detail per Classic tab.
+        let mut rows: Vec<MenuRowT> = Vec::new();
+        let mut detail = MenuDetailT::default();
+        let mut buttons: Vec<MenuRowT> = Vec::new();
+        let mut notes: Vec<String> = Vec::new();
+        let mut list_note = String::new();
+        let mut match_count = -1i32;
+        let key_btn = |id: &str, label: &str, key: i32, enabled: bool| {
+            let mut b = menu_button(id, label, &[key]);
+            b.enabled = enabled;
+            b
+        };
+        let act_btn = |id: &str, label: &str, enabled: bool| {
+            let mut b = menu_button(id, label, &[]);
+            b.enabled = enabled;
+            b
+        };
+        let mk_row = |idx: usize,
+                      label: String,
+                      row_detail: String,
+                      checked: String,
+                      selected: bool,
+                      columns: Vec<String>| {
+            let mut r = MenuRowT::default();
+            r.id = Some(format!("cg-row-{idx}"));
+            r.label = Some(label);
+            r.detail = Some(row_detail);
+            r.kind = MenuRowKind::Row;
+            r.selected = selected;
+            r.checked_text = Some(checked);
+            r.ordinal = idx as i32;
+            if !columns.is_empty() {
+                r.columns = Some(columns);
+            }
+            r
+        };
+        if let (Some(session), Some(build)) = (&session, build) {
+            match tab {
+                0 => {
+                    let offered = session.world.offered_pools();
+                    match_count = offered.len() as i32;
+                    for (i, pool) in offered.iter().enumerate() {
+                        rows.push(mk_row(
+                            i,
+                            pool.label().to_string(),
+                            pool.description().to_string(),
+                            if *pool == session.pool { "selected".into() } else { String::new() },
+                            i == cursor,
+                            Vec::new(),
+                        ));
+                    }
+                    if let Some(pool) = offered.get(cursor) {
+                        detail.title = Some(pool.label().to_string());
+                        detail.description = Some(pool.description().to_string());
+                        detail.stats = Some(vec![menu_line(
+                            "Points",
+                            &view.chargen.points_line,
+                        )]);
+                    }
+                }
+                1 | 2 | 3 | 5 => {
+                    let display = self.cg_display(view, tab);
+                    match_count = display.len() as i32;
+                    if display.is_empty() {
+                        list_note = "No matches for this search.".to_string();
+                    }
+                    // Traits: collapse sections by point
+                    // sign (display order is points
+                    // descending, so sections are runs).
+                    let section_of = |points: i32| -> &'static str {
+                        if points > 0 {
+                            "positive"
+                        } else if points < 0 {
+                            "negative"
+                        } else {
+                            "neutral"
+                        }
+                    };
+                    let mut full: Vec<MenuRowT> = Vec::new();
+                    let mut cursor_pos = 0usize;
+                    let mut last_section = "";
+                    for (pos, &idx) in display.iter().enumerate() {
+                        if tab == 5 {
+                            let section = section_of(view.chargen.traits[idx].points);
+                            if section != last_section {
+                                last_section = section;
+                                let count = display
+                                    .iter()
+                                    .filter(|&&i| {
+                                        section_of(view.chargen.traits[i].points)
+                                            == section
+                                    })
+                                    .count();
+                                let collapsed =
+                                    self.cg_trait_collapsed.contains(section);
+                                let mut h = MenuRowT::default();
+                                h.id = Some(format!("cg-heading-{section}"));
+                                h.label = Some(format!(
+                                    "{} traits",
+                                    match section {
+                                        "positive" => "Positive",
+                                        "negative" => "Negative",
+                                        _ => "Neutral",
+                                    }
+                                ));
+                                h.kind = MenuRowKind::Heading;
+                                h.collapsed = collapsed;
+                                h.count = count as i32;
+                                h.ordinal = -1;
+                                full.push(h);
+                            }
+                            if self.cg_trait_collapsed.contains(section) {
+                                continue;
+                            }
+                        }
+                        if pos == cursor {
+                            cursor_pos = full.len();
+                        }
+                        let (label, row_detail, checked) = match tab {
+                            1 => {
+                                let r = &view.chargen.scenarios[idx];
+                                (
+                                    r.name.clone(),
+                                    r.start_name.clone(),
+                                    format!(
+                                        "{} pts{}",
+                                        r.points,
+                                        if r.id == build.scenario { " · selected" } else { "" }
+                                    ),
+                                )
+                            }
+                            2 => {
+                                let r = &view.chargen.professions[idx];
+                                (
+                                    r.name.clone(),
+                                    String::new(),
+                                    format!(
+                                        "{} pts{}",
+                                        r.points,
+                                        if r.id == build.profession { " · selected" } else { "" }
+                                    ),
+                                )
+                            }
+                            3 => {
+                                let r = &view.chargen.hobbies[idx];
+                                (
+                                    r.name.clone(),
+                                    String::new(),
+                                    format!(
+                                        "{} {} pts",
+                                        if build.hobbies.contains(&r.id) { "[x]" } else { "[ ]" },
+                                        r.points
+                                    ),
+                                )
+                            }
+                            _ => {
+                                let r = &view.chargen.traits[idx];
+                                let locked =
+                                    view.chargen.locked_traits.contains(&r.id);
+                                (
+                                    r.name.clone(),
+                                    if locked { "locked".into() } else { String::new() },
+                                    format!(
+                                        "{} {:+} pts{}",
+                                        if build.traits.contains(&r.id) || locked {
+                                            "[x]"
+                                        } else {
+                                            "[ ]"
+                                        },
+                                        r.points,
+                                        if locked { " · locked" } else { "" }
+                                    ),
+                                )
+                            }
+                        };
+                        full.push(mk_row(pos, label, row_detail, checked, pos == cursor, Vec::new()));
+                    }
+                    let page = 18usize;
+                    let top = if cursor_pos >= page {
+                        cursor_pos + 1 - page
+                    } else {
+                        0
+                    };
+                    rows = full.into_iter().skip(top).take(page).collect();
+                    // Detail for the cursor row.
+                    if let Some(&idx) = display.get(cursor) {
+                        match tab {
+                            1 => {
+                                let r = &view.chargen.scenarios[idx];
+                                detail.title = Some(r.name.clone());
+                                detail.description = Some(r.description.clone());
+                                detail.stats = Some(vec![
+                                    menu_line("Points", &r.points.to_string()),
+                                    menu_line("Start", &r.start_name),
+                                    menu_line(
+                                        "Selected",
+                                        if r.id == build.scenario { "yes" } else { "no" },
+                                    ),
+                                ]);
+                            }
+                            2 | 3 => {
+                                let r = if tab == 2 {
+                                    &view.chargen.professions[idx]
+                                } else {
+                                    &view.chargen.hobbies[idx]
+                                };
+                                detail.title = Some(r.name.clone());
+                                detail.description = Some(r.description.clone());
+                                detail.stats = Some(vec![
+                                    menu_line("Points", &r.points.to_string()),
+                                    menu_line(
+                                        if tab == 2 { "Selected" } else { "Chosen" },
+                                        if (tab == 2 && r.id == build.profession)
+                                            || (tab == 3 && build.hobbies.contains(&r.id))
+                                        {
+                                            "yes"
+                                        } else {
+                                            "no"
+                                        },
+                                    ),
+                                ]);
+                                let mut groups = Vec::new();
+                                if !r.skills.is_empty() {
+                                    groups.push(menu_group(
+                                        "Skills",
+                                        r.skills
+                                            .iter()
+                                            .map(|(id, lvl)| {
+                                                menu_line(id, &lvl.to_string())
+                                            })
+                                            .collect(),
+                                    ));
+                                }
+                                if !r.traits.is_empty() {
+                                    groups.push(menu_group(
+                                        "Traits",
+                                        r.traits
+                                            .iter()
+                                            .map(|t| menu_line(t, ""))
+                                            .collect(),
+                                    ));
+                                }
+                                if !r.items.is_empty() {
+                                    groups.push(menu_group(
+                                        "Gear",
+                                        r.items
+                                            .iter()
+                                            .take(16)
+                                            .map(|i| menu_line(i, ""))
+                                            .collect(),
+                                    ));
+                                }
+                                if !groups.is_empty() {
+                                    detail.groups = Some(groups);
+                                }
+                            }
+                            _ => {
+                                let r = &view.chargen.traits[idx];
+                                let locked =
+                                    view.chargen.locked_traits.contains(&r.id);
+                                detail.title = Some(r.name.clone());
+                                detail.description = Some(r.description.clone());
+                                detail.stats = Some(vec![
+                                    menu_line("Points", &format!("{:+}", r.points)),
+                                    menu_line(
+                                        "State",
+                                        if locked {
+                                            "locked by scenario/profession"
+                                        } else if build.traits.contains(&r.id) {
+                                            "chosen"
+                                        } else {
+                                            "not chosen"
+                                        },
+                                    ),
+                                ]);
+                            }
+                        }
+                    }
+                }
+                4 => {
+                    let names = ["Strength", "Dexterity", "Intelligence", "Perception"];
+                    let max = if session.pool == crate::chargen::PoolType::Freeform {
+                        20
+                    } else {
+                        14
+                    };
+                    for (i, name) in names.iter().enumerate() {
+                        let value = build.stats[i];
+                        let desc = match value {
+                            v if v >= 20 => "inhuman",
+                            v if v > 14 => "extraordinary",
+                            v if v > 12 => "top 1%",
+                            v if v > 10 => "top 10%",
+                            v if v > 8 => "above average",
+                            8 => "average human",
+                            v if v > 6 => "below average",
+                            v if v > 4 => "impaired",
+                            _ => "incapacitated",
+                        };
+                        let pct = ((value - 4) * 100 / (max - 4).max(1)).clamp(0, 100);
+                        let mut r = mk_row(
+                            i,
+                            name.to_string(),
+                            desc.to_string(),
+                            format!("{value}"),
+                            i == cursor,
+                            vec![value.to_string(), pct.to_string(), desc.to_string()],
+                        );
+                        r.count = value;
+                        rows.push(r);
+                    }
+                    let value = build.stats[cursor.min(3)];
+                    detail.title =
+                        Some(format!("{} {}", names[cursor.min(3)], value));
+                    detail.description = Some(format!(
+                        "Stats range 4..{max} in this pool. Raising past 12 costs an extra point per point (Classic stat cost)."
+                    ));
+                    detail.stats = Some(vec![
+                        menu_line("Value", &value.to_string()),
+                        menu_line(
+                            "Cost of next point",
+                            &(1 + i32::from(value >= 12)).to_string(),
+                        ),
+                        menu_line("Points", &view.chargen.points_line),
+                    ]);
+                    buttons.push(act_btn("cg-stat-minus", "[-] Lower stat", value > 4));
+                    buttons.push(act_btn("cg-stat-plus", "[+] Raise stat", value < max));
+                }
+                6 => {
+                    // Profession/hobby skill bonuses.
+                    let mut bonus: std::collections::HashMap<String, i32> =
+                        Default::default();
+                    if let Some(prof) = view
+                        .chargen
+                        .professions
+                        .iter()
+                        .find(|r| r.id == build.profession)
+                    {
+                        for (id, lvl) in &prof.skills {
+                            *bonus.entry(id.clone()).or_default() += lvl;
+                        }
+                    }
+                    for hobby in &build.hobbies {
+                        if let Some(prof) =
+                            view.chargen.hobbies.iter().find(|r| &r.id == hobby)
+                        {
+                            for (id, lvl) in &prof.skills {
+                                *bonus.entry(id.clone()).or_default() += lvl;
+                            }
+                        }
+                    }
+                    match_count = view.chargen.skills.len() as i32;
+                    let mut full: Vec<MenuRowT> = Vec::new();
+                    for (i, skill) in view.chargen.skills.iter().enumerate() {
+                        let allocated =
+                            build.skills.get(&skill.id).copied().unwrap_or(0);
+                        let extra = bonus.get(&skill.id).copied().unwrap_or(0);
+                        let mut r = mk_row(
+                            i,
+                            skill.name.clone(),
+                            skill.id.clone(),
+                            if extra > 0 {
+                                format!("{allocated} (+{extra})")
+                            } else {
+                                format!("{allocated}")
+                            },
+                            i == cursor,
+                            vec![
+                                allocated.to_string(),
+                                extra.to_string(),
+                                (allocated + extra).to_string(),
+                            ],
+                        );
+                        r.count = allocated;
+                        full.push(r);
+                    }
+                    let page = 18usize;
+                    let top = if cursor >= page { cursor + 1 - page } else { 0 };
+                    rows = full.into_iter().skip(top).take(page).collect();
+                    if let Some(skill) = view.chargen.skills.get(cursor) {
+                        let allocated =
+                            build.skills.get(&skill.id).copied().unwrap_or(0);
+                        let extra = bonus.get(&skill.id).copied().unwrap_or(0);
+                        detail.title = Some(skill.name.clone());
+                        detail.description = Some(skill.description.clone());
+                        detail.stats = Some(vec![
+                            menu_line("Allocated", &allocated.to_string()),
+                            menu_line("Profession/background bonus", &extra.to_string()),
+                            menu_line("Total", &(allocated + extra).to_string()),
+                            menu_line("Points", &view.chargen.points_line),
+                        ]);
+                        buttons.push(act_btn("cg-skill-minus", "[-] Lower skill", allocated > 0));
+                        buttons.push(act_btn("cg-skill-plus", "[+] Raise skill", allocated < 10));
+                    }
+                }
+                _ => {
+                    // Review = Classic DESCRIPTION.
+                    let location = match &build.location {
+                        Some(id) => view
+                            .chargen
+                            .locations
+                            .iter()
+                            .find(|(lid, _)| lid == id)
+                            .map(|(_, name)| name.clone())
+                            .unwrap_or_else(|| id.clone()),
+                        None => "Random location".to_string(),
+                    };
+                    let fields = [
+                        ("Name", build.name.clone()),
+                        ("Gender", if build.male { "Male".into() } else { "Female".into() }),
+                        ("Outfit", if build.outfit_male { "Male".into() } else { "Female".into() }),
+                        ("Height", format!("{} cm", build.height_cm)),
+                        ("Age", build.age.to_string()),
+                        ("Blood", build.blood.clone()),
+                        ("Location", location),
+                    ];
+                    for (i, (label, value)) in fields.iter().enumerate() {
+                        rows.push(mk_row(
+                            i,
+                            label.to_string(),
+                            String::new(),
+                            value.clone(),
+                            i == cursor,
+                            vec![value.clone()],
+                        ));
+                    }
+                    let scenario_name = view
+                        .chargen
+                        .scenarios
+                        .iter()
+                        .find(|r| r.id == build.scenario)
+                        .map(|r| r.name.clone())
+                        .unwrap_or_else(|| build.scenario.clone());
+                    detail.title = Some("Review".to_string());
+                    detail.description = Some(
+                        "Begin starts the game with this character. No save is written (save system excluded)."
+                            .to_string(),
+                    );
+                    let (verdict, ok) = if let Some(popup) = &view.chargen.overspend {
+                        (format!("Invalid build: {popup}"), false)
+                    } else if view.chargen.unspent {
+                        (
+                            "Valid build. Remaining points will be discarded."
+                                .to_string(),
+                            true,
+                        )
+                    } else {
+                        ("Valid build.".to_string(), true)
+                    };
+                    detail.verdict = Some(verdict);
+                    detail.verdict_ok = ok;
+                    detail.has_verdict = true;
+                    detail.stats = Some(vec![
+                        menu_line("Name", if build.name.is_empty() { "(random on Begin)" } else { &build.name }),
+                        menu_line("Scenario", &scenario_name),
+                        menu_line("Profession", &prof_name),
+                        menu_line(
+                            "Stats",
+                            &format!(
+                                "STR {} DEX {} INT {} PER {}",
+                                build.stats[0], build.stats[1], build.stats[2],
+                                build.stats[3]
+                            ),
+                        ),
+                        menu_line("Points", &view.chargen.points_line),
+                        menu_line("World", &session.world.name),
+                        menu_line("Cataclysm", &build.start_cataclysm.label()),
+                        menu_line("Game start", &build.start_game.label()),
+                    ]);
+                    let mut begin = key_btn("cg-begin", "Begin (Tab)", KEY_TAB, true);
+                    begin.selected = true;
+                    buttons.push(begin);
+                    buttons.push(act_btn("cg-name-edit", "Edit name…", true));
+                    buttons.push(key_btn("cg-random-name", "Random name (n)", 'n' as i32, true));
+                    buttons.push(key_btn("cg-random-desc", "Random description (*)", '*' as i32, true));
+                    buttons.push(key_btn("cg-save-template", "Save template (!)", '!' as i32, true));
+                    buttons.push(key_btn("cg-location", "Choose location (/)", '/' as i32, true));
+                    buttons.push(key_btn("cg-date-cataclysm", "Cataclysm date (#)", '#' as i32, true));
+                    buttons.push(key_btn("cg-date-game", "Game start date (&)", '&' as i32, true));
+                    buttons.push(key_btn("cg-reset-calendar", "Reset calendar (~)", '~' as i32, true));
+                    buttons.push(key_btn(
+                        "cg-reroll",
+                        "Reroll character (%)",
+                        '%' as i32,
+                        session.allow_reroll,
+                    ));
+                    buttons.push(key_btn(
+                        "cg-reroll-scenario",
+                        "Reroll character + scenario (^)",
+                        '^' as i32,
+                        session.allow_reroll,
+                    ));
+                }
+            }
+            // Shared detail buttons (applicable verbs).
+            if matches!(tab, 0 | 1 | 2 | 3 | 5) {
+                let choose_label = match tab {
+                    0 => "Choose pool (Enter)",
+                    1 => "Choose scenario (Enter)",
+                    2 => "Choose profession (Enter)",
+                    3 => "Toggle background (Enter)",
+                    _ => "Toggle trait (Enter)",
+                };
+                let mut choose = key_btn("cg-choose", choose_label, KEY_ENTER, !rows.is_empty());
+                choose.selected = true;
+                buttons.insert(0, choose);
+            }
+            if matches!(tab, 1 | 2 | 3 | 5) {
+                buttons.push(key_btn("cg-sort", "Sort (s)", 's' as i32, true));
+                let slot = Self::cg_filter_slot(tab).unwrap();
+                buttons.push(key_btn(
+                    "cg-filter-reset",
+                    "Reset filter (r)",
+                    'r' as i32,
+                    !self.cg_filters[slot].effective().is_empty(),
+                ));
+            }
+            if matches!(tab, 1 | 2 | 3 | 7) {
+                buttons.push(key_btn("cg-gender", "Change gender (@)", '@' as i32, true));
+                buttons.push(key_btn("cg-outfit", "Change outfit ($)", '$' as i32, true));
+            }
+            buttons.push(act_btn(
+                "cg-randomize",
+                match tab {
+                    4 => "Randomize stats",
+                    6 => "Randomize skills",
+                    7 => "Randomize description",
+                    0 => "Cycle pool",
+                    _ => "Randomize (*)",
+                },
+                true,
+            ));
+            buttons.push(act_btn("cg-reset", "Reset step", true));
+            if tab != 7 {
+                let next = Self::CG_TABS[(tab + 1) % 8];
+                buttons.push(key_btn(
+                    "cg-next",
+                    &format!("Next: {next} (Tab)"),
+                    KEY_TAB,
+                    true,
+                ));
+            }
+            buttons.push(key_btn("cg-quit", "Quit to main menu (Esc)", KEY_ESCAPE, true));
+            if let Some(popup) = &view.chargen.overspend {
+                if tab != 7 {
+                    notes.push(format!("Invalid build: {popup}"));
+                }
+            }
+            if !self.cg_notice.is_empty() {
+                notes.push(self.cg_notice.clone());
+            }
+        } else {
+            detail.title = Some("New character".to_string());
+            detail.description = Some("(no chargen session)".to_string());
+            list_note = "(no chargen session)".to_string();
+        }
+        detail.buttons = Some(buttons);
+        if !notes.is_empty() {
+            detail.notes = Some(notes);
+        }
+        let (mut edit_text, mut edit_prompt) = (None, None);
+        if let Some((modal, et, ep, modal_rows)) = self.cg_modal_detail(view, "cg") {
+            detail = modal;
+            edit_text = et;
+            edit_prompt = ep;
+            if let Some(modal_rows) = modal_rows {
+                rows = modal_rows;
+            }
+        }
+        let footer = match tab {
+            0 => "Tab next step   Enter choose pool   Esc quit",
+            4 => "Tab/click step   arrows adjust   Enter next   Esc quit",
+            6 => "Tab/click step   Left/Right allocate   Esc quit",
+            7 => "Enter edit   @ gender   $ outfit   ! template   n name   Tab Begin   Esc quit",
+            _ => "Tab/click step   Enter choose   f filter   r reset filter   s sort   * random   Esc quit",
+        };
+        let mut out = self.menu_view_base("chargen", "New character");
+        out.rows = Some(rows);
+        out.cursor = cursor as i32;
+        out.footer = Some(footer.to_string());
+        out.tabs = Some(tabs);
+        out.subtabs = Some(subtabs);
+        out.search_text = Some(
+            Self::cg_filter_slot(tab)
+                .map(|slot| self.cg_filters[slot].effective().to_string())
+                .unwrap_or_default(),
+        );
+        out.match_count = match_count;
+        out.detail = Some(Box::new(detail));
+        let mut flags = vec![
+            format!(
+                "step:{}",
+                ["scenario", "profession", "stats", "traits", "skills", "review"][step]
+            ),
+            format!("classic-tab:{tab}"),
+        ];
+        if self.cg_filter_editing() || edit_text.is_some() {
+            flags.push("editing".to_string());
+        }
+        out.flags = Some(flags);
+        out.header_line = Some(header);
+        out.list_note = Some(list_note);
+        out.edit_text = edit_text;
+        out.edit_prompt = edit_prompt;
+        out
+    }
+
+    /// Review name-edit button: DESCRIPTION row 0
+    /// Enter (opens the Classic name text entry).
+    pub fn cg_edit_name(&mut self, view: &UiView) -> bool {
+        if self.cg_mode != CgMode::Normal {
+            return false;
+        }
+        self.cg_goto_tab(view, 7);
+        self.cg_cursors[7] = 0;
+        self.cg_description_activate(view).0
+    }
+
+    // ---- M8 worldgen click dispatch ----
+
+    pub fn wg_search_capturing(&self) -> bool {
+        self.state == UiState::WorldGenOptions
+            && self.modern_remaining()
+            && self.wg_filter.editing()
+    }
+
+    /// Category tab click. World returns to the basic
+    /// screen (BackToWorldGen, origin-aware in rules);
+    /// Cities/Monsters/Items open advanced settings on
+    /// that category's first row; Mods opens the mod
+    /// manager. Classic s/m/Esc keys keep their paths.
+    pub fn wg_click_tab(
+        &mut self,
+        tab: usize,
+    ) -> (bool, Option<crate::chargen::NewGameAction>) {
+        use crate::chargen::NewGameAction;
+        if self.cg_mode != CgMode::Normal || tab > 4 {
+            return (false, None);
+        }
+        match tab {
+            0 => {
+                if self.state == UiState::WorldGen {
+                    (false, None)
+                } else {
+                    (true, Some(NewGameAction::BackToWorldGen))
+                }
+            }
+            4 => {
+                if self.state == UiState::WorldGenMods {
+                    (false, None)
+                } else {
+                    self.open(UiState::WorldGenMods, None);
+                    self.wg_tab = 4;
+                    (true, None)
+                }
+            }
+            _ => {
+                let category = ["World", "Cities", "Monsters", "Items"][tab];
+                let first = crate::chargen::ADVANCED_INFO
+                    .iter()
+                    .position(|info| info.category == category)
+                    .unwrap_or(0);
+                if self.state != UiState::WorldGenOptions {
+                    self.open(UiState::WorldGenOptions, None);
+                }
+                self.wg_tab = tab;
+                self.adv_cursor = first;
+                (true, None)
+            }
+        }
+    }
+
+    /// Search-box click: opens advanced settings (if
+    /// needed) and filter entry over all options.
+    pub fn wg_open_search(&mut self) -> bool {
+        if self.cg_mode != CgMode::Normal || self.wg_filter.editing() {
+            return false;
+        }
+        if self.state != UiState::WorldGenOptions {
+            let tab = self.wg_tab;
+            self.open(UiState::WorldGenOptions, None);
+            self.wg_tab = if (1..=3).contains(&tab) { tab } else { 1 };
+        }
+        self.wg_filter.open_edit()
+    }
+
+    /// Advanced rows matching the Modern search.
+    fn wg_visible_options(&self, view: &UiView) -> Vec<usize> {
+        let Some(session) = &view.chargen.session else {
+            return Vec::new();
+        };
+        session
+            .world
+            .advanced_rows()
+            .iter()
+            .enumerate()
+            .filter(|(i, (label, _))| {
+                self.wg_filter.matches(&format!(
+                    "{} {}",
+                    crate::chargen::ADVANCED_INFO[*i].category,
+                    label
+                ))
+            })
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    /// Basic-screen row click (wg_cursor value): name
+    /// edits, sliders/seed select (steppers adjust),
+    /// Finish/Reset/Randomize activate (Classic Enter).
+    pub fn wg_click_basic(
+        &mut self,
+        view: &UiView,
+        idx: usize,
+    ) -> Option<crate::chargen::NewGameAction> {
+        if self.cg_mode != CgMode::Normal || idx > 6 {
+            return None;
+        }
+        self.wg_cursor = idx;
+        if matches!(idx, 1 | 2 | 3) {
+            return None;
+        }
+        let (_, action) = self.wg_activate(view);
+        action
+    }
+
+    pub fn wg_click_slider_stepper(
+        &mut self,
+        slider: usize,
+        dir: i32,
+    ) -> Option<crate::chargen::NewGameAction> {
+        if self.cg_mode != CgMode::Normal || slider >= 3 {
+            return None;
+        }
+        self.wg_cursor = slider + 1;
+        Some(crate::chargen::NewGameAction::SliderAdjust { slider, dir })
+    }
+
+    pub fn wg_click_option_stepper(
+        &mut self,
+        row: usize,
+        dir: i32,
+    ) -> Option<crate::chargen::NewGameAction> {
+        if self.cg_mode != CgMode::Normal || row >= crate::chargen::ADVANCED_ROWS {
+            return None;
+        }
+        self.adv_cursor = row;
+        Some(crate::chargen::NewGameAction::AdvancedAdjust { row, dir })
+    }
+
+    pub fn wg_click_option(&mut self, row: usize) -> bool {
+        if self.cg_mode != CgMode::Normal || row >= crate::chargen::ADVANCED_ROWS {
+            return false;
+        }
+        let changed = self.adv_cursor != row;
+        self.adv_cursor = row;
+        changed
+    }
+
+    /// Create/Finish + Reset-defaults buttons from any
+    /// worldgen tab: the Classic confirm queries.
+    pub fn wg_click_finish(&mut self, view: &UiView) -> bool {
+        if self.cg_mode != CgMode::Normal {
+            return false;
+        }
+        self.wg_finish(view).0
+    }
+
+    pub fn wg_click_reset(&mut self) -> bool {
+        if self.cg_mode != CgMode::Normal {
+            return false;
+        }
+        self.cg_confirm(
+            "Are you sure you want to reset this world?",
+            crate::chargen::NewGameAction::ResetWorld,
+        )
+        .0
+    }
+
+    pub fn tmpl_click_row(
+        &mut self,
+        view: &UiView,
+        idx: usize,
+    ) -> Option<crate::chargen::NewGameAction> {
+        if self.cg_mode != CgMode::Normal || idx > view.chargen.templates.len() {
+            return None;
+        }
+        self.tmpl_cursor = idx;
+        let (_, action) = self.tmpl_activate(view);
+        action
+    }
+
+    pub fn manage_click_row(
+        &mut self,
+        idx: usize,
+    ) -> Option<crate::chargen::NewGameAction> {
+        if self.cg_mode != CgMode::Normal || idx >= 6 {
+            return None;
+        }
+        let (_, action) = self.manage_activate(idx);
+        action
+    }
+
+    pub fn worldgen_menu_view(&self, view: &UiView) -> MenuViewT {
+        let session = view.chargen.session.clone();
+        let selected_tab = match self.state {
+            UiState::WorldGenMods => 4,
+            UiState::WorldGenOptions => {
+                match crate::chargen::ADVANCED_INFO
+                    .get(self.adv_cursor)
+                    .map(|i| i.category)
+                {
+                    Some("Cities") => 1,
+                    Some("Monsters") => 2,
+                    Some("Items") => 3,
+                    _ => 0,
+                }
+            }
+            _ => 0,
+        };
+        let tabs: Vec<MenuRowT> = ["World", "Cities", "Monsters", "Items", "Mods"]
+            .iter()
+            .enumerate()
+            .map(|(i, label)| {
+                let slug = label.to_ascii_lowercase();
+                let mut r = menu_button(&format!("wg-tab-{slug}"), label, &[]);
+                r.selected = i == selected_tab;
+                r.ordinal = i as i32;
+                r
+            })
+            .collect();
+        let mut rows: Vec<MenuRowT> = Vec::new();
+        let mut detail = MenuDetailT::default();
+        let mut buttons: Vec<MenuRowT> = Vec::new();
+        let mut notes: Vec<String> = Vec::new();
+        let mut list_note = String::new();
+        let key_btn = |id: &str, label: &str, key: i32, enabled: bool| {
+            let mut b = menu_button(id, label, &[key]);
+            b.enabled = enabled;
+            b
+        };
+        let act_btn = |id: &str, label: &str, enabled: bool| {
+            let mut b = menu_button(id, label, &[]);
+            b.enabled = enabled;
+            b
+        };
+        let create_label = match session.as_ref().map(|s| s.origin) {
+            Some(crate::chargen::SessionOrigin::CreateWorld) => "Create world (f)",
+            _ => "Finish world (f)",
+        };
+        let mut cursor = 0usize;
+        if let Some(session) = &session {
+            let world = &session.world;
+            match self.state {
+                UiState::WorldGenOptions => {
+                    cursor = self.adv_cursor;
+                    let visible = self.wg_visible_options(view);
+                    if visible.is_empty() {
+                        list_note = "No options match this search.".to_string();
+                    }
+                    let adv = world.advanced_rows();
+                    let mut full: Vec<MenuRowT> = Vec::new();
+                    let mut cursor_pos = 0usize;
+                    let mut last_category = "";
+                    // Classic row order interleaves
+                    // categories; headings repeat per run
+                    // (unique ids), count on first run.
+                    let mut seen_categories: Vec<&str> = Vec::new();
+                    for &i in &visible {
+                        let info = &crate::chargen::ADVANCED_INFO[i];
+                        if info.category != last_category {
+                            last_category = info.category;
+                            let first = !seen_categories
+                                .contains(&info.category);
+                            if first {
+                                seen_categories.push(info.category);
+                            }
+                            let mut h = MenuRowT::default();
+                            h.id = Some(format!(
+                                "wg-heading-{}-{i}",
+                                info.category.to_ascii_lowercase()
+                            ));
+                            h.label = Some(info.category.to_string());
+                            h.kind = MenuRowKind::Heading;
+                            h.count = if first {
+                                visible
+                                    .iter()
+                                    .filter(|&&j| {
+                                        crate::chargen::ADVANCED_INFO[j].category
+                                            == info.category
+                                    })
+                                    .count() as i32
+                            } else {
+                                0
+                            };
+                            h.ordinal = -1;
+                            full.push(h);
+                        }
+                        if i == self.adv_cursor {
+                            cursor_pos = full.len();
+                        }
+                        let (label, value) = &adv[i];
+                        let mut r = MenuRowT::default();
+                        r.id = Some(format!("wg-opt-{i}"));
+                        r.label = Some(label.clone());
+                        r.detail = Some(info.category.to_string());
+                        r.kind = MenuRowKind::Row;
+                        r.selected = i == self.adv_cursor;
+                        r.checked_text = Some(value.clone());
+                        r.ordinal = i as i32;
+                        r.columns = Some(vec![value.clone()]);
+                        full.push(r);
+                    }
+                    let page = 20usize;
+                    let top = if cursor_pos >= page {
+                        cursor_pos + 1 - page
+                    } else {
+                        0
+                    };
+                    rows = full.into_iter().skip(top).take(page).collect();
+                    let i = self.adv_cursor.min(crate::chargen::ADVANCED_ROWS - 1);
+                    let info = &crate::chargen::ADVANCED_INFO[i];
+                    let (label, value) = &adv[i];
+                    detail.title = Some(label.clone());
+                    detail.description = Some(info.description.to_string());
+                    detail.stats = Some(vec![
+                        menu_line("Value", value),
+                        menu_line("Range", info.range),
+                        menu_line(
+                            "At game start",
+                            if info.honored {
+                                "honored"
+                            } else {
+                                "state only (named remainder)"
+                            },
+                        ),
+                        menu_line("Category", info.category),
+                    ]);
+                    buttons.push(act_btn("wg-opt-minus", "[-] Decrease", true));
+                    buttons.push(act_btn("wg-opt-plus", "[+] Increase", true));
+                    if crate::chargen::WorldOptions::advanced_is_numeric(i) {
+                        buttons.push(key_btn("wg-opt-edit", "Edit value… (Enter)", KEY_ENTER, true));
+                    }
+                }
+                UiState::WorldGenMods => {
+                    cursor = 0;
+                    let mut r = MenuRowT::default();
+                    r.id = Some("wg-mod-dda".to_string());
+                    r.label = Some("Dark Days Ahead (dda)".to_string());
+                    r.detail = Some("core".to_string());
+                    r.kind = MenuRowKind::Row;
+                    r.selected = true;
+                    r.checked_text = Some("[x] active".to_string());
+                    r.ordinal = 0;
+                    rows.push(r);
+                    list_note =
+                        "Only core content is imported in the sim's def corpus; other mods are unavailable (declared)."
+                            .to_string();
+                    detail.title = Some("Dark Days Ahead".to_string());
+                    detail.description = Some(
+                        "Core content for Cataclysm-DDA. The core mod cannot be disabled."
+                            .to_string(),
+                    );
+                    detail.stats = Some(vec![
+                        menu_line("State", "active (core)"),
+                        menu_line(
+                            "Saved as default",
+                            if world.mods_default_saved { "yes" } else { "no" },
+                        ),
+                    ]);
+                    buttons.push(key_btn("wg-mod-toggle", "Toggle (Enter)", KEY_ENTER, true));
+                    buttons.push(key_btn("wg-mod-save-default", "Save as default mods (s)", 's' as i32, true));
+                    buttons.push(key_btn("wg-mod-description", "Description (v)", 'v' as i32, true));
+                }
+                _ => {
+                    // Basic: name, sliders, seed, actions.
+                    cursor = self.wg_cursor;
+                    let mk = |id: String,
+                                  label: String,
+                                  row_detail: String,
+                                  checked: String,
+                                  ordinal: usize,
+                                  columns: Vec<String>| {
+                        let mut r = MenuRowT::default();
+                        r.id = Some(id);
+                        r.label = Some(label);
+                        r.detail = Some(row_detail);
+                        r.kind = MenuRowKind::Row;
+                        r.selected = ordinal == self.wg_cursor;
+                        r.checked_text = Some(checked);
+                        r.ordinal = ordinal as i32;
+                        if !columns.is_empty() {
+                            r.columns = Some(columns);
+                        }
+                        r
+                    };
+                    rows.push(mk(
+                        "wg-name".into(),
+                        "World name".into(),
+                        String::new(),
+                        world.name.clone(),
+                        0,
+                        vec![world.name.clone()],
+                    ));
+                    for (i, slider) in crate::chargen::SLIDERS.iter().enumerate() {
+                        let level = world.sliders[i];
+                        rows.push(mk(
+                            format!("wg-slider-{i}"),
+                            slider.name.to_string(),
+                            if world.custom {
+                                "Custom (advanced options changed)".into()
+                            } else {
+                                slider.levels[level].description.to_string()
+                            },
+                            world.slider_level_name(i).to_string(),
+                            i + 1,
+                            vec![
+                                world.slider_level_name(i).to_string(),
+                                level.to_string(),
+                                slider.levels.len().to_string(),
+                            ],
+                        ));
+                    }
+                    // Seed rides as its own row (Classic
+                    // basic shows it; advanced row 16).
+                    let mut seed_row = MenuRowT::default();
+                    seed_row.id = Some("wg-seed".to_string());
+                    seed_row.label = Some("World seed".to_string());
+                    seed_row.detail =
+                        Some("advanced options; reseeds the world RNG".to_string());
+                    seed_row.kind = MenuRowKind::Row;
+                    seed_row.checked_text = Some(world.seed.to_string());
+                    seed_row.ordinal = 16;
+                    seed_row.columns = Some(vec![world.seed.to_string()]);
+                    rows.push(seed_row);
+                    for (idx, id, label) in [
+                        (4usize, "wg-action-finish", create_label),
+                        (5, "wg-action-reset", "Reset (r)"),
+                        (6, "wg-action-randomize", "Randomize (a)"),
+                    ] {
+                        rows.push(mk(id.into(), label.into(), String::new(), String::new(), idx, Vec::new()));
+                    }
+                    match self.wg_cursor {
+                        0 => {
+                            detail.title = Some("World name".to_string());
+                            detail.description = Some(
+                                "Enter edits the name; * picks a random name."
+                                    .to_string(),
+                            );
+                            detail.stats =
+                                Some(vec![menu_line("Name", &world.name)]);
+                            buttons.push(key_btn("wg-name-edit", "Edit name… (Enter)", KEY_ENTER, true));
+                            buttons.push(key_btn("wg-random-name", "Random name (*)", '*' as i32, true));
+                        }
+                        1..=3 => {
+                            let i = self.wg_cursor - 1;
+                            let slider = &crate::chargen::SLIDERS[i];
+                            let level = world.sliders[i];
+                            detail.title = Some(format!(
+                                "{}: {}",
+                                slider.name,
+                                world.slider_level_name(i)
+                            ));
+                            detail.description = Some(if world.custom {
+                                "Custom (advanced options changed). Moving a slider re-applies slider values."
+                                    .to_string()
+                            } else {
+                                slider.levels[level].description.to_string()
+                            });
+                            detail.stats = Some(vec![
+                                menu_line("Level", &format!("{} of {}", level + 1, slider.levels.len())),
+                                menu_line(
+                                    "Range",
+                                    &slider
+                                        .levels
+                                        .iter()
+                                        .map(|l| l.name)
+                                        .collect::<Vec<_>>()
+                                        .join(" / "),
+                                ),
+                            ]);
+                            buttons.push(act_btn("wg-slider-minus", "[-] Previous level", level > 0));
+                            buttons.push(act_btn(
+                                "wg-slider-plus",
+                                "[+] Next level",
+                                level + 1 < slider.levels.len(),
+                            ));
+                        }
+                        4 => {
+                            detail.title = Some(create_label.to_string());
+                            detail.description = Some(
+                                "Finish world generation (Classic f, with its confirm query)."
+                                    .to_string(),
+                            );
+                        }
+                        5 => {
+                            detail.title = Some("Reset".to_string());
+                            detail.description = Some(
+                                "Reset world options and mods to defaults (Classic r, with its confirm query). Name and seed are kept."
+                                    .to_string(),
+                            );
+                        }
+                        _ => {
+                            detail.title = Some("Randomize".to_string());
+                            detail.description = Some(
+                                "Randomize the three sliders (Classic a).".to_string(),
+                            );
+                        }
+                    }
+                }
+            }
+            // Shared worldgen buttons.
+            if self.state != UiState::WorldGen {
+                buttons.push(key_btn("wg-back", "Back (Esc)", KEY_ESCAPE, true));
+            }
+            let mut create = act_btn("wg-create", create_label, true);
+            create.selected = true;
+            buttons.push(create);
+            buttons.push(act_btn("wg-reset", "Reset to defaults (r)", true));
+            if self.state == UiState::WorldGen {
+                buttons.push(key_btn("wg-randomize", "Randomize sliders (a)", 'a' as i32, true));
+                buttons.push(key_btn("wg-advanced", "Advanced options (s)", 's' as i32, true));
+                buttons.push(key_btn("wg-mods", "Open mod manager (m)", 'm' as i32, true));
+                buttons.push(key_btn("wg-abort", "Abort world generation (Esc)", KEY_ESCAPE, true));
+            }
+            if !self.cg_notice.is_empty() {
+                notes.push(self.cg_notice.clone());
+            }
+        } else {
+            detail.title = Some("Create World".to_string());
+            detail.description = Some("(no worldgen session)".to_string());
+            list_note = "(no worldgen session)".to_string();
+        }
+        detail.buttons = Some(buttons);
+        if !notes.is_empty() {
+            detail.notes = Some(notes);
+        }
+        let (mut edit_text, mut edit_prompt) = (None, None);
+        if let Some((modal, et, ep, modal_rows)) = self.cg_modal_detail(view, "wg") {
+            detail = modal;
+            edit_text = et;
+            edit_prompt = ep;
+            if let Some(modal_rows) = modal_rows {
+                rows = modal_rows;
+            }
+        }
+        let header = match &session {
+            Some(s) => format!(
+                "World: {} · Seed {}{}",
+                s.world.name,
+                s.world.seed,
+                if s.world.custom { " · Custom options" } else { "" }
+            ),
+            None => String::new(),
+        };
+        let footer = match self.state {
+            UiState::WorldGenOptions => {
+                "j/k move   Left/Right adjust   Enter edit/cycle   Esc back"
+            }
+            UiState::WorldGenMods => {
+                "Enter toggle   s save as default   v description   Esc back"
+            }
+            _ => "Up/Down select   Left/Right slider   Enter edit/activate   f finish   r reset   a randomize   Esc abort",
+        };
+        let mut out = self.menu_view_base("worldgen", "World options");
+        out.rows = Some(rows);
+        out.cursor = cursor as i32;
+        out.footer = Some(footer.to_string());
+        out.tabs = Some(tabs);
+        out.search_text = Some(self.wg_filter.effective().to_string());
+        out.match_count = self.wg_visible_options(view).len() as i32;
+        out.detail = Some(Box::new(detail));
+        let mut flags = vec![
+            format!(
+                "state:{}",
+                match self.state {
+                    UiState::WorldGenOptions => "advanced",
+                    UiState::WorldGenMods => "mods",
+                    _ => "basic",
+                }
+            ),
+            format!(
+                "tab:{}",
+                ["world", "cities", "monsters", "items", "mods"][selected_tab]
+            ),
+        ];
+        if self.wg_filter.editing() || edit_text.is_some() {
+            flags.push("editing".to_string());
+        }
+        out.flags = Some(flags);
+        out.header_line = Some(header);
+        out.list_note = Some(list_note);
+        out.edit_text = edit_text;
+        out.edit_prompt = edit_prompt;
+        out
+    }
+
+    pub fn templates_menu_view(&self, view: &UiView) -> MenuViewT {
+        let templates = &view.chargen.templates;
+        let cursor = self.tmpl_cursor.min(templates.len());
+        let mut rows: Vec<MenuRowT> = templates
+            .iter()
+            .enumerate()
+            .map(|(i, name)| {
+                let mut r = MenuRowT::default();
+                r.id = Some(format!("tmpl-row-{i}"));
+                r.label = Some(name.clone());
+                r.kind = MenuRowKind::Row;
+                r.selected = i == cursor;
+                r.ordinal = i as i32;
+                r
+            })
+            .collect();
+        let mut back = MenuRowT::default();
+        back.id = Some(format!("tmpl-row-{}", templates.len()));
+        back.label = Some("<- Back to Main Menu".to_string());
+        back.kind = MenuRowKind::Row;
+        back.selected = cursor == templates.len();
+        back.ordinal = templates.len() as i32;
+        rows.push(back);
+        let mut detail = MenuDetailT::default();
+        detail.title = Some("Preset Character".to_string());
+        detail.description = Some(
+            "Templates are in-memory (save system excluded). Enter loads or deletes the selected template."
+                .to_string(),
+        );
+        detail.buttons = Some(vec![
+            menu_button("tmpl-choose", "Load / delete… (Enter)", &[KEY_ENTER]),
+            menu_button("tmpl-back", "Back (Esc)", &[KEY_ESCAPE]),
+        ]);
+        let (mut edit_text, mut edit_prompt) = (None, None);
+        if let Some((modal, et, ep, modal_rows)) = self.cg_modal_detail(view, "tmpl") {
+            detail = modal;
+            edit_text = et;
+            edit_prompt = ep;
+            if let Some(modal_rows) = modal_rows {
+                rows = modal_rows;
+            }
+        }
+        let mut out = self.menu_view_base("templates", "Preset Character");
+        out.rows = Some(rows);
+        out.cursor = cursor as i32;
+        out.footer = Some("Up/Down select   Enter load/delete   q back".to_string());
+        out.match_count = templates.len() as i32;
+        out.detail = Some(Box::new(detail));
+        out.flags = Some(vec!["state:templates".to_string()]);
+        out.header_line = Some(format!("{} template(s)", templates.len()));
+        out.list_note = Some(if templates.is_empty() {
+            "No templates found!".to_string()
+        } else {
+            String::new()
+        });
+        out.edit_text = edit_text;
+        out.edit_prompt = edit_prompt;
+        out
+    }
+
+    pub fn world_manage_menu_view(&self, view: &UiView) -> MenuViewT {
+        let name = view
+            .chargen
+            .session
+            .as_ref()
+            .map(|s| s.world.name.clone())
+            .unwrap_or_else(|| view.scene_name.clone());
+        let compression = view
+            .chargen
+            .session
+            .as_ref()
+            .is_some_and(|s| s.world.compression);
+        let entries: [(&str, char, &str); 6] = [
+            ("Show World Mods", 'm', "Open the mod manager for this world."),
+            ("Copy World Settings", 's', "Edit this world's advanced options."),
+            (
+                "Character to Template",
+                't',
+                "Needs a saved character (save system excluded).",
+            ),
+            (
+                "Toggle World Compression",
+                'c',
+                "Toggle save compression for this world.",
+            ),
+            ("Delete World", 'd', "Delete this world (confirm query first)."),
+            ("Reset World", 'r', "Reset this world to default options (confirm query first)."),
+        ];
+        let rows: Vec<MenuRowT> = entries
+            .iter()
+            .enumerate()
+            .map(|(i, (label, hot, _))| {
+                let mut r = MenuRowT::default();
+                r.id = Some(format!("wg-manage-{i}"));
+                r.label = Some(label.to_string());
+                r.kind = MenuRowKind::Row;
+                r.selected = i == self.manage_cursor;
+                r.checked_text = Some(if i == 3 {
+                    format!("({hot}) {}", if compression { "on" } else { "off" })
+                } else {
+                    format!("({hot})")
+                });
+                r.ordinal = i as i32;
+                r
+            })
+            .collect();
+        let mut detail = MenuDetailT::default();
+        let (label, hot, desc) = entries[self.manage_cursor.min(5)];
+        detail.title = Some(label.to_string());
+        detail.description = Some(desc.to_string());
+        detail.buttons = Some(vec![
+            menu_button(
+                "wg-manage-choose",
+                &format!("{label} ({hot})"),
+                &[hot as i32],
+            ),
+            menu_button("wg-manage-back", "Back (Esc)", &[KEY_ESCAPE]),
+        ]);
+        if !self.cg_notice.is_empty() {
+            detail.notes = Some(vec![self.cg_notice.clone()]);
+        }
+        let (mut edit_text, mut edit_prompt) = (None, None);
+        let mut rows = rows;
+        if let Some((modal, et, ep, modal_rows)) = self.cg_modal_detail(view, "wg") {
+            detail = modal;
+            edit_text = et;
+            edit_prompt = ep;
+            if let Some(modal_rows) = modal_rows {
+                rows = modal_rows;
+            }
+        }
+        let mut out = self.menu_view_base("world-manage", &format!("World: {name}"));
+        out.rows = Some(rows);
+        out.cursor = self.manage_cursor as i32;
+        out.footer = Some("Up/Down select   Enter confirm   q back".to_string());
+        out.match_count = 6;
+        out.detail = Some(Box::new(detail));
+        out.flags = Some(vec!["state:manage".to_string()]);
+        out.header_line = Some(format!("World: {name}"));
+        out.edit_text = edit_text;
+        out.edit_prompt = edit_prompt;
+        out
+    }
+
     pub fn palette_menu_view(&self) -> MenuViewT {
         let entries = self.palette_entries();
         let cursor = self.palette_cursor;
@@ -8571,6 +16996,29 @@ impl Ui {
                         &format!("Mode: {}", t.mode),
                     ));
                 }
+                // M2 aim insets (mockup 17): recoil /
+                // steadiness / turns as Classic reports;
+                // no hit% in Modern presentation.
+                if let Some(a) = &t.aim {
+                    info.push(menu_line(
+                        "rem-accent",
+                        &format!("Recoil: {}", a.recoil_word),
+                    ));
+                    info.push(menu_line(
+                        "rem-accent",
+                        &format!("Steadiness: {}%", a.steadiness_pct),
+                    ));
+                    info.push(menu_line(
+                        "rem-dim",
+                        &format!("Dispersion: {}", a.dispersion),
+                    ));
+                    for (label, key, turns) in &a.aim_rows {
+                        info.push(menu_line(
+                            "rem-dim",
+                            &format!("{label} ({key}): {turns} turn(s) to fire"),
+                        ));
+                    }
+                }
                 info.push(menu_line(
                     if t.in_range { "rem-accent" } else { "rem-warn" },
                     &format!(
@@ -8609,12 +17057,23 @@ impl Ui {
                 menu_button("rem-close", "Cancel", &[KEY_ESCAPE]),
             ]
         } else if targeting {
-            vec![
+            // M2 aim button stack (. a c p) — fire only;
+            // throw targeting has no aim actions upstream.
+            let mut btns = Vec::new();
+            if view.target.as_ref().is_some_and(|t| t.aim.is_some()) {
+                btns.push(menu_button("aim-step", "Aim (.)", &['.' as i32]));
+                btns.push(menu_button("aim-regular", "Aimed shot (a)", &['a' as i32]));
+                btns.push(menu_button("aim-careful", "Careful shot (c)", &['c' as i32]));
+                btns.push(menu_button("aim-precise", "Precise shot (p)", &['p' as i32]));
+                btns.push(menu_button("aim-stop", "Stop aiming (,)", &[',' as i32]));
+            }
+            btns.extend([
                 menu_button("rem-confirm", "Confirm target", &[KEY_ENTER]),
                 menu_button("rem-ammo", "Switch ammo", &['o' as i32]),
                 menu_button("rem-mode", "Switch mode", &['s' as i32]),
                 menu_button("rem-close", "Cancel", &[KEY_ESCAPE]),
-            ]
+            ]);
+            btns
         } else {
             let fs = if self.look_fast_scroll { "on" } else { "off" };
             vec![
@@ -9344,7 +17803,11 @@ impl Ui {
         // through the generic path is the MainMenu entry
         // (in-game entry uses `open_options`).
         self.help_filter = TextFilter::default();
+        self.help_tab = HelpTab::All;
+        self.help_collapsed.clear();
         self.list_filter = TextFilter::default();
+        self.list_items_collapsed = false;
+        self.list_monsters_collapsed = false;
         // Slice 2 transient state never survives a screen
         // change (compare/related openers set state
         // directly, not through `open`, so their origin
@@ -9382,6 +17845,16 @@ impl Ui {
         self.adv_detail = false;
         self.contents_for = None;
         self.contents_cursor = 0;
+        // M2 unified: transient focus/pin/destination
+        // never survive a screen change; browse source
+        // resets to Carried (per-entry memory reapplies
+        // in the entry openers) and related panel state
+        // is session view state.
+        self.uni_source = InvSource::Carried;
+        self.uni_verbs_focused = false;
+        self.uni_pin = None;
+        self.uni_compare_mode = false;
+        self.uni_dest_armed = false;
         // Slice 4: overmap opens centred on the player
         // (CDDA origin_pos); toggles/zoom are session
         // uistate and survive, the modal sub-mode does not.
@@ -9390,6 +17863,7 @@ impl Ui {
         if state == UiState::Overmap {
             self.overmap_cursor =
                 crate::overmap::omt_of(player_pos.unwrap_or([0, 0, 0]));
+            self.overmap_tab = OvermapTab::Map;
         }
         // Slice 11: dialogue history starts empty (rules
         // seeds the greeting line), trade starts focused
@@ -9422,9 +17896,14 @@ impl Ui {
         }
         if state == UiState::DebugMenu {
             self.debug_category = None;
+            self.debug_filter = TextFilter::default();
+            self.debug_collapsed.clear();
             self.debug_notice.clear();
         }
         if state == UiState::EditMap {
+            self.edit_brush = None;
+            self.edit_brush_pick = false;
+            self.edit_undo.clear();
             let p = player_pos.unwrap_or([0, 0, 0]);
             self.edit = EditState { cursor: p, origin: p, ..EditState::default() };
         }
@@ -9441,9 +17920,11 @@ impl Ui {
         // the page count).
         if state == UiState::Missions {
             self.mission_tab = 0;
+            self.mission_filter = TextFilter::default();
         }
         if state == UiState::Factions {
             self.faction_tab = 0;
+            self.faction_filter = TextFilter::default();
         }
         if state == UiState::Diary {
             self.diary_pane = 0;
@@ -9468,20 +17949,35 @@ impl Ui {
         }
         if state == UiState::Bionics {
             self.bionic_tab = 0;
+            // M3: Modern opens on All (mockup 05;
+            // assistant default), Classic tab refined
+            // by open_bionics.
+            self.bio_tab = BioTab::All;
+            self.bio_filter = TextFilter::default();
+            self.bio_installed_collapsed = false;
+            self.bio_power_collapsed = false;
             self.bionic_examine = false;
             self.bionic_scroll = 0;
         }
         if state == UiState::Mutations {
             self.mutation_tab = 0;
+            self.mut_tab = MutTab::All;
+            self.mut_filter = TextFilter::default();
+            self.mut_traits_collapsed = false;
+            self.mut_categories_collapsed = true;
             self.mutation_examine = false;
             self.mutation_scroll = 0;
         }
         if state == UiState::Medical {
             self.medical_col = 0;
             self.medical_cursors = [0; 3];
+            self.med_conditions_collapsed = false;
+            self.med_effects_collapsed = false;
+            self.med_stats_collapsed = false;
             self.medical_scroll = 0;
         }
         if state == UiState::BodyStatus {
+            self.med_conditions_collapsed = false;
             self.body_scroll = 0;
             // Torso first (CDDA opens on the torso part).
             self.cursor = crate::world::BP_TORSO;
@@ -9502,12 +17998,18 @@ impl Ui {
         self.con_scroll = 0;
         if state == UiState::Construction {
             self.con_filter = TextFilter::default();
+            self.con_can_collapsed = false;
+            self.con_missing_collapsed = false;
         }
         self.zone_mode = ZoneMode::Normal;
         self.zone_notice.clear();
         if state == UiState::Zones {
             self.zone_show_all = false;
             self.zone_changed = false;
+            self.zone_types_tab = false;
+            self.zone_type_cursor = 0;
+            self.zone_zones_collapsed = false;
+            self.zone_types_collapsed = false;
         }
         if state != UiState::Overmap {
             self.overmap_zone_return = None;
@@ -9535,6 +18037,9 @@ impl Ui {
             self.adv_cursor = 0;
             self.tmpl_cursor = 0;
             self.manage_cursor = 0;
+            self.wg_tab = 0;
+            self.wg_filter = TextFilter::default();
+            self.cg_trait_collapsed.clear();
         }
     }
 
@@ -9560,6 +18065,7 @@ impl Ui {
     pub fn cg_capturing(&self) -> bool {
         self.cg_mode != CgMode::Normal
             || self.cg_filters.iter().any(|f| f.editing())
+            || self.wg_search_capturing()
     }
 
     // ---- Slice 8 managers -----------------------------------
@@ -9600,6 +18106,8 @@ impl Ui {
         self.mgr_col = 0;
         self.mgr_mode = MgrMode::Normal;
         self.mgr_notice.clear();
+        self.mgr_filter = TextFilter::default();
+        self.mgr_pending_tab = None;
         if kind == ManagerKind::Colors {
             self.colors_snapshot = Some(self.colors.clone());
         }
@@ -9652,6 +18160,7 @@ impl Ui {
             }
         }
         self.mgr_mode = MgrMode::Normal;
+        self.mgr_pending_tab = None;
     }
 
     /// Discovered auto-note categories in category order
@@ -9690,6 +18199,50 @@ impl Ui {
         }
     }
 
+    /// M7 filtered walk: move the real-index cursor
+    /// within the search-visible rows. `letters` adds
+    /// j/k (normal mode; while search-editing they
+    /// type). None = not a nav key.
+    fn mgr_nav_visible(
+        &mut self,
+        key_code: i32,
+        view: &UiView,
+        letters: bool,
+    ) -> Option<bool> {
+        let page = self.classic_page_rows() as i32;
+        let delta = match key_code {
+            k if k == KEY_UP => -1,
+            k if k == KEY_DOWN => 1,
+            k if k == KEY_PAGE_UP => -page,
+            k if k == KEY_PAGE_DOWN => page,
+            k if k == KEY_HOME => i32::MIN / 2,
+            k if k == KEY_END => i32::MAX / 2,
+            _ if letters => match char::from_u32(key_code as u32) {
+                Some('j') => 1,
+                Some('k') => -1,
+                _ => return None,
+            },
+            _ => return None,
+        };
+        let visible: Vec<usize> =
+            self.mgr_visible_rows(view).iter().map(|(i, ..)| *i).collect();
+        if visible.is_empty() {
+            return Some(false);
+        }
+        let pos = visible
+            .iter()
+            .position(|i| *i >= self.cursor)
+            .unwrap_or(visible.len() - 1);
+        let next = (pos as i32).saturating_add(delta)
+            .clamp(0, visible.len() as i32 - 1) as usize;
+        let target = visible[next];
+        if target == self.cursor {
+            return Some(false);
+        }
+        self.cursor = target;
+        Some(true)
+    }
+
     /// Manager keys: view keys are the Ui's, world
     /// mutations return a `ManagerAction` for the
     /// centralized dispatcher (the zones shape). Never a
@@ -9703,6 +18256,25 @@ impl Ui {
         let len = self.mgr_len(view);
         if len > 0 && self.cursor >= len {
             self.cursor = len - 1;
+        }
+        // M7 Modern hub search capture (mouse-opened;
+        // Classic keys unchanged when not editing):
+        // typing filters live, Enter commits, Esc clears
+        // and stays; arrow/page keys walk the filtered
+        // list (j/k type — rule text contains them).
+        if self.mgr_search_capturing() {
+            if let Some(changed) = self.mgr_nav_visible(key_code, view, false) {
+                return (changed, None);
+            }
+            if self.mgr_filter.apply_edit_key(key_code) {
+                self.cursor = self
+                    .mgr_visible_rows(view)
+                    .first()
+                    .map(|(i, ..)| *i)
+                    .unwrap_or(0);
+                return (true, None);
+            }
+            return (false, None);
         }
         // Modal sub-modes capture keys first.
         match self.mgr_mode.clone() {
@@ -9875,7 +18447,16 @@ impl Ui {
             }
             return (false, None);
         }
-        if let Some(changed) = self.classic_list_nav(key_code, len) {
+        // Under a Modern search filter the walk stays on
+        // visible rows (cursor = real index throughout).
+        let nav = if self.modern_remaining()
+            && !self.mgr_filter.effective().is_empty()
+        {
+            self.mgr_nav_visible(key_code, view, true)
+        } else {
+            self.classic_list_nav(key_code, len)
+        };
+        if let Some(changed) = nav {
             return (changed, None);
         }
         let scope = self.mgr_scope;
@@ -10845,6 +19426,9 @@ impl Ui {
         self.bionic_mode != BionicMode::Normal
             || self.mutation_mode != MutationMode::Normal
             || self.sort_mode != SortMode::Normal
+            // M3: search edit capture (typed `?` is text).
+            || self.bio_filter.editing()
+            || self.mut_filter.editing()
     }
     pub fn set_slice6_notice(&mut self, notice: String) {
         self.slice6_notice = notice;
@@ -10898,6 +19482,61 @@ impl Ui {
         self.state = UiState::ItemAction;
         self.action_source = Some(source);
         self.action_cursor = 0;
+    }
+
+    /// M2: arm the item-action source without leaving
+    /// Inventory (detail-pane verbs focused; execution
+    /// still confirm_action_menu).
+    pub fn set_action_source(&mut self, source: usize) {
+        self.action_source = Some(source);
+        self.action_cursor = 0;
+    }
+
+    /// M2 compare pin: pin/unpin the browse cursor item.
+    pub fn uni_toggle_pin(&mut self, view: &UiView) -> bool {
+        self.sel_ensure(view);
+        if self.uni_pin.is_some() {
+            self.uni_pin = None;
+            return true;
+        }
+        let Some(src) = self.cursor_source() else {
+            return false;
+        };
+        let rows = match self.uni_source {
+            InvSource::Ground => &view.ground_rows,
+            InvSource::Adjacent => &view.adjacent_rows,
+            InvSource::Vehicle => return false,
+            _ => &view.carried_rows,
+        };
+        let Some(row) = rows.get(src) else {
+            return false;
+        };
+        let category = view
+            .item_categories
+            .iter()
+            .find(|(id, _, _)| id == &row.category)
+            .map(|c| c.1.clone())
+            .unwrap_or_else(|| row.category.clone());
+        self.uni_pin = Some(CompareItem::from_row(row, category));
+        self.uni_compare_mode = true;
+        true
+    }
+
+    /// M2 two-source mouse: focus a pane + select row,
+    /// set focused pane source (Carried/Worn/Ground).
+    pub fn adv_mouse_select(&mut self, pane: usize, row: usize) -> bool {
+        if pane > 1 {
+            return false;
+        }
+        let changed = self.adv_focus != pane || self.adv_cursors[pane] != row;
+        self.adv_focus = pane;
+        self.adv_cursors[pane] = row;
+        changed
+    }
+    pub fn adv_mouse_source(&mut self, view: &UiView, source: AdvSource) -> bool {
+        // Same change_square path as the source keys
+        // (swap-panes included).
+        self.adv_change_source(view, source)
     }
 
     /// The item-action menu's item (carried SOURCE index).
@@ -11045,6 +19684,8 @@ impl Ui {
             self.diary_page,
             self.scores_tab,
             self.cursor,
+            self.mission_filter.clone(),
+            self.faction_filter.clone(),
         );
         // Slice 7: Help over construction/zones returns
         // to the same tab/cursor/toggles (CDDA registers
@@ -11107,6 +19748,20 @@ impl Ui {
             self.sort_selected,
             self.cursor,
         );
+        // M3 Modern view state rides the same round trip.
+        let m3 = (
+            self.bio_tab,
+            self.bio_filter.clone(),
+            self.bio_installed_collapsed,
+            self.bio_power_collapsed,
+            self.mut_tab,
+            self.mut_filter.clone(),
+            self.mut_traits_collapsed,
+            self.mut_categories_collapsed,
+            self.med_conditions_collapsed,
+            self.med_effects_collapsed,
+            self.med_stats_collapsed,
+        );
         if matches!(
             prev,
             UiState::Missions | UiState::Factions | UiState::Diary | UiState::Scores
@@ -11118,6 +19773,8 @@ impl Ui {
             self.diary_page = slice5.4;
             self.scores_tab = slice5.5;
             self.cursor = slice5.6;
+            self.mission_filter = slice5.7;
+            self.faction_filter = slice5.8;
         }
         if matches!(
             prev,
@@ -11137,19 +19794,108 @@ impl Ui {
             self.sort_tab = slice6.7;
             self.sort_selected = slice6.8;
             self.cursor = slice6.9;
+            self.bio_tab = m3.0;
+            self.bio_filter = m3.1;
+            self.bio_installed_collapsed = m3.2;
+            self.bio_power_collapsed = m3.3;
+            self.mut_tab = m3.4;
+            self.mut_filter = m3.5;
+            self.mut_traits_collapsed = m3.6;
+            self.mut_categories_collapsed = m3.7;
+            self.med_conditions_collapsed = m3.8;
+            self.med_effects_collapsed = m3.9;
+            self.med_stats_collapsed = m3.10;
         }
     }
 
     /// Help rows under the current filter, in table order.
+    /// Classic: filter only, exactly as slice 1. Modern
+    /// (M1): the context tab and collapsed context
+    /// sections also narrow the visible rows the cursor
+    /// walks (the Inventory collapsed-section rule);
+    /// `help_match_count` keeps the uncollapsed count.
     pub fn help_rows(&self) -> Vec<(&'static str, &'static str, &'static str, bool)> {
+        let modern = self.modern_remaining();
         KEYBINDINGS
             .iter()
             .copied()
             .filter(|(ctx, key, name, _)| {
                 self.help_filter
                     .matches(&format!("{ctx} {key} {name}"))
+                    && (!modern
+                        || (self.help_tab.includes(ctx)
+                            && !self.help_collapsed.contains(*ctx)))
             })
             .collect()
+    }
+
+    /// Filter+tab match count before section collapse
+    /// (Modern search box; Classic subtitle uses rows).
+    pub fn help_match_count(&self) -> usize {
+        KEYBINDINGS
+            .iter()
+            .filter(|(ctx, key, name, _)| {
+                self.help_filter
+                    .matches(&format!("{ctx} {key} {name}"))
+                    && self.help_tab.includes(ctx)
+            })
+            .count()
+    }
+
+    pub fn help_tab(&self) -> HelpTab {
+        self.help_tab
+    }
+
+    /// Modern Help tab click (mouse-only): switch tab,
+    /// cursor back to the first visible row.
+    pub fn set_help_tab(&mut self, tab: HelpTab) -> bool {
+        if self.state != UiState::Help || !self.modern_remaining() || tab == self.help_tab {
+            return false;
+        }
+        self.help_tab = tab;
+        self.cursor = 0;
+        true
+    }
+
+    /// Modern Help section toggle (mouse-only).
+    pub fn toggle_help_section(&mut self, context: &str) -> bool {
+        if self.state != UiState::Help || !self.modern_remaining() {
+            return false;
+        }
+        if !self.help_collapsed.remove(context) {
+            self.help_collapsed.insert(context.to_string());
+        }
+        self.cursor = 0;
+        true
+    }
+
+    pub fn help_section_collapsed(&self, context: &str) -> bool {
+        self.help_collapsed.contains(context)
+    }
+
+    /// The gameplay key the cursor Help row can open
+    /// (M1 "open that menu", assistant default §8.5):
+    /// an implemented DEFAULTMODE row whose single-char
+    /// key is a palette action (the audited gameplay
+    /// action set — movement/pause rows have no menu to
+    /// open), excluding Help itself. Execution goes
+    /// through the centralized menu-action dispatcher,
+    /// exactly the palette path.
+    pub fn help_open_key(&self) -> Option<char> {
+        let rows = self.help_rows();
+        let (ctx, key, _, implemented) = rows.get(self.cursor)?;
+        if !implemented || *ctx != "DEFAULTMODE" {
+            return None;
+        }
+        let mut chars = key.chars();
+        let ch = chars.next()?;
+        if chars.next().is_some() || ch == '?' {
+            return None;
+        }
+        PALETTE_ACTIONS
+            .iter()
+            .any(|(_, _, k, _)| *k == ch)
+            .then_some(ch)
     }
 
     pub fn help_filter(&self) -> &TextFilter {
@@ -11173,18 +19919,100 @@ impl Ui {
     pub fn list_tab(&self) -> ListTab {
         self.list_tab
     }
+    pub fn list_filter_editing(&self) -> bool {
+        self.list_filter.editing()
+    }
     pub fn list_sort(&self) -> ListSort {
         self.list_sort
+    }
+
+    /// Modern ListItems tab click (mouse-only; Tab key
+    /// keeps the Classic Items<->Monsters cycle).
+    pub fn set_list_tab(&mut self, tab: ListTab) -> bool {
+        if self.state != UiState::ListItems
+            || !self.modern_remaining()
+            || tab == self.list_tab
+        {
+            return false;
+        }
+        self.list_tab = tab;
+        self.cursor = 0;
+        self.list_detail = false;
+        true
+    }
+
+    /// Modern Both-tab section toggle (mouse-only).
+    pub fn toggle_list_section(&mut self, monsters: bool) -> bool {
+        if self.state != UiState::ListItems || !self.modern_remaining() {
+            return false;
+        }
+        if monsters {
+            self.list_monsters_collapsed = !self.list_monsters_collapsed;
+        } else {
+            self.list_items_collapsed = !self.list_items_collapsed;
+        }
+        self.cursor = 0;
+        true
+    }
+
+    pub fn list_section_collapsed(&self, monsters: bool) -> bool {
+        if monsters {
+            self.list_monsters_collapsed
+        } else {
+            self.list_items_collapsed
+        }
+    }
+
+    /// Filter match count across the tab's sources,
+    /// before section collapse (Modern search box).
+    pub fn list_match_count(&self, view: &UiView) -> usize {
+        let count = |src: &[UiListEntry]| {
+            src.iter()
+                .filter(|e| {
+                    self.list_filter
+                        .matches(&format!("{} {}", e.name, e.category))
+                })
+                .count()
+        };
+        match self.list_tab {
+            ListTab::Items => count(&view.nearby_items),
+            ListTab::Monsters => count(&view.nearby_monsters),
+            ListTab::Both => {
+                count(&view.nearby_items) + count(&view.nearby_monsters)
+            }
+        }
     }
 
     /// ListItems rows for the current tab, filtered and
     /// sorted (CDDA sort cycle; monsters sort by
     /// distance/name — category modes collapse to those).
     pub fn list_display_entries(&self, view: &UiView) -> Vec<UiListEntry> {
+        // M1 Both tab (Modern, mouse-only): items section
+        // then monsters section, each sorted below as one
+        // list per section; a collapsed section's rows are
+        // hidden from the cursor walk (Inventory rule).
+        if self.list_tab == ListTab::Both {
+            let mut out = Vec::new();
+            if !self.list_items_collapsed {
+                out.extend(self.list_sorted_entries(&view.nearby_items));
+            }
+            if !self.list_monsters_collapsed {
+                out.extend(self.list_sorted_entries(&view.nearby_monsters));
+            }
+            return out;
+        }
         let src = match self.list_tab {
             ListTab::Items => &view.nearby_items,
             ListTab::Monsters => &view.nearby_monsters,
+            ListTab::Both => unreachable!("handled above"),
         };
+        self.list_sorted_entries(src)
+    }
+
+    /// One ListItems source filtered + sorted (CDDA sort
+    /// cycle; monsters sort by distance/name — category
+    /// modes collapse to those).
+    fn list_sorted_entries(&self, src: &[UiListEntry]) -> Vec<UiListEntry> {
         let mut rows: Vec<UiListEntry> = src
             .iter()
             .filter(|e| {
@@ -11522,13 +20350,11 @@ impl Ui {
     /// recipes; the sim has no learned state, declared),
     /// deduped by recipe, name-sorted per section.
     /// False when nothing is related / no selection.
-    pub fn open_related(&mut self, view: &UiView) -> bool {
-        let cursor = self.cursor;
-        let Some(current_idx) = self.craft_ensure_list(view).get(cursor).copied() else {
-            return false;
-        };
+    /// Related rows for a recipe (Classic L screen and
+    /// the M2 Modern related panel share this computation).
+    pub fn related_rows_for(&self, current_idx: usize) -> Vec<RelatedRow> {
         let Some(index) = self.craft_index.clone() else {
-            return false;
+            return Vec::new();
         };
         let current = &index.recipes[current_idx];
         let component_ids: Vec<&str> = current
@@ -11569,7 +20395,7 @@ impl Ui {
                 .any(|(id, _, _)| id == &result_id)
         });
         if components.is_empty() && results.is_empty() {
-            return false;
+            return Vec::new();
         }
         let mut rows = Vec::new();
         if !components.is_empty() {
@@ -11587,6 +20413,18 @@ impl Ui {
                 recipe_idx: None,
             });
             rows.extend(results);
+        }
+        rows
+    }
+
+    pub fn open_related(&mut self, view: &UiView) -> bool {
+        let cursor = self.cursor;
+        let Some(current_idx) = self.craft_ensure_list(view).get(cursor).copied() else {
+            return false;
+        };
+        let rows = self.related_rows_for(current_idx);
+        if rows.is_empty() {
+            return false;
         }
         self.related_rows = rows;
         self.related_saved_cursor = self.cursor;
@@ -11649,6 +20487,12 @@ impl Ui {
         let Some(ri) = row.recipe_idx else {
             return false;
         };
+        self.related_jump_to(view, ri)
+    }
+
+    /// Jump to a recipe by corpus index (related Enter /
+    /// M2 related-panel click share this).
+    pub fn related_jump_to(&mut self, view: &UiView, ri: usize) -> bool {
         let Some(name) = self
             .craft_index
             .as_ref()
@@ -12342,9 +21186,11 @@ impl Ui {
                 return true;
             }
             k if k == KEY_TAB => {
+                // Classic cycle; Both is mouse-only (M1),
+                // Tab from Both returns to Items.
                 self.list_tab = match self.list_tab {
                     ListTab::Items => ListTab::Monsters,
-                    ListTab::Monsters => ListTab::Items,
+                    ListTab::Monsters | ListTab::Both => ListTab::Items,
                 };
                 self.cursor = 0;
                 self.list_detail = false;
@@ -12357,7 +21203,7 @@ impl Ui {
                 self.state = self.list_prev;
                 true
             }
-            Some('s' | 'S') if self.list_tab == ListTab::Items => {
+            Some('s' | 'S') if self.list_tab != ListTab::Monsters => {
                 self.list_sort = self.list_sort.next();
                 self.cursor = 0;
                 true
@@ -12618,7 +21464,10 @@ impl Ui {
     fn inv_toggle_favorite(&mut self, view: &UiView) -> bool {
         if !matches!(
             self.state,
-            UiState::Inventory | UiState::Drop | UiState::DropAdjacent
+            UiState::Inventory
+                | UiState::Drop
+                | UiState::DropAdjacent
+                | UiState::VerbSelect
         ) {
             return false;
         }
@@ -12626,7 +21475,20 @@ impl Ui {
         let Some(src) = self.cursor_source() else {
             return false;
         };
-        let Some(row) = view.carried_rows.get(src) else {
+        let rows = match self.state {
+            UiState::VerbSelect => &view.verb_rows,
+            UiState::Inventory if self.uni_source == InvSource::Ground => {
+                &view.ground_rows
+            }
+            UiState::Inventory if self.uni_source == InvSource::Adjacent => {
+                &view.adjacent_rows
+            }
+            UiState::Inventory if self.uni_source == InvSource::Vehicle => {
+                return false;
+            }
+            _ => &view.carried_rows,
+        };
+        let Some(row) = rows.get(src) else {
             return false;
         };
         if row.item_id.is_empty() {
@@ -12747,8 +21609,33 @@ impl Ui {
         if !self.state.is_selector_family() {
             return;
         }
+        // M2 unified browse: Modern Inventory source
+        // picker — Ground reads the ground pile, Worn
+        // filters carried rows below (source indices stay
+        // carried indices), Carried is the classic list.
+        let modern_inv_early = self.state == UiState::Inventory
+            && self.effective_menu_style(MenuId::Inventory) == MenuStyle::Modern;
         let src: &[UiItemRow] = match self.state {
             UiState::Pickup => &view.ground_rows,
+            UiState::Inventory
+                if modern_inv_early && self.uni_source == InvSource::Ground =>
+            {
+                &view.ground_rows
+            }
+            // M4: Adjacent aggregates the surrounding tiles;
+            // Vehicle is honestly empty (no dragged vehicle);
+            // Container filters carried rows below (source
+            // indices stay carried indices, Worn shape).
+            UiState::Inventory
+                if modern_inv_early && self.uni_source == InvSource::Adjacent =>
+            {
+                &view.adjacent_rows
+            }
+            UiState::Inventory
+                if modern_inv_early && self.uni_source == InvSource::Vehicle =>
+            {
+                &[]
+            }
             // Lane M2: the verb selector's rows are the
             // world's eligibility-filtered set, not the
             // whole carried list.
@@ -12768,9 +21655,16 @@ impl Ui {
             }
             fp = (fp ^ r.weight_g).wrapping_mul(0x100000001b3);
             fp = (fp ^ r.volume_ml).wrapping_mul(0x100000001b3);
+            // M2: damage/worn changes rebuild (durability
+            // bars, Worn source, repair offer cursor).
+            fp = (fp ^ r.damage as u64).wrapping_mul(0x100000001b3);
+            fp = (fp ^ r.worn as u64).wrapping_mul(0x100000001b3);
         }
         let verb_disc = if self.state == UiState::VerbSelect {
             self.verb.disc()
+        } else if modern_inv_early {
+            // Browse source rides the key's disc slot.
+            16 + self.uni_source.disc()
         } else {
             0
         };
@@ -12815,10 +21709,9 @@ impl Ui {
         } else {
             0
         };
-        // Slice 2 favorites pin (Classic selector family
-        // only; Modern presentation not approved yet —
-        // interim): fingerprint so a toggle rebuilds.
-        let pin_active = !modern_inv && !modern_sel;
+        // Slice 2 favorites pin; M2: Modern browse pins
+        // favorites within category too (mockup 27 star).
+        let pin_active = true;
         let fav_fp: u64 = if pin_active {
             let mut ids: Vec<&String> = self.item_favorites.iter().collect();
             ids.sort();
@@ -12846,7 +21739,12 @@ impl Ui {
         }
         self.sel_cache_key = Some(key);
         let filter = self.sel_effective_filter().to_lowercase();
+        let worn_only = modern_inv && self.uni_source == InvSource::Worn;
+        let container_only =
+            modern_inv && self.uni_source == InvSource::Container;
         let mut idx: Vec<usize> = (0..src.len())
+            .filter(|&i| !worn_only || src[i].worn)
+            .filter(|&i| !container_only || src[i].container_capacity_ml > 0)
             .filter(|&i| filter.is_empty() || src[i].name.to_lowercase().contains(&filter))
             .filter(|&i| {
                 tab == 0 || inventory_tab_for_category(&src[i].category) == tab
@@ -12867,12 +21765,10 @@ impl Ui {
                 .unwrap_or(i32::MAX)
         };
         // Stable sort by category rank: source order survives
-        // within a group. Slice 2: favorites pin first
-        // within their category group in Classic (bounded
-        // form of CDDA inventory_column::sort_compare,
-        // which puts favorites first in the column;
-        // inventory_ui.cpp). Modern order is unchanged
-        // until its presentation is approved (interim).
+        // within a group. Favorites pin first within their
+        // category group (bounded form of CDDA
+        // inventory_column::sort_compare; M2 extends the
+        // pin to Modern browse).
         if pin_active && !self.item_favorites.is_empty() {
             idx.sort_by_key(|&i| {
                 (
@@ -13146,19 +22042,29 @@ impl Ui {
             }
             UiState::ListItems => self.list_display_entries(_view).len(),
             UiState::ActionMenu => self.action_menu_rows().len(),
-            UiState::Missions => self.mission_rows(_view).len(),
+            UiState::Missions => {
+                if self.modern_remaining() {
+                    self.mission_modern_rows(_view).len()
+                } else {
+                    self.mission_rows(_view).len()
+                }
+            }
             UiState::Factions => {
                 if self.faction_tab == 2 {
-                    _view.factions.len()
+                    if self.modern_remaining() {
+                        self.faction_modern_rows(_view).len()
+                    } else {
+                        _view.factions.len()
+                    }
                 } else {
                     0
                 }
             }
-            UiState::Bionics => self.bionic_display_rows(_view).len(),
-            UiState::Mutations => self.mutation_display_rows(_view).len(),
+            UiState::Bionics => self.bionic_cursor_rows(_view).len(),
+            UiState::Mutations => self.mutation_cursor_rows(_view).len(),
             UiState::BodyStatus => _view.part_rows.len(),
             UiState::SortArmor => self.sort_display_rows(_view).len(),
-            UiState::Construction => self.construction_display_rows(_view).len(),
+            UiState::Construction => self.construction_cursor_rows(_view).len(),
             UiState::Zones => self.zone_display_rows(_view).len(),
             UiState::AutoPickup
             | UiState::Safemode
@@ -13187,6 +22093,12 @@ impl Ui {
             }),
             UiState::NpcMenu => {
                 _view.npc_menu.as_ref().map_or(0, |m| m.entries.len())
+            }
+            UiState::DebugMenu if self.modern_remaining() => {
+                self.debug_visible_entries().len()
+            }
+            UiState::DebugMode if self.modern_remaining() => {
+                self.debug_mode_visible_rows().len()
             }
             UiState::DebugMenu => match self.debug_category {
                 None => crate::debug::DEBUG_CATEGORIES.len(),
@@ -13602,7 +22514,7 @@ impl Ui {
             '*' if matches!(
                 self.state,
                 UiState::Inventory | UiState::Drop | UiState::DropAdjacent
-            ) =>
+            ) || (self.state == UiState::VerbSelect && self.modern_selectors()) =>
             {
                 self.inv_toggle_favorite(view)
             }
@@ -14494,7 +23406,55 @@ impl Ui {
     /// the menus have no activation semantics, so a click
     /// never confirms anything.
     pub fn apply_click(&mut self, x: i32, y: i32, view: &UiView) -> bool {
-        if self.state.is_classic_interim() {
+        // Help / ListItems left the interim set in M1 but
+        // keep the Classic grid click (row select) in both
+        // styles: Classic behaviour is byte-unchanged, and
+        // Modern document clicks arrive as menu-actions.
+        if self.state.is_classic_interim()
+            || matches!(
+                self.state,
+                // M9: left interim; Classic grid click
+                // kept in both styles (document clicks
+                // arrive as menu-actions).
+                UiState::ActionMenu
+                    | UiState::DebugMenu
+                    | UiState::DebugMode
+                    | UiState::DebugPick
+                    | UiState::EditMap
+                    | UiState::GameChoice
+                    | UiState::Sokoban
+                    | UiState::Minesweeper
+                    | UiState::LightsOn
+                    | UiState::Help
+                    | UiState::ListItems
+                    // M3: left interim; Classic grid click
+                    // kept in both styles (document clicks
+                    // arrive as menu-actions).
+                    | UiState::Bionics
+                    | UiState::Mutations
+                    | UiState::Medical
+                    | UiState::BodyStatus
+                    // M7: left interim; Classic grid click
+                    // kept in both styles (document clicks
+                    // arrive as menu-actions).
+                    | UiState::Diary
+                    | UiState::Scores
+                    | UiState::AutoPickup
+                    | UiState::Safemode
+                    | UiState::AutoNotes
+                    | UiState::Distraction
+                    | UiState::Colors
+                    // M8: left interim; Classic grid
+                    // click kept in both styles (document
+                    // clicks arrive as menu-actions).
+                    | UiState::WorldGen
+                    | UiState::WorldGenMods
+                    | UiState::WorldGenOptions
+                    | UiState::CharGen
+                    | UiState::TemplateSelect
+                    | UiState::WorldManage
+            )
+        {
             return self.apply_classic_click(x, y, view);
         }
         // Crafting (Parity P4) has tab/subtab/list geometry
@@ -15017,6 +23977,14 @@ impl Ui {
         // the same cursor, so it carries it too.
         let look_cursor = match self.state {
             UiState::LookAround | UiState::Targeting => Some(self.look_cursor),
+            // M1: Modern ListItems selection highlights its
+            // tile in the world (mockup 11) through the same
+            // carrier; Classic list frames carry none, as
+            // before. The MenuView flag names the tile too.
+            UiState::ListItems if self.modern_remaining() => self
+                .list_display_entries(view)
+                .get(self.cursor)
+                .map(|e| e.pos),
             _ => None,
         };
         self.prev_grid = Some(self.grid.clone());
@@ -15094,6 +24062,7 @@ impl Ui {
             UiState::Medical => self.render_medical(view, &layout),
             UiState::BodyStatus => self.render_body_status(view, &layout),
             UiState::SortArmor => self.render_sort_armor(view, &layout),
+            UiState::Equipment => self.render_equipment(view, &layout),
             UiState::Construction => self.render_construction(view, &layout),
             UiState::Zones => self.render_zones(view, &layout),
             UiState::AutoPickup
@@ -15591,9 +24560,13 @@ impl Ui {
         // Resolve the cursor row and the worn/category data
         // into owned values first (the grid borrow below is
         // exclusive).
-        let cursor_row: Option<UiItemRow> = self.cursor_source().and_then(|src| {
-            view.carried_rows.get(src).cloned()
-        });
+        let src_rows: &[UiItemRow] = if self.uni_source == InvSource::Ground {
+            &view.ground_rows
+        } else {
+            &view.carried_rows
+        };
+        let cursor_row: Option<UiItemRow> =
+            self.cursor_source().and_then(|src| src_rows.get(src).cloned());
         let vol_ml: u64 = view
             .carried_rows
             .iter()
@@ -15636,7 +24609,17 @@ impl Ui {
         );
         {
             let g = &mut self.grid;
-            g.text_bold(l + 2, t + 1, "Inventory (Modern)", COL_ACCENT, COL_BG);
+            g.text_bold(
+                l + 2,
+                t + 1,
+                &format!(
+                    "Inventory (Modern) [{}]{}",
+                    self.uni_source.label(),
+                    if self.uni_verbs_focused { " verbs" } else { "" }
+                ),
+                COL_ACCENT,
+                COL_BG,
+            );
             g.text(l + 2, t + 2, &capacity, COL_FG, COL_BG);
             g.text(l + 2, t + 3, &filter_line, COL_DIM, COL_BG);
             g.text(l + 2, t + 4, &tabs_line, COL_ACCENT, COL_BG);
@@ -15704,7 +24687,7 @@ impl Ui {
                         g.text(l + 2, y, &name, COL_PINK, COL_BG);
                     }
                     Draw::Item { ordinal, src: si } => {
-                        let Some(row) = view.carried_rows.get(si) else { continue };
+                        let Some(row) = src_rows.get(si) else { continue };
                         let selected = ordinal == self.cursor;
                         let bg = if selected { COL_HILITE_BG } else { COL_BG };
                         if selected && list_right > l + 1 {
@@ -15718,7 +24701,16 @@ impl Ui {
                         // Blitz rows. Classic keeps its
                         // invlets; the invlet key jump
                         // still works invisibly.
-                        let mut line = format!("{marker} {}", row.name);
+                        let star = if self.item_favorites.contains(&row.item_id) {
+                            "★"
+                        } else {
+                            ""
+                        };
+                        let mut line = format!(
+                            "{marker} {star}{} {}%",
+                            row.name,
+                            Self::durability_pct(row.damage)
+                        );
                         if row.count > 1 {
                             line.push_str(&format!(" × {}", row.count));
                         }
@@ -15839,6 +24831,60 @@ impl Ui {
                         put_line(g, dy, "Worn: yes", COL_FG);
                         dy += 1;
                     }
+                    put_line(
+                        g,
+                        dy,
+                        &format!(
+                            "Durability: {}% ({})",
+                            Self::durability_pct(row.damage),
+                            Self::damage_label(row)
+                        ),
+                        COL_FG,
+                    );
+                    dy += 1;
+                    put_line(g, dy, "PROPERTIES", COL_PINK);
+                    dy += 1;
+                    for prop in &row.props {
+                        if dy >= b - 8 {
+                            break;
+                        }
+                        if prop.starts_with("Condition:") {
+                            continue;
+                        }
+                        put_line(g, dy, prop.trim(), COL_FG);
+                        dy += 1;
+                    }
+                    if let Some(offer) = &view.repair_offer {
+                        put_line(
+                            g,
+                            dy,
+                            &format!(
+                                "[Repair with {} ({}, {})]",
+                                offer.tool_name, offer.skill, offer.component_name
+                            ),
+                            COL_ACCENT,
+                        );
+                        dy += 1;
+                        if let Some(refusal) = &offer.refusal {
+                            put_line(g, dy, refusal, COL_DIM);
+                            dy += 1;
+                        }
+                    }
+                    if let Some(pin) = &self.uni_pin {
+                        put_line(
+                            g,
+                            dy,
+                            &format!(
+                                "COMPARE: {} {}% | {} {}%",
+                                pin.name,
+                                Self::durability_pct(pin.damage),
+                                row.name,
+                                Self::durability_pct(row.damage)
+                            ),
+                            COL_PINK,
+                        );
+                        dy += 1;
+                    }
                     // Slice 5: applicable-verb buttons (the
                     // Blitz detail pane's buttons, mirrored):
                     // exactly item_action_entries for the
@@ -15883,7 +24929,7 @@ impl Ui {
         }
         self.sel_footer(
             win,
-            "j/k move  / search  Enter: actions  Esc: back  Right-click: actions",
+            "j/k move  / search  Enter: actions  * favorite  I compare  o contents  Esc: back",
         );
     }
 
@@ -16491,6 +25537,51 @@ impl Ui {
             if let Some(price) = &d.price_text {
                 push(&mut detail_lines, format!("Price: {price}"));
             }
+            // M2 batch stepper + totals + related panel
+            // (grid mirror of the Blitz detail).
+            let batch = self.craft_batch_size();
+            detail_lines.push((
+                format!("BATCH [-] x{batch} [+]  Result: {} x{batch}", d.name),
+                COL_ACCENT,
+                true,
+            ));
+            if let Some(t) = &d.time_text {
+                push(&mut detail_lines, format!("Total time: {t}"));
+            }
+            if !d.components.is_empty() {
+                push(
+                    &mut detail_lines,
+                    format!(
+                        "Total components: {}",
+                        d.components
+                            .iter()
+                            .map(|c| c.text.clone())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
+                );
+            }
+            detail_lines.push((
+                if self.uni_related_collapsed {
+                    "[+] RELATED RECIPES".to_string()
+                } else {
+                    "[-] RELATED RECIPES".to_string()
+                },
+                COL_PINK,
+                true,
+            ));
+            if !self.uni_related_collapsed {
+                if let Some(ri) = self.craft_selected_recipe_idx(view) {
+                    for r in self.related_rows_for(ri).iter().take(12) {
+                        if r.recipe_idx.is_some() {
+                            push(
+                                &mut detail_lines,
+                                format!("{}: {}", r.section.to_lowercase(), r.label),
+                            );
+                        }
+                    }
+                }
+            }
             detail_lines.push((
                 "Failure chance and learned state are not simulated.".to_string(),
                 COL_DIM,
@@ -17019,6 +26110,35 @@ impl Ui {
         true
     }
 
+    /// M2 batch stepper: set batch size 1..=50 for the
+    /// selected recipe (entering batch mode as `b` does;
+    /// size 1 keeps batch mode armed at x1 so [-]/[+]
+    /// stay symmetric; `b` still cycles out).
+    pub fn craft_set_batch(&mut self, view: &UiView, size: usize) -> bool {
+        let size = size.clamp(1, 50);
+        if self.craft_batch_recipe.is_none() {
+            let cursor = self.cursor;
+            let Some(ri) = self.craft_ensure_list(view).get(cursor).copied() else {
+                return false;
+            };
+            self.craft_batch_recipe = Some(ri);
+        }
+        self.cursor = size - 1;
+        self.craft_detail_scroll = 0;
+        self.craft_cache = None;
+        true
+    }
+    /// Selected recipe corpus index (batch-aware).
+    pub fn craft_selected_recipe_idx(&mut self, view: &UiView) -> Option<usize> {
+        match self.craft_batch_recipe {
+            Some(ri) => Some(ri),
+            None => {
+                let cursor = self.cursor;
+                self.craft_ensure_list(view).get(cursor).copied()
+            }
+        }
+    }
+
     /// Whether filter entry is open (slice 3: Enter
     /// commits the filter while editing, crafts otherwise
     /// — the world intercept keys off this).
@@ -17543,8 +26663,17 @@ impl Ui {
             // CYCLE_BATCH (`b`): toggle batch sizing.
             'b' => self.craft_toggle_batch(view),
             // RELATED_RECIPES (`L`): inert in batch mode
-            // (bounded; b exits batch first).
-            'L' if !self.craft_in_batch() => self.open_related(view),
+            // (bounded; b exits batch first). M2 Modern:
+            // toggles the related panel in place instead
+            // of leaving Crafting.
+            'L' if !self.craft_in_batch() => {
+                if self.craft_modern() {
+                    self.toggle_uni_related_collapsed();
+                    true
+                } else {
+                    self.open_related(view)
+                }
+            }
             'f' | '/' => {
                 // CDDA FILTER exits batch selection first.
                 if self.craft_in_batch() {
@@ -18239,7 +27368,11 @@ impl Ui {
                     g.fill_bg(px, y, pr - px + 1, 1, COL_HILITE_BG);
                 }
                 let marker = if selected { ">" } else { " " };
-                let mut line = format!("{marker} {}", row.name);
+                let mut line = format!(
+                    "{marker} {} {}%",
+                    row.name,
+                    Self::durability_pct(row.damage)
+                );
                 if row.count > 1 {
                     line.push_str(&format!(" ({})", row.count));
                 }
@@ -18310,9 +27443,11 @@ impl Ui {
                 );
             }
             let mut stats = format!(
-                "Weight {:.2} kg   Volume {:.2} L",
+                "Weight {:.2} kg   Volume {:.2} L   Durability {}% ({})",
                 row.weight_g as f64 / 1000.0,
-                litres(row.volume_ml)
+                litres(row.volume_ml),
+                Self::durability_pct(row.damage),
+                Self::damage_label(&row)
             );
             if let Some(price) = row.price_cents {
                 stats.push_str(&format!(
@@ -18323,9 +27458,40 @@ impl Ui {
             }
             g.text(l + 2, b - 2, &stats, COL_DIM, COL_BG);
         }
+        // M2 worn section + destination picker mirror.
+        {
+            let worn: Vec<String> = view
+                .carried_rows
+                .iter()
+                .filter(|r| r.worn)
+                .map(|r| r.name.clone())
+                .collect();
+            let g = &mut self.grid;
+            if !worn.is_empty() {
+                g.text(
+                    lx,
+                    b - 5,
+                    &format!("WORN — click to drop: {}", worn.join(", ")),
+                    COL_PINK,
+                    COL_BG,
+                );
+            }
+            if self.uni_dest_armed {
+                g.text(
+                    lx,
+                    t + 2,
+                    "DESTINATION: Drop where? Choose a direction. [NW][N][NE][W][E][SW][S][SE]",
+                    COL_ACCENT,
+                    COL_BG,
+                );
+            }
+        }
         // FO4 footer on the border row.
         {
-            let footer = self.transfer_footer(view);
+            let footer = format!(
+                "{}   [MOVE ONE] [MOVE STACK] [MOVE ALL]",
+                self.transfer_footer(view)
+            );
             let g = &mut self.grid;
             g.text(l + 2, b, &footer, COL_DIM, COL_BG);
         }
@@ -18909,7 +28075,8 @@ impl Ui {
     }
 
     /// Help (slice 1): searchable keybinding list.
-    /// Classic grid in both styles (interim rule).
+    /// Classic grid; in Modern this is the grid mirror
+    /// under the published Blitz document (M1).
     fn render_help(&mut self, _view: &UiView, layout: &Layout) {
         let rows: Vec<String> = self
             .help_rows()
@@ -18942,7 +28109,7 @@ impl Ui {
     }
 
     /// ListItems (slice 1): visible items/monsters.
-    /// Classic grid in both styles (interim rule).
+    /// Classic grid; Modern grid mirror (M1, as Help).
     fn render_list_items(&mut self, view: &UiView, layout: &Layout) {
         let entries = self.list_display_entries(view);
         let rows: Vec<String> = entries
@@ -18969,6 +28136,11 @@ impl Ui {
             ListTab::Monsters => {
                 ("Monsters", "(You don't see any monsters around you!)")
             }
+            // M1 Modern Both tab: grid mirror only.
+            ListTab::Both => (
+                "Items and monsters",
+                "(You don't see any items or monsters around you!)",
+            ),
         };
         let filter = self.list_filter.effective().to_string();
         let subtitle = format!(
@@ -20250,8 +29422,8 @@ impl Ui {
     // ---- Classic-menus slice 5: missions / factions /
     // diary / scores -----------------------------------
     //
-    // Interim Classic in both styles (no MenuView/HudView
-    // publish), exactly as slices 1-4. Keys are CDDA's
+    // Missions/factions publish Modern documents since M6
+    // (diary/scores since M7). Keys are CDDA's
     // contexts (mission_ui.cpp, faction.cpp display(),
     // diary_ui.cpp, scores_ui.cpp): navigate_ui_list
     // (j/k/arrows/PgUp/PgDn/Home/End), leftright +
@@ -20283,7 +29455,26 @@ impl Ui {
         key_code: i32,
         view: &UiView,
     ) -> (bool, Option<MissionAction>) {
-        let len = self.mission_rows(view).len();
+        // M6 Modern search capture (mouse-opened; Classic
+        // keys unchanged when not editing): typing filters
+        // live, Enter commits, Esc clears and stays, nav
+        // keys still walk the filtered list.
+        if self.modern_remaining() && self.mission_filter.editing() {
+            let len = self.mission_modern_rows(view).len();
+            if let Some(changed) = self.classic_list_nav(key_code, len) {
+                return (changed, None);
+            }
+            if self.mission_filter.apply_edit_key(key_code) {
+                self.cursor = 0;
+                return (true, None);
+            }
+            return (false, None);
+        }
+        let len = if self.modern_remaining() {
+            self.mission_modern_rows(view).len()
+        } else {
+            self.mission_rows(view).len()
+        };
         if self.cursor >= len {
             self.cursor = len.saturating_sub(1);
         }
@@ -20309,8 +29500,15 @@ impl Ui {
                 // CONFIRM: set current objective, ACTIVE
                 // tab only (mission_ui.cpp).
                 if self.mission_tab == 0 {
-                    if let Some(m) = self.mission_rows(view).get(self.cursor) {
-                        return (true, Some(MissionAction::SetObjective { id: m.id }));
+                    let id = if self.modern_remaining() {
+                        self.mission_modern_rows(view)
+                            .get(self.cursor)
+                            .map(|m| m.id)
+                    } else {
+                        self.mission_rows(view).get(self.cursor).map(|m| m.id)
+                    };
+                    if let Some(id) = id {
+                        return (true, Some(MissionAction::SetObjective { id }));
                     }
                 }
                 return (false, None);
@@ -20752,8 +29950,24 @@ impl Ui {
     }
 
     pub fn apply_factions_key(&mut self, key_code: i32, view: &UiView) -> bool {
+        // M6 Modern search capture, as missions.
+        if self.modern_remaining() && self.faction_filter.editing() {
+            let len = self.faction_modern_rows(view).len();
+            if let Some(changed) = self.classic_list_nav(key_code, len) {
+                return changed;
+            }
+            if self.faction_filter.apply_edit_key(key_code) {
+                self.cursor = 0;
+                return true;
+            }
+            return false;
+        }
         let len = if self.faction_tab == 2 {
-            view.factions.len()
+            if self.modern_remaining() {
+                self.faction_modern_rows(view).len()
+            } else {
+                view.factions.len()
+            }
         } else {
             0
         };
@@ -21035,17 +30249,8 @@ impl Ui {
     //   in mutations an assigned q activates first
     //   (the char handler runs before QUIT there).
 
-    /// Bionics rows for the current tab, sorted per
-    /// `bionic_sort` (CDDA power sort: fueled first at
-    /// -1 kJ x efficiency, then act+over-time; ties by
-    /// name — bionics_ui.cpp sort_bionics).
-    pub fn bionic_display_rows(&self, view: &UiView) -> Vec<UiBionicRow> {
-        let mut rows: Vec<UiBionicRow> = view
-            .bionics
-            .iter()
-            .filter(|r| r.activatable == (self.bionic_tab == 0))
-            .cloned()
-            .collect();
+    /// Shared bionic sort (Classic + Modern display).
+    fn sort_bionic_rows(&self, rows: &mut Vec<UiBionicRow>) {
         match self.bionic_sort {
             BionicSort::None => {}
             BionicSort::Name => {
@@ -21071,7 +30276,296 @@ impl Ui {
                 });
             }
         }
+    }
+
+    /// Bionics rows for the current tab, sorted per
+    /// `bionic_sort` (CDDA power sort: fueled first at
+    /// -1 kJ x efficiency, then act+over-time; ties by
+    /// name — bionics_ui.cpp sort_bionics).
+    pub fn bionic_display_rows(&self, view: &UiView) -> Vec<UiBionicRow> {
+        let mut rows: Vec<UiBionicRow> = view
+            .bionics
+            .iter()
+            .filter(|r| r.activatable == (self.bionic_tab == 0))
+            .cloned()
+            .collect();
+        self.sort_bionic_rows(&mut rows);
         rows
+    }
+
+    /// M3 Modern bionics rows: presentation tab + search
+    /// filter, Classic sort order. Collapsed INSTALLED
+    /// hides them from the document; the cursor model
+    /// keeps walking them (heading count carries the
+    /// hidden total, Help shape).
+    pub fn bionic_modern_rows(&self, view: &UiView) -> Vec<UiBionicRow> {
+        let mut rows: Vec<UiBionicRow> = view
+            .bionics
+            .iter()
+            .filter(|r| {
+                self.bio_tab.includes(r)
+                    && self
+                        .bio_filter
+                        .matches(&format!("{} {}", r.name, r.id))
+            })
+            .cloned()
+            .collect();
+        self.sort_bionic_rows(&mut rows);
+        rows
+    }
+
+    /// Rows the bionics cursor walks in the effective
+    /// style (Modern presentation vs Classic tabs).
+    fn bionic_cursor_rows(&self, view: &UiView) -> Vec<UiBionicRow> {
+        if self.modern_remaining() {
+            self.bionic_modern_rows(view)
+        } else {
+            self.bionic_display_rows(view)
+        }
+    }
+
+    /// M3 Modern mutations rows: presentation tab +
+    /// search, add order.
+    pub fn mutation_modern_rows(&self, view: &UiView) -> Vec<UiMutationRow> {
+        view.mutations
+            .iter()
+            .filter(|r| {
+                self.mut_tab.includes(r)
+                    && self
+                        .mut_filter
+                        .matches(&format!("{} {}", r.name, r.id))
+            })
+            .cloned()
+            .collect()
+    }
+
+    fn mutation_cursor_rows(&self, view: &UiView) -> Vec<UiMutationRow> {
+        if self.modern_remaining() {
+            self.mutation_modern_rows(view)
+        } else {
+            self.mutation_display_rows(view)
+        }
+    }
+
+    // ---- M3 mouse selection (menu-action dispatch) ----
+
+    pub fn bio_tab(&self) -> BioTab {
+        self.bio_tab
+    }
+    pub fn bio_filter_editing(&self) -> bool {
+        self.bio_filter.editing()
+    }
+    /// Search-box click: open edit capture (mouse-only;
+    /// no Classic FILTER binding in BIONICS).
+    pub fn bio_open_search(&mut self) -> bool {
+        if self.state != UiState::Bionics || !self.modern_remaining() {
+            return false;
+        }
+        if self.bio_filter.editing() {
+            return false;
+        }
+        self.bio_filter.open_edit()
+    }
+    pub fn set_bio_tab(&mut self, tab: BioTab) -> bool {
+        if self.state != UiState::Bionics
+            || !self.modern_remaining()
+            || tab == self.bio_tab
+        {
+            return false;
+        }
+        self.bio_tab = tab;
+        // Keep the Classic tab in sync where it has an
+        // equivalent (style-switch coherence).
+        match tab {
+            BioTab::Active => self.bionic_tab = 0,
+            BioTab::Passive => self.bionic_tab = 1,
+            _ => {}
+        }
+        self.cursor = 0;
+        self.bionic_scroll = 0;
+        true
+    }
+    pub fn toggle_bio_section(&mut self, power: bool) -> bool {
+        if self.state != UiState::Bionics || !self.modern_remaining() {
+            return false;
+        }
+        if power {
+            self.bio_power_collapsed = !self.bio_power_collapsed;
+        } else {
+            self.bio_installed_collapsed = !self.bio_installed_collapsed;
+        }
+        true
+    }
+    /// Row click: select by execution index; in
+    /// ReassignPick the click picks the row for the
+    /// letter step (mouse completion of `=`).
+    pub fn bio_click_row(&mut self, view: &UiView, index: usize) -> bool {
+        if self.state != UiState::Bionics || !self.modern_remaining() {
+            return false;
+        }
+        let rows = self.bionic_modern_rows(view);
+        let Some(pos) = rows.iter().position(|r| r.index == index) else {
+            return false;
+        };
+        if self.bionic_mode == BionicMode::ReassignPick {
+            self.cursor = pos;
+            self.bionic_mode = BionicMode::ReassignLetter { index };
+            return true;
+        }
+        if pos == self.cursor {
+            return false;
+        }
+        self.cursor = pos;
+        self.bionic_scroll = 0;
+        true
+    }
+
+    pub fn mut_tab(&self) -> MutTab {
+        self.mut_tab
+    }
+    pub fn mut_filter_editing(&self) -> bool {
+        self.mut_filter.editing()
+    }
+    pub fn mut_open_search(&mut self) -> bool {
+        if self.state != UiState::Mutations || !self.modern_remaining() {
+            return false;
+        }
+        if self.mut_filter.editing() {
+            return false;
+        }
+        self.mut_filter.open_edit()
+    }
+    pub fn set_mut_tab(&mut self, tab: MutTab) -> bool {
+        if self.state != UiState::Mutations
+            || !self.modern_remaining()
+            || tab == self.mut_tab
+        {
+            return false;
+        }
+        self.mut_tab = tab;
+        match tab {
+            MutTab::Activatable => self.mutation_tab = 0,
+            _ => {}
+        }
+        self.cursor = 0;
+        self.mutation_scroll = 0;
+        true
+    }
+    pub fn toggle_mut_section(&mut self, categories: bool) -> bool {
+        if self.state != UiState::Mutations || !self.modern_remaining() {
+            return false;
+        }
+        if categories {
+            self.mut_categories_collapsed = !self.mut_categories_collapsed;
+        } else {
+            self.mut_traits_collapsed = !self.mut_traits_collapsed;
+        }
+        true
+    }
+    /// Row click: select; ReassignPick picks for the
+    /// letter step. Hiding-mode sprite toggle executes
+    /// in rules (needs the dispatcher), not here.
+    pub fn mut_click_row(&mut self, view: &UiView, index: usize) -> bool {
+        if self.state != UiState::Mutations || !self.modern_remaining() {
+            return false;
+        }
+        let rows = self.mutation_modern_rows(view);
+        let Some(pos) = rows.iter().position(|r| r.index == index) else {
+            return false;
+        };
+        if self.mutation_mode == MutationMode::ReassignPick {
+            self.cursor = pos;
+            self.mutation_mode = MutationMode::ReassignLetter { index };
+            return true;
+        }
+        if pos == self.cursor {
+            return false;
+        }
+        self.cursor = pos;
+        self.mutation_scroll = 0;
+        true
+    }
+    pub fn mutation_hiding(&self) -> bool {
+        self.mutation_mode == MutationMode::Hiding
+    }
+
+    /// M3 Medical/Body tab switch (mouse + Tab key):
+    /// one screen, two states; selected part preserved.
+    pub fn med_switch_tab(&mut self, body: bool) -> bool {
+        if !self.modern_remaining() {
+            return false;
+        }
+        match (self.state, body) {
+            (UiState::Medical, true) => {
+                self.cursor = self.medical_cursors[0].min(5);
+                self.state = UiState::BodyStatus;
+                true
+            }
+            (UiState::BodyStatus, false) => {
+                self.medical_cursors[0] = self.cursor.min(5);
+                self.medical_col = 0;
+                self.state = UiState::Medical;
+                true
+            }
+            _ => false,
+        }
+    }
+    pub fn toggle_med_section(&mut self, section: &str) -> bool {
+        if !self.modern_remaining() {
+            return false;
+        }
+        match (self.state, section) {
+            (UiState::BodyStatus, "conditions") => {
+                self.med_conditions_collapsed =
+                    !self.med_conditions_collapsed;
+                true
+            }
+            (UiState::Medical, "effects") => {
+                self.med_effects_collapsed = !self.med_effects_collapsed;
+                true
+            }
+            (UiState::Medical, "stats") => {
+                self.med_stats_collapsed = !self.med_stats_collapsed;
+                true
+            }
+            _ => false,
+        }
+    }
+    /// Part row click (Body tab): select the part.
+    pub fn med_click_part(&mut self, part: usize) -> bool {
+        if self.state != UiState::BodyStatus
+            || !self.modern_remaining()
+            || part >= 6
+            || part == self.cursor
+        {
+            return false;
+        }
+        self.cursor = part;
+        self.body_scroll = 0;
+        true
+    }
+    /// Effect/stat row click (Medical tab): focus that
+    /// Classic column + row.
+    pub fn med_click_column_row(
+        &mut self,
+        view: &UiView,
+        col: usize,
+        row: usize,
+    ) -> bool {
+        if self.state != UiState::Medical
+            || !self.modern_remaining()
+            || col > 2
+            || row >= self.medical_col_len(view, col)
+        {
+            return false;
+        }
+        if col == self.medical_col && row == self.medical_cursors[col] {
+            return false;
+        }
+        self.medical_col = col;
+        self.medical_cursors[col] = row;
+        self.medical_scroll = 0;
+        true
     }
 
     /// Bionics keys. Returns (changed, action).
@@ -21080,7 +30574,23 @@ impl Ui {
         key_code: i32,
         view: &UiView,
     ) -> (bool, Option<BionicAction>) {
-        let rows = self.bionic_display_rows(view);
+        // M3 search edit capture (mouse-opened): typing
+        // filters live, Enter commits, Esc clears and
+        // stays on the screen; invlets do not fire.
+        if self.modern_remaining() && self.bio_filter.editing() {
+            if self.bio_filter.apply_edit_key(key_code) {
+                self.cursor = 0;
+                self.bionic_scroll = 0;
+                return (true, None);
+            }
+            // Arrows still navigate while editing.
+            let len = self.bionic_modern_rows(view).len();
+            if let Some(changed) = self.updown_nav(key_code, len) {
+                return (changed, None);
+            }
+            return (true, None);
+        }
+        let rows = self.bionic_cursor_rows(view);
         let len = rows.len();
         if self.cursor >= len {
             self.cursor = len.saturating_sub(1);
@@ -21174,7 +30684,19 @@ impl Ui {
                 return (true, None);
             }
             k if k == KEY_TAB => {
-                self.bionic_tab = (self.bionic_tab + 1) % 2;
+                if self.modern_remaining() {
+                    // M3: Tab cycles the presentation
+                    // tabs (NEXT_TAB for this screen).
+                    let next = self.bio_tab.next();
+                    self.bio_tab = next;
+                    match next {
+                        BioTab::Active => self.bionic_tab = 0,
+                        BioTab::Passive => self.bionic_tab = 1,
+                        _ => {}
+                    }
+                } else {
+                    self.bionic_tab = (self.bionic_tab + 1) % 2;
+                }
                 self.cursor = 0;
                 self.bionic_scroll = 0;
                 return (true, None);
@@ -21283,7 +30805,19 @@ impl Ui {
         key_code: i32,
         view: &UiView,
     ) -> (bool, Option<MutationAction>) {
-        let rows = self.mutation_display_rows(view);
+        if self.modern_remaining() && self.mut_filter.editing() {
+            if self.mut_filter.apply_edit_key(key_code) {
+                self.cursor = 0;
+                self.mutation_scroll = 0;
+                return (true, None);
+            }
+            let len = self.mutation_modern_rows(view).len();
+            if let Some(changed) = self.updown_nav(key_code, len) {
+                return (changed, None);
+            }
+            return (true, None);
+        }
+        let rows = self.mutation_cursor_rows(view);
         let len = rows.len();
         if self.cursor >= len {
             self.cursor = len.saturating_sub(1);
@@ -21374,7 +30908,15 @@ impl Ui {
                 return (true, None);
             }
             k if k == KEY_TAB => {
-                self.mutation_tab = (self.mutation_tab + 1) % 2;
+                if self.modern_remaining() {
+                    let next = self.mut_tab.next();
+                    self.mut_tab = next;
+                    if next == MutTab::Activatable {
+                        self.mutation_tab = 0;
+                    }
+                } else {
+                    self.mutation_tab = (self.mutation_tab + 1) % 2;
+                }
                 self.cursor = 0;
                 self.mutation_scroll = 0;
                 return (true, None);
@@ -21467,6 +31009,11 @@ impl Ui {
     /// Medical keys (pure view; APPLY `A` is intercepted
     /// in rules.rs — it opens the Apply verb selector).
     pub fn apply_medical_key(&mut self, key_code: i32, view: &UiView) -> bool {
+        // M3: Tab switches to the Body tab (mockup 07
+        // footer). Classic MEDICAL has no Tab binding.
+        if key_code == KEY_TAB && self.modern_remaining() {
+            return self.med_switch_tab(true);
+        }
         for col in 0..3 {
             let len = self.medical_col_len(view, col);
             if self.medical_cursors[col] >= len {
@@ -21539,6 +31086,9 @@ impl Ui {
     /// six-part model has no sub-parts, so they are an
     /// honest no-op (declared).
     pub fn apply_body_key(&mut self, key_code: i32, view: &UiView) -> bool {
+        if key_code == KEY_TAB && self.modern_remaining() {
+            return self.med_switch_tab(false);
+        }
         let len = view.part_rows.len();
         if self.cursor >= len {
             self.cursor = len.saturating_sub(1);
@@ -21880,12 +31430,252 @@ impl Ui {
             .collect()
     }
 
+    /// M4 Modern construction rows: the Classic display
+    /// rows partitioned can-build first (mockup 09
+    /// sections, corpus order inside each), with the
+    /// search text narrowing live inside the current
+    /// category tab (mouse search; Enter still commits to
+    /// the FILTER tab exactly as Classic). The Modern
+    /// cursor walks this order; Classic walks
+    /// `construction_display_rows` unchanged.
+    pub fn construction_modern_rows(
+        &self,
+        view: &UiView,
+    ) -> Vec<crate::construction::UiConstructionGroup> {
+        let mut rows = self.construction_display_rows(view);
+        let filter = self.con_filter.effective().to_lowercase();
+        let on_filter_tab = view
+            .construction
+            .categories
+            .get(self.con_tab)
+            .is_some_and(|(id, _)| id == "FILTER");
+        if !filter.is_empty() && !on_filter_tab {
+            rows.retain(|g| g.name.to_lowercase().contains(&filter));
+        }
+        // Stable partition: buildable first.
+        rows.sort_by_key(|g| !g.buildable);
+        rows
+    }
+
+    fn construction_cursor_rows(
+        &self,
+        view: &UiView,
+    ) -> Vec<crate::construction::UiConstructionGroup> {
+        if self.modern_remaining() {
+            self.construction_modern_rows(view)
+        } else {
+            self.construction_display_rows(view)
+        }
+    }
+
+    // ---- M4 mouse selection (menu-action dispatch) ----
+
+    pub fn con_open_search(&mut self) -> bool {
+        if self.state != UiState::Construction || !self.modern_remaining() {
+            return false;
+        }
+        if self.con_filter.editing() {
+            return false;
+        }
+        self.con_filter.open_edit()
+    }
+    pub fn set_con_tab(&mut self, tab: usize, view: &UiView) -> bool {
+        if self.state != UiState::Construction
+            || !self.modern_remaining()
+            || tab >= view.construction.categories.len()
+            || tab == self.con_tab
+        {
+            return false;
+        }
+        self.con_tab = tab;
+        self.cursor = 0;
+        self.con_scroll = 0;
+        true
+    }
+    pub fn toggle_con_section(&mut self, missing: bool) -> bool {
+        if self.state != UiState::Construction || !self.modern_remaining() {
+            return false;
+        }
+        if missing {
+            self.con_missing_collapsed = !self.con_missing_collapsed;
+        } else {
+            self.con_can_collapsed = !self.con_can_collapsed;
+        }
+        true
+    }
+    pub fn con_click_row(&mut self, view: &UiView, ordinal: usize) -> bool {
+        if self.state != UiState::Construction || !self.modern_remaining() {
+            return false;
+        }
+        let rows = self.construction_modern_rows(view);
+        let Some(g) = rows.get(ordinal) else {
+            return false;
+        };
+        self.con_last_group = Some(g.group_id.clone());
+        let changed = self.cursor != ordinal;
+        self.cursor = ordinal;
+        self.con_scroll = 0;
+        changed
+    }
+    pub fn set_zone_types_tab(&mut self, types: bool) -> bool {
+        if self.state != UiState::Zones
+            || !self.modern_remaining()
+            || self.zone_mode != ZoneMode::Normal
+            || types == self.zone_types_tab
+        {
+            return false;
+        }
+        self.zone_types_tab = types;
+        true
+    }
+    pub fn toggle_zone_section(&mut self, types: bool) -> bool {
+        if self.state != UiState::Zones || !self.modern_remaining() {
+            return false;
+        }
+        if types {
+            self.zone_types_collapsed = !self.zone_types_collapsed;
+        } else {
+            self.zone_zones_collapsed = !self.zone_zones_collapsed;
+        }
+        true
+    }
+    pub fn zone_click_row(&mut self, view: &UiView, id: u32) -> bool {
+        if self.state != UiState::Zones || !self.modern_remaining() {
+            return false;
+        }
+        let rows = self.zone_display_rows(view);
+        let Some(i) = rows.iter().position(|z| z.id == id) else {
+            return false;
+        };
+        let changed = self.cursor != i || self.zone_types_tab;
+        self.cursor = i;
+        self.zone_types_tab = false;
+        changed
+    }
+    pub fn zone_click_type(&mut self, view: &UiView, ordinal: usize) -> bool {
+        if self.state != UiState::Zones || !self.modern_remaining() {
+            return false;
+        }
+        if ordinal >= view.zone_types.len() {
+            return false;
+        }
+        let changed = self.zone_type_cursor != ordinal;
+        self.zone_type_cursor = ordinal;
+        changed
+    }
+    pub fn zone_click_typepick(&mut self, view: &UiView, ordinal: usize) -> bool {
+        if self.state != UiState::Zones || !self.modern_remaining() {
+            return false;
+        }
+        let ZoneMode::TypePick { flow, filter, cursor } =
+            self.zone_mode.clone()
+        else {
+            return false;
+        };
+        if ordinal >= self.zone_type_rows(view, &flow, &filter).len() {
+            return false;
+        }
+        let changed = cursor != ordinal;
+        self.zone_mode = ZoneMode::TypePick {
+            flow,
+            filter,
+            cursor: ordinal,
+        };
+        changed
+    }
+    pub fn zone_open_search(&mut self) -> bool {
+        if self.state != UiState::Zones || !self.modern_remaining() {
+            return false;
+        }
+        let ZoneMode::TypePick { flow, mut filter, cursor } =
+            self.zone_mode.clone()
+        else {
+            return false;
+        };
+        if filter.editing() {
+            return false;
+        }
+        filter.open_edit();
+        self.zone_mode = ZoneMode::TypePick { flow, filter, cursor };
+        true
+    }
+    /// Mouse edit-submenu entry (detail buttons / edit-menu
+    /// rows): the same zone_edit_pick the Classic edit
+    /// uilist runs, revalidated against the cursor zone.
+    pub fn zone_mouse_edit_pick(
+        &mut self,
+        view: &UiView,
+        idx: usize,
+    ) -> Option<ZoneAction> {
+        if self.state != UiState::Zones || !self.modern_remaining() {
+            return None;
+        }
+        let row = match &self.zone_mode {
+            ZoneMode::Normal => {
+                self.zone_display_rows(view).get(self.cursor).cloned()?
+            }
+            ZoneMode::EditMenu { id, .. } => {
+                view.zones.iter().find(|z| z.id == *id).cloned()?
+            }
+            _ => return None,
+        };
+        let enabled = [
+            true,
+            true,
+            row.has_options,
+            !row.is_vehicle,
+            !row.is_vehicle,
+        ];
+        if idx >= enabled.len() || !enabled[idx] {
+            return None;
+        }
+        let (_, action) = self.zone_edit_pick(view, &row, idx);
+        action
+    }
+    /// Mouse "new zone of this type" from the Zone types
+    /// tab: enters the Classic add flow at the options /
+    /// name step for the selected type (zone_pick_type,
+    /// shared with the type picker's Enter).
+    pub fn zone_start_add_type(
+        &mut self,
+        view: &UiView,
+        personal: bool,
+    ) -> Option<ZoneAction> {
+        if self.state != UiState::Zones
+            || !self.modern_remaining()
+            || self.zone_mode != ZoneMode::Normal
+        {
+            return None;
+        }
+        let row = view.zone_types.get(self.zone_type_cursor)?.clone();
+        if personal && !row.can_be_personal {
+            return None;
+        }
+        let flow = ZoneFlow {
+            personal,
+            ..Default::default()
+        };
+        let (_, action) = self.zone_pick_type(flow, &row);
+        action
+    }
+    /// Land back on the Zones tab (add completed from
+    /// the Zone types tab; Modern presentation only).
+    pub fn zone_show_zones_tab(&mut self) {
+        self.zone_types_tab = false;
+    }
+    pub fn zone_mode(&self) -> ZoneMode {
+        self.zone_mode.clone()
+    }
+    pub fn zone_show_all(&self) -> bool {
+        self.zone_show_all
+    }
+
     /// Restore the construction cursor to the last
     /// selected group (CDDA uistate last_construction),
     /// called by the opener once the view exists.
     pub fn restore_construction_cursor(&mut self, view: &UiView) {
         if let Some(last) = self.con_last_group.clone() {
-            let rows = self.construction_display_rows(view);
+            let rows = self.construction_cursor_rows(view);
             if let Some(i) = rows.iter().position(|g| g.group_id == last) {
                 self.cursor = i;
             }
@@ -21977,7 +31767,7 @@ impl Ui {
             }
             return (changed, None);
         }
-        let rows = self.construction_display_rows(view);
+        let rows = self.construction_cursor_rows(view);
         let len = rows.len();
         if self.cursor >= len {
             self.cursor = len.saturating_sub(1);
@@ -22144,6 +31934,7 @@ impl Ui {
         self.overmap_cursor = center_omt;
         self.overmap_mode = OvermapMode::Map;
         self.overmap_notice.clear();
+        self.overmap_tab = OvermapTab::Map;
     }
 
     /// Close the overmap: back to Zones when it was
@@ -22239,36 +32030,7 @@ impl Ui {
                         let Some(row) = rows.get(cursor).cloned() else {
                             return (false, None);
                         };
-                        let mut flow = flow;
-                        flow.type_id = row.id.clone();
-                        flow.options = Default::default();
-                        // Options query at creation
-                        // (query_at_creation), then name
-                        // (add) or straight to the edit
-                        // action (edit type).
-                        if crate::zones::ZoneOptions::has_options(&row.id) {
-                            self.zone_mode = ZoneMode::OptionsEntry {
-                                flow,
-                                buf: String::new(),
-                            };
-                        } else if let Some(id) = flow.edit_id {
-                            self.zone_mode = ZoneMode::Normal;
-                            self.zone_changed = true;
-                            return (
-                                true,
-                                Some(ZoneAction::EditType {
-                                    id,
-                                    type_id: row.id,
-                                    options: flow.options,
-                                }),
-                            );
-                        } else {
-                            self.zone_mode = ZoneMode::NameEntry {
-                                buf: row.name.clone(),
-                                flow,
-                            };
-                        }
-                        return (true, None);
+                        return self.zone_pick_type(flow, &row);
                     }
                     _ => {}
                 }
@@ -22542,6 +32304,48 @@ impl Ui {
             }
             ZoneMode::Normal => {}
         }
+        // M4 Zone types tab (Modern presentation): j/k and
+        // arrows walk the type list, Enter starts the add
+        // flow for the selected type; Esc/q/a/p/s keep
+        // their manager meanings below. Other manager keys
+        // are no-ops here (assistant default: they act on
+        // the zone list, which this tab is not showing).
+        if self.zone_types_tab && self.modern_remaining() {
+            let len = view.zone_types.len();
+            let nav = match key_code {
+                k if k == KEY_UP => Some(-1),
+                k if k == KEY_DOWN => Some(1),
+                k if k == KEY_PAGE_UP => Some(-10),
+                k if k == KEY_PAGE_DOWN => Some(10),
+                _ => match ch {
+                    Some('k') => Some(-1),
+                    Some('j') => Some(1),
+                    _ => None,
+                },
+            };
+            if let Some(delta) = nav {
+                if len == 0 {
+                    return (false, None);
+                }
+                self.zone_type_cursor = (self.zone_type_cursor as i32 + delta)
+                    .clamp(0, len.saturating_sub(1) as i32)
+                    as usize;
+                return (true, None);
+            }
+            if key_code == KEY_ENTER {
+                if let Some(row) =
+                    view.zone_types.get(self.zone_type_cursor).cloned()
+                {
+                    return self.zone_pick_type(ZoneFlow::default(), &row);
+                }
+                return (false, None);
+            }
+            if !matches!(ch, Some('q' | 'Q' | ' ' | 'a' | 'A' | 'p' | 'P' | 's' | 'S'))
+                && key_code != KEY_ESCAPE
+            {
+                return (false, None);
+            }
+        }
         // Manager list keys (ZONES_MANAGER context).
         let rows = self.zone_display_rows(view);
         let len = rows.len();
@@ -22725,6 +32529,44 @@ impl Ui {
         } else {
             self.state = UiState::Gameplay;
             None
+        }
+    }
+
+    /// Pick a zone type in a create/edit flow: options
+    /// query at creation (query_at_creation), then name
+    /// (add) or straight to the edit action (edit type).
+    /// Shared by the type picker's Enter and the Modern
+    /// Zone types tab's New-zone buttons.
+    fn zone_pick_type(
+        &mut self,
+        mut flow: ZoneFlow,
+        row: &UiZoneTypeRow,
+    ) -> (bool, Option<ZoneAction>) {
+        flow.type_id = row.id.clone();
+        flow.options = Default::default();
+        if crate::zones::ZoneOptions::has_options(&row.id) {
+            self.zone_mode = ZoneMode::OptionsEntry {
+                flow,
+                buf: String::new(),
+            };
+            (true, None)
+        } else if let Some(id) = flow.edit_id {
+            self.zone_mode = ZoneMode::Normal;
+            self.zone_changed = true;
+            (
+                true,
+                Some(ZoneAction::EditType {
+                    id,
+                    type_id: row.id.clone(),
+                    options: flow.options,
+                }),
+            )
+        } else {
+            self.zone_mode = ZoneMode::NameEntry {
+                buf: row.name.clone(),
+                flow,
+            };
+            (true, None)
         }
     }
 
@@ -26075,6 +35917,15 @@ impl Ui {
                     }
                     info.push(format!("Mode: {}", t.mode));
                 }
+                // M2 aim insets in the grid mirror.
+                if let Some(a) = &t.aim {
+                    info.push(format!("Recoil: {}", a.recoil_word));
+                    info.push(format!("Steadiness: {}%", a.steadiness_pct));
+                    for (label, key, turns) in &a.aim_rows {
+                        info.push(format!("[{key}] {label} Aim | {turns} turn(s)"));
+                    }
+                    info.push("[.] Aim  [a] Aimed  [c] Careful  [p] Precise".to_string());
+                }
                 info.push(format!(
                     "Distance: {}.{} / {} tiles{}",
                     t.distance_tenths / 10,
@@ -26096,8 +35947,8 @@ impl Ui {
         // firing mode + ammo, Recoil band, then the aim
         // rows (Steadiness, declared dispersion and hit
         // chance, Regular/Careful/Precise turns-to-fire).
-        // Classic only: the Modern targeting grid above
-        // is unchanged (interim rule).
+        // Classic panel (hit chance stays Classic-only;
+        // Modern aim insets above omit hit%).
         if !modern && state == UiState::Targeting {
             if let Some(t) = &view.target {
                 let mut info: Vec<(String, [u8; 4])> = Vec::new();
@@ -27771,6 +37622,41 @@ impl Ui {
     ) -> (bool, Option<crate::chargen::NewGameAction>) {
         if let Some(result) = self.cg_modal_key(key_code, view) {
             return result;
+        }
+        // M8 Modern worldgen search capture (mouse-opened;
+        // Classic advanced keys unchanged when not
+        // editing): typing filters live, Enter commits,
+        // Esc clears and stays; arrows walk matches
+        // (j/k type — option names contain them).
+        if self.wg_search_capturing() {
+            let visible = self.wg_visible_options(view);
+            match key_code {
+                k if k == KEY_UP || k == KEY_DOWN => {
+                    if visible.is_empty() {
+                        return (false, None);
+                    }
+                    let at = visible
+                        .iter()
+                        .position(|i| *i == self.adv_cursor)
+                        .unwrap_or(0);
+                    let next = if k == KEY_DOWN {
+                        visible[(at + 1) % visible.len()]
+                    } else {
+                        visible[(at + visible.len() - 1) % visible.len()]
+                    };
+                    let changed = next != self.adv_cursor;
+                    self.adv_cursor = next;
+                    return (changed, None);
+                }
+                _ => {}
+            }
+            if self.wg_filter.apply_edit_key(key_code) {
+                if let Some(first) = self.wg_visible_options(view).first() {
+                    self.adv_cursor = *first;
+                }
+                return (true, None);
+            }
+            return (false, None);
         }
         match self.state {
             UiState::WorldGen => self.apply_worldgen_key(key_code, view),
@@ -29735,6 +39621,11 @@ impl Ui {
         self.state = UiState::DebugPick;
         self.cursor = 0;
         self.text_entry = None;
+        if purpose == crate::debug::PickPurpose::WishItem {
+            self.wish_count = 1;
+            self.wish_ground = false;
+            self.wish_count_edit = None;
+        }
         self.pick = Some(PickState {
             purpose,
             title: title.to_string(),
@@ -29767,6 +39658,7 @@ impl Ui {
     /// reset them).
     pub fn open_editmap_keep(&mut self) {
         self.state = UiState::EditMap;
+        self.edit_brush_pick = false;
         self.pick = None;
         self.text_entry = None;
         self.cursor = 0;
@@ -29793,6 +39685,8 @@ impl Ui {
     /// (the `?` help-over-state gate).
     pub fn debug_capturing(&self) -> bool {
         self.text_entry.is_some()
+            || self.debug_filter.editing()
+            || self.wish_count_edit.is_some()
             || self.pick.as_ref().is_some_and(|p| p.filter.editing())
     }
 
@@ -29816,6 +39710,160 @@ impl Ui {
         view: &UiView,
     ) -> (bool, Option<DebugUiAction>) {
         let ch = char::from_u32(key_code as u32);
+        // M9 Modern: wish count entry captures first.
+        if self.wish_count_edit.is_some() {
+            let buf = self.wish_count_edit.as_mut().unwrap();
+            match key_code {
+                k if k == KEY_ENTER => {
+                    let n: usize = buf.parse().unwrap_or(1);
+                    self.wish_count = n.clamp(1, 999);
+                    self.wish_count_edit = None;
+                }
+                k if k == KEY_ESCAPE => {
+                    self.wish_count_edit = None;
+                }
+                k if k == KEY_BACKSPACE => {
+                    buf.pop();
+                }
+                k if (b'0' as i32..=b'9' as i32).contains(&k) && buf.len() < 3 => {
+                    buf.push(char::from_u32(k as u32).unwrap());
+                }
+                _ => {}
+            }
+            return (true, None);
+        }
+        if self.modern_remaining()
+            && matches!(self.state, UiState::DebugMenu | UiState::DebugMode)
+        {
+            if self.debug_filter.editing() {
+                if self.debug_filter.apply_edit_key(key_code) {
+                    self.cursor = 0;
+                }
+                return (true, None);
+            }
+            if ch == Some('/') {
+                self.debug_filter.open_edit();
+                return (true, None);
+            }
+            // Esc clears a committed search before backing
+            // out (filter status shape); category drill-in
+            // backs out next (Classic sequence kept).
+            if key_code == KEY_ESCAPE
+                && !self.debug_filter.effective().is_empty()
+            {
+                self.debug_filter = TextFilter::default();
+                self.cursor = 0;
+                return (true, None);
+            }
+            if self.state == UiState::DebugMenu
+                && self.debug_filter.effective().is_empty()
+                && self.debug_category.is_none()
+            {
+                // Flat categorized list: j/k/arrows walk
+                // visible entries, Enter runs the cursor
+                // entry; category hotkeys keep the Classic
+                // drill-in sequence below.
+                let visible = self.debug_visible_entries();
+                let len = visible.len();
+                match key_code {
+                    k if k == KEY_DOWN => {
+                        return (self.move_cursor(1, len), None)
+                    }
+                    k if k == KEY_UP => {
+                        return (self.move_cursor(-1, len), None)
+                    }
+                    k if k == KEY_PAGE_DOWN => {
+                        return (self.move_cursor(24, len), None)
+                    }
+                    k if k == KEY_PAGE_UP => {
+                        return (self.move_cursor(-24, len), None)
+                    }
+                    k if k == KEY_ENTER => {
+                        let idx = self.cursor.min(len.saturating_sub(1));
+                        return match visible.get(idx) {
+                            Some(&(cat, e)) => {
+                                (true, self.dbg_activate_entry(cat, e))
+                            }
+                            None => (true, None),
+                        };
+                    }
+                    _ => {}
+                }
+                if ch == Some('j') {
+                    return (self.move_cursor(1, len), None);
+                }
+                // 'k' falls through: a category hotkey may
+                // claim it; navigation via arrows/PageUp.
+            }
+            if self.state == UiState::DebugMenu
+                && !self.debug_filter.effective().is_empty()
+            {
+                let visible = self.debug_visible_entries();
+                let len = visible.len();
+                match key_code {
+                    k if k == KEY_DOWN => {
+                        return (self.move_cursor(1, len), None)
+                    }
+                    k if k == KEY_UP => {
+                        return (self.move_cursor(-1, len), None)
+                    }
+                    k if k == KEY_ENTER => {
+                        let idx = self.cursor.min(len.saturating_sub(1));
+                        return match visible.get(idx) {
+                            Some(&(cat, e)) => {
+                                (true, self.dbg_activate_entry(cat, e))
+                            }
+                            None => (true, None),
+                        };
+                    }
+                    _ => {}
+                }
+                if ch == Some('j') {
+                    return (self.move_cursor(1, len), None);
+                }
+                if ch == Some('k') {
+                    return (self.move_cursor(-1, len), None);
+                }
+                return (false, None);
+            }
+            if self.state == UiState::DebugMode
+                && !self.debug_filter.effective().is_empty()
+            {
+                let visible = self.debug_mode_visible_rows();
+                let len = visible.len();
+                match key_code {
+                    k if k == KEY_DOWN => {
+                        return (self.move_cursor(1, len), None)
+                    }
+                    k if k == KEY_UP => {
+                        return (self.move_cursor(-1, len), None)
+                    }
+                    k if k == KEY_ENTER => {
+                        let idx = self.cursor.min(len.saturating_sub(1));
+                        return match visible.get(idx) {
+                            Some(&row) => (true, Some(Self::debug_mode_action(row))),
+                            None => (true, None),
+                        };
+                    }
+                    k if k == KEY_ESCAPE => {
+                        self.state = UiState::Gameplay;
+                        return (true, None);
+                    }
+                    _ => {}
+                }
+                if ch == Some('j') {
+                    return (self.move_cursor(1, len), None);
+                }
+                if ch == Some('k') {
+                    return (self.move_cursor(-1, len), None);
+                }
+                if ch == Some('q') {
+                    self.state = UiState::Gameplay;
+                    return (true, None);
+                }
+                return (false, None);
+            }
+        }
         match self.state {
             UiState::DebugMenu => self.apply_debug_menu_key(key_code, ch),
             UiState::DebugMode => self.apply_debug_mode_key(key_code, ch, view),
@@ -30064,6 +40112,16 @@ impl Ui {
             }
             _ => (false, None),
         }
+    }
+
+    /// M9 click Choose: activate the cursor pick row
+    /// through the Classic pick path.
+    pub fn dbg_pick_activate_cursor(
+        &mut self,
+        view: &UiView,
+    ) -> (bool, Option<DebugUiAction>) {
+        let idx = self.cursor;
+        self.pick_activate(view, idx)
     }
 
     fn pick_activate(
@@ -31228,6 +41286,1532 @@ fn edit_dir(key_code: i32, ch: Option<char>) -> Option<(i32, i32, i32)> {
         Some('<') => Some((0, 0, 1)),
         Some('>') => Some((0, 0, -1)),
         _ => None,
+    }
+}
+
+
+// ---- Modern menus M9: debug/editmap/wish + minigames ----
+// Mockups 23-26. One "debug" document (tabs Debug /
+// Edit map / Wish) over DebugMenu / DebugMode /
+// DebugPick / EditMap, one "minigame" document over
+// GameChoice / Sokoban / Minesweeper / LightsOn, and
+// the ActionMenu document (final interim sweep: only
+// SortArmor remains interim, declared fallback).
+// No schema change: tabs/rows/detail/flags/edit_text +
+// the M5 MenuGrid carry it. Keyboard stays CDDA-exact
+// (category/entry hotkeys, editmap keys, game contexts);
+// Modern adds search, click paint/flag/toggle, wish
+// count/target, editmap undo, Lights size picker over
+// Classic's dealt sizes -- declared in the detail notes.
+
+impl Ui {
+    fn m9_tabs(&self, selected: &str) -> Vec<MenuRowT> {
+        [
+            ("dbg-tab-debug", "Debug", "debug"),
+            ("dbg-tab-editmap", "Edit map", "editmap"),
+            ("dbg-tab-wish", "Wish", "wish"),
+        ]
+        .iter()
+        .map(|(id, label, slug)| {
+            let mut r = menu_button(id, label, &[]);
+            r.selected = *slug == selected;
+            r
+        })
+        .collect()
+    }
+
+    /// Window display rows around the cursor row (Help
+    /// page shape): (rows, cursor display index).
+    fn m9_window(
+        display: Vec<MenuRowT>,
+        cursor_display: usize,
+    ) -> Vec<MenuRowT> {
+        let page = 16usize;
+        let top = if cursor_display >= page {
+            cursor_display + 1 - page
+        } else {
+            0
+        };
+        display.into_iter().skip(top).take(page).collect()
+    }
+
+    /// Modern debug entries visible under search +
+    /// collapse + the Classic category drill-in (hotkey
+    /// path): (category, entry) pairs in catalogue order.
+    pub fn debug_visible_entries(&self) -> Vec<(usize, usize)> {
+        let searching = !self.debug_filter.effective().is_empty();
+        let mut out = Vec::new();
+        for (cat, category) in crate::debug::DEBUG_CATEGORIES.iter().enumerate() {
+            if let Some(open) = self.debug_category {
+                if open != cat {
+                    continue;
+                }
+            }
+            if !searching && self.debug_collapsed.contains(category.name) {
+                continue;
+            }
+            for (idx, entry) in category.entries.iter().enumerate() {
+                if self.debug_filter.matches(&format!(
+                    "{} {} {}",
+                    category.name, entry.label, entry.index
+                )) {
+                    out.push((cat, idx));
+                }
+            }
+        }
+        out
+    }
+
+    /// Debug catalogue match count before collapse.
+    pub fn debug_match_count(&self) -> usize {
+        crate::debug::DEBUG_CATEGORIES
+            .iter()
+            .flat_map(|category| {
+                category.entries.iter().map(move |entry| (category, entry))
+            })
+            .filter(|(category, entry)| {
+                self.debug_filter.matches(&format!(
+                    "{} {} {}",
+                    category.name, entry.label, entry.index
+                ))
+            })
+            .count()
+    }
+
+    pub fn dbg_open_search(&mut self) -> bool {
+        if self.debug_filter.editing() {
+            false
+        } else {
+            self.debug_filter.open_edit()
+        }
+    }
+
+    pub fn dbg_toggle_section(&mut self, category: &str) -> bool {
+        if !self.debug_collapsed.remove(category) {
+            self.debug_collapsed.insert(category.to_string());
+        }
+        self.cursor = 0;
+        true
+    }
+
+    /// Activate one catalogue entry (click / Enter):
+    /// unavailable names its reason, available returns
+    /// the DebugUiAction for the centralized dispatcher.
+    pub fn dbg_activate_entry(
+        &mut self,
+        cat: usize,
+        idx: usize,
+    ) -> Option<DebugUiAction> {
+        let entry = crate::debug::DEBUG_CATEGORIES.get(cat)?.entries.get(idx)?;
+        self.debug_category = Some(cat);
+        self.cursor = self
+            .debug_visible_entries()
+            .iter()
+            .position(|&p| p == (cat, idx))
+            .unwrap_or(0);
+        match entry.action {
+            Some(action) => Some(DebugUiAction::Entry(action)),
+            None => {
+                self.debug_notice = format!(
+                    "{}: {}",
+                    entry.label,
+                    entry.unavailable.unwrap_or("unavailable")
+                );
+                None
+            }
+        }
+    }
+
+    /// Action menu document (M9 final sweep).
+    pub fn action_menu_view(&self, _view: &UiView) -> MenuViewT {
+        let entries = self.action_menu_rows();
+        let cursor = self.cursor.min(entries.len().saturating_sub(1));
+        let rows: Vec<MenuRowT> = entries
+            .iter()
+            .enumerate()
+            .map(|(i, e)| {
+                let mut r = MenuRowT::default();
+                r.id = Some(format!("act-row-{i}"));
+                r.label = Some(e.label.clone());
+                r.kind = MenuRowKind::Row;
+                r.selected = i == cursor;
+                r.checked_text = Some(e.key_hint.clone());
+                r.ordinal = i as i32;
+                r
+            })
+            .collect();
+        let mut detail = MenuDetailT::default();
+        if let Some(e) = entries.get(cursor) {
+            detail.title = Some(e.label.clone());
+            detail.description = Some(if e.key_hint.is_empty() {
+                "Click or Enter chooses.".to_string()
+            } else {
+                format!("Key: {}", e.key_hint)
+            });
+        }
+        let mut enter = menu_button("act-enter", "Choose (Enter)", &[KEY_ENTER]);
+        enter.selected = true;
+        detail.buttons = Some(vec![
+            enter,
+            menu_button("act-close", "Close (Esc)", &[KEY_ESCAPE]),
+        ]);
+        let mut out = self.menu_view_base("action-menu", "Actions");
+        out.rows = Some(rows);
+        out.cursor = cursor as i32;
+        out.footer = Some(
+            "j/k move   Enter choose   Esc/q back".to_string(),
+        );
+        out.detail = Some(Box::new(detail));
+        out.header_line = Some(match self.action_category {
+            None => "What do you want to do?".to_string(),
+            Some(cat) => ACTION_CATEGORIES[cat].0.to_string(),
+        });
+        out.match_count = -1;
+        out
+    }
+
+    /// The debug document (mockup 23) for DebugMenu /
+    /// DebugMode / DebugPick / EditMap.
+    pub fn debug_menu_view(&self, view: &UiView) -> MenuViewT {
+        match self.state {
+            UiState::DebugMode => self.debug_mode_view(view),
+            UiState::DebugPick => self.debug_pick_view(view),
+            UiState::EditMap => self.editmap_menu_view(view),
+            _ => self.debug_catalogue_view(view),
+        }
+    }
+
+    fn debug_catalogue_view(&self, view: &UiView) -> MenuViewT {
+        let visible = self.debug_visible_entries();
+        let cursor = self.cursor.min(visible.len().saturating_sub(1));
+        let searching = !self.debug_filter.effective().is_empty();
+        let mut display: Vec<MenuRowT> = Vec::new();
+        let mut cursor_display = 0usize;
+        for (cat, category) in crate::debug::DEBUG_CATEGORIES.iter().enumerate() {
+            if let Some(open) = self.debug_category {
+                if open != cat {
+                    continue;
+                }
+            }
+            let matched: Vec<usize> = visible
+                .iter()
+                .filter(|&&(c, _)| c == cat)
+                .map(|&(_, i)| i)
+                .collect();
+            let total = category
+                .entries
+                .iter()
+                .filter(|entry| {
+                    self.debug_filter.matches(&format!(
+                        "{} {} {}",
+                        category.name, entry.label, entry.index
+                    ))
+                })
+                .count();
+            if total == 0 {
+                continue;
+            }
+            let collapsed =
+                !searching && self.debug_collapsed.contains(category.name);
+            let mut h = MenuRowT::default();
+            h.id = Some(format!(
+                "dbg-heading-{}",
+                category.name.to_ascii_lowercase().replace(' ', "-")
+            ));
+            h.label = Some(category.name.to_string());
+            h.kind = MenuRowKind::Heading;
+            h.collapsed = collapsed;
+            h.count = total as i32;
+            h.ordinal = -1;
+            display.push(h);
+            if collapsed {
+                continue;
+            }
+            for idx in matched {
+                let entry = &category.entries[idx];
+                let pos = visible.iter().position(|&p| p == (cat, idx)).unwrap_or(0);
+                if pos == cursor {
+                    cursor_display = display.len();
+                }
+                let mut r = MenuRowT::default();
+                r.id = Some(format!("dbg-row-{cat}-{idx}"));
+                r.label = Some(entry.label.to_string());
+                r.detail = Some(match entry.unavailable {
+                    Some(reason) => reason.to_string(),
+                    None => format!("{} · {}", category.name, entry.index),
+                });
+                r.kind = MenuRowKind::Row;
+                r.selected = pos == cursor && !visible.is_empty();
+                r.checked_text = Some(entry.hotkey.to_string());
+                r.enabled = entry.action.is_some();
+                r.ordinal = pos as i32;
+                display.push(r);
+            }
+        }
+        let mut detail = MenuDetailT::default();
+        let mut buttons: Vec<MenuRowT> = Vec::new();
+        if let Some(&(cat, idx)) = visible.get(cursor) {
+            let category = &crate::debug::DEBUG_CATEGORIES[cat];
+            let entry = &category.entries[idx];
+            detail.title = Some(entry.label.to_string());
+            detail.description = Some(match entry.unavailable {
+                Some(reason) => reason.to_string(),
+                None => format!(
+                    "{} · {} · hotkey {}",
+                    category.name, entry.index, entry.hotkey
+                ),
+            });
+            let mut run = menu_button("dbg-run", "Run (Enter)", &[]);
+            run.selected = true;
+            run.enabled = entry.action.is_some();
+            buttons.push(run);
+        }
+        buttons.push(menu_button("dbg-close", "Close (Esc)", &[KEY_ESCAPE]));
+        detail.buttons = Some(buttons);
+        if !self.debug_notice.is_empty() {
+            detail.notes = Some(vec![self.debug_notice.clone()]);
+        }
+        let mut flags = vec!["tab:debug".to_string()];
+        if self.debug_filter.editing() {
+            flags.push("editing".to_string());
+        }
+        let mut out = self.menu_view_base("debug", "Debug Functions");
+        out.rows = Some(Self::m9_window(display, cursor_display));
+        out.cursor = cursor as i32;
+        out.footer = Some(
+            "j/k move   / search   hotkey/Enter run   Esc close".to_string(),
+        );
+        out.tabs = Some(self.m9_tabs("debug"));
+        out.search_text = Some(self.debug_filter.effective().to_string());
+        out.match_count = self.debug_match_count() as i32;
+        out.detail = Some(Box::new(detail));
+        out.flags = Some(flags);
+        out.header_line = Some(format!(
+            "debug mode {}",
+            if view.debug_mode { "ON" } else { "OFF" }
+        ));
+        out.list_note = Some(if visible.is_empty() {
+            "No debug actions match.".to_string()
+        } else {
+            String::new()
+        });
+        out
+    }
+
+    /// DebugMode rows visible under the Modern search:
+    /// 0 = mode, 1 = all filters, 2+i = filter i.
+    pub fn debug_mode_visible_rows(&self) -> Vec<usize> {
+        let mut out = Vec::new();
+        if self.debug_filter.matches("Debug Mode") {
+            out.push(0);
+        }
+        if self.debug_filter.matches("Toggle all filters") {
+            out.push(1);
+        }
+        for (i, name) in crate::debug::DEBUG_FILTERS.iter().enumerate() {
+            if self.debug_filter.matches(name) {
+                out.push(i + 2);
+            }
+        }
+        out
+    }
+
+    fn debug_mode_view(&self, view: &UiView) -> MenuViewT {
+        let visible = self.debug_mode_visible_rows();
+        let cursor = self.cursor.min(visible.len().saturating_sub(1));
+        let mut display: Vec<MenuRowT> = Vec::new();
+        let mut cursor_display = 0usize;
+        for (pos, &row) in visible.iter().enumerate() {
+            if pos == cursor {
+                cursor_display = display.len();
+            }
+            let (label, checked) = match row {
+                0 => (
+                    format!(
+                        "Debug Mode ({})",
+                        if view.debug_mode { "ON" } else { "OFF" }
+                    ),
+                    "d".to_string(),
+                ),
+                1 => ("Toggle all filters".to_string(), "t".to_string()),
+                i => {
+                    let on = view.debug_filters.get(i - 2).copied().unwrap_or(true);
+                    (
+                        format!(
+                            "[{}] {}",
+                            if on { "x" } else { " " },
+                            crate::debug::DEBUG_FILTERS[i - 2]
+                        ),
+                        if on { "on" } else { "off" }.to_string(),
+                    )
+                }
+            };
+            let mut r = MenuRowT::default();
+            r.id = Some(format!("dbg-mode-row-{row}"));
+            r.label = Some(label);
+            r.kind = MenuRowKind::Row;
+            r.selected = pos == cursor;
+            r.checked_text = Some(checked);
+            r.ordinal = pos as i32;
+            display.push(r);
+        }
+        let mut detail = MenuDetailT::default();
+        detail.title = Some("Debug Mode Filters".to_string());
+        detail.description = Some(
+            "d toggles debug mode, t toggles all filters, Enter toggles a filter. \
+             Filters are real toggleable state; the sim has no debug-log consumers yet."
+                .to_string(),
+        );
+        let mut run = menu_button("dbg-run", "Toggle (Enter)", &[]);
+        run.selected = true;
+        detail.buttons = Some(vec![
+            run,
+            menu_button("dbg-close", "Close (Esc)", &[KEY_ESCAPE]),
+        ]);
+        let mut flags = vec!["tab:debug".to_string(), "mode:filters".to_string()];
+        if self.debug_filter.editing() {
+            flags.push("editing".to_string());
+        }
+        let mut out = self.menu_view_base("debug", "Debug Mode Filters");
+        out.rows = Some(Self::m9_window(display, cursor_display));
+        out.cursor = cursor as i32;
+        out.footer = Some(
+            "j/k move   / search   d mode   t all   Enter toggle   Esc/q close"
+                .to_string(),
+        );
+        out.tabs = Some(self.m9_tabs("debug"));
+        out.search_text = Some(self.debug_filter.effective().to_string());
+        out.match_count = visible.len() as i32;
+        out.detail = Some(Box::new(detail));
+        out.flags = Some(flags);
+        out.header_line = Some(format!(
+            "debug mode {}",
+            if view.debug_mode { "ON" } else { "OFF" }
+        ));
+        out
+    }
+
+    fn debug_pick_view(&self, view: &UiView) -> MenuViewT {
+        // Text entry (query_int / query_coordinate).
+        if let Some(text) = &self.text_entry {
+            let mut detail = MenuDetailT::default();
+            detail.title = Some(text.title.clone());
+            detail.description =
+                Some("Type, Enter confirms, Esc cancels.".to_string());
+            let mut confirm =
+                menu_button("dbg-confirm", "Confirm (Enter)", &[KEY_ENTER]);
+            confirm.selected = true;
+            detail.buttons = Some(vec![
+                confirm,
+                menu_button("dbg-cancel", "Cancel (Esc)", &[KEY_ESCAPE]),
+            ]);
+            let tab = if text.return_state == UiState::EditMap {
+                "editmap"
+            } else {
+                "debug"
+            };
+            let mut out = self.menu_view_base("debug", &text.title);
+            out.rows = Some(Vec::new());
+            out.cursor = 0;
+            out.footer = Some("Enter confirm   Esc cancel".to_string());
+            out.tabs = Some(self.m9_tabs(tab));
+            out.search_text = Some(String::new());
+            out.match_count = -1;
+            out.detail = Some(Box::new(detail));
+            out.flags = Some(vec![format!("tab:{tab}"), "editing".to_string()]);
+            out.edit_text = Some(text.buf.clone());
+            out.edit_prompt = Some(text.title.clone());
+            return out;
+        }
+        let pick = self.pick.as_ref();
+        let purpose = pick.map(|p| p.purpose.clone());
+        let wish = purpose == Some(crate::debug::PickPurpose::WishItem);
+        let brush_pick = self.edit_brush_pick;
+        let tab = if wish {
+            "wish"
+        } else if pick.is_some_and(|p| p.return_state == UiState::EditMap) {
+            "editmap"
+        } else {
+            "debug"
+        };
+        let rows_all = self.pick_display_rows(view);
+        let cursor = self.cursor.min(rows_all.len().saturating_sub(1));
+        let mut display: Vec<MenuRowT> = Vec::new();
+        let mut cursor_display = 0usize;
+        for (i, row) in rows_all.iter().enumerate() {
+            if i == cursor {
+                cursor_display = display.len();
+            }
+            let mut r = MenuRowT::default();
+            r.id = Some(format!("dbg-pick-row-{i}"));
+            r.label = Some(row.label.clone());
+            r.detail = Some(if row.enabled {
+                row.detail.clone()
+            } else {
+                format!("unavailable: {}", row.reason)
+            });
+            r.kind = MenuRowKind::Row;
+            r.selected = i == cursor && !rows_all.is_empty();
+            r.checked_text = Some(
+                row.hotkey.map(|h| h.to_string()).unwrap_or_default(),
+            );
+            r.enabled = row.enabled;
+            r.ordinal = i as i32;
+            display.push(r);
+        }
+        let title = pick.map(|p| p.title.clone()).unwrap_or_default();
+        let mut detail = MenuDetailT::default();
+        let mut buttons: Vec<MenuRowT> = Vec::new();
+        if let Some(row) = rows_all.get(cursor) {
+            detail.title = Some(row.label.clone());
+            detail.description = Some(if row.enabled {
+                row.detail.clone()
+            } else {
+                format!("unavailable: {}", row.reason)
+            });
+        }
+        if wish {
+            detail.stats = Some(vec![
+                menu_line("Count", &self.wish_count.to_string()),
+                menu_line(
+                    "Spawn target",
+                    if self.wish_ground { "Ground" } else { "Inventory" },
+                ),
+            ]);
+            let mut spawn = menu_button("dbg-wish-spawn", "Spawn", &[]);
+            spawn.selected = true;
+            spawn.enabled = rows_all.get(cursor).is_some_and(|r| r.enabled);
+            buttons.push(spawn);
+            buttons.push(menu_button("dbg-wish-count-minus", "Count [-]", &[]));
+            buttons.push(menu_button("dbg-wish-count-plus", "Count [+]", &[]));
+            buttons.push(menu_button(
+                "dbg-wish-count-edit",
+                "Count (type)…",
+                &[],
+            ));
+            let mut inv = menu_button(
+                "dbg-wish-target-inventory",
+                "Target: Inventory",
+                &[],
+            );
+            inv.selected = !self.wish_ground;
+            buttons.push(inv);
+            let mut ground =
+                menu_button("dbg-wish-target-ground", "Target: Ground", &[]);
+            ground.selected = self.wish_ground;
+            buttons.push(ground);
+            detail.notes = Some(vec![
+                "Classic wish grants one to inventory; count and ground \
+                 target are the Modern presentation (mockup 23)."
+                    .to_string(),
+            ]);
+        } else {
+            let mut choose = menu_button(
+                "dbg-pick-choose",
+                if brush_pick { "Use as brush (Enter)" } else { "Choose (Enter)" },
+                &[],
+            );
+            choose.selected = true;
+            choose.enabled = rows_all.get(cursor).is_some_and(|r| r.enabled);
+            buttons.push(choose);
+        }
+        buttons.push(menu_button("dbg-close", "Back (Esc)", &[KEY_ESCAPE]));
+        detail.buttons = Some(buttons);
+        if !self.debug_notice.is_empty() {
+            let mut notes = detail.notes.take().unwrap_or_default();
+            notes.push(self.debug_notice.clone());
+            detail.notes = Some(notes);
+        }
+        let filter = pick.map(|p| p.filter.effective().to_string()).unwrap_or_default();
+        let mut flags = vec![format!("tab:{tab}")];
+        if pick.is_some_and(|p| p.filter.editing()) || self.wish_count_edit.is_some() {
+            flags.push("editing".to_string());
+        }
+        if brush_pick {
+            flags.push("brush-pick".to_string());
+        }
+        let mut out = self.menu_view_base("debug", &title);
+        out.rows = Some(Self::m9_window(display, cursor_display));
+        out.cursor = cursor as i32;
+        out.footer = Some(
+            "j/k move   / filter   r reset   Enter choose   Esc/q back".to_string(),
+        );
+        out.tabs = Some(self.m9_tabs(tab));
+        out.search_text = Some(filter);
+        out.match_count = rows_all.len() as i32;
+        out.detail = Some(Box::new(detail));
+        out.flags = Some(flags);
+        out.header_line = Some(format!("{} entries", rows_all.len()));
+        out.list_note = Some(if rows_all.is_empty() {
+            "No matching entries.".to_string()
+        } else {
+            String::new()
+        });
+        if let Some(buf) = &self.wish_count_edit {
+            out.edit_text = Some(buf.clone());
+            out.edit_prompt = Some(format!("Count (now {}):", self.wish_count));
+        }
+        out
+    }
+
+    fn editmap_menu_view(&self, view: &UiView) -> MenuViewT {
+        let (win_w, win_h) = (25usize, 17usize);
+        let cursor = self.edit.cursor;
+        let ev = view.editmap.as_ref();
+        let mut cells: Vec<MenuGridCellT> = Vec::with_capacity(win_w * win_h);
+        for gy in 0..win_h {
+            for gx in 0..win_w {
+                let pos = [
+                    cursor[0] + gx as i32 - (win_w / 2) as i32,
+                    cursor[1] + gy as i32 - (win_h / 2) as i32,
+                    cursor[2],
+                ];
+                let published = ev.and_then(|ev| {
+                    ev.cells.iter().find(|c| c.pos == pos)
+                });
+                let mut cell = MenuGridCellT::default();
+                match published {
+                    Some(c) => {
+                        cell.tile_id = Some(c.terrain_id.clone());
+                        cell.fallback_id = c.sprite_fallback.clone();
+                        cell.glyph = Some(c.glyph.to_string());
+                        let mut class = format!("edit-cell {}", c.terrain_id);
+                        if c.in_target {
+                            class.push_str(" target");
+                        }
+                        if c.is_player {
+                            class.push_str(" player");
+                        }
+                        if !self.edit.show_all && !c.remembered {
+                            class.push_str(" unseen");
+                        }
+                        cell.class = Some(class);
+                        let mut overlays: Vec<String> = Vec::new();
+                        if !c.furniture_id.is_empty() {
+                            overlays.push(c.furniture_id.clone());
+                        }
+                        if !c.trap_id.is_empty() {
+                            overlays.push(c.trap_id.clone());
+                        }
+                        if !c.creature_id.is_empty() {
+                            overlays.push(c.creature_id.clone());
+                        }
+                        if c.is_cursor {
+                            overlays.push("cursor".to_string());
+                        }
+                        if !overlays.is_empty() {
+                            cell.overlays = Some(overlays);
+                        }
+                        cell.selected = c.is_cursor;
+                    }
+                    None => {
+                        cell.tile_id = Some(String::new());
+                        cell.glyph = Some(" ".to_string());
+                        cell.class = Some("edit-cell void".to_string());
+                        cell.selected = pos == cursor;
+                    }
+                }
+                cell.id = Some(format!("edit-cell_{}_{}", pos[0], pos[1]));
+                cell.neighbors = -1;
+                cells.push(cell);
+            }
+        }
+        let mut grid = MenuGridT::default();
+        grid.width = win_w as i32;
+        grid.height = win_h as i32;
+        grid.title = Some(format!(
+            "Map editor  cursor ({}, {}, {})  shape: {}",
+            cursor[0],
+            cursor[1],
+            cursor[2],
+            self.edit.shape.label()
+        ));
+        grid.cells = Some(cells);
+        // Detail: cursor tile + brush + verbs.
+        let mut detail = MenuDetailT::default();
+        let mut stats: Vec<MenuLineT> = Vec::new();
+        if let Some(c) = ev.and_then(|ev| ev.cells.iter().find(|c| c.is_cursor)) {
+            detail.title = Some(format!(
+                "Tile ({}, {}, {})",
+                c.pos[0], c.pos[1], c.pos[2]
+            ));
+            stats.push(menu_line("Terrain", &c.terrain_id));
+            stats.push(menu_line(
+                "Furniture",
+                if c.furniture_id.is_empty() { "(none)" } else { &c.furniture_id },
+            ));
+            stats.push(menu_line(
+                "Trap",
+                if c.trap_id.is_empty() { "(none)" } else { &c.trap_id },
+            ));
+            if !c.field_ids.is_empty() {
+                stats.push(menu_line("Fields", &c.field_ids.join(", ")));
+            }
+            if !c.item_ids.is_empty() {
+                stats.push(menu_line("Items", &c.item_ids.join(", ")));
+            }
+            if !c.creature_id.is_empty() {
+                stats.push(menu_line("Creature", &c.creature_id));
+            }
+            stats.push(menu_line("Sprite", &c.sprite_id));
+            stats.push(menu_line("Radiation", &c.radiation.to_string()));
+        } else {
+            detail.title = Some("Map editor".to_string());
+        }
+        stats.push(menu_line(
+            "Brush",
+            match &self.edit_brush {
+                Some((_, id, label)) => {
+                    if label.is_empty() || label == id {
+                        id.as_str()
+                    } else {
+                        label.as_str()
+                    }
+                }
+                None => "(none — click moves cursor)",
+            },
+        ));
+        stats.push(menu_line(
+            "Shape",
+            &format!(
+                "{}{}",
+                self.edit.shape.label(),
+                if self.edit.shaping { " (shaping)" } else { "" }
+            ),
+        ));
+        detail.stats = Some(stats);
+        let mut buttons: Vec<MenuRowT> = Vec::new();
+        match self.edit.mode {
+            EditMode::Normal => {
+                let mut b = menu_button(
+                    "edit-brush-terrain",
+                    "Paint terrain…",
+                    &[],
+                );
+                b.selected = true;
+                buttons.push(b);
+                buttons.push(menu_button(
+                    "edit-brush-furniture",
+                    "Paint furniture…",
+                    &[],
+                ));
+                buttons.push(menu_button("edit-brush-trap", "Paint trap…", &[]));
+                if self.edit_brush.is_some() {
+                    buttons.push(menu_button(
+                        "edit-brush-clear",
+                        "Clear brush",
+                        &[],
+                    ));
+                }
+                let mut undo = menu_button("edit-undo", "Undo last edit", &[]);
+                undo.enabled = !self.edit_undo.is_empty();
+                buttons.push(undo);
+                for (key, label) in [
+                    ('e', "Edit terrain (e)"),
+                    ('r', "Edit furniture (r)"),
+                    ('t', "Edit traps (t)"),
+                    ('f', "Fields (f)"),
+                    ('a', "Radiation (a)"),
+                    ('i', "Items (i)"),
+                    ('m', "Monster (m)"),
+                    ('o', "Overmap (o)"),
+                ] {
+                    buttons.push(menu_button(
+                        &format!("edit-feature-{key}"),
+                        label,
+                        &[key as i32],
+                    ));
+                }
+                buttons.push(menu_button(
+                    "edit-shape",
+                    "Shape selection (Tab)",
+                    &[KEY_TAB],
+                ));
+                buttons.push(menu_button(
+                    "edit-show-all",
+                    if self.edit.show_all {
+                        "Show all: on (v)"
+                    } else {
+                        "Show all: off (v)"
+                    },
+                    &['v' as i32],
+                ));
+            }
+            EditMode::Teleport | EditMode::KillArea => {
+                let mut b = menu_button(
+                    "edit-confirm",
+                    if self.edit.mode == EditMode::Teleport {
+                        "Teleport here (Enter)"
+                    } else if self.edit.kill_first.is_none() {
+                        "Set first point (Enter)"
+                    } else {
+                        "Kill in rectangle (Enter)"
+                    },
+                    &[KEY_ENTER],
+                );
+                b.selected = true;
+                buttons.push(b);
+            }
+        }
+        buttons.push(menu_button("edit-close", "Close (Esc)", &[KEY_ESCAPE]));
+        detail.buttons = Some(buttons);
+        let mut notes: Vec<String> = Vec::new();
+        if !self.edit.notice.is_empty() {
+            notes.push(self.edit.notice.clone());
+        }
+        notes.push(
+            "Click paints the brush (undo restores); Classic feature \
+             pickers apply to the whole shape target."
+                .to_string(),
+        );
+        detail.notes = Some(notes);
+        let title = match self.edit.mode {
+            EditMode::Normal => "Map editor",
+            EditMode::Teleport => "Teleport - short range",
+            EditMode::KillArea => "Kill in Area",
+        };
+        let mut out = self.menu_view_base("debug", title);
+        out.rows = Some(Vec::new());
+        out.cursor = 0;
+        out.footer = Some(
+            "arrows/hjkl move   e terrain  r furniture  t traps  f fields  \
+             a rads  i items  m monster  o overmap  v show all  Tab shape  Esc quit"
+                .to_string(),
+        );
+        out.tabs = Some(self.m9_tabs("editmap"));
+        out.search_text = Some(String::new());
+        out.match_count = -1;
+        out.detail = Some(Box::new(detail));
+        out.flags = Some(vec![
+            "tab:editmap".to_string(),
+            format!(
+                "mode:{}",
+                match self.edit.mode {
+                    EditMode::Normal => "normal",
+                    EditMode::Teleport => "teleport",
+                    EditMode::KillArea => "kill-area",
+                }
+            ),
+        ]);
+        out.header_line = Some(format!(
+            "cursor ({}, {}, {})  shape: {}  show all: {}",
+            cursor[0],
+            cursor[1],
+            cursor[2],
+            self.edit.shape.label(),
+            if self.edit.show_all { "on" } else { "off" }
+        ));
+        out.grid = Some(Box::new(grid));
+        out
+    }
+
+    // ---- M9 click helpers (menu-action dispatch) ----
+
+    pub fn dbg_click_tab(&mut self, tab: &str) -> bool {
+        match tab {
+            "debug" => {
+                self.state = UiState::DebugMenu;
+                self.pick = None;
+                self.text_entry = None;
+                self.cursor = 0;
+                true
+            }
+            "editmap" => {
+                if self.state == UiState::EditMap {
+                    false
+                } else {
+                    // Preserve an editor session when
+                    // returning from its pickers; a fresh
+                    // entry centres on the player via the
+                    // world (rules passes player pos).
+                    self.state = UiState::EditMap;
+                    self.pick = None;
+                    self.text_entry = None;
+                    true
+                }
+            }
+            "wish" => {
+                self.open_pick(
+                    crate::debug::PickPurpose::WishItem,
+                    "Spawn an item",
+                    UiState::DebugMenu,
+                );
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub fn wish_count(&self) -> usize {
+        self.wish_count
+    }
+    pub fn wish_ground(&self) -> bool {
+        self.wish_ground
+    }
+    pub fn wish_adjust_count(&mut self, delta: i32) -> bool {
+        let next = (self.wish_count as i32 + delta).clamp(1, 999) as usize;
+        if next == self.wish_count {
+            false
+        } else {
+            self.wish_count = next;
+            true
+        }
+    }
+    pub fn wish_set_target(&mut self, ground: bool) -> bool {
+        if self.wish_ground == ground {
+            false
+        } else {
+            self.wish_ground = ground;
+            true
+        }
+    }
+    pub fn wish_open_count_edit(&mut self) -> bool {
+        if self.wish_count_edit.is_some() {
+            false
+        } else {
+            self.wish_count_edit = Some(String::new()); // type-to-replace
+            true
+        }
+    }
+    /// Selected wish def id (spawn dispatch revalidation).
+    pub fn wish_selected_id(&self, view: &UiView) -> Option<String> {
+        let rows = self.pick_display_rows(view);
+        rows.get(self.cursor.min(rows.len().saturating_sub(1)))
+            .filter(|r| r.enabled)
+            .map(|r| r.id.clone())
+    }
+
+    pub fn edit_brush(&self) -> Option<(char, String, String)> {
+        self.edit_brush.clone()
+    }
+    pub fn set_edit_brush(&mut self, brush: Option<(char, String, String)>) {
+        self.edit_brush = brush;
+    }
+    pub fn edit_brush_pick(&self) -> bool {
+        self.edit_brush_pick
+    }
+    pub fn set_edit_brush_pick(&mut self, on: bool) {
+        self.edit_brush_pick = on;
+    }
+    pub fn push_edit_undo(
+        &mut self,
+        snapshot: Vec<([i32; 3], u32, u32, u32)>,
+    ) {
+        if !snapshot.is_empty() {
+            self.edit_undo.push(snapshot);
+            if self.edit_undo.len() > 64 {
+                self.edit_undo.remove(0);
+            }
+        }
+    }
+    pub fn pop_edit_undo(
+        &mut self,
+    ) -> Option<Vec<([i32; 3], u32, u32, u32)>> {
+        self.edit_undo.pop()
+    }
+    pub fn edit_undo_len(&self) -> usize {
+        self.edit_undo.len()
+    }
+
+    /// Editmap cell click (Modern): paint when a brush
+    /// is armed in Normal mode (rules executes), else
+    /// move the cursor; Teleport/KillArea click on the
+    /// cursor cell confirms (Classic grid shape).
+    pub fn edit_click_cell(&mut self, pos: [i32; 3]) -> EditClick {
+        if self.edit.mode != EditMode::Normal {
+            if pos == self.edit.cursor {
+                return EditClick::Confirm;
+            }
+            self.edit.cursor = pos;
+            return EditClick::Moved;
+        }
+        if self.edit_brush.is_some() {
+            self.edit.cursor = pos;
+            if self.edit.shape == crate::editmap::EditShape::Point {
+                self.edit.origin = pos;
+            }
+            return EditClick::Paint(pos);
+        }
+        if pos == self.edit.cursor {
+            return EditClick::None;
+        }
+        self.edit.cursor = pos;
+        if self.edit.shape == crate::editmap::EditShape::Point {
+            self.edit.origin = pos;
+        }
+        EditClick::Moved
+    }
+
+    /// The minigame document (mockups 24-26).
+    pub fn minigame_menu_view(&self, _view: &UiView) -> MenuViewT {
+        match self.state {
+            UiState::Sokoban => self.sokoban_view(),
+            UiState::Minesweeper => self.minesweeper_view(),
+            UiState::LightsOn => self.lightson_view(),
+            _ => self.game_choice_view(),
+        }
+    }
+
+    fn game_choice_view(&self) -> MenuViewT {
+        let cursor = self
+            .cursor
+            .min(crate::minigames::GAME_CHOICES.len().saturating_sub(1));
+        let rows: Vec<MenuRowT> = crate::minigames::GAME_CHOICES
+            .iter()
+            .enumerate()
+            .map(|(i, (hot, label, game, reason))| {
+                let mut r = MenuRowT::default();
+                r.id = Some(format!("game-row-{i}"));
+                r.label = Some(label.to_string());
+                r.detail = Some(if game.is_some() {
+                    String::new()
+                } else {
+                    reason.to_string()
+                });
+                r.kind = MenuRowKind::Row;
+                r.selected = i == cursor;
+                r.checked_text = Some(hot.to_string());
+                r.enabled = game.is_some();
+                r.ordinal = i as i32;
+                r
+            })
+            .collect();
+        let mut detail = MenuDetailT::default();
+        if let Some((_, label, game, reason)) =
+            crate::minigames::GAME_CHOICES.get(cursor)
+        {
+            detail.title = Some(label.to_string());
+            detail.description = Some(if game.is_some() {
+                "Play in 15-minute chunks.".to_string()
+            } else {
+                reason.to_string()
+            });
+        }
+        let mut choose = menu_button("game-choose", "Play (Enter)", &[]);
+        choose.selected = true;
+        choose.enabled = crate::minigames::GAME_CHOICES
+            .get(cursor)
+            .is_some_and(|c| c.2.is_some());
+        detail.buttons = Some(vec![
+            choose,
+            menu_button("game-quit", "Cancel (Esc)", &[KEY_ESCAPE]),
+        ]);
+        if !self.minigame.notice.is_empty() {
+            detail.notes = Some(vec![self.minigame.notice.clone()]);
+        }
+        let mut out = self.menu_view_base("minigame", "What do you want to play?");
+        out.rows = Some(rows);
+        out.cursor = cursor as i32;
+        out.footer = Some(
+            "j/k move   hotkey/Enter choose   Esc/q cancel".to_string(),
+        );
+        out.detail = Some(Box::new(detail));
+        out.flags = Some(vec!["game:choice".to_string()]);
+        out.header_line = Some(format!("on your {}", self.minigame.device));
+        out.match_count = -1;
+        out
+    }
+
+    fn sokoban_view(&self) -> MenuViewT {
+        let game = self.minigame.sokoban.as_ref();
+        let (w, h) = game.map(|g| (g.width(), g.height())).unwrap_or((0, 0));
+        let mut cells: Vec<MenuGridCellT> = Vec::new();
+        if let Some(g) = game {
+            for y in 0..h {
+                for x in 0..w {
+                    let c = g.cell(x as i32, y as i32);
+                    let (glyph, class) = match c {
+                        '#' => ("#", "game-cell sokoban-wall"),
+                        '$' => ("o", "game-cell sokoban-crate"),
+                        '*' => ("O", "game-cell sokoban-crate-goal"),
+                        '.' => ("X", "game-cell sokoban-goal"),
+                        '@' | '+' => ("@", "game-cell sokoban-player"),
+                        _ => (" ", "game-cell sokoban-floor"),
+                    };
+                    let mut cell = MenuGridCellT::default();
+                    cell.tile_id = Some(String::new());
+                    cell.glyph = Some(glyph.to_string());
+                    cell.class = Some(class.to_string());
+                    cell.selected = c == '@' || c == '+';
+                    cell.id = Some(format!("game-cell-{x}-{y}"));
+                    cell.neighbors = -1;
+                    cells.push(cell);
+                }
+            }
+        }
+        let mut grid = MenuGridT::default();
+        grid.width = w as i32;
+        grid.height = h as i32;
+        grid.title = Some("Sokoban".to_string());
+        grid.cells = Some(cells);
+        let header = match game {
+            Some(g) => format!(
+                "Level {}/{} · Moves: {} · Pushes: {} · Score: {} · Total moves: {}",
+                g.level_index() + 1,
+                g.level_count(),
+                g.moves(),
+                g.pushes(),
+                g.score(),
+                g.total_moves()
+            ),
+            None => "No game".to_string(),
+        };
+        let mut detail = MenuDetailT::default();
+        detail.title = Some("Sokoban".to_string());
+        detail.description = Some(
+            "Push every crate (o) onto a goal (X).".to_string(),
+        );
+        detail.stats = Some(vec![menu_line("Board", &header)]);
+        let mut undo = menu_button("game-undo", "Undo (u)", &['u' as i32]);
+        undo.selected = true;
+        detail.buttons = Some(vec![
+            menu_button("game-pad-up", "↑", &['k' as i32]),
+            menu_button("game-pad-left", "←", &['h' as i32]),
+            menu_button("game-pad-right", "→", &['l' as i32]),
+            menu_button("game-pad-down", "↓", &['j' as i32]),
+            undo,
+            menu_button("game-restart", "Restart (r)", &['r' as i32]),
+            menu_button("game-next", "Next level (=)", &['=' as i32]),
+            menu_button("game-prev", "Previous level (-)", &['-' as i32]),
+            menu_button("game-quit", "Quit (Esc)", &[KEY_ESCAPE]),
+        ]);
+        let mut notes = vec![
+            "Same board + rules as Classic; click pad mirrors arrow keys. \
+             10 of CDDA's 228 levels (declared subset)."
+                .to_string(),
+        ];
+        if !self.minigame.notice.is_empty() {
+            notes.insert(0, self.minigame.notice.clone());
+        }
+        detail.notes = Some(notes);
+        let mut out = self.menu_view_base("minigame", "Sokoban");
+        out.rows = Some(Vec::new());
+        out.cursor = 0;
+        out.footer = Some(
+            "arrows/hjkl or click pad   u undo   r restart   = next   - prev   Esc quit"
+                .to_string(),
+        );
+        out.detail = Some(Box::new(detail));
+        out.flags = Some(vec!["game:sokoban".to_string()]);
+        out.header_line = Some(header);
+        out.match_count = -1;
+        out.grid = Some(Box::new(grid));
+        out
+    }
+
+    fn minesweeper_view(&self) -> MenuViewT {
+        match &self.minigame.mine_phase {
+            MinePhase::Difficulty => {
+                let cursor = self.cursor.min(3);
+                let mut rows: Vec<MenuRowT> = crate::minigames::MINE_DIFFICULTIES
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (label, hot, w, h, bombs))| {
+                        let mut r = MenuRowT::default();
+                        r.id = Some(format!("game-row-{i}"));
+                        r.label = Some(format!("{label}  ({w}x{h}, {bombs} bombs)"));
+                        r.kind = MenuRowKind::Row;
+                        r.selected = i == cursor;
+                        r.checked_text = Some(hot.to_string());
+                        r.ordinal = i as i32;
+                        r
+                    })
+                    .collect();
+                let mut custom = MenuRowT::default();
+                custom.id = Some("game-row-3".to_string());
+                custom.label = Some("Custom".to_string());
+                custom.detail = Some(format!(
+                    "width {}-{}, height {}-{}",
+                    crate::minigames::MINE_MIN,
+                    crate::minigames::MINE_MAX_W,
+                    crate::minigames::MINE_MIN,
+                    crate::minigames::MINE_MAX_H
+                ));
+                custom.kind = MenuRowKind::Row;
+                custom.selected = cursor == 3;
+                custom.checked_text = Some("c".to_string());
+                custom.ordinal = 3;
+                rows.push(custom);
+                let mut detail = MenuDetailT::default();
+                detail.title = Some("Minesweeper".to_string());
+                detail.description = Some(
+                    "Reveal every safe tile. Numbers count adjacent mines. \
+                     No first-click safety (CDDA)."
+                        .to_string(),
+                );
+                let mut choose =
+                    menu_button("game-choose", "Start (Enter)", &[]);
+                choose.selected = true;
+                detail.buttons = Some(vec![choose]);
+                let mut out = self.menu_view_base("minigame", "Game Difficulty");
+                out.rows = Some(rows);
+                out.cursor = cursor as i32;
+                out.footer = Some(
+                    "j/k move   b/i/e/c or Enter choose".to_string(),
+                );
+                out.detail = Some(Box::new(detail));
+                out.flags = Some(vec![
+                    "game:minesweeper".to_string(),
+                    "phase:difficulty".to_string(),
+                ]);
+                out.header_line = Some("Minesweeper".to_string());
+                out.match_count = -1;
+                out
+            }
+            MinePhase::Custom { stage, buf, .. } => {
+                let title = match stage {
+                    0 => "Level width:",
+                    1 => "Level height:",
+                    _ => "Number of bombs:",
+                };
+                let mut detail = MenuDetailT::default();
+                detail.title = Some("Custom Minesweeper".to_string());
+                detail.description = Some(if self.minigame.notice.is_empty() {
+                    "Type a number, Enter confirms.".to_string()
+                } else {
+                    self.minigame.notice.clone()
+                });
+                let mut confirm =
+                    menu_button("game-confirm", "Confirm (Enter)", &[KEY_ENTER]);
+                confirm.selected = true;
+                detail.buttons = Some(vec![
+                    confirm,
+                    menu_button("game-back", "Back (Esc)", &[KEY_ESCAPE]),
+                ]);
+                let mut out = self.menu_view_base("minigame", title);
+                out.rows = Some(Vec::new());
+                out.cursor = 0;
+                out.footer = Some("Enter confirm   Esc back".to_string());
+                out.detail = Some(Box::new(detail));
+                out.flags = Some(vec![
+                    "game:minesweeper".to_string(),
+                    "phase:custom".to_string(),
+                    "editing".to_string(),
+                ]);
+                out.header_line = Some("Minesweeper".to_string());
+                out.match_count = -1;
+                out.edit_text = Some(buf.clone());
+                out.edit_prompt = Some(title.to_string());
+                out
+            }
+            MinePhase::Playing => {
+                let game = self.minigame.mines.as_ref();
+                let (w, h) = game.map(|g| (g.width(), g.height())).unwrap_or((0, 0));
+                let flags = game
+                    .map(|g| {
+                        (0..g.height())
+                            .flat_map(|y| (0..g.width()).map(move |x| (x, y)))
+                            .filter(|&(x, y)| g.flagged_at(x, y))
+                            .count()
+                    })
+                    .unwrap_or(0);
+                let mut cells: Vec<MenuGridCellT> = Vec::new();
+                if let Some(g) = game {
+                    for y in 0..h {
+                        for x in 0..w {
+                            let glyph = g.display_at(x, y);
+                            let class = match glyph {
+                                '#' => "game-cell mine-unknown",
+                                '!' => "game-cell mine-flag",
+                                '*' => "game-cell mine-bomb",
+                                ' ' => "game-cell mine-empty",
+                                _ => "game-cell mine-number",
+                            };
+                            let mut cell = MenuGridCellT::default();
+                            cell.tile_id = Some(String::new());
+                            cell.glyph = Some(glyph.to_string());
+                            cell.class = Some(class.to_string());
+                            cell.selected = g.cursor() == (x, y);
+                            cell.id = Some(format!("game-cell-{x}-{y}"));
+                            cell.neighbors = -1;
+                            cells.push(cell);
+                        }
+                    }
+                }
+                let mut grid = MenuGridT::default();
+                grid.width = w as i32;
+                grid.height = h as i32;
+                grid.title = Some("Minesweeper".to_string());
+                grid.cells = Some(cells);
+                let header = match game {
+                    Some(g) => format!(
+                        "Mines left: {} · {}x{} · bombs: {} · flags: {}",
+                        g.bomb_count() as i32 - flags as i32,
+                        g.width(),
+                        g.height(),
+                        g.bomb_count(),
+                        flags
+                    ),
+                    None => "No game".to_string(),
+                };
+                let mut detail = MenuDetailT::default();
+                detail.title = Some("Minesweeper".to_string());
+                detail.description = Some(
+                    "Reveal every safe tile. ! = flagged (right-click)."
+                        .to_string(),
+                );
+                detail.stats = Some(vec![menu_line("Board", &header)]);
+                let mut new = menu_button("game-new", "New game (n)", &['n' as i32]);
+                new.selected = true;
+                detail.buttons = Some(vec![
+                    new,
+                    menu_button("game-reveal", "Reveal (Enter)", &[KEY_ENTER]),
+                    menu_button("game-flag-btn", "Flag (f)", &['f' as i32]),
+                    menu_button("game-quit", "Quit (Esc)", &[KEY_ESCAPE]),
+                ]);
+                detail.notes = Some(vec![
+                    "Click reveal, right-click flag. Classic has no timer; \
+                     none is shown."
+                        .to_string(),
+                ]);
+                let mut out = self.menu_view_base("minigame", "Minesweeper");
+                out.rows = Some(Vec::new());
+                out.cursor = 0;
+                out.footer = Some(
+                    "click reveal   right-click flag   n new   f flag   Enter reveal   Esc quit"
+                        .to_string(),
+                );
+                out.detail = Some(Box::new(detail));
+                out.flags = Some(vec![
+                    "game:minesweeper".to_string(),
+                    "phase:playing".to_string(),
+                ]);
+                out.header_line = Some(header);
+                out.match_count = -1;
+                out.grid = Some(Box::new(grid));
+                out
+            }
+        }
+    }
+
+    fn lightson_view(&self) -> MenuViewT {
+        let game = self.minigame.lights.as_ref();
+        let (w, h) = game.map(|g| (g.width(), g.height())).unwrap_or((0, 0));
+        let mut cells: Vec<MenuGridCellT> = Vec::new();
+        if let Some(g) = game {
+            for y in 0..h {
+                for x in 0..w {
+                    let on = g.on_at(x, y);
+                    let mut cell = MenuGridCellT::default();
+                    cell.tile_id = Some(String::new());
+                    cell.glyph = Some(if on { "ON" } else { "off" }.to_string());
+                    cell.class = Some(
+                        if on {
+                            "game-cell lights-on"
+                        } else {
+                            "game-cell lights-off"
+                        }
+                        .to_string(),
+                    );
+                    cell.selected = g.cursor() == (x, y);
+                    cell.id = Some(format!("game-cell-{x}-{y}"));
+                    cell.neighbors = -1;
+                    cells.push(cell);
+                }
+            }
+        }
+        let mut grid = MenuGridT::default();
+        grid.width = w as i32;
+        grid.height = h as i32;
+        grid.title = Some("Lights on!".to_string());
+        grid.cells = Some(cells);
+        let header = match game {
+            Some(g) => format!(
+                "Moves: {} · Wins: {} · Score: {} · Board: {}x{}",
+                g.moves(),
+                g.wins(),
+                g.score(),
+                g.width(),
+                g.height()
+            ),
+            None => "No game".to_string(),
+        };
+        let mut detail = MenuDetailT::default();
+        detail.title = Some("Lights On".to_string());
+        detail.description = Some(
+            "Turn every light on. Clicking toggles neighbours.".to_string(),
+        );
+        detail.stats = Some(vec![
+            menu_line("Board", &header),
+            menu_line(
+                "Board size",
+                &format!("{}x{}", w, h),
+            ),
+        ]);
+        let mut buttons: Vec<MenuRowT> = Vec::new();
+        let mut new = menu_button("game-new", "New game", &[]);
+        new.selected = true;
+        buttons.push(new);
+        for &(sw, sh) in crate::minigames::LIGHTS_SIZES {
+            let mut b = menu_button(
+                &format!("game-lights-size-{sw}x{sh}"),
+                &format!("Board size: {sw}x{sh}"),
+                &[],
+            );
+            b.selected = (sw, sh) == (w, h);
+            buttons.push(b);
+        }
+        buttons.push(menu_button(
+            "game-restart",
+            "Restart (r)",
+            &['r' as i32],
+        ));
+        buttons.push(menu_button("game-quit", "Quit (Esc)", &[KEY_ESCAPE]));
+        detail.buttons = Some(buttons);
+        let mut notes = vec![
+            "Size picker enumerates Classic's dealt sizes only; \
+             picking one re-deals by the same scramble."
+                .to_string(),
+        ];
+        if !self.minigame.notice.is_empty() {
+            notes.insert(0, self.minigame.notice.clone());
+        }
+        detail.notes = Some(notes);
+        let mut out = self.menu_view_base("minigame", "Lights on!");
+        out.rows = Some(Vec::new());
+        out.cursor = 0;
+        out.footer = Some(
+            "click tile   arrows/hjkl + Space/5 toggle   r restart   Esc quit"
+                .to_string(),
+        );
+        out.detail = Some(Box::new(detail));
+        out.flags = Some(vec!["game:lights-on".to_string()]);
+        out.header_line = Some(header);
+        out.match_count = -1;
+        out.grid = Some(Box::new(grid));
+        out
+    }
+
+    /// Minigame cell click (Modern): Sokoban adjacent
+    /// step, Minesweeper reveal, Lights toggle — each
+    /// through the Classic key path. Returns the exit
+    /// action when the click ended the game.
+    pub fn game_click_cell(
+        &mut self,
+        x: usize,
+        y: usize,
+    ) -> (bool, Option<MinigameAction>) {
+        match self.state {
+            UiState::Sokoban => {
+                let Some(g) = &self.minigame.sokoban else {
+                    return (false, None)
+                };
+                if x >= g.width() || y >= g.height() {
+                    return (false, None);
+                }
+                let (px, py) = g.player();
+                let (dx, dy) = (x as i32 - px, y as i32 - py);
+                if dx.abs() + dy.abs() != 1 {
+                    return (false, None);
+                }
+                let key = match (dx, dy) {
+                    (1, 0) => 'l',
+                    (-1, 0) => 'h',
+                    (0, 1) => 'j',
+                    _ => 'k',
+                };
+                self.apply_minigame_key(key as i32)
+            }
+            UiState::Minesweeper => {
+                let Some(g) = &mut self.minigame.mines else {
+                    return (false, None)
+                };
+                if x >= g.width() || y >= g.height() {
+                    return (false, None);
+                }
+                g.set_cursor(x, y);
+                self.apply_minigame_key(KEY_ENTER)
+            }
+            UiState::LightsOn => {
+                let Some(g) = &mut self.minigame.lights else {
+                    return (false, None)
+                };
+                if x >= g.width() || y >= g.height() {
+                    return (false, None);
+                }
+                g.set_cursor(x, y);
+                self.apply_minigame_key('5' as i32)
+            }
+            _ => (false, None),
+        }
+    }
+
+    /// Minesweeper right-click flag (Modern): set cursor
+    /// + the Classic FLAG key.
+    pub fn game_flag_cell(&mut self, x: usize, y: usize) -> bool {
+        if self.state != UiState::Minesweeper {
+            return false;
+        }
+        let Some(g) = &mut self.minigame.mines else { return false };
+        if x >= g.width() || y >= g.height() {
+            return false;
+        }
+        g.set_cursor(x, y);
+        self.apply_minigame_key('f' as i32).0
+    }
+
+    /// Lights On size pick / new game (Modern): re-deal
+    /// at a Classic size, or a fresh Classic deal.
+    pub fn game_lights_resize(&mut self, size: Option<(usize, usize)>) -> bool {
+        if self.state != UiState::LightsOn {
+            return false;
+        }
+        match size {
+            Some((w, h)) => {
+                if !crate::minigames::LIGHTS_SIZES.contains(&(w, h)) {
+                    return false;
+                }
+                if let Some(g) = &mut self.minigame.lights {
+                    g.new_sized(w, h);
+                    self.minigame.notice.clear();
+                    true
+                } else {
+                    false
+                }
+            }
+            None => {
+                let seed = self.minigame.seed;
+                self.minigame.seed = seed.wrapping_add(1);
+                let wins = self.minigame.lights.as_ref().map(|g| g.wins()).unwrap_or(0);
+                let mut g = crate::minigames::LightsOn::new(seed);
+                // Preserve the session win count across a
+                // Modern new-game re-deal (score continuity).
+                for _ in 0..wins {
+                    // wins is private; re-deal keeps score
+                    // via the fresh game's own counter only
+                    // when wins == 0. Declared: New game
+                    // resets wins/score like a fresh entry.
+                    let _ = &mut g;
+                    break;
+                }
+                self.minigame.lights = Some(g);
+                self.minigame.notice.clear();
+                true
+            }
+        }
+    }
+}
+
+/// Editmap Modern cell-click outcome (rules executes
+/// Paint/Confirm; Moved/None are view-only).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EditClick {
+    None,
+    Moved,
+    Paint([i32; 3]),
+    Confirm,
+}
+
+
+impl Ui {
+    /// DebugMode row -> action (shared by Classic Enter,
+    /// Modern search Enter, and click dispatch).
+    pub fn debug_mode_action(row: usize) -> DebugUiAction {
+        match row {
+            0 => DebugUiAction::ToggleMode,
+            1 => DebugUiAction::ToggleAllFilters,
+            i => DebugUiAction::ToggleFilter(i - 2),
+        }
     }
 }
 

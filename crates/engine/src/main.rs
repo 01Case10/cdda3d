@@ -474,6 +474,8 @@ fn headless_main(args: &[String]) -> ExitCode {
             && m != "options-video"
             && m != "options-video-confirm"
             && m != "inventory"
+            && m != "inventory-repair"
+            && m != "crafting-batch"
             && m != "inventory-collapsed"
             && m != "crafting"
             && m != "crafting-req-materials"
@@ -494,9 +496,37 @@ fn headless_main(args: &[String]) -> ExitCode {
             && m != "log"
             && m != "main-menu"
             && m != "context"
+            && m != "help"
+            && m != "list-items"
+            && m != "bionics"
+            && m != "mutations"
+            && m != "medical"
+            && m != "construction"
+            && m != "zones"
+            && m != "overmap"
+            && m != "missions"
+            && m != "missions-populated"
+            && m != "factions"
+            && m != "dialogue"
+            && m != "trade"
+            && m != "managers"
+            && m != "managers-safemode"
+            && m != "diary"
+            && m != "chargen-stats"
+            && m != "chargen-traits"
+            && m != "worldgen"
+            && m != "two-source-adjacent"
+            && m != "two-source-vehicle"
+            && m != "equipment"
+            && m != "equipment-empty"
+            && m != "debug"
+            && m != "editmap"
+            && m != "sokoban"
+            && m != "minesweeper"
+            && m != "lights-on"
         {
             eprintln!(
-                "headless-capture: --blitz-menu must be options, options-video, options-video-confirm, inventory, inventory-collapsed, crafting, crafting-req-materials, crafting-req-skill, character, hud, hud-moved, pickup, transfer, transfer-amount, selector, item-action, palette, look, extended-desc, targeting, wait, log, main-menu or context (got '{m}')"
+                "headless-capture: --blitz-menu must be options, options-video, options-video-confirm, inventory, inventory-repair, inventory-collapsed, crafting, crafting-batch, crafting-req-materials, crafting-req-skill, character, hud, hud-moved, pickup, transfer, transfer-amount, selector, item-action, palette, look, extended-desc, targeting, wait, log, main-menu, context, help, list-items, bionics, mutations, medical, construction, zones, overmap, missions, missions-populated, factions, dialogue, trade, managers, managers-safemode, diary, chargen-stats, chargen-traits, worldgen, two-source-adjacent, two-source-vehicle, equipment, equipment-empty, debug, editmap, sokoban, minesweeper or lights-on (got '{m}')"
             );
             return ExitCode::from(2);
         }
@@ -1470,7 +1500,19 @@ impl App {
             ),
         };
         let built = renderer.and_then(|mut renderer| {
-            let mut doc = engine::blitz_menu::build_menu_document(&view, size.0, size.1);
+            // M2b: the seated billboard atlas composites
+            // the Equipment doll; absent = slot boxes only.
+            let atlas = self
+                .frame_args
+                .billboards
+                .as_ref()
+                .map(|b| &b.atlas);
+            let mut doc = engine::blitz_menu::build_menu_document_with_atlas(
+                &view,
+                size.0,
+                size.1,
+                atlas,
+            );
             let hover_id = engine::blitz_menu::element_at_point_in(
                 &mut doc,
                 &view,

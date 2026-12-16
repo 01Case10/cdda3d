@@ -1,0 +1,318 @@
+/* M2b — Equipment screen stylesheet (Blitz, real CSS).
+   Mockup 29 look: slot boxes around the centre paper-doll
+   (real UltiCa composite, engine-composited from the
+   published doll sprite ids; no tileset = slot boxes
+   only), switch/equip candidate panel right with deltas,
+   selected durability + properties + applicable-only
+   actions below. Body transparent so the world shows
+   around the panels. Palette follows inventory.css. */
+body {
+  background: transparent;
+  color: #d2d2c8;
+  font-family: sans-serif;
+  font-size: 14px;
+  margin: 0;
+}
+
+main#equipment {
+  display: flex;
+  flex-direction: row;
+  gap: 14px;
+  margin: 16px;
+}
+
+.panel {
+  background: #121218;
+  border: 1px solid #5a6a7a;
+  border-radius: 6px;
+  padding: 10px 14px;
+}
+
+#eq-main-panel {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 3;
+  min-width: 640px;
+}
+
+#eq-side-panel {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 2;
+  min-width: 340px;
+  background: #161c24;
+}
+
+h1 {
+  color: #ffffff;
+  font-size: 20px;
+  margin: 0 0 6px 0;
+}
+
+h2 {
+  color: #ffb340;
+  font-size: 14px;
+  margin: 10px 0 4px 0;
+}
+
+#eq-header {
+  color: #9aa4ae;
+  margin-bottom: 8px;
+}
+
+#eq-body {
+  display: flex;
+  flex-direction: row;
+  gap: 14px;
+}
+
+.eq-column {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex-grow: 1;
+}
+
+#eq-doll {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  min-width: 150px;
+  background: #0a0d12;
+  border: 1px solid #3a4656;
+  border-radius: 4px;
+  padding: 12px 8px 8px 8px;
+}
+
+#eq-doll img {
+  width: 112px;
+  height: 168px;
+  image-rendering: pixelated;
+}
+
+.eq-doll-note {
+  color: #9aa4ae;
+  font-size: 12px;
+  text-align: center;
+  margin-top: 10px;
+}
+
+.eq-slot {
+  border: 1px solid #5a6a7a;
+  border-radius: 4px;
+  padding: 6px 10px;
+  background: #141a22;
+}
+
+.eq-slot.selected {
+  border: 2px solid #4da3ff;
+}
+
+.eq-slot-head {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+}
+
+.eq-slot-name {
+  color: #ffffff;
+  font-weight: bold;
+  font-size: 15px;
+  flex-grow: 1;
+}
+
+.eq-slot.selected .eq-slot-name {
+  color: #4da3ff;
+}
+
+.eq-hp-bar {
+  display: inline-block;
+  width: 90px;
+  height: 12px;
+  background: #232a34;
+  border: 1px solid #5a6a7a;
+}
+
+.eq-hp-fill {
+  display: block;
+  height: 12px;
+  background: #57c46a;
+}
+
+.eq-hp-fill.hurt {
+  background: #ffb340;
+}
+
+.eq-hp-fill.critical {
+  background: #e05252;
+}
+
+.eq-hp-pct {
+  color: #9aa4ae;
+}
+
+.eq-slot-summary {
+  color: #9aa4ae;
+  font-size: 13px;
+  margin: 1px 0 4px 0;
+}
+
+.eq-item {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 6px;
+  border-radius: 3px;
+}
+
+.eq-item.selected {
+  background: #2a4a7f;
+  color: #ffffff;
+}
+
+.eq-item-name {
+  flex-grow: 1;
+}
+
+.eq-empty {
+  color: #9aa4ae;
+  padding: 3px 6px;
+}
+
+.eq-slot.selected .eq-empty {
+  color: #4da3ff;
+}
+
+.durability {
+  display: inline-block;
+  width: 44px;
+  height: 8px;
+  background: #232a34;
+  border: 1px solid #5a6a7a;
+  vertical-align: middle;
+}
+
+.durability-fill {
+  display: block;
+  height: 8px;
+  background: #57c46a;
+}
+
+.durability.damaged .durability-fill {
+  background: #ffb340;
+}
+
+.durability.critical .durability-fill {
+  background: #e05252;
+}
+
+.durability-pct {
+  color: #9aa4ae;
+  font-size: 13px;
+}
+
+#eq-switch-title {
+  color: #ffffff;
+  font-size: 18px;
+  font-weight: bold;
+  margin-bottom: 2px;
+}
+
+#eq-switch-sub {
+  color: #9aa4ae;
+  margin-bottom: 8px;
+}
+
+.eq-candidate {
+  border: 1px solid #5a6a7a;
+  border-radius: 4px;
+  padding: 6px 10px;
+  margin-bottom: 8px;
+  background: #141a22;
+}
+
+.eq-candidate.selected {
+  border: 2px solid #4da3ff;
+}
+
+.eq-cand-top {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+
+.eq-cand-name {
+  color: #ffffff;
+  font-weight: bold;
+  font-size: 15px;
+  flex-grow: 1;
+  min-width: 90px;
+}
+
+.eq-cand-delta {
+  color: #ffb340;
+  font-weight: bold;
+  font-size: 12px;
+  text-align: right;
+}
+
+.eq-cand-sub {
+  color: #9aa4ae;
+  font-size: 13px;
+  margin-top: 2px;
+}
+
+#eq-empty-fit {
+  color: #ffb340;
+  font-weight: bold;
+  padding: 10px 0;
+}
+
+.detail-stats {
+  color: #9aa4ae;
+  font-size: 13px;
+}
+
+.stat-value {
+  color: #d2d2c8;
+}
+
+#eq-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.verb-button {
+  border: 1px solid #5a6a7a;
+  border-radius: 4px;
+  padding: 7px 10px;
+  background: #141a22;
+  color: #d2d2c8;
+}
+
+.verb-button.primary {
+  background: #2a4a7f;
+  color: #ffffff;
+  font-weight: bold;
+}
+
+.verb-button.disabled {
+  color: #6a747e;
+}
+
+.verb-note {
+  color: #9aa4ae;
+  font-size: 13px;
+}
+
+footer {
+  color: #9aa4ae;
+  font-size: 13px;
+  margin-top: 8px;
+}

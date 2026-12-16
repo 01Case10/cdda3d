@@ -814,6 +814,11 @@ fn t2_torn_frame_race() {
     let writer = std::thread::spawn(move || {
         for n in 0..PUBLISHES {
             let view = UiView {
+                // M2b: no Equipment view in this fixture.
+                equipment: None,
+                // M3: no treatment rows in this fixture.
+                medical_treatments: Vec::new(),
+                repair_offer: None,
                 scene_name: "race".to_string(),
                 player_pos: Some([0, 0, 0]),
                 player_hp: Some(255),
@@ -892,6 +897,8 @@ fn t2_torn_frame_race() {
                 // Slice 7 construction/zones: inert here.
                 construction: Default::default(),
                 zones: Vec::new(),
+                zone_footprint: None,
+                adjacent_rows: Vec::new(),
                 zone_types: Vec::new(),
                 // Slice 8 managers: inert here.
                 managers: Default::default(),

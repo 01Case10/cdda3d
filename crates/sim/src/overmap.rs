@@ -37,31 +37,21 @@
 //! while the Overmap state is up. The Classic glyph grid
 //! is the no-tileset fallback + parity oracle.
 //!
-//! NAMED REMAINDER (engine sprite layer, not landed):
-//! the wire has no overmap message yet, so the published
-//! view is sim-side only. The exact seam for the engine
-//! slice: add an additive proto table `OvermapView`
-//! (schema/cdda_ipc.fbs, mirroring this module's
-//! `OvermapView`/`OvermapCellView`: cells with pos,
-//! sprite_id, sprite_fallback, glyph, explored, note
-//! glyph/text, danger radius; cursor/player/destination)
-//! as a new `Message` union member sent immediately
-//! before the `UiFrame` whose state is Overmap (the
-//! HudView/MenuView pairing shape, world.rs
-//! `ui_pre_frame_messages`), ingest it in
-//! crates/engine/src/client.rs beside the pending
-//! HudView/MenuView slots, and composite it in the
-//! engine's UI-frame draw (the site that blits the UiFrame
-//! cell grid) when a tileset is installed: per cell,
-//! resolve `sprite_id` (then `sprite_fallback`, then the
-//! glyph) through the tileset crate's tile_config fg
-//! lookup exactly as terrain sprites resolve, draw
-//! `cursor`/`highlight` overlays for cursor/destination
-//! (sdltiles.cpp draw_om), and the note glyph as text.
-//! Until then the glyph grid is what renders in both
-//! styles (interim rule) — glyphs-only is NOT the final
-//! state, this declaration is the remainder.
-
+//! M5 (Modern menus): the engine sprite layer landed
+//! as the additive MenuGrid payload on MenuView
+//! (plan D6) — `Ui::overmap_menu_view` publishes the
+//! windowed cells (tile_id = sprite_id, fallback_id =
+//! sprite_fallback, glyph, class, selected, overlays
+//! [highlight / note_!_red / note glyph badge / cursor]
+//! in draw order, neighbour mask) and the engine
+//! composites bg+fg multitile/rotation variants +
+//! overlays from the UltiCa pack (tile_layers.json),
+//! glyph fallback only when no sprite resolves. The
+//! Classic glyph grid remains the parity oracle.
+//! Remaining fork remainder (unchanged, not M5): the
+//! C++ fork does not publish MenuView/HudView itself,
+//! so the live fork game sends no MenuGrid yet; the
+//! checked-in C++ headers carry the schema.
 use std::collections::HashMap;
 
 /// Map tiles per overmap tile edge (CDDA omt = 2x2

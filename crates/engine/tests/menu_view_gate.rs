@@ -674,9 +674,10 @@ fn live_loop_inventory_click_routing() {
     }
     assert_eq!(
         world.ui_state(),
-        sim::ui::UiState::ItemAction,
-        "right-click opened item-action"
+        sim::ui::UiState::Inventory,
+        "M2 right-click focuses detail verbs, no separate menu"
     );
+    assert!(world.ui.uni_verbs_focused());
     // Back to Inventory, cursor to the rock (row order as
     // staged: Glock first after the right-click select).
     world.apply_input(&reg, &{
@@ -1105,7 +1106,7 @@ fn transfer_payload_document_and_clicks() {
     assert_eq!(world.ui_state(), sim::ui::UiState::Pickup);
     let turn = world.game_turn;
     let (_hud, view) = published_pair(&mut world, &reg);
-    assert_eq!(view.menu_id.as_deref(), Some("transfer"));
+    assert_eq!(view.menu_id.as_deref(), Some("inventory"), "M2 unified transfer mode");
     assert_eq!(
         blitz_menu::menu_view_html(&view),
         blitz_menu::selector_html(&mut world, &reg),
@@ -1255,7 +1256,7 @@ fn selector_and_item_action_payload_documents_and_clicks() {
     let (mut world, reg) = open_modern("w");
     assert_eq!(world.ui_state(), sim::ui::UiState::VerbSelect);
     let (_hud, view) = published_pair(&mut world, &reg);
-    assert_eq!(view.menu_id.as_deref(), Some("selector"));
+    assert_eq!(view.menu_id.as_deref(), Some("inventory"), "M2 unified verb mode");
     assert_eq!(
         blitz_menu::menu_view_html(&view),
         blitz_menu::selector_html(&mut world, &reg),
@@ -1298,24 +1299,31 @@ fn selector_and_item_action_payload_documents_and_clicks() {
     assert_eq!(inputs[0].key_code, KEY_ENTER);
     assert_eq!(world.ui_state(), sim::ui::UiState::Gameplay, "wield executed");
 
-    // ItemAction: verb buttons carry their hotkeys.
+    // M2: Enter focuses detail verbs (no ItemAction
+    // state in Modern); verb button executes via
+    // Enter+hotkey action_keys.
     let (mut world, reg) =
         blitz_menu::open_inventory_world(&defs_path(), &scene_path("parity_lab"))
             .expect("inventory staging");
     world.apply_input(&reg, &enter_input());
-    assert_eq!(world.ui_state(), sim::ui::UiState::ItemAction);
+    assert_eq!(world.ui_state(), sim::ui::UiState::Inventory);
+    assert!(world.ui.uni_verbs_focused());
     let (_hud, view) = published_pair(&mut world, &reg);
-    assert_eq!(view.menu_id.as_deref(), Some("item-action"));
+    assert_eq!(view.menu_id.as_deref(), Some("inventory"));
     assert_eq!(
         blitz_menu::menu_view_html(&view),
-        blitz_menu::item_action_html(&mut world, &reg),
-        "payload document == in-process document (item-action)"
+        blitz_menu::inventory_html(&mut world, &reg),
+        "payload document == in-process document (unified browse)"
     );
     let html = blitz_menu::menu_view_html(&view);
-    assert!(html.contains("id=\"sel-verb-drop\""), "Drop offered: {html}");
+    assert!(html.contains("id=\"verb-drop\""), "Drop offered: {html}");
+    assert!(html.contains("PROPERTIES"), "properties block: {html}");
+    assert!(html.contains("durability"), "durability bars: {html}");
+    assert!(html.contains("id=\"uni-src-ground\""), "source picker: {html}");
     let rocks = carried_count(&world, &reg, "rock");
-    let inputs = live_click(&mut world, &reg, &view, "#sel-verb-drop");
-    assert_eq!(inputs.len(), 1, "verb button sends its hotkey");
+    // Cursor to rock row first (verb buttons act on cursor).
+    let inputs = live_click(&mut world, &reg, &view, "#verb-drop");
+    assert_eq!(inputs.len(), 1, "focused: verb button sends hotkey only");
     assert_eq!(inputs[0].key_code, 'd' as i32);
     assert_eq!(
         carried_count(&world, &reg, "rock"),
@@ -1361,7 +1369,7 @@ fn palette_payload_document_and_click() {
     world.apply_input(&reg, &key_code_input(0x1104));
     assert_eq!(world.ui_state(), sim::ui::UiState::VerbSelect);
     let (_hud, view) = published_pair(&mut world, &reg);
-    assert_eq!(view.menu_id.as_deref(), Some("selector"));
+    assert_eq!(view.menu_id.as_deref(), Some("inventory"), "M2 unified verb mode");
 }
 
 #[test]
@@ -1585,7 +1593,7 @@ fn context_payload_document_and_clicks() {
     );
     assert_eq!(world.game_turn, turn, "opening costs no turn");
     let (_hud, view) = published_pair(&mut world, &reg);
-    assert_eq!(view.menu_id.as_deref(), Some("transfer"));
+    assert_eq!(view.menu_id.as_deref(), Some("inventory"));
 }
 
 #[test]
@@ -1597,13 +1605,24 @@ fn publish_every_modern_state_and_classic_single_frame() {
         // Crafting publishes Hud+Menu+Verdict+Frame;
         // covered by publish_ordering_modern_and_classic.
         ("@", Some("character")),
-        ("hg", Some("transfer")),
-        ("d", Some("transfer")),
-        ("w", Some("selector")),
+        ("hg", Some("inventory")),
+        ("d", Some("inventory")),
+        ("w", Some("inventory")),
         (";", Some("look")),
         (";e", Some("extended-desc")),
         ("|", Some("wait")),
         ("P", Some("message-log")),
+        // M3 Character family; Modern + is Equipment.
+        ("p", Some("bionics")),
+        ("[", Some("mutations")),
+        ("N", Some("medical")),
+        ("{", Some("medical")),
+        ("+", Some("equipment")),
+        // M4 Construction / Zones.
+        ("*", Some("construction")),
+        ("Y", Some("zones")),
+        // M5 Overmap.
+        ("m", Some("overmap")),
     ];
     for (keys, menu_id) in cases {
         let (mut world, reg) = open_modern(keys);
@@ -1637,11 +1656,11 @@ fn publish_every_modern_state_and_classic_single_frame() {
         assert!(matches!(msgs[0], MessageT::UiFrame(_)));
     }
     // States the key table cannot reach directly.
-    // ItemAction (Enter in Inventory).
+    // M2: Enter in Inventory focuses detail verbs (unified).
     let (mut world, reg) = open_modern("i");
     world.apply_input(&reg, &enter_input());
     let (_hud, view) = published_pair(&mut world, &reg);
-    assert_eq!(view.menu_id.as_deref(), Some("item-action"));
+    assert_eq!(view.menu_id.as_deref(), Some("inventory"));
     // Palette (F4).
     let (mut world, reg) = open_modern("");
     world.apply_input(&reg, &key_code_input(0x1104));
@@ -1779,4 +1798,1233 @@ fn modern_8b_frame_suppresses_sim_grid_pixels() {
         classic_px, modern_px,
         "Classic grid frame differs from the Modern transfer frame"
     );
+}
+
+/// M1: Help payload document == in-process document,
+/// and document clicks route (tab/search/row/open)
+/// through menu-action / action_keys to the sim.
+#[test]
+fn help_payload_document_matches_and_clicks_route() {
+    let (mut world, reg) =
+        blitz_menu::open_help_world(&defs_path(), &scene_path("parity_lab"))
+            .expect("help staging");
+    let view = published_menu_view(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("help"));
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::help_html(&world, &reg),
+        "payload document == in-process document (help)"
+    );
+    let html = blitz_menu::menu_view_html(&view);
+    for id in ["help-search", "help-tab-all", "help-tab-menus", "help-close"] {
+        assert!(html.contains(&format!("id=\"{id}\"")), "{id} in document");
+    }
+    assert!(html.contains("Drop"), "searched rows in document: {html}");
+    // Tab click -> menu-action -> tab switches.
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#help-tab-menus");
+    let inputs = blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0)
+        .expect("tab click resolves");
+    assert_eq!(inputs[0].text.as_deref(), Some("menu-action:help-tab-menus"));
+    for input in &inputs {
+        world.apply_input(&reg, input);
+    }
+    assert_eq!(world.ui.help_tab(), sim::ui::HelpTab::Menus);
+    // Search click -> menu-action (sim opens filter entry).
+    let view = published_menu_view(&mut world, &reg);
+    let html = blitz_menu::menu_view_html(&view);
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#help-search");
+    let inputs = blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0)
+        .expect("search click resolves");
+    assert_eq!(inputs[0].text.as_deref(), Some("menu-action:help-search"));
+}
+
+/// M1: List items payload document == in-process
+/// document; Both-tab sections + disabled Compare /
+/// Walk-to render honestly; clicks route.
+#[test]
+fn list_payload_document_matches_and_clicks_route() {
+    let (mut world, reg) =
+        blitz_menu::open_list_world(&defs_path(), &scene_path("parity_lab"))
+            .expect("list staging");
+    let view = published_menu_view(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("list-items"));
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::list_html(&world, &reg),
+        "payload document == in-process document (list-items)"
+    );
+    let html = blitz_menu::menu_view_html(&view);
+    for id in [
+        "list-search",
+        "list-tab-items",
+        "list-tab-both",
+        "list-heading-items",
+        "list-heading-monsters",
+        "list-examine",
+        "list-compare",
+        "list-walk",
+        "list-sort",
+        "list-close",
+    ] {
+        assert!(html.contains(&format!("id=\"{id}\"")), "{id} in document");
+    }
+    assert!(html.contains("ITEMS NEARBY"), "items section: {html}");
+    assert!(html.contains("disabled"), "compare/walk disabled styling");
+    // Items tab click routes and switches.
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#list-tab-items");
+    let inputs = blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0)
+        .expect("tab click resolves");
+    assert_eq!(inputs[0].text.as_deref(), Some("menu-action:list-tab-items"));
+    for input in &inputs {
+        world.apply_input(&reg, input);
+    }
+    assert_eq!(world.ui.list_tab(), sim::ui::ListTab::Items);
+    // Examine button carries Classic's `e` key.
+    let view = published_menu_view(&mut world, &reg);
+    let html = blitz_menu::menu_view_html(&view);
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#list-examine");
+    let inputs = blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0)
+        .expect("examine click resolves");
+    assert_eq!(inputs.len(), 1);
+    assert_eq!(inputs[0].kind, InputKind::Key);
+    assert_eq!(inputs[0].key_code, 'e' as i32);
+}
+
+/// M2b Equipment: payload document == in-process document
+/// (slot boxes only without an atlas; with the UltiCa
+/// atlas seated, the doll composites and both documents
+/// still match), and the doll composite gate: the
+/// published overlay id list composites to the same
+/// pixels as the in-process composite for the fixture
+/// gear set, with no missing sprites.
+#[test]
+fn equipment_payload_document_and_doll_composite() {
+    let (mut world, reg) =
+        blitz_menu::open_equipment_world(&defs_path(), &scene_path("parity_lab"))
+            .expect("equipment staging");
+    let view = published_menu_view(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("equipment"));
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::equipment_html(&mut world, &reg, None),
+        "payload document == in-process document (equipment, no tileset)"
+    );
+    let html = blitz_menu::menu_view_html(&view);
+    for id in [
+        "eq-slot-head",
+        "eq-slot-torso",
+        "eq-slot-wielded",
+        "eq-doll",
+        "eq-candidates",
+        "eq-take-off",
+        "eq-keep",
+        "eq-repair",
+        "eq-layer-up",
+        "eq-auto-sort",
+    ] {
+        assert!(html.contains(&format!("id=\"{id}\"")), "{id} in document");
+    }
+    assert!(html.contains("Switch Kevlar vest with:"), "switch panel: {html}");
+    assert!(html.contains("Nothing") || html.contains("leather vest"), "candidates");
+    // Doll id list: base, worn inner-first, wielded last.
+    let doll = view.doll_sprite_ids.clone().unwrap_or_default();
+    assert_eq!(
+        doll,
+        [
+            "player_male",
+            "overlay_male_worn_dress_shirt",
+            "overlay_male_worn_kevlar",
+            "overlay_male_worn_backpack",
+            "overlay_male_worn_jeans",
+            "overlay_male_worn_sneakers",
+            "overlay_male_wielded_primitive_hammer",
+        ],
+        "doll ids in draw order"
+    );
+    // Atlas: repo pack, $CDDA_ULTICA_DIR, or sibling main
+    // checkout (worktree). Loud skip when absent, as the
+    // other UltiCa gates do.
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let atlas = [
+        std::env::var_os("CDDA_ULTICA_DIR").map(PathBuf::from),
+        Some(root.join("assets/ultica_run1")),
+        Some(root.join("../cdda-voxel/assets/ultica_run1")),
+    ]
+    .into_iter()
+    .flatten()
+    .find_map(|dir| billboard::atlas::SpriteAtlas::load(&dir).ok());
+    let Some(atlas) = atlas else {
+        println!("NOT RUN: UltiCa atlas absent (doll composite gate)");
+        return;
+    };
+    // Published ids composite == in-process ids composite,
+    // pixel for pixel, nothing missing.
+    let in_process = world
+        .ui_view(&reg)
+        .equipment
+        .expect("equipment view")
+        .doll_sprite_ids;
+    let (published_px, missing) =
+        billboard::composite::compose(&atlas, &doll, billboard::composite::Facing::None);
+    assert!(missing.is_empty(), "all doll sprites resolve: {missing:?}");
+    let (in_process_px, _) = billboard::composite::compose(
+        &atlas,
+        &in_process,
+        billboard::composite::Facing::None,
+    );
+    assert_eq!(published_px.image, in_process_px.image, "doll pixels equal");
+    assert_eq!(
+        (published_px.origin_x, published_px.origin_y),
+        (in_process_px.origin_x, in_process_px.origin_y),
+        "doll origin (+8y overlays against the base)"
+    );
+    // With the atlas, payload and in-process documents
+    // match and carry the composited doll image.
+    let payload_html = blitz_menu::menu_view_html_with_atlas(&view, Some(&atlas));
+    assert_eq!(
+        payload_html,
+        blitz_menu::equipment_html(&mut world, &reg, Some(&atlas)),
+        "payload document == in-process document (equipment, doll seated)"
+    );
+    assert!(
+        payload_html.contains("id=\"eq-doll-img\"")
+            && payload_html.contains("data:image/png;base64,"),
+        "doll image in document"
+    );
+    // Empty-slot staging: equip panel + candidates.
+    let (mut world, reg) =
+        blitz_menu::open_equipment_empty_world(&defs_path(), &scene_path("parity_lab"))
+            .expect("equipment-empty staging");
+    let view = published_menu_view(&mut world, &reg);
+    let html = blitz_menu::menu_view_html_with_atlas(&view, Some(&atlas));
+    assert!(html.contains("Equip head:"), "equip panel: {html}");
+    assert!(html.contains("hard hat"), "head candidates");
+    assert_eq!(
+        html,
+        blitz_menu::equipment_html(&mut world, &reg, Some(&atlas)),
+        "empty-slot payload == in-process"
+    );
+}
+
+/// M3 Bionics/Mutations/Medical: payload document ==
+/// in-process document for each staging world, ids/
+/// sections/bars render, and document clicks route
+/// (tab/search/heading/row via menu-action, Activate/
+/// treatment via action_keys / menu-action) to the sim.
+#[test]
+fn m3_payload_documents_match_and_clicks_route() {
+    // Bionics.
+    let (mut world, reg) =
+        blitz_menu::open_bionics_world(&defs_path(), &scene_path("parity_lab"))
+            .expect("bionics staging");
+    let view = published_menu_view(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("bionics"));
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::bionics_html(&world, &reg),
+        "payload document == in-process document (bionics)"
+    );
+    let html = blitz_menu::menu_view_html(&view);
+    for id in [
+        "bio-search",
+        "bio-tab-all",
+        "bio-tab-faulty",
+        "bio-head-installed",
+        "bio-head-power",
+        "bio-power-row",
+        "bio-activate",
+        "bio-examine",
+        "bio-sort",
+        "bio-close",
+    ] {
+        assert!(html.contains(&format!("id=\"{id}\"")), "{id} in document");
+    }
+    assert!(html.contains("Active Defense System"), "rows: {html}");
+    assert!(html.contains("Bionic Power:"), "power header");
+    assert!(html.contains("m3-bar-power"), "power bar");
+    // Faulty tab click routes and switches.
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#bio-tab-faulty");
+    let inputs = blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0)
+        .expect("tab click resolves");
+    assert_eq!(inputs[0].text.as_deref(), Some("menu-action:bio-tab-faulty"));
+    for input in &inputs {
+        world.apply_input(&reg, input);
+    }
+    assert_eq!(world.ui.bio_tab(), sim::ui::BioTab::Faulty);
+    // Activate button carries Enter (deactivate the ADS).
+    world.apply_input(&reg, &key_input('q'));
+    let (mut world, reg) =
+        blitz_menu::open_bionics_world(&defs_path(), &scene_path("parity_lab"))
+            .expect("bionics staging");
+    let view = published_menu_view(&mut world, &reg);
+    let html = blitz_menu::menu_view_html(&view);
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#bio-activate");
+    let inputs = blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0)
+        .expect("activate click resolves");
+    assert_eq!(inputs.len(), 1);
+    assert_eq!(inputs[0].kind, InputKind::Key);
+    assert_eq!(inputs[0].key_code, KEY_ENTER);
+    assert!(world.player_bionics[0].activated, "staging activated ADS");
+    for input in &inputs {
+        world.apply_input(&reg, input);
+    }
+    assert!(!world.player_bionics[0].activated, "click deactivated");
+
+    // Mutations.
+    let (mut world, reg) =
+        blitz_menu::open_mutations_world(&defs_path(), &scene_path("parity_lab"))
+            .expect("mutations staging");
+    let view = published_menu_view(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("mutations"));
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::mutations_html(&world, &reg),
+        "payload document == in-process document (mutations)"
+    );
+    let html = blitz_menu::menu_view_html(&view);
+    for id in [
+        "mut-search",
+        "mut-tab-positive",
+        "mut-tab-activatable",
+        "mut-head-traits",
+        "mut-head-categories",
+        "mut-activate",
+        "mut-examine",
+        "mut-close",
+    ] {
+        assert!(html.contains(&format!("id=\"{id}\"")), "{id} in document");
+    }
+    assert!(html.contains("Weak Photophore"), "rows");
+    assert!(html.contains("Near-Sighted"), "negative row in All");
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#mut-tab-negative");
+    let inputs = blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0)
+        .expect("tab click resolves");
+    assert_eq!(inputs[0].text.as_deref(), Some("menu-action:mut-tab-negative"));
+    for input in &inputs {
+        world.apply_input(&reg, input);
+    }
+    assert_eq!(world.ui.mut_tab(), sim::ui::MutTab::Negative);
+
+    // Medical (Body tab staging).
+    let (mut world, reg) =
+        blitz_menu::open_medical_world(&defs_path(), &scene_path("parity_lab"))
+            .expect("medical staging");
+    let view = published_menu_view(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("medical"));
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::medical_html(&world, &reg),
+        "payload document == in-process document (medical)"
+    );
+    let html = blitz_menu::menu_view_html(&view);
+    for id in [
+        "med-tab-body",
+        "med-tab-medical",
+        "med-part-0",
+        "med-part-1",
+        "med-head-conditions",
+        "med-close",
+    ] {
+        assert!(html.contains(&format!("id=\"{id}\"")), "{id} in document");
+    }
+    assert!(html.contains("Left leg"), "part rows");
+    assert!(html.contains("40/100"), "torso HP column");
+    assert!(html.contains("m3-bar"), "HP bars");
+    assert!(html.contains("Apply bandage"), "treatment button: {html}");
+    // Medical tab click switches state, same screen.
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#med-tab-medical");
+    let inputs = blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0)
+        .expect("tab click resolves");
+    assert_eq!(inputs[0].text.as_deref(), Some("menu-action:med-tab-medical"));
+    for input in &inputs {
+        world.apply_input(&reg, input);
+    }
+    assert_eq!(world.ui_state(), sim::ui::UiState::Medical);
+}
+
+#[test]
+fn m4_payload_documents_match_and_clicks_route() {
+    // Construction.
+    let (mut world, reg) =
+        blitz_menu::open_construction_world(&defs_path(), &scene_path("parity_lab"))
+            .expect("construction staging");
+    let view = published_menu_view(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("construction"));
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::construction_html(&world, &reg),
+        "payload document == in-process document (construction)"
+    );
+    let html = blitz_menu::menu_view_html(&view);
+    for id in [
+        "con-search",
+        "con-head-can",
+        "con-head-missing",
+        "con-build",
+        "con-close",
+    ] {
+        assert!(html.contains(&format!("id=\"{id}\"")), "{id} in document");
+    }
+    assert!(html.contains("CAN BUILD NOW"), "sections: {html}");
+    assert!(html.contains("Place a wooden chair"), "chair row");
+    assert!(html.contains("Can build now"), "verdict");
+    assert!(!html.contains("(M4)"), "no M4-disabled labels");
+    // Missing heading click routes and collapses.
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#con-head-missing");
+    let inputs = blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0)
+        .expect("heading click resolves");
+    assert_eq!(inputs[0].text.as_deref(), Some("menu-action:con-head-missing"));
+    for input in &inputs {
+        world.apply_input(&reg, input);
+    }
+    let view = published_menu_view(&mut world, &reg);
+    assert!(
+        view.rows.as_deref().unwrap_or(&[]).iter()
+            .any(|r| r.id.as_deref() == Some("con-head-missing") && r.collapsed),
+        "missing section collapsed after click"
+    );
+    // Build button carries Enter (commit filter first: the
+    // staging search is still editing).
+    world.apply_input(&reg, &enter_input());
+    let view = published_menu_view(&mut world, &reg);
+    let html = blitz_menu::menu_view_html(&view);
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#con-build");
+    let inputs = blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0)
+        .expect("build click resolves");
+    assert_eq!(inputs.len(), 1);
+    assert_eq!(inputs[0].kind, InputKind::Key);
+    assert_eq!(inputs[0].key_code, KEY_ENTER);
+    for input in &inputs {
+        world.apply_input(&reg, input);
+    }
+    let view = published_menu_view(&mut world, &reg);
+    assert!(
+        view.flags.as_deref().unwrap_or(&[]).iter().any(|f| f == "target"),
+        "placement prompt after Build click: {:?}",
+        view.flags
+    );
+
+    // Zones.
+    let (mut world, reg) =
+        blitz_menu::open_zones_world(&defs_path(), &scene_path("parity_lab"))
+            .expect("zones staging");
+    let view = published_menu_view(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("zones"));
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::zones_html(&world, &reg),
+        "payload document == in-process document (zones)"
+    );
+    let html = blitz_menu::menu_view_html(&view);
+    for id in [
+        "zone-tab-zones",
+        "zone-tab-types",
+        "zone-head-zones",
+        "zone-edit-name",
+        "zone-delete",
+        "zone-new",
+        "zone-close",
+    ] {
+        assert!(html.contains(&format!("id=\"{id}\"")), "{id} in document");
+    }
+    assert!(html.contains("YOUR ZONES"), "zone section");
+    assert!(html.contains("FOOTPRINT"), "footprint preview");
+    // M5: footprint is a MenuGrid (terrain sprite ids as
+    // cell tile_ids under the zone tint), no panel-lines.
+    let grid = view.grid.as_deref().expect("footprint MenuGrid");
+    assert_eq!(
+        grid.cells.as_deref().unwrap_or(&[]).len() as i32,
+        grid.width * grid.height
+    );
+    assert!(
+        grid.cells.as_deref().unwrap_or(&[]).iter().any(|c| {
+            c.class.as_deref().unwrap_or("").contains("zone")
+                && c.tile_id.as_deref().unwrap_or("").starts_with("t_")
+        }),
+        "zone-tinted terrain cells"
+    );
+    assert!(
+        !view.flags.as_deref().unwrap_or(&[]).iter()
+            .any(|f| f.contains("panel-lines")),
+        "panel-lines interim converted"
+    );
+    assert!(html.contains("m5-cell"), "footprint grid cells in document");
+    assert_eq!(
+        blitz_menu::menu_view_html_with_atlas(&view, None),
+        blitz_menu::zones_html_with_atlas(&world, &reg, None),
+        "payload document == in-process document (zones, atlas path)"
+    );
+    // Zone types tab click routes and switches.
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#zone-tab-types");
+    let inputs = blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0)
+        .expect("tab click resolves");
+    assert_eq!(inputs[0].text.as_deref(), Some("menu-action:zone-tab-types"));
+    for input in &inputs {
+        world.apply_input(&reg, input);
+    }
+    let view = published_menu_view(&mut world, &reg);
+    assert!(
+        view.flags.as_deref().unwrap_or(&[]).iter().any(|f| f == "tab:types"),
+        "types tab after click: {:?}",
+        view.flags
+    );
+
+    // Two-source Adjacent / Vehicle staging documents.
+    let (mut world, reg) =
+        blitz_menu::open_two_source_world(&defs_path(), &scene_path("parity_lab"), false)
+            .expect("two-source adjacent staging");
+    let view = published_menu_view(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("inventory"));
+    assert!(
+        view.flags.as_deref().unwrap_or(&[]).iter().any(|f| f == "source-b:adjacent"),
+        "adjacent source: {:?}",
+        view.flags
+    );
+    let html = blitz_menu::menu_view_html(&view);
+    assert!(html.contains("uni-adv-src-adjacent"), "adjacent button");
+    assert!(html.contains("uni-adv-src-vehicle"), "vehicle button");
+    assert!(html.contains("uni-adv-src-container"), "container button");
+    assert!(!html.contains("(M4)"), "no M4-disabled labels: {html}");
+    // Vehicle button click routes to the Classic refusal.
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#uni-adv-src-vehicle");
+    let inputs = blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0)
+        .expect("vehicle click resolves");
+    assert_eq!(inputs[0].text.as_deref(), Some("menu-action:uni-adv-src-vehicle"));
+    for input in &inputs {
+        world.apply_input(&reg, input);
+    }
+    let view = published_menu_view(&mut world, &reg);
+    let notes = format!("{:?}", view.detail.as_ref().unwrap().notes);
+    assert!(notes.contains("dragging a vehicle"), "refusal after click: {notes}");
+    assert!(
+        view.flags.as_deref().unwrap_or(&[]).iter().any(|f| f == "source-b:adjacent"),
+        "source unchanged after refusal: {:?}",
+        view.flags
+    );
+}
+
+/// M5 Overmap + MenuGrid: payload document == in-process
+/// (glyph and sprite variants), cell/tab/toggle clicks
+/// route, and the sprite resolution/composite fixture:
+/// bg under fg, overlay over, multitile variant by
+/// neighbour mask, rotation variant, fallback chain,
+/// unresolved id -> glyph fallback (no image).
+#[test]
+fn m5_overmap_payload_document_clicks_and_sprite_composite() {
+    let (mut world, reg) =
+        blitz_menu::open_overmap_world(&defs_path(), &scene_path("parity_lab"))
+            .expect("overmap staging");
+    let view = published_menu_view(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("overmap"));
+    let grid = view.grid.as_deref().expect("MenuGrid published");
+    assert_eq!(
+        grid.cells.as_deref().unwrap_or(&[]).len() as i32,
+        grid.width * grid.height,
+        "grid cells == width*height"
+    );
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::overmap_html(&world, &reg),
+        "payload document == in-process document (overmap, glyph)"
+    );
+    let html = blitz_menu::menu_view_html(&view);
+    for id in [
+        "ovm-tab-map",
+        "ovm-tab-notes",
+        "ovm-tab-danger",
+        "ovm-tab-overlays",
+        "ovm-note",
+        "ovm-danger",
+        "ovm-travel",
+        "ovm-toggle-overlays",
+        "ovm-legend-cursor",
+        "ovm-cell_0_5",
+    ] {
+        assert!(html.contains(&format!("id=\"{id}\"")), "{id} in document");
+    }
+    assert!(html.contains("Cursor tile"), "cursor detail");
+    assert!(html.contains("LEGEND"), "legend panel");
+    assert!(html.contains("m5-glyph"), "glyph fallback without atlas");
+
+    // Fixture atlas: field bg (green), forest fg (dark
+    // dot center), cursor overlay (white corner),
+    // road multitile variants, river rotations.
+    let atlas = m5_fixture_atlas();
+    let sprite_html = blitz_menu::menu_view_html_with_atlas(&view, Some(&atlas));
+    assert_eq!(
+        sprite_html,
+        blitz_menu::overmap_html_with_atlas(&world, &reg, Some(&atlas)),
+        "payload document == in-process document (overmap, sprites)"
+    );
+    assert!(sprite_html.contains("data:image/png;base64,"), "sprite cells");
+    assert!(sprite_html.contains("m5-swatch"), "legend swatches");
+
+    // Exact composite pixels: forest = field bg + forest
+    // fg + cursor overlay; road mask E|W picks edge_ew;
+    // river E|W picks east rotation; forest_thick falls
+    // back to forest; unexplored has no sprite.
+    let cell = |tile: &str, fallback: Option<&str>, neighbors: i32, overlays: &[&str]| {
+        let mut c = proto::MenuGridCellT::default();
+        c.tile_id = Some(tile.to_string());
+        c.fallback_id = fallback.map(|s| s.to_string());
+        c.glyph = Some("#".to_string());
+        c.neighbors = neighbors;
+        c.overlays = Some(overlays.iter().map(|s| s.to_string()).collect());
+        c
+    };
+    let img = blitz_menu::menu_grid_cell_image(
+        &atlas,
+        &cell("forest", None, -1, &["cursor"]),
+    )
+    .expect("forest composites");
+    assert_eq!(img.get_pixel(0, 0).0, [255, 255, 255, 255], "cursor overlay over");
+    assert_eq!(img.get_pixel(16, 16).0, [10, 60, 10, 255], "forest fg center");
+    assert_eq!(img.get_pixel(31, 31).0, [40, 120, 40, 255], "field bg corner");
+    let img = blitz_menu::menu_grid_cell_image(&atlas, &cell("road", None, 0b1010, &[]))
+        .expect("road composites");
+    assert_eq!(img.get_pixel(16, 16).0, [90, 90, 90, 255], "road edge_ew variant");
+    let img = blitz_menu::menu_grid_cell_image(&atlas, &cell("road", None, 0, &[]))
+        .expect("road unconnected composites");
+    assert_eq!(img.get_pixel(16, 16).0, [70, 70, 70, 255], "road unconnected variant");
+    let img = blitz_menu::menu_grid_cell_image(&atlas, &cell("river", None, 0b1010, &[]))
+        .expect("river composites");
+    assert_eq!(img.get_pixel(16, 16).0, [30, 80, 200, 255], "river east rotation");
+    let img = blitz_menu::menu_grid_cell_image(
+        &atlas,
+        &cell("forest_thick", Some("forest"), -1, &[]),
+    )
+    .expect("fallback composites");
+    assert_eq!(img.get_pixel(16, 16).0, [10, 60, 10, 255], "fallback_id forest fg");
+    assert!(
+        blitz_menu::menu_grid_cell_image(&atlas, &cell("unexplored", None, -1, &[]))
+            .is_none(),
+        "no sprite -> glyph fallback"
+    );
+
+    // Cell click inspects: ovm-cell_2_5 moves the cursor
+    // (city staging: player omt is (0, 5)).
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#ovm-cell_2_5");
+    let inputs = blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0)
+        .expect("cell click resolves");
+    assert_eq!(inputs[0].text.as_deref(), Some("menu-action:ovm-cell_2_5"));
+    for input in &inputs {
+        world.apply_input(&reg, input);
+    }
+    assert_eq!(world.ui.overmap_cursor(), [2, 5, 0], "click inspects tile");
+    // Danger tab click lists the staged danger note.
+    let view = published_menu_view(&mut world, &reg);
+    let html = blitz_menu::menu_view_html(&view);
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#ovm-tab-danger");
+    let inputs = blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0)
+        .expect("danger tab click resolves");
+    for input in &inputs {
+        world.apply_input(&reg, input);
+    }
+    let view = published_menu_view(&mut world, &reg);
+    assert!(
+        view.flags.as_deref().unwrap_or(&[]).iter().any(|f| f == "tab:danger"),
+        "danger tab: {:?}",
+        view.flags
+    );
+    assert!(
+        view.rows.as_deref().unwrap_or(&[]).iter()
+            .any(|r| r.label.as_deref().unwrap_or("").contains("danger")),
+        "danger row lists the note"
+    );
+    // Overlay toggle click flips through the Classic key.
+    let html = blitz_menu::menu_view_html(&view);
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#ovm-toggle-overlays");
+    let inputs = blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0)
+        .expect("toggle click resolves");
+    assert_eq!(
+        inputs[0].text.as_deref(),
+        Some("menu-action:ovm-toggle-overlays")
+    );
+    for input in &inputs {
+        world.apply_input(&reg, input);
+    }
+    let view = published_menu_view(&mut world, &reg);
+    let toggles = view
+        .panels
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .find(|p| p.title.as_deref() == Some("OVERLAYS"))
+        .expect("overlays panel");
+    assert!(
+        toggles.lines.as_deref().unwrap_or(&[]).iter().any(|l| {
+            l.id.as_deref() == Some("ovm-toggle-overlays")
+                && l.value.as_deref() == Some("off")
+        }),
+        "overlays toggled off by click"
+    );
+}
+
+/// Synthetic atlas for the M5 composite gate: 32x32
+/// sprites with exact colours, layers for field /
+/// forest / road (multitile) / river (rotates) / cursor.
+fn m5_fixture_atlas() -> billboard::atlas::SpriteAtlas {
+    use billboard::atlas::{SpriteAtlas, SpriteUv, TileLayers};
+    let sprites: &[(&str, [u8; 4])] = &[
+        ("field", [40, 120, 40, 255]),
+        ("forest", [10, 60, 10, 255]),
+        ("cursor_white", [255, 255, 255, 255]),
+        ("road_unconnected", [70, 70, 70, 255]),
+        ("road_edge_ns", [80, 80, 80, 255]),
+        ("road_edge_ew", [90, 90, 90, 255]),
+        ("river_north", [30, 60, 180, 255]),
+        ("river_east", [30, 80, 200, 255]),
+    ];
+    let mut image = image::RgbaImage::new(32 * sprites.len() as u32, 32);
+    let mut uvs = std::collections::BTreeMap::new();
+    for (i, (name, colour)) in sprites.iter().enumerate() {
+        for y in 0..32 {
+            for x in 0..32 {
+                // forest/cursor are partial: center dot /
+                // corner, transparent elsewhere (bg shows).
+                let on = match *name {
+                    "forest" => (12..20).contains(&x) && (12..20).contains(&y),
+                    "cursor_white" => x < 4 && y < 4,
+                    _ => true,
+                };
+                if on {
+                    image.put_pixel(i as u32 * 32 + x, y, image::Rgba(*colour));
+                }
+            }
+        }
+        uvs.insert(
+            name.to_string(),
+            SpriteUv {
+                name: name.to_string(),
+                x: i as u32 * 32,
+                y: 0,
+                width: 32,
+                height: 32,
+                offset_x: 0,
+                offset_y: 0,
+                sheet: String::new(),
+            },
+        );
+    }
+    let layers = |bg: Option<&str>, fg: &[&str]| TileLayers {
+        bg: bg.map(|s| s.to_string()),
+        fg: fg.iter().map(|s| s.to_string()).collect(),
+        ..Default::default()
+    };
+    let mut tile_layers = std::collections::BTreeMap::new();
+    tile_layers.insert("field".to_string(), layers(None, &["field"]));
+    tile_layers.insert("forest".to_string(), layers(Some("field"), &["forest"]));
+    tile_layers.insert("cursor".to_string(), layers(None, &["cursor_white"]));
+    let mut road = layers(Some("field"), &["road_unconnected"]);
+    road.multitile = true;
+    road.additional.insert(
+        "unconnected".to_string(),
+        layers(Some("field"), &["road_unconnected"]),
+    );
+    road.additional.insert(
+        "edge".to_string(),
+        layers(None, &["road_edge_ns", "road_edge_ew"]),
+    );
+    tile_layers.insert("road".to_string(), road);
+    let mut river = layers(Some("field"), &["river_north", "river_east"]);
+    river.rotates = true;
+    tile_layers.insert("river".to_string(), river);
+    SpriteAtlas {
+        image,
+        uvs,
+        tile_sprites: std::collections::BTreeMap::new(),
+        tile_layers,
+    }
+}
+
+/// M6 Society documents: payload document == in-process
+/// document for missions (empty + populated), factions,
+/// dialogue and trade; clicks route through
+/// menu_click_inputs to menu-actions / Classic keys and
+/// mutate sim state through the centralized executors.
+#[test]
+fn m6_society_payload_documents_match_and_clicks_route() {
+    // Missions empty: honest empty state, grey buttons.
+    let (mut world, reg) =
+        blitz_menu::open_missions_world(&defs_path(), &scene_path("parity_lab"), false)
+            .expect("missions empty staging");
+    let view = published_menu_view(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("missions"));
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::missions_html(&world, &reg),
+        "payload document == in-process document (missions empty)"
+    );
+    let html = blitz_menu::menu_view_html(&view);
+    for id in ["mis-search", "mis-tab-active", "mis-tab-completed", "mis-tab-failed", "mis-track", "mis-abandon", "mis-close"] {
+        assert!(html.contains(&format!("id=\"{id}\"")), "{id} in document");
+    }
+    assert!(html.contains("You have no active missions!"), "empty state: {html}");
+    assert!(html.contains("disabled"), "grey buttons rendered");
+    // Completed tab click routes.
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#mis-tab-completed");
+    let inputs = blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0)
+        .expect("tab click resolves");
+    assert_eq!(inputs[0].text.as_deref(), Some("menu-action:mis-tab-completed"));
+    for input in &inputs {
+        world.apply_input(&reg, input);
+    }
+    let view = published_menu_view(&mut world, &reg);
+    assert!(view.flags.as_deref().unwrap_or(&[]).iter().any(|f| f == "tab:completed"));
+
+    // Missions populated: detail fields + tracked objective.
+    let (mut world, reg) =
+        blitz_menu::open_missions_world(&defs_path(), &scene_path("parity_lab"), true)
+            .expect("missions populated staging");
+    let view = published_menu_view(&mut world, &reg);
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::missions_html(&world, &reg),
+        "payload document == in-process document (missions populated)"
+    );
+    let html = blitz_menu::menu_view_html(&view);
+    for token in ["A bite to eat", "Mara Voss", "crackers x1", "apple x2", "Current objective"] {
+        assert!(html.contains(token), "{token} in document");
+    }
+
+    // Factions: standing detail, grey verb, row click.
+    let (mut world, reg) =
+        blitz_menu::open_factions_world(&defs_path(), &scene_path("parity_lab"))
+            .expect("factions staging");
+    let view = published_menu_view(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("factions"));
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::factions_html(&world, &reg),
+        "payload document == in-process document (factions)"
+    );
+    let html = blitz_menu::menu_view_html(&view);
+    for id in ["fac-search", "fac-tab-other", "fac-verb", "fac-close"] {
+        assert!(html.contains(&format!("id=\"{id}\"")), "{id} in document");
+    }
+    assert!(html.contains("Prisoners"), "known faction row");
+    assert!(html.contains("Free Merchants"), "staged known faction row");
+    assert!(html.contains("Attitude to you"), "standing detail");
+    let row_id = view.rows.as_deref().unwrap_or(&[])[1].id.clone().unwrap();
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, &format!("#{row_id}"));
+    let inputs = blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0)
+        .expect("faction row click resolves");
+    assert_eq!(inputs[0].text.as_deref(), Some(format!("menu-action:{row_id}").as_str()));
+    for input in &inputs {
+        world.apply_input(&reg, input);
+    }
+    assert_eq!(world.ui.cursor(), 1, "row click selects");
+
+    // Dialogue: speech, responses, D7 side buttons.
+    let (mut world, reg) =
+        blitz_menu::open_dialogue_world(&defs_path(), &scene_path("parity_lab"))
+            .expect("dialogue staging");
+    let view = published_menu_view(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("dialogue"));
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::dialogue_html(&world, &reg),
+        "payload document == in-process document (dialogue)"
+    );
+    let html = blitz_menu::menu_view_html(&view);
+    for id in ["dlg-act-trade", "dlg-act-ask", "dlg-act-follow", "dlg-act-wait", "dlg-act-give", "dlg-close"] {
+        assert!(html.contains(&format!("id=\"{id}\"")), "{id} in document");
+    }
+    for token in ["Hey there", "Mara Voss", "Free Merchants", "Care to trade?"] {
+        assert!(html.contains(token), "{token} in document");
+    }
+    assert!(!html.contains("a) Another"), "no invlet letters: {html}");
+    // Side Trade click opens trade through the executor.
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#dlg-act-trade");
+    let inputs = blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0)
+        .expect("trade button click resolves");
+    assert_eq!(inputs[0].text.as_deref(), Some("menu-action:dlg-act-trade"));
+    for input in &inputs {
+        world.apply_input(&reg, input);
+    }
+    assert_eq!(world.ui_state(), sim::ui::UiState::Trade, "side Trade opens trade");
+
+    // Trade: two panes, Classic balance, payload == in-process.
+    let (mut world, reg) =
+        blitz_menu::open_trade_world(&defs_path(), &scene_path("parity_lab"))
+            .expect("trade staging");
+    let view = published_menu_view(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("trade"));
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::trade_html(&mut world, &reg),
+        "payload document == in-process document (trade)"
+    );
+    let html = blitz_menu::menu_view_html(&view);
+    for id in ["trd-mark", "trd-plus", "trd-minus", "trd-auto", "trd-bank", "trd-confirm", "trd-cancel"] {
+        assert!(html.contains(&format!("id=\"{id}\"")), "{id} in document");
+    }
+    for token in ["apple", "hammer", "Balance", "Credit extended"] {
+        assert!(html.contains(token), "{token} in document");
+    }
+    // Confirm button carries the Classic Enter key.
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#trd-confirm");
+    let inputs = blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0)
+        .expect("confirm click resolves");
+    assert_eq!(inputs.len(), 1);
+    assert_eq!(inputs[0].kind, InputKind::Key);
+    assert_eq!(inputs[0].key_code, KEY_ENTER);
+}
+
+/// M7 Managers hub + Diary documents: payload document
+/// == in-process document for the hub (auto-pickup +
+/// safemode tabs) and diary; clicks route through
+/// menu_click_inputs to menu-actions / Classic keys and
+/// mutate sim state through the centralized executors.
+#[test]
+fn m7_managers_diary_payload_documents_match_and_clicks_route() {
+    // Hub auto-pickup populated (mockup 13 staging).
+    let (mut world, reg) =
+        blitz_menu::open_managers_world(&defs_path(), &scene_path("parity_lab"), false)
+            .expect("managers staging");
+    let view = published_menu_view(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("managers"));
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::managers_html(&world, &reg),
+        "payload document == in-process document (managers)"
+    );
+    let html = blitz_menu::menu_view_html(&view);
+    for id in [
+        "mgr-search", "mgr-tab-autopickup", "mgr-tab-safemode", "mgr-tab-autonotes",
+        "mgr-tab-distraction", "mgr-tab-colors", "mgr-scope-global",
+        "mgr-scope-character", "mgr-toggle-exclude", "mgr-edit", "mgr-add",
+        "mgr-delete", "mgr-close",
+    ] {
+        assert!(html.contains(&format!("id=\"{id}\"")), "{id} in document");
+    }
+    for token in ["bandage", "9x19mm ammo", "rock", "pick up", "ignore", "AUTO-PICKUP RULES"] {
+        assert!(html.contains(token), "{token} in document");
+    }
+    // Tab click with unsaved rules: save prompt first.
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#mgr-tab-safemode");
+    let inputs = blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0)
+        .expect("tab click resolves");
+    assert_eq!(inputs[0].text.as_deref(), Some("menu-action:mgr-tab-safemode"));
+    for input in &inputs {
+        world.apply_input(&reg, input);
+    }
+    assert_eq!(world.ui_state(), sim::ui::UiState::AutoPickup, "save prompt first");
+    let view = published_menu_view(&mut world, &reg);
+    let html = blitz_menu::menu_view_html(&view);
+    assert!(html.contains("Save changes"), "save prompt in document: {html}");
+    assert!(html.contains("id=\"mgr-save-yes\""), "save button in document");
+    // Save-yes carries the Classic y key; lands on Safemode.
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#mgr-save-yes");
+    let inputs = blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0)
+        .expect("save click resolves");
+    assert_eq!(inputs[0].kind, InputKind::Key);
+    assert_eq!(inputs[0].key_code, 'y' as i32);
+    for input in &inputs {
+        world.apply_input(&reg, input);
+    }
+    assert_eq!(world.ui_state(), sim::ui::UiState::Safemode, "saved, tab switched");
+
+    // Safemode tab staging: default ruleset rows.
+    let (world, reg) =
+        blitz_menu::open_managers_world(&defs_path(), &scene_path("parity_lab"), true)
+            .expect("managers safemode staging");
+    let mut world = world;
+    let view = published_menu_view(&mut world, &reg);
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::managers_html(&world, &reg),
+        "payload document == in-process document (safemode tab)"
+    );
+    let html = blitz_menu::menu_view_html(&view);
+    for token in ["Blacklist", "Whitelist", "SAFE MODE RULES"] {
+        assert!(html.contains(token), "{token} in document");
+    }
+
+    // Diary populated (mockup 14 shape).
+    let (mut world, reg) =
+        blitz_menu::open_diary_world(&defs_path(), &scene_path("parity_lab"))
+            .expect("diary staging");
+    let view = published_menu_view(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("diary"));
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::diary_html(&world, &reg),
+        "payload document == in-process document (diary)"
+    );
+    let html = blitz_menu::menu_view_html(&view);
+    for id in ["dia-tab-diary", "dia-tab-scores", "dia-tab-kills", "dia-new", "dia-edit", "dia-delete", "dia-export", "dia-close"] {
+        assert!(html.contains(&format!("id=\"{id}\"")), "{id} in document");
+    }
+    assert!(html.contains("Woke up in the shelter"), "entry text in document");
+    // Kills tab click routes to the Scores state.
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#dia-tab-kills");
+    let inputs = blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0)
+        .expect("kills tab click resolves");
+    assert_eq!(inputs[0].text.as_deref(), Some("menu-action:dia-tab-kills"));
+    for input in &inputs {
+        world.apply_input(&reg, input);
+    }
+    assert_eq!(world.ui_state(), sim::ui::UiState::Scores);
+    let view = published_menu_view(&mut world, &reg);
+    assert!(view.list_note.as_deref().unwrap_or("").contains("no kills"));
+}
+
+/// M8 Chargen + worldgen documents (mockups 20/21):
+/// payload document == in-process document for the
+/// Stats/Traits steps and the Monsters options tab;
+/// click routing — step tab, inline stat stepper,
+/// slider stepper, category tab (menu-actions) and
+/// Begin (Tab key) — mutates the sim through the
+/// centralized dispatchers; no sim grid in Modern.
+#[test]
+fn m8_chargen_worldgen_doc_payload_clicks() {
+    // Worldgen staging (Monsters tab).
+    let (mut world, reg) =
+        blitz_menu::open_worldgen_world(&defs_path(), &scene_path("parity_lab"))
+            .expect("worldgen staging");
+    let view = published_menu_view(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("worldgen"));
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::worldgen_html(&world, &reg),
+        "worldgen payload document == in-process document"
+    );
+    let html = blitz_menu::worldgen_html(&world, &reg);
+    for id in [
+        "wg-tab-world", "wg-tab-monsters", "wg-tab-mods",
+        "wg-search", "wg-opt-7-minus", "wg-opt-7-plus",
+        "wg-create", "wg-reset",
+    ] {
+        assert!(html.contains(&format!("id=\"{id}\"")), "worldgen html has #{id}");
+    }
+    assert!(html.contains(">Range<"), "detail range verbatim");
+    // Option stepper click raises spawn density.
+    let opt_value = |view: &proto::MenuViewT, id: &str| {
+        view.rows.as_deref().unwrap_or(&[]).iter()
+            .find(|r| r.id.as_deref() == Some(id))
+            .and_then(|r| r.checked_text.clone())
+            .unwrap_or_default()
+    };
+    let before = opt_value(&view, "wg-opt-7");
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#wg-opt-7-plus");
+    let inputs = blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0)
+        .expect("option stepper click resolves");
+    assert_eq!(inputs.len(), 1);
+    assert_eq!(inputs[0].text.as_deref(),
+        Some("menu-action:wg-opt-7-plus"));
+    world.apply_input(&reg, &inputs[0]);
+    let view2 = published_menu_view(&mut world, &reg);
+    assert_ne!(opt_value(&view2, "wg-opt-7"), before,
+        "option stepper click dispatches");
+    // World tab click returns to basic worldgen.
+    let view = published_menu_view(&mut world, &reg);
+    let html = blitz_menu::menu_view_html(&view);
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#wg-tab-world");
+    let inputs = blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0)
+        .expect("world tab click resolves");
+    world.apply_input(&reg, &inputs[0]);
+    assert_eq!(world.ui_state(), sim::ui::UiState::WorldGen);
+    // Slider stepper click.
+    let view = published_menu_view(&mut world, &reg);
+    let html = blitz_menu::menu_view_html(&view);
+    let before = opt_value(&view, "wg-slider-0");
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#wg-slider-0-plus");
+    let inputs = blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0)
+        .expect("slider stepper click resolves");
+    assert_eq!(inputs[0].text.as_deref(),
+        Some("menu-action:wg-slider-0-plus"));
+    world.apply_input(&reg, &inputs[0]);
+    let view2 = published_menu_view(&mut world, &reg);
+    assert_ne!(opt_value(&view2, "wg-slider-0"), before,
+        "slider stepper click dispatches");
+
+    // Chargen staging (Stats step, STR/DEX raised).
+    let (mut world, reg) =
+        blitz_menu::open_chargen_world(&defs_path(), &scene_path("parity_lab"), "stats")
+            .expect("chargen staging");
+    let view = published_menu_view(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("chargen"));
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::chargen_html(&world, &reg),
+        "chargen payload document == in-process document"
+    );
+    let html = blitz_menu::chargen_html(&world, &reg);
+    for id in [
+        "cg-step-scenario", "cg-step-stats", "cg-step-review",
+        "cg-stat-0-minus", "cg-stat-0-plus", "cg-randomize",
+        "cg-reset", "cg-next",
+    ] {
+        assert!(html.contains(&format!("id=\"{id}\"")), "chargen html has #{id}");
+    }
+    assert!(html.contains("Survivor"), "points always visible");
+    assert!(html.contains("m8-bar"), "stat bars render");
+    // Inline stepper click raises STR 10 -> 11.
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#cg-stat-0-plus");
+    let inputs = blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0)
+        .expect("stat stepper click resolves");
+    assert_eq!(inputs[0].text.as_deref(),
+        Some("menu-action:cg-stat-0-plus"));
+    world.apply_input(&reg, &inputs[0]);
+    let view = published_menu_view(&mut world, &reg);
+    assert_eq!(
+        view.rows.as_deref().unwrap_or(&[])[0]
+            .columns.as_deref().unwrap_or(&[])[0],
+        "11"
+    );
+    // Traits step: search + collapse headings.
+    let (mut world, reg) =
+        blitz_menu::open_chargen_world(&defs_path(), &scene_path("parity_lab"), "traits")
+            .expect("chargen traits staging");
+    let view = published_menu_view(&mut world, &reg);
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::chargen_html(&world, &reg),
+        "traits payload document == in-process document"
+    );
+    let html = blitz_menu::chargen_html(&world, &reg);
+    assert!(html.contains("id=\"cg-search\""), "traits search");
+    assert!(html.contains("id=\"cg-heading-positive\""),
+        "traits collapse heading");
+    // Review step Begin sends the Classic Tab key.
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#cg-step-review");
+    let inputs = blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0)
+        .expect("review step click resolves");
+    assert_eq!(inputs[0].text.as_deref(),
+        Some("menu-action:cg-step-review"));
+    world.apply_input(&reg, &inputs[0]);
+    let view = published_menu_view(&mut world, &reg);
+    let html = blitz_menu::menu_view_html(&view);
+    assert!(html.contains("Valid build"), "review verdict named");
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#cg-begin");
+    let inputs = blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 0)
+        .expect("begin click resolves");
+    assert_eq!(inputs.len(), 1);
+    assert_eq!(inputs[0].key_code, 0x1003, "Begin is Classic Tab");
+}
+
+/// M9 doc gate: debug/editmap/minigame payload document
+/// == in-process, tabs/search/grid/detail ids present,
+/// clicks route (tab, pad, right-click flag).
+#[test]
+fn m9_debug_minigame_doc_payload_clicks() {
+    // Debug catalogue.
+    let (mut world, reg) =
+        blitz_menu::open_debug_world(&defs_path(), &scene_path("parity_lab"))
+            .expect("debug staging");
+    let (_hud, view) = published_pair(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("debug"));
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::debug_html(&world, &reg, None),
+        "debug payload document == in-process"
+    );
+    let html = blitz_menu::menu_view_html(&view);
+    for id in ["dbg-tab-debug", "dbg-tab-editmap", "dbg-tab-wish", "dbg-search"] {
+        assert!(html.contains(&format!("id=\"{id}\"")), "{id} in debug document");
+    }
+    // Tab click routes to EditMap with a grid document.
+    live_click(&mut world, &reg, &view, "#dbg-tab-editmap");
+    assert_eq!(world.ui_state(), sim::ui::UiState::EditMap);
+    let (_hud, view) = published_pair(&mut world, &reg);
+    assert!(view.grid.is_some(), "editmap grid payload");
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::debug_html(&world, &reg, None),
+        "editmap payload document == in-process (glyph fallback)"
+    );
+    let html = blitz_menu::menu_view_html(&view);
+    assert!(html.contains("edit-cell_"), "editmap cells in document");
+    assert!(html.contains("id=\"edit-brush-furniture\""), "brush verb");
+    assert!(html.contains("id=\"edit-undo\""), "undo verb");
+
+    // Sokoban board + pad click.
+    let (mut world, reg) =
+        blitz_menu::open_sokoban_world(&defs_path(), &scene_path("parity_lab"))
+            .expect("sokoban staging");
+    let (_hud, view) = published_pair(&mut world, &reg);
+    assert_eq!(view.menu_id.as_deref(), Some("minigame"));
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::minigame_html(&world, &reg),
+        "sokoban payload document == in-process"
+    );
+    let html = blitz_menu::menu_view_html(&view);
+    for id in ["game-pad-right", "game-undo", "game-restart", "game-next", "game-quit"] {
+        assert!(html.contains(&format!("id=\"{id}\"")), "{id} in sokoban document");
+    }
+    assert!(html.contains("game-cell-"), "sokoban cells");
+
+    // Minesweeper right-click flags.
+    let (mut world, reg) =
+        blitz_menu::open_minesweeper_world(&defs_path(), &scene_path("parity_lab"))
+            .expect("minesweeper staging");
+    let (_hud, view) = published_pair(&mut world, &reg);
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::minigame_html(&world, &reg),
+        "minesweeper payload document == in-process"
+    );
+    let html = blitz_menu::menu_view_html(&view);
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let (x, y) = center(&html, "#game-cell-1-0");
+    let inputs = blitz_menu::menu_click_inputs(&mut doc, &view, x, y, 2)
+        .expect("right-click mines cell resolves");
+    assert_eq!(
+        inputs[0].text.as_deref(),
+        Some("menu-action:game-flag-1-0"),
+        "right-click flags"
+    );
+    for input in &inputs {
+        world.apply_input(&reg, input);
+    }
+    let (_hud, view) = published_pair(&mut world, &reg);
+    assert!(
+        view.header_line.as_deref().unwrap_or("").contains("Mines left: 8"),
+        "two flags placed: {:?}",
+        view.header_line
+    );
+
+    // Lights On size picker present.
+    let (mut world, reg) =
+        blitz_menu::open_lights_world(&defs_path(), &scene_path("parity_lab"))
+            .expect("lights staging");
+    let (_hud, view) = published_pair(&mut world, &reg);
+    assert_eq!(
+        blitz_menu::menu_view_html(&view),
+        blitz_menu::minigame_html(&world, &reg),
+        "lights payload document == in-process"
+    );
+    let html = blitz_menu::menu_view_html(&view);
+    assert!(html.contains("id=\"game-lights-size-5x5\""), "size picker");
+    assert!(html.contains("lights-on") || html.contains("lights-off"), "board classes");
 }

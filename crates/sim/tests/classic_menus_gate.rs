@@ -3,12 +3,12 @@
 //! in-game Options home (Enter action menu + Modern
 //! palette entry), all Classic-first.
 //!
-//! Interim Modern rule (documented in ui.rs): the new
-//! Classic states have NO Modern renderer and NO MenuView
-//! publish yet, so under global Modern they render the
-//! Classic grid with no HudView seating/suppression. The
-//! Modern legs below assert exactly that, explicitly —
-//! they are not Modern-equivalence claims.
+//! Interim Modern rule (documented in ui.rs): Classic
+//! states without a Modern renderer yet render the
+//! Classic grid under global Modern with no MenuView
+//! publish and no HudView seating/suppression. Help and
+//! ListItems left that set in M1 (Modern publish; the
+//! equivalence gate owns those legs).
 
 use std::path::PathBuf;
 
@@ -274,22 +274,22 @@ fn options_origin_is_tracked() {
     assert_eq!(world.game_turn, turn);
 }
 
-/// Interim Modern: new Classic states render the Classic
-/// grid under global Modern and publish NO MenuView and
-/// NO HudView (no HUD seating/suppression) until their
-/// Modern slices land.
+/// M9 FINAL: the Enter action menu left the interim set
+/// (SortArmor alone remains, declared fallback): Modern
+/// publishes MenuView+HUD; the Classic grid mirror is
+/// still built underneath (engine suppresses it).
 #[test]
 fn interim_modern_renders_classic_grid_without_publish() {
-    for opener in [key('?'), key('V'), code(KEY_ENTER)] {
+    for opener in [code(KEY_ENTER)] {
         let (mut world, reg) = build_lab(MenuStyle::Modern);
         let msgs = world.apply_input(&reg, &opener);
         assert!(
-            !msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))),
-            "no MenuView for interim Classic state {opener:?}: {msgs:?}"
+            msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))),
+            "MenuView for Modern action menu {opener:?}: {msgs:?}"
         );
         assert!(
-            !msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
-            "no HudView seating for interim Classic state {opener:?}"
+            msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
+            "HudView seating for Modern action menu {opener:?}"
         );
         assert!(
             msgs.iter().any(|m| matches!(m, MessageT::UiFrame(_))),
@@ -301,7 +301,7 @@ fn interim_modern_renders_classic_grid_without_publish() {
     classic.apply_input(&reg, &key('?'));
     let (mut modern, reg) = build_lab(MenuStyle::Modern);
     modern.apply_input(&reg, &key('?'));
-    assert_eq!(rows(&classic), rows(&modern), "interim: identical Classic grid");
+    assert_eq!(rows(&classic), rows(&modern), "grid mirror identical in both styles");
 }
 
 // ---- Classic-menus slice 2: crafting/inventory polish ----
@@ -324,10 +324,8 @@ fn carried_count(world: &World, reg: &DefRegistry, sid: &str) -> u16 {
 /// — defs carry no batch_time_factors, declared), `b`
 /// again returns to the recipe list. Insufficient
 /// components for the full batch refuse with the scaled
-/// need named, nothing consumed, no turn. Modern leg
-/// (interim): `b` works through the shared handler and
-/// execution scales, but no Modern batch widget/label is
-/// added (grid detail values scale; payload has no Batch).
+/// need named, nothing consumed, no turn. M2 Modern leg:
+/// batch stepper/totals payload, execution scales.
 #[test]
 fn batch_crafting_cycles_scales_and_refuses() {
     let (mut world, reg) = build_lab(MenuStyle::Classic);
@@ -379,19 +377,18 @@ fn batch_crafting_cycles_scales_and_refuses() {
     );
     assert_eq!(state(&world), "Crafting");
 
-    // Modern interim leg: b + cursor + Enter scales the
-    // craft through the shared handler; no batch widget.
+    // M2 Modern leg: batch stepper/totals in payload;
+    // b + cursor + Enter scales the craft.
     let (mut world, reg) = build_lab(MenuStyle::Modern);
     let turn = world.game_turn;
     drive(&mut world, &reg, "&/pebble");
     world.apply_input(&reg, &code(KEY_ENTER));
     let msgs = world.apply_input(&reg, &key('b'));
     assert!(
-        !format!("{msgs:?}").contains("Batch"),
-        "no Modern batch widget in payload"
+        format!("{msgs:?}").contains("BATCH"),
+        "Modern batch totals in payload"
     );
     drive(&mut world, &reg, "jj");
-    assert!(!contains(&world, "Batch:"), "no Modern batch label: {:?}", rows(&world));
     world.apply_input(&reg, &code(KEY_ENTER));
     assert_eq!(world.game_turn, turn + 180, "Modern batch execution scales");
     assert_eq!(carried_count(&world, &reg, "pebble"), 3);
@@ -462,18 +459,19 @@ fn compare_items_from_gameplay_inventory_and_crafting() {
     assert_eq!(state(&world), "Crafting");
     assert_eq!(world.ui.cursor(), cursor, "crafting cursor intact");
 
-    // Interim Modern: I opens the Classic compare states,
-    // no MenuView/HudView publish.
+    // M2 Modern: I opens unified compare-pin browse,
+    // MenuView+HudView publish.
     let (mut world, reg) = build_lab(MenuStyle::Modern);
     let msgs = world.apply_input(&reg, &key('I'));
-    assert_eq!(state(&world), "CompareSelect");
+    assert_eq!(state(&world), "Inventory");
+    assert!(world.ui.uni_compare_mode());
     assert!(
-        !msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))),
-        "no MenuView for interim compare"
+        msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))),
+        "unified compare MenuView publishes"
     );
     assert!(
-        !msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
-        "no HudView seating for interim compare"
+        msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
+        "HUD seated for unified compare"
     );
 }
 
@@ -481,8 +479,8 @@ fn compare_items_from_gameplay_inventory_and_crafting() {
 /// TOGGLE_FAVORITE `*`): marker on the Classic row,
 /// favorites pin first within their category group
 /// (bounded form of CDDA's favorite-first sort), session
-/// state surviving close/reopen. Modern: `*` toggles the
-/// shared set, no Modern marker element (interim).
+/// state surviving close/reopen. M2 Modern: `*` toggles
+/// the shared set with a star marker + pin.
 #[test]
 fn inventory_favorite_marker_pin_and_persistence() {
     let (mut world, reg) = build_lab(MenuStyle::Classic);
@@ -525,8 +523,8 @@ fn inventory_favorite_marker_pin_and_persistence() {
     );
     assert!(row_of(&world, "cracker") < row_of(&world, "apple"), "order restored");
 
-    // Modern: * toggles the shared set; the marker is
-    // Classic-only until a Modern presentation is approved.
+    // M2 Modern: * toggles the shared set; star marker
+    // shows in Modern browse.
     let (mut world, reg) = build_lab(MenuStyle::Modern);
     let apple = reg.id_of(sim::defs::Kind::Item, "apple");
     world.carried_add(apple);
@@ -534,8 +532,8 @@ fn inventory_favorite_marker_pin_and_persistence() {
     click_text(&mut world, &reg, "apple");
     drive(&mut world, &reg, "*");
     assert!(
-        !contains(&world, "* apple"),
-        "no Modern favorite marker element: {:?}",
+        contains(&world, "★apple") || contains(&world, "★ apple"),
+        "Modern favorite star: {:?}",
         rows(&world)
     );
     world.ui.set_menu_style(MenuStyle::Classic);
@@ -898,11 +896,11 @@ fn repair_refusals_are_named_and_free() {
     assert!(world.messages.last().is_some_and(|m| m.text.contains("cannot improve")));
 }
 
-/// Interim Modern repair: the shared Apply handler opens
-/// the Classic repair selector under global Modern with
-/// no MenuView/HudView publish, and execution works.
+/// M2 Modern repair: Apply opens RepairSelect publishing
+/// the unified repair mode (MenuView+HudView); execution
+/// is the shared dispatcher.
 #[test]
-fn interim_modern_repair_uses_classic_selector() {
+fn modern_repair_publishes_unified() {
     let (mut world, reg) = build_lab(MenuStyle::Modern);
     let tshirt = reg.id_of(sim::defs::Kind::Item, "tshirt");
     add_item(&mut world, &reg, "sewing_kit", 1);
@@ -914,12 +912,12 @@ fn interim_modern_repair_uses_classic_selector() {
     if state(&world) != "RepairSelect" {
         let msgs = world.apply_input(&reg, &code(KEY_ENTER));
         assert!(
-            !msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))),
-            "no MenuView for interim repair"
+            msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))),
+            "unified repair MenuView publishes"
         );
         assert!(
-            !msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
-            "no HudView seating for interim repair"
+            msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
+            "HUD seated for unified repair"
         );
     }
     assert_eq!(state(&world), "RepairSelect", "{:?}", rows(&world));
@@ -1227,23 +1225,21 @@ fn volume_capacity_display_and_refusal() {
     );
 }
 
-/// Interim Modern advinv: Classic grid under global
-/// Modern, no MenuView/HudView publish; the FO4 transfer
-/// screen is unchanged (still Pickup state, not advinv).
+/// M2 Modern advinv: unified two-source publish
+/// (MenuView+HudView); FO4 transfer unchanged.
 #[test]
-fn interim_modern_advinv_uses_classic_grid() {
+fn modern_advinv_publishes_two_source() {
     let (mut world, reg) = build_lab(MenuStyle::Modern);
     let msgs = world.apply_input(&reg, &key('/'));
     assert_eq!(state(&world), "AdvancedInventory", "{:?}", rows(&world));
     assert!(
-        !msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))),
-        "no MenuView for interim advinv"
+        msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))),
+        "two-source MenuView publishes"
     );
     assert!(
-        !msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
-        "no HudView seating for interim advinv"
+        msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
+        "HUD seated for two-source"
     );
-    assert!(contains(&world, "Advanced Inventory Manager"), "{:?}", rows(&world));
     drive(&mut world, &reg, "q");
     assert_eq!(state(&world), "Gameplay");
 }
@@ -1456,21 +1452,38 @@ fn overmap_sprite_ids_resolve_with_declared_fallbacks() {
 }
 
 #[test]
-fn interim_modern_overmap_uses_classic_grid() {
+fn modern_overmap_publishes_menugrid_classic_grid_unchanged() {
+    // M5: Modern overmap left the interim set — MenuView
+    // (MenuGrid) + seated HUD, no sim grid drawn. Classic
+    // keeps the glyph grid as the parity oracle.
     let (mut world, reg) = build_lab(MenuStyle::Modern);
     let msgs = world.apply_input(&reg, &key('m'));
     assert_eq!(state(&world), "Overmap", "{:?}", rows(&world));
-    assert!(
-        !msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))),
-        "no MenuView for interim overmap"
+    let view = msgs
+        .iter()
+        .find_map(|m| match m {
+            MessageT::MenuView(v) => Some(v),
+            _ => None,
+        })
+        .expect("Modern overmap publishes MenuView");
+    assert_eq!(view.menu_id.as_deref(), Some("overmap"));
+    let grid = view.grid.as_deref().expect("MenuGrid payload");
+    assert_eq!(
+        grid.cells.as_deref().unwrap_or(&[]).len() as i32,
+        grid.width * grid.height
     );
     assert!(
-        !msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
-        "no HudView seating for interim overmap"
+        msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
+        "HUD seated for Modern overmap"
     );
-    assert!(contains(&world, "Overmap"), "{:?}", rows(&world));
     drive(&mut world, &reg, "q");
     assert_eq!(state(&world), "Gameplay");
+    // Classic twin: single UiFrame, glyph grid stands.
+    let (mut world, reg) = build_lab(MenuStyle::Classic);
+    let msgs = world.apply_input(&reg, &key('m'));
+    assert_eq!(msgs.len(), 1, "Classic overmap is one UiFrame");
+    assert!(matches!(msgs[0], MessageT::UiFrame(_)));
+    assert!(contains(&world, "Overmap"), "{:?}", rows(&world));
 }
 
 // ---- Classic-menus slice 5: missions / factions / diary ----
@@ -1798,28 +1811,27 @@ fn diary_kill_hook_and_scores() {
     assert_eq!(state(&world), "Gameplay");
 }
 
-/// Interim Modern (slice-5 states): Classic grid under
-/// global Modern, no MenuView/HudView publish — asserted
-/// explicitly, not a Modern-equivalence claim.
+/// M6+M7: Missions/Factions/Diary publish Modern
+/// MenuView + seated HUD (Classic grids above unchanged).
 #[test]
-fn interim_modern_missions_factions_diary_use_classic_grid() {
-    for (opener, want, token) in [
-        ('M', "Missions", "Your missions"),
-        ('#', "Factions", "YOUR FACTION"),
-        (')', "Diary", "pages: 0"),
+fn modern_missions_factions_diary_publish() {
+    for (opener, want, menu_id) in [
+        ('M', "Missions", "missions"),
+        ('#', "Factions", "factions"),
+        (')', "Diary", "diary"),
     ] {
         let (mut world, reg) = build_lab(MenuStyle::Modern);
         let msgs = world.apply_input(&reg, &key(opener));
         assert_eq!(state(&world), want, "{opener}: {:?}", rows(&world));
         assert!(
-            !msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))),
-            "no MenuView for interim {want}"
+            msgs.iter().any(|m| matches!(m, MessageT::MenuView(v)
+                if v.menu_id.as_deref() == Some(menu_id))),
+            "MenuView {menu_id} for Modern {want}"
         );
         assert!(
-            !msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
-            "no HudView seating for interim {want}"
+            msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
+            "HudView seated for Modern {want}"
         );
-        assert!(contains(&world, token), "{want}: {:?}", rows(&world));
         drive(&mut world, &reg, "q");
         assert_eq!(state(&world), "Gameplay");
     }
@@ -2296,29 +2308,31 @@ fn sort_armor_tabs_change_side_hide_assign_invlets_help() {
     assert_eq!(state(&world), "Gameplay");
 }
 
-/// Interim Modern (slice-6 states): Classic grid under
-/// global Modern, no MenuView/HudView publish.
+/// M3 Modern (slice-6 states): Bionics/Mutations/
+/// Medical/BodyStatus publish MenuView + seated HUD;
+/// Modern `+` routes to Equipment (sort armor folds
+/// into M2b). Classic legs above are unchanged.
 #[test]
-fn interim_modern_slice6_use_classic_grid() {
-    for (opener, want, token) in [
-        ('p', "Bionics", "Bionic Power:"),
-        ('[', "Mutations", "Mutations"),
-        ('N', "Medical", "HEALTH"),
-        ('{', "BodyStatus", "Body status"),
-        ('+', "SortArmor", "Sort Armor"),
+fn modern_m3_slice6_publish_and_plus_routes_equipment() {
+    for (opener, want, menu_id) in [
+        ('p', "Bionics", "bionics"),
+        ('[', "Mutations", "mutations"),
+        ('N', "Medical", "medical"),
+        ('{', "BodyStatus", "medical"),
+        ('+', "Equipment", "equipment"),
     ] {
         let (mut world, reg) = build_lab(MenuStyle::Modern);
         let msgs = world.apply_input(&reg, &key(opener));
         assert_eq!(state(&world), want, "{opener}: {:?}", rows(&world));
+        let published = msgs.iter().find_map(|m| match m {
+            MessageT::MenuView(v) => v.menu_id.clone(),
+            _ => None,
+        });
+        assert_eq!(published.as_deref(), Some(menu_id), "M3 publish {want}");
         assert!(
-            !msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))),
-            "no MenuView for interim {want}"
+            msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
+            "HUD seating for {want}"
         );
-        assert!(
-            !msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
-            "no HudView seating for interim {want}"
-        );
-        assert!(contains(&world, token), "{want}: {:?}", rows(&world));
         drive(&mut world, &reg, "q");
         assert_eq!(state(&world), "Gameplay", "{want} q closes");
     }
@@ -2591,28 +2605,27 @@ fn zones_personal_reorder_and_edit() {
     assert_eq!(world.game_turn, turn, "zones edits are not turns");
 }
 
-/// Interim Modern (slice 7): Construction and Zones
-/// render the Classic grid under global Modern with no
-/// MenuView/HudView publish — explicit interim behaviour,
-/// not Modern equivalence.
+/// M4 Modern (mockups 09/10): Construction and Zones
+/// publish their MenuView + seated HUD under global
+/// Modern; Classic legs above are unchanged.
 #[test]
-fn interim_modern_slice7_use_classic_grid() {
-    for (opener, want, token) in [
-        ('*', "Construction", "Construction"),
-        ('Y', "Zones", "Zones manager"),
+fn modern_m4_slice7_publish() {
+    for (opener, want, menu_id) in [
+        ('*', "Construction", "construction"),
+        ('Y', "Zones", "zones"),
     ] {
         let (mut world, reg) = build_lab(MenuStyle::Modern);
         let msgs = world.apply_input(&reg, &key(opener));
         assert_eq!(state(&world), want, "{opener}: {:?}", rows(&world));
+        let published = msgs.iter().find_map(|m| match m {
+            MessageT::MenuView(v) => v.menu_id.clone(),
+            _ => None,
+        });
+        assert_eq!(published.as_deref(), Some(menu_id), "M4 publish {want}");
         assert!(
-            !msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))),
-            "no MenuView for interim {want}"
+            msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
+            "HUD seating for {want}"
         );
-        assert!(
-            !msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
-            "no HudView seating for interim {want}"
-        );
-        assert!(contains(&world, token), "{want}: {:?}", rows(&world));
         world.apply_input(&reg, &code(KEY_ESCAPE));
         assert_eq!(state(&world), "Gameplay", "{want} Esc closes");
     }
@@ -3220,12 +3233,12 @@ fn colors_manager_apply_template_and_base() {
     assert_eq!(world.game_turn, turn, "colors are never a turn");
 }
 
-/// Interim Modern (slice 8): every manager renders the
-/// Classic grid under global Modern with no
-/// MenuView/HudView publish, opened through the command
-/// palette (mouse mechanism), Esc returns to Gameplay.
+/// M7 Modern hub: every manager publishes the hub
+/// MenuView + seated HUD under global Modern, opened
+/// through the command palette (entry path preserved,
+/// lands on its tab), Esc returns to Gameplay.
 #[test]
-fn interim_modern_slice8_managers_use_classic_grid() {
+fn modern_managers_hub_publish() {
     for (query, want, token) in [
         ("auto pickup", "AutoPickup", "Auto pickup manager"),
         ("safe mode", "Safemode", "Safe mode manager"),
@@ -3239,14 +3252,15 @@ fn interim_modern_slice8_managers_use_classic_grid() {
         let msgs = world.apply_input(&reg, &code(KEY_ENTER));
         assert_eq!(state(&world), want, "{query}: {:?}", rows(&world));
         assert!(
-            !msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))),
-            "no MenuView for interim {want}"
+            msgs.iter().any(|m| matches!(m, MessageT::MenuView(v)
+                if v.menu_id.as_deref() == Some("managers"))),
+            "hub MenuView for Modern {want}"
         );
         assert!(
-            !msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
-            "no HudView seating for interim {want}"
+            msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
+            "HudView seated for Modern {want}"
         );
-        assert!(contains(&world, token), "{want}: {:?}", rows(&world));
+        let _ = token;
         world.apply_input(&reg, &code(KEY_ESCAPE));
         assert_eq!(state(&world), "Gameplay", "{want} Esc closes");
     }
@@ -3538,21 +3552,20 @@ fn aim_out_of_range_refused() {
     assert_eq!(carried_count(&world, &reg, "9mm"), 12, "no round spent");
 }
 
-/// Interim Modern: aim keys/state are shared and work,
-/// but no aim display is added to the Modern targeting
-/// grid (the Classic panel owns it this slice).
+/// M2 Modern: aim insets display steadiness/turns (no
+/// hit%); aim keys/state shared with Classic.
 #[test]
-fn aim_modern_shared_state_no_display() {
+fn aim_modern_shared_state_with_display() {
     let (mut world, reg) = build_yard(MenuStyle::Modern);
     open_fire_on_zombie(&mut world, &reg);
     assert!(contains(&world, "Weapon: Glock"), "{:?}", rows(&world));
-    assert!(!contains(&world, "Steadiness"), "Modern: no aim display");
-    assert!(!contains(&world, "Dispersion"), "Modern: no aim display");
+    assert!(contains(&world, "Steadiness"), "Modern aim insets: {:?}", rows(&world));
+    assert!(!contains(&world, "Hit chance"), "Modern omits hit%");
     let turn = world.game_turn;
     drive(&mut world, &reg, ".");
     assert_eq!(world.game_turn, turn + 1, "Modern aim costs a turn");
     assert_eq!(state(&world), "Targeting");
-    assert!(!contains(&world, "Steadiness"), "Modern: still no aim display");
+    assert!(contains(&world, "Steadiness: 75%"), "Modern steadiness updates: {:?}", rows(&world));
     let (_, _, hp0) = zombie(&world, &reg);
     drive(&mut world, &reg, "a");
     assert_eq!(state(&world), "Gameplay", "Modern aimed shot resolves");
@@ -3652,8 +3665,8 @@ fn aim_unaimed_shot_misses_seeded() {
 // POINTS/SCENARIO/PROFESSION/BACKGROUND/STATS/TRAITS/SKILLS/
 // DESCRIPTION (Tab/Shift+Tab), finishing with Tab on DESCRIPTION
 // (query_yn). Load/Tutorial stay display-only (save system
-// excluded). Interim Modern: the new states render the Classic
-// grid under global Modern with no MenuView/HudView publish.
+// excluded). M8 Modern: step-tab chargen + worldgen documents
+// publish MenuView/HudView; Classic grid is the parity oracle.
 // ---------------------------------------------------------------------
 
 const KEY_UP10: i32 = 0x1012;
@@ -3995,16 +4008,26 @@ fn play_now_and_world_tab_and_templates() {
 }
 
 #[test]
-fn interim_modern_slice10_classic_grid_no_publish() {
+fn modern_slice10_worldgen_chargen_publish() {
+    // M8: interim removed — Modern worldgen/chargen
+    // publish MenuView + seated HudView (mockups
+    // 20/21); the Classic grid still renders beneath
+    // (parity oracle), the engine draws the document.
     let (mut world, reg) = build_menu(MenuStyle::Modern);
     drive(&mut world, &reg, "n");
     let msgs = world.apply_input(&reg, &code(KEY_ENTER));
-    assert_eq!(state(&world), "WorldGen", "Modern New Game enters worldgen interim");
+    assert_eq!(state(&world), "WorldGen", "Modern New Game enters worldgen");
     assert!(contains(&world, "< Create World >"), "Classic grid: {:?}", rows(&world));
     assert!(
-        !msgs.iter().any(|m| matches!(m, MessageT::MenuView(_) | MessageT::HudView(_))),
-        "interim: no MenuView/HudView publish: {msgs:?}"
+        msgs.iter().any(|m| matches!(m, MessageT::MenuView(_)))
+            && msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
+        "M8: MenuView/HudView publish: {msgs:?}"
     );
+    let view = msgs.iter().find_map(|m| match m {
+        MessageT::MenuView(v) => Some(&**v),
+        _ => None,
+    }).expect("worldgen MenuView");
+    assert_eq!(view.menu_id.as_deref(), Some("worldgen"));
     finish_worldgen(&mut world, &reg);
     assert!(contains(&world, "[POINTS]"), "chargen Classic grid under Modern: {:?}", rows(&world));
 }
@@ -4404,17 +4427,27 @@ fn dialogue_mission_offer_accept_and_turn_in() {
     assert!(world.factions.get("free_merchants").unwrap().known_by_u, "faction known");
 }
 
-/// Interim Modern: chat/dialogue/trade render the Classic
-/// grid under global Modern, no MenuView/HudView (the slice
-/// 1-10 interim rule; NPC buttons are Modern presentation
-/// later, mockup-gated).
+/// M6: chat/dialogue/trade publish Modern MenuView +
+/// seated HUD (mockup 22; Classic grids above unchanged).
 #[test]
-fn interim_modern_dialogue_uses_classic_grid() {
+fn modern_dialogue_publishes_menu_view() {
     let (mut world, reg) = build_npc_lab(MenuStyle::Modern);
-    drive(&mut world, &reg, "Ct");
+    let msgs = world.apply_input(&reg, &key('C'));
+    assert_eq!(state(&world), "ChatMenu");
+    assert!(
+        msgs.iter().any(|m| matches!(m, MessageT::MenuView(v)
+            if v.menu_id.as_deref() == Some("chat"))),
+        "chat MenuView"
+    );
+    assert!(msgs.iter().any(|m| matches!(m, MessageT::HudView(_))), "HUD seated");
+    let msgs = world.apply_input(&reg, &key('t'));
     assert_eq!(state(&world), "Dialogue");
-    assert!(contains(&world, "Dialogue: Mara Voss"), "{:?}", rows(&world));
-    assert!(world.ui.menu_view().is_none(), "no MenuView publish (interim)");
+    assert!(
+        msgs.iter().any(|m| matches!(m, MessageT::MenuView(v)
+            if v.menu_id.as_deref() == Some("dialogue"))),
+        "dialogue MenuView"
+    );
+    assert!(msgs.iter().any(|m| matches!(m, MessageT::HudView(_))), "HUD seated");
     world.apply_input(&reg, &code(KEY_ESCAPE));
     assert_eq!(state(&world), "Gameplay");
 }
@@ -4488,9 +4521,12 @@ fn debug_entry_action_menu_palette_and_mode_toggle() {
     assert!(contains(&world, "Debug menu"), "palette lists debug: {:?}", rows(&world));
     world.apply_input(&reg, &code(KEY_ENTER));
     assert_eq!(state(&world), "DebugMenu", "{:?}", rows(&world));
-    // Interim Modern: Classic grid, no MenuView/HudView.
+    // M9 Modern: debug document publishes MenuView+HUD;
+    // Classic grid mirror still built underneath.
     assert!(contains(&world, "Debug Functions"), "Classic grid under Modern");
-    assert!(world.ui.menu_view().is_none(), "no MenuView publish (interim)");
+    let msgs = world.ui_messages(&reg);
+    assert!(msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))), "M9 debug publishes");
+    assert!(msgs.iter().any(|m| matches!(m, MessageT::HudView(_))), "M9 debug HUD");
     world.apply_input(&reg, &code(KEY_ESCAPE));
     assert_eq!(state(&world), "Gameplay");
 }
@@ -4931,7 +4967,7 @@ fn editmap_sprite_ids_publish_with_fallbacks() {
     let table = view.cells.iter().find(|c| c.pos == [5, 4, 0]).expect("table cell in window");
     assert_eq!(table.furniture_id, "f_table");
     assert_eq!(table.sprite_id, "f_table", "furniture is the topmost sprite");
-    // Interim Modern: Classic grid, no publish.
+    // M9 Modern: editmap document publishes MenuView+HUD.
     let (mut world, reg) = build_lab(MenuStyle::Modern);
     open_debug(&mut world, &reg);
     let msgs = {
@@ -4940,8 +4976,8 @@ fn editmap_sprite_ids_publish_with_fallbacks() {
     };
     assert_eq!(state(&world), "EditMap");
     assert!(contains(&world, "Map editor"), "Classic grid under Modern: {:?}", rows(&world));
-    assert!(!msgs.iter().any(|m| matches!(m, MessageT::MenuView(_) | MessageT::HudView(_))), "interim: no publish");
-    assert!(world.ui.menu_view().is_none());
+    assert!(msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))), "M9 editmap publishes");
+    assert!(msgs.iter().any(|m| matches!(m, MessageT::HudView(_))), "M9 editmap HUD");
 }
 
 /// Help lists the new contexts honestly (unbound debug
@@ -5190,7 +5226,7 @@ fn minigame_entry_via_apply_and_exit_spends_15_minutes() {
 /// TOGGLE in Lights On). Interim Modern: Classic grid,
 /// no MenuView/HudView publish.
 #[test]
-fn minigame_minesweeper_lightson_ui_and_interim_modern() {
+fn minigame_minesweeper_lightson_ui_and_modern_publish() {
     let (mut world, reg) = build_lab(MenuStyle::Classic);
     add_item(&mut world, &reg, "portable_game", 1);
     let turn = world.game_turn;
@@ -5230,7 +5266,7 @@ fn minigame_minesweeper_lightson_ui_and_interim_modern() {
     assert_eq!(state(&world), "Gameplay");
     assert_eq!(world.game_turn, turn + 1800);
 
-    // Interim Modern: Classic grid under Modern, no publish.
+    // M9 Modern: minigame document publishes MenuView+HUD.
     let (mut world, reg) = build_lab(MenuStyle::Modern);
     add_item(&mut world, &reg, "portable_game", 1);
     drive(&mut world, &reg, "a");
@@ -5239,10 +5275,13 @@ fn minigame_minesweeper_lightson_ui_and_interim_modern() {
     assert_eq!(state(&world), "GameChoice");
     assert!(contains(&world, "What do you want to play?"), "Classic grid under Modern");
     assert!(
-        !msgs.iter().any(|m| matches!(m, MessageT::MenuView(_) | MessageT::HudView(_))),
-        "interim: no publish"
+        msgs.iter().any(|m| matches!(m, MessageT::MenuView(_))),
+        "M9 game choice publishes"
     );
-    assert!(world.ui.menu_view().is_none());
+    assert!(
+        msgs.iter().any(|m| matches!(m, MessageT::HudView(_))),
+        "M9 game choice HUD"
+    );
     drive(&mut world, &reg, "3");
     assert_eq!(state(&world), "Sokoban");
     assert!(contains(&world, "Sokoban"), "Classic grid under Modern: {:?}", rows(&world));

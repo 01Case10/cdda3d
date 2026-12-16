@@ -39,9 +39,10 @@
 //! state; scores are display-only) — declared here and
 //! in the Info/Game reasons where relevant.
 //!
-//! Interim Modern rule: DebugMenu / DebugMode /
-//! DebugPick / EditMap are Classic-interim states
-//! (Classic grid under Modern, no MenuView/HudView).
+//! M9: DebugMenu / DebugMode / DebugPick / EditMap
+//! publish the Modern debug document (mockup 23,
+//! tabs Debug/Edit map/Wish) with HUD seated; Classic
+//! grids unchanged.
 
 /// Debug-mode state (CDDA `debug_mode` global +
 /// `debugmode::debug_filter` set, debug.h/debug.cpp).

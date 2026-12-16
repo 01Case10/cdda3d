@@ -438,6 +438,40 @@ impl WorldOptions {
     }
 }
 
+
+/// Modern worldgen (M8, mockup 21): one advanced row's
+/// category tab, description, allowed range/step, and
+/// whether game start honors it (module docs' split).
+/// Ranges/steps are `advanced_adjust`'s clamps verbatim;
+/// CDDA's options.cpp help texts are not imported in
+/// the def corpus, so descriptions state the sim's real
+/// semantics instead of inventing CDDA prose (declared).
+pub struct AdvancedInfo {
+    pub category: &'static str,
+    pub description: &'static str,
+    pub range: &'static str,
+    pub honored: bool,
+}
+pub const ADVANCED_INFO: &[AdvancedInfo] = &[
+    AdvancedInfo { category: "World", description: "What happens to the world when the character dies (WORLD_END).", range: "Reset / Delete / Query / Keep", honored: false },
+    AdvancedInfo { category: "Monsters", description: "Zombie hordes wander the overmap toward noise (WANDER_SPAWNS).", range: "On / Off", honored: false },
+    AdvancedInfo { category: "World", description: "Start surrounded by zombies (BLACK_ROAD): honored, zombies spawn around the start.", range: "On / Off", honored: true },
+    AdvancedInfo { category: "World", description: "Character point pools offered on the chargen POINTS tab (CHARACTER_POINT_POOLS): honored.", range: "Survivor / Legacy Multipool / Any", honored: true },
+    AdvancedInfo { category: "World", description: "Requirement-gated professions/scenarios stay hidden until unlocked (META_PROGRESS): honored as hiding.", range: "On / Off", honored: true },
+    AdvancedInfo { category: "Cities", description: "City size (CITY_SIZE). The scene map is fixed, so this is state only.", range: "0 to 16, step 1", honored: false },
+    AdvancedInfo { category: "Cities", description: "Distance between cities (CITY_SPACING). The scene map is fixed, so this is state only.", range: "0 to 8, step 1", honored: false },
+    AdvancedInfo { category: "Monsters", description: "Monster spawn density (SPAWN_DENSITY): honored, scales the scene monster population.", range: "0 to 50, step 0.1", honored: true },
+    AdvancedInfo { category: "Items", description: "Item spawn rate (ITEM_SPAWNRATE): honored, scales ground stack counts.", range: "0.01 to 10, step 0.05", honored: true },
+    AdvancedInfo { category: "World", description: "Random NPC spawn interval (NPC_SPAWNTIME). No NPC spawn system yet, so this is state only.", range: "0 to 100, step 0.5", honored: false },
+    AdvancedInfo { category: "Monsters", description: "Monster speed (MONSTER_SPEED): honored, drives the creature-tick cadence.", range: "1% to 1000%, step 5%", honored: true },
+    AdvancedInfo { category: "Monsters", description: "Monster resilience (MONSTER_RESILIENCE): honored, scales monster HP.", range: "1% to 1000%, step 5%", honored: true },
+    AdvancedInfo { category: "Monsters", description: "Evolution inverse multiplier. No evolution system yet, so this is state only.", range: "0 to 100, step 0.05", honored: false },
+    AdvancedInfo { category: "World", description: "Season length in days (SEASON_LENGTH). State only for now.", range: "14 to 127, step 1", honored: false },
+    AdvancedInfo { category: "World", description: "Construction time scaling (CONSTRUCTION_SCALING). State only for now.", range: "0% to 1000%, step 5%", honored: false },
+    AdvancedInfo { category: "World", description: "Eternal season (ETERNAL_SEASON). State only for now.", range: "On / Off", honored: false },
+    AdvancedInfo { category: "World", description: "World seed (sim-only; CDDA has no user seed): honored, reseeds the world RNG at game start.", range: "any integer, step 1", honored: true },
+];
+
 /// A calendar date (scenario start_of_* shape).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CalDate {
@@ -990,4 +1024,14 @@ pub enum NewGameAction {
     DeleteTemplate(String),
     /// World-manage uilist entry (hotkeys m/s/t/c/d/r).
     ManageWorld(usize),
+    /// M8 Modern step reset (mockup 20 detail button):
+    /// reset one Classic chargen tab's choices to the
+    /// default build's (tab index 0..=7). Mouse-only
+    /// convenience over the same build state; Classic
+    /// keys are unchanged.
+    ResetChargenStep(usize),
+    /// M8 Modern randomize for the STATS / SKILLS steps
+    /// (list tabs randomize with Classic `*`).
+    RandomizeStats,
+    RandomizeSkills,
 }

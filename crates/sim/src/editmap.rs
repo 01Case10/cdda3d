@@ -43,8 +43,10 @@
 //! compositing in the engine UI-frame draw (resolve
 //! sprite_id -> sprite_fallback -> glyph through the
 //! tileset tile_config, cursor/shape highlight over).
-//! Until then the Classic glyph grid renders in both
-//! styles (interim rule).
+//! M9: the Modern editmap document carries these cells
+//! as a MenuGrid (terrain base + furniture/trap/creature
+//! overlays, glyph fallback); Classic glyph grid
+//! unchanged.
 
 /// CDDA `shapetype` (editmap.h) plus the single point
 /// (`select_shape`'s Point entry clears to one tile).

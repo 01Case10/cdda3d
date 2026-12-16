@@ -70,7 +70,7 @@ main.rem-side {
 }
 .rem-btn:hover { background: #2f4f7f; }
 .rem-btn.primary { background: #2f4f7f; }
-.rem-tabs { display: flex; flex-direction: row; margin-bottom: 12px; }
+.rem-tabs { display: flex; flex-direction: row; flex-wrap: wrap; margin-bottom: 12px; }
 .rem-tab {
   padding: 6px 12px;
   margin-right: 6px;
@@ -104,3 +104,279 @@ main.rem-side {
 .rem-time { color: #8ac8ff; min-width: 110px; }
 .rem-footer { color: #96968e; margin-top: 14px; line-height: 1.4; }
 .rem-text { white-space: pre-wrap; line-height: 1.4; color: #c8c8be; }
+
+/* M1 Help (mockup 12) + List items (mockup 11):
+   list panel + detail pane over the live world. */
+main.m1-wrap {
+  display: flex;
+  flex-direction: row;
+  justify-content: center;
+  margin-top: 40px;
+}
+.m1-list { width: 560px; }
+.m1-detail { width: 300px; margin-left: 14px; }
+.m1-heading {
+  color: #6fc3ff;
+  font-weight: bold;
+  padding: 8px 10px 4px 10px;
+}
+.m1-heading:hover { background: #24344a; }
+.m1-key { color: #96968e; min-width: 130px; text-align: right; }
+.m1-col { color: #96968e; min-width: 110px; text-align: right; }
+.m1-row-disabled { color: #6a6a62; }
+.rem-btn.disabled { color: #6a6a62; border-color: #3a4452; }
+.rem-btn.disabled:hover { background: #1c2432; }
+.m1-detail-title {
+  color: #ffffff;
+  font-size: 19px;
+  font-weight: bold;
+  margin-bottom: 8px;
+}
+.m1-detail-desc { color: #c8c8be; line-height: 1.4; margin-bottom: 12px; }
+.m1-stat { display: flex; flex-direction: row; padding: 2px 0; }
+.m1-stat .grow { flex-grow: 1; }
+.m1-note { color: #e0a83c; line-height: 1.4; margin-top: 12px; }
+.m1-btns { display: flex; flex-direction: column; margin-top: 14px; }
+.m1-btns .rem-btn { margin-right: 0; margin-bottom: 8px; }
+
+/* M3 Bionics (mockup 05) / Mutations (06) / Medical (07):
+   status column, row detail, HP + power bars. */
+.m3-status { color: #96968e; min-width: 92px; text-align: right; }
+.m3-status.m3-on { color: #7ee08a; font-weight: bold; }
+.m3-status.m3-good { color: #7ee08a; }
+.m3-status.m3-bad { color: #ff8a8a; }
+.m3-row-detail { color: #96968e; font-size: 13px; }
+.m3-bar-track {
+  display: inline-block;
+  width: 150px;
+  height: 10px;
+  background: #1c2432;
+  border: 1px solid #3a4452;
+  border-radius: 3px;
+  margin: 4px 10px 0 10px;
+}
+.m3-bar {
+  display: block;
+  height: 10px;
+  background: #4a9e57;
+  border-radius: 2px;
+}
+.m3-bar-mid { background: #c8a83c; }
+.m3-bar-low { background: #c84a3c; }
+.m3-bar-power { background: #3c8ac8; }
+
+/* M4 Construction (mockup 09) / Zones (mockup 10):
+   verdict line, footprint preview cells. */
+.m4-verdict {
+  font-weight: bold;
+  padding: 6px 10px;
+  border-radius: 4px;
+  margin-bottom: 10px;
+}
+.m4-verdict-ok { background: #1e3a24; color: #7ee08a; }
+.m4-verdict-bad { background: #3a1e1e; color: #ff8a8a; }
+.m4-footprint-row {
+  font-family: monospace;
+  font-size: 17px;
+  line-height: 1.25;
+  padding-left: 10px;
+}
+.m4-cell { color: #96968e; padding: 0 2px; }
+.m4-cell-zone { background: #2f4f7f; color: #ffffff; }
+.m4-cell-player { background: #e0a83c; color: #121218; font-weight: bold; }
+
+.m4-zones-detail .m1-btns {
+  flex-direction: row;
+  flex-wrap: wrap;
+  width: 100%;
+}
+.m4-zones-detail .m1-btns .rem-btn {
+  width: 100px;
+  margin-right: 8px;
+}
+
+/* M5 Overmap (mockup 01) + MenuGrid surfaces: sprite
+   grid left, cursor detail + legend/overlays right;
+   zones footprint grid reuses the cell classes. */
+.m5-map-panel { width: 660px; }
+.m5-side { display: flex; flex-direction: column; margin-left: 14px; }
+.m5-side .m1-detail { margin-left: 0; width: 340px; }
+.m5-panels { width: 340px; margin-top: 14px; }
+.m5-grid { display: flex; flex-direction: column; }
+.m5-grid-row { display: flex; flex-direction: row; }
+.m5-cell {
+  position: relative;
+  background: #1a1a20;
+  color: #96968e;
+  text-align: center;
+  overflow: hidden;
+}
+.m5-cell:hover { background: #24344a; }
+.m5-cell.selected { outline: 2px solid #ffffff; }
+.m5-cell.danger-area { background: #5a1e1e; }
+.m5-cell.danger-area .m5-cell-img { opacity: 0.85; }
+.m5-cell.zone { background: #2f4f7f; }
+.m5-cell.zone .m5-cell-img { opacity: 0.8; }
+.m5-cell.player { color: #ffffff; font-weight: bold; }
+.m5-cell-img { display: block; image-rendering: pixelated; }
+.m5-glyph { font-family: monospace; font-size: 18px; line-height: 1.6; }
+.m5-cell.field .m5-glyph { color: #a87f4f; }
+.m5-cell.forest .m5-glyph, .m5-cell.forest_thick .m5-glyph { color: #4a9e57; }
+.m5-cell.forest_water .m5-glyph { color: #3cc8c8; }
+.m5-cell.river .m5-glyph { color: #3c8ac8; }
+.m5-cell.road .m5-glyph { color: #8a8a8a; }
+.m5-cell.house_01 .m5-glyph { color: #7ee08a; }
+.m5-cell.unexplored .m5-glyph { color: #4a4a52; }
+.m5-cell.cave .m5-glyph, .m5-cell.solid_earth .m5-glyph { color: #a87f4f; }
+.m5-badge {
+  position: absolute;
+  color: #e0c83c;
+  font-weight: bold;
+  font-size: 14px;
+}
+.m5-legend-row {
+  display: flex;
+  flex-direction: row;
+  padding: 2px 10px;
+  line-height: 1.4;
+}
+.m5-swatch {
+  width: 24px;
+  height: 24px;
+  margin-right: 10px;
+  image-rendering: pixelated;
+  background: #1a1a20;
+  text-align: center;
+}
+.m5-toggle { padding: 3px 10px; }
+.m5-map-panel .m1-heading { padding-top: 8px; }
+.m5-legend-row { display: inline-flex; padding: 2px 8px 2px 0; }
+.m5-detail-inner .rem-btn { padding: 4px 9px; font-size: 13px; }
+.m5-panels .rem-row.m5-toggle {
+  display: inline-flex;
+  width: 150px;
+  padding: 2px 6px;
+  font-size: 13px;
+}
+.m5-panels .m1-col { min-width: 30px; }
+.m5-legend, .m5-toggles {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+.m5-legend .m5-legend-row { width: 190px; }
+.m5-toggles .rem-row.m5-toggle { width: 155px; }
+
+/* M6 Society (mockups 03/04/22): empty states, speech
+   panel, two-pane trade. */
+.m6-empty { padding: 10px; font-size: 16px; }
+.m6-speech-panel {
+  background: #1c2432;
+  border: 1px solid #3a4452;
+  border-radius: 4px;
+  padding: 8px 12px;
+  margin-bottom: 10px;
+}
+.m6-speech { padding: 3px 0; line-height: 1.4; }
+.m6-trade { width: 640px; }
+.m6-trade-panes { display: flex; flex-direction: row; }
+.m6-trade-pane { width: 300px; margin-right: 12px; }
+.m6-trade-pane.m6-pane-focused { border-color: #e0a83c; }
+
+/* M7 Managers hub (mockup 13) + Diary (mockup 14):
+   scope subtabs, section heading, color swatch,
+   diary entry text wrapping. */
+.m7-subtabs { margin-bottom: 8px; }
+.m7-subtabs .rem-tab { padding: 4px 10px; font-size: 13px; }
+.m7-heading {
+  color: #6fc3ff;
+  font-weight: bold;
+  padding: 8px 10px 4px 10px;
+}
+.m7-swatch {
+  display: inline-block;
+  width: 18px;
+  height: 18px;
+  margin-right: 10px;
+  border: 1px solid #5a6a7a;
+  border-radius: 3px;
+}
+.m7-diary-detail .m1-detail-desc { white-space: pre-wrap; }
+.m7-mgr-detail { width: 340px; }
+.m7-mgr-detail .m1-btns .rem-btn {
+  width: 140px;
+  padding: 5px 8px;
+  margin-right: 6px;
+  margin-bottom: 6px;
+  font-size: 13px;
+}
+
+/* M8 Chargen (mockup 20) + Worldgen (mockup 21):
+   points header, inline steppers, stat bars. */
+.m8-points { color: #6fc3ff; font-size: 15px; }
+.m8-stepper {
+  display: inline-block;
+  padding: 1px 7px;
+  margin: 0 4px;
+  border: 1px solid #3a4452;
+  border-radius: 3px;
+  color: #c8d4e4;
+}
+.m8-stepper:hover { background: #24344a; color: #ffffff; }
+.m8-value { display: inline-block; min-width: 44px; text-align: center; }
+.m8-bar {
+  display: inline-block;
+  width: 150px;
+  height: 10px;
+  margin-left: 10px;
+  border: 1px solid #3a4452;
+  vertical-align: middle;
+}
+.m8-bar-fill { display: block; height: 100%; background: #4da3e8; }
+.m8-detail { width: 340px; }
+.m8-detail .m1-btns .rem-btn {
+  width: 150px;
+  padding: 5px 8px;
+  margin-right: 6px;
+  margin-bottom: 6px;
+  font-size: 13px;
+}
+
+/* M9 Debug/editmap/wish (mockup 23) + minigames
+   (mockups 24-26): board glyph/class cells, editmap
+   target/player/unseen, wrapped detail verbs. */
+.m9-detail { width: 340px; }
+.m9-detail .m1-btns { flex-direction: row; flex-wrap: wrap; width: 100%; }
+.m9-detail .m1-btns .rem-btn {
+  width: 128px;
+  padding: 5px 8px;
+  margin-right: 6px;
+  margin-bottom: 6px;
+  font-size: 13px;
+}
+.m9-edit { color: #ffffff; }
+.m9-board-panel .m5-grid { justify-content: center; }
+.m5-cell.edit-cell.target { background: #2f4f7f; }
+.m5-cell.edit-cell.player { color: #ffffff; font-weight: bold; }
+.m5-cell.edit-cell.unseen { opacity: 0.35; }
+.m5-cell.edit-cell.void { background: #0a0a0e; }
+.m5-cell.game-cell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: bold;
+  border: 1px solid #2a2a34;
+}
+.m5-cell.sokoban-wall { background: #4a4a58; color: #d2d2c8; }
+.m5-cell.sokoban-floor { background: #16161e; }
+.m5-cell.sokoban-crate { background: #6a4a22; color: #ffd88a; }
+.m5-cell.sokoban-crate-goal { background: #7a5a1e; color: #ffe9a8; }
+.m5-cell.sokoban-goal { background: #1e3a2a; color: #7ee08a; }
+.m5-cell.sokoban-player { background: #2f4f7f; color: #ffffff; }
+.m5-cell.mine-unknown { background: #2a3648; color: #8aa4c4; }
+.m5-cell.mine-flag { background: #5a3a1e; color: #ffb84a; }
+.m5-cell.mine-empty { background: #14141a; }
+.m5-cell.mine-number { background: #1a1a24; color: #6fc3ff; }
+.m5-cell.mine-bomb { background: #5a1e1e; color: #ff8a8a; }
+.m5-cell.lights-on { background: #c8a83c; color: #241c08; }
+.m5-cell.lights-off { background: #1a1a24; color: #6a6a78; }

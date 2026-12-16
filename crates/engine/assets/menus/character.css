@@ -138,3 +138,11 @@ main#character {
   margin-top: 14px;
 }
 .char-note { color: #e0a83c; margin-top: 12px; line-height: 1.35; }
+.verb-button {
+  border: 1px solid #5a6a7a;
+  border-radius: 4px;
+  padding: 9px 12px;
+  background: #141a22;
+  color: #d2d2c8;
+  margin-top: 14px;
+}

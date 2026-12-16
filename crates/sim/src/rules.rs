@@ -1157,6 +1157,17 @@ impl World {
     /// publishes nothing. Right-click row selection +
     /// Enter is engine-side (action + Enter key input),
     /// not here.
+    /// Replay one Classic key through the one input path
+    /// (detail buttons carrying that key; menu-action
+    /// twins funnel here so logic never duplicates).
+    fn replay_key(&mut self, reg: &DefRegistry, key_code: i32) -> Vec<MessageT> {
+        let mut input = InputT::default();
+        input.kind = InputKind::Key;
+        input.key_code = key_code;
+        input.pressed = true;
+        self.apply_input(reg, &input)
+    }
+
     fn apply_menu_action(
         &mut self,
         reg: &DefRegistry,
@@ -1217,6 +1228,97 @@ impl World {
                     } else {
                         false
                     }
+                } else if let Some(source) = match id {
+                    "uni-src-carried" => Some(crate::ui::InvSource::Carried),
+                    "uni-src-worn" => Some(crate::ui::InvSource::Worn),
+                    "uni-src-ground" => Some(crate::ui::InvSource::Ground),
+                    "uni-src-adjacent" => Some(crate::ui::InvSource::Adjacent),
+                    "uni-src-vehicle" => Some(crate::ui::InvSource::Vehicle),
+                    "uni-src-container" => {
+                        Some(crate::ui::InvSource::Container)
+                    }
+                    _ => None,
+                } {
+                    // M2 source picker + per-entry memory.
+                    self.ui.set_uni_source(source);
+                    self.ui.uni_remember_source('i', source);
+                    true
+                } else if id == "uni-equipment" {
+                    // M2b entry from the Worn source.
+                    self.ui.open_equipment(UiState::Inventory);
+                    true
+                } else if id == "uni-favorite" {
+                    let view = self.ui_view(reg);
+                    self.ui.sel_ensure(&view);
+                    match self.ui.cursor_source() {
+                        Some(src) => {
+                            let rows = match self.ui.uni_source() {
+                                crate::ui::InvSource::Ground => {
+                                    &view.ground_rows
+                                }
+                                crate::ui::InvSource::Adjacent => {
+                                    &view.adjacent_rows
+                                }
+                                crate::ui::InvSource::Vehicle => {
+                                    return Vec::new();
+                                }
+                                _ => &view.carried_rows,
+                            };
+                            match rows.get(src) {
+                                Some(row) if !row.item_id.is_empty() => {
+                                    let item_id = row.item_id.clone();
+                                    self.ui.toggle_item_favorite(&item_id);
+                                    true
+                                }
+                                _ => false,
+                            }
+                        }
+                        None => false,
+                    }
+                } else if id == "uni-pin" {
+                    let view = self.ui_view(reg);
+                    self.ui.uni_toggle_pin(&view)
+                } else if id == "uni-open-container" {
+                    return self.examine_contents_inventory(reg);
+                } else if id == "uni-container-back" {
+                    self.ui.close_contents();
+                    true
+                } else if id == "uni-repair" {
+                    if self.ui.uni_source().is_noncarried() {
+                        return Vec::new();
+                    }
+                    // M2 detail Repair: same execute_repair
+                    // dispatcher/costs/refusals as Classic;
+                    // the unified screen stays open.
+                    let view = self.ui_view(reg);
+                    self.ui.sel_ensure(&view);
+                    let Some(src) = self.ui.cursor_source() else {
+                        return Vec::new();
+                    };
+                    let Some(&(target_id, _)) =
+                        self.carried_items().get(src)
+                    else {
+                        return Vec::new();
+                    };
+                    let Some(offer) = self.repair_offer_for(reg, target_id)
+                    else {
+                        return Vec::new();
+                    };
+                    if offer.refusal.is_some() {
+                        let _ = self.execute_repair(reg, offer.tool_id, target_id);
+                        return self.ui_flush(reg);
+                    }
+                    return match self.execute_repair(reg, offer.tool_id, target_id) {
+                        Some(seconds) => {
+                            self.set_turn_seconds(
+                                seconds.clamp(1, 86_400) as i32,
+                            );
+                            let mut msgs = self.flush_turn(reg);
+                            msgs.extend(self.ui_flush(reg));
+                            msgs
+                        }
+                        None => self.ui_flush(reg),
+                    };
                 } else {
                     false
                 }
@@ -1302,6 +1404,23 @@ impl World {
                     input.key_code = '*' as i32;
                     input.pressed = true;
                     return self.apply_input(reg, &input);
+                } else if id == "craft-batch-plus" || id == "craft-batch-minus" {
+                    // M2 batch stepper (same batch mode `b`
+                    // cycles; size clamps 1..=50).
+                    let view = self.ui_view(reg);
+                    let size = self.ui.craft_batch_size();
+                    let next = if id == "craft-batch-plus" {
+                        size + 1
+                    } else {
+                        size.saturating_sub(1).max(1)
+                    };
+                    self.ui.craft_set_batch(&view, next)
+                } else if let Some(ri) = id
+                    .strip_prefix("craft-related-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    let view = self.ui_view(reg);
+                    self.ui.related_jump_to(&view, ri)
                 } else if let Some(n) = id
                     .strip_prefix("craft-row-")
                     .and_then(|n| n.parse::<usize>().ok())
@@ -1324,6 +1443,10 @@ impl World {
                     .or_else(|| id.strip_prefix("char-toggle-"))
                 {
                     self.ui.toggle_character_section(key)
+                } else if id == "char-equipment" {
+                    // M2b entry from the encumbrance tab.
+                    self.ui.open_equipment(UiState::Character);
+                    true
                 } else if let Some(part) = id
                     .strip_prefix("char-row-part-")
                     .or_else(|| id.strip_prefix("char-part-"))
@@ -1405,6 +1528,81 @@ impl World {
                 } {
                     let view = self.ui_view(reg);
                     self.ui.cycle_transfer_category(&view, side, delta)
+                } else if let Some(src) = id
+                    .strip_prefix("uni-worn-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    // Drop-worn directly: whole worn stack
+                    // through execute_transfer (unwears).
+                    let qty = self
+                        .carried_items()
+                        .get(src)
+                        .map(|&(_, n)| n as usize)
+                        .unwrap_or(0);
+                    if qty == 0 {
+                        false
+                    } else {
+                        return self.execute_transfer(
+                            reg,
+                            TransferSide::Inventory,
+                            src,
+                            qty,
+                        );
+                    }
+                } else if let Some(rest) = id.strip_prefix("uni-dest-") {
+                    // 3x3 destination picker click.
+                    let mut parts = rest.split('-');
+                    let dx = parts.next().and_then(|v| v.parse::<i32>().ok());
+                    // Negative coords encode as uni-dest--1-0:
+                    // reparse from the full id instead.
+                    let parsed = (|| {
+                        let tail = id.strip_prefix("uni-dest-")?;
+                        // dx,dy each -1/0/1: try splits.
+                        for (a, b) in [
+                            ("-1", "-1"), ("-1", "0"), ("-1", "1"),
+                            ("0", "-1"), ("0", "1"),
+                            ("1", "-1"), ("1", "0"), ("1", "1"),
+                        ] {
+                            if tail == format!("{a}-{b}") {
+                                return Some((
+                                    a.parse::<i32>().ok()?,
+                                    b.parse::<i32>().ok()?,
+                                ));
+                            }
+                        }
+                        None
+                    })();
+                    let _ = dx;
+                    match (parsed, self.player_pos()) {
+                        (Some((dx, dy)), Some(pos)) => {
+                            self.ui.set_transfer_target(Some([
+                                pos[0] + dx,
+                                pos[1] + dy,
+                                pos[2],
+                            ]));
+                            self.ui.set_uni_dest_armed(false);
+                            true
+                        }
+                        _ => false,
+                    }
+                } else if id == "uni-move-one" || id == "uni-move-stack" {
+                    let view = self.ui_view(reg);
+                    match self.ui.transfer_selected(&view) {
+                        Some((side, src, row)) => {
+                            let qty = if id == "uni-move-one" {
+                                1
+                            } else {
+                                row.count.max(1) as usize
+                            };
+                            return self.execute_transfer(reg, side, src, qty);
+                        }
+                        None => false,
+                    }
+                } else if id == "uni-move-some" {
+                    let view = self.ui_view(reg);
+                    self.ui.open_transfer_prompt(&view)
+                } else if id == "uni-move-all" {
+                    return self.transfer_take_all(reg);
                 } else if id == "tr-sort" {
                     let view = self.ui_view(reg);
                     self.ui.cycle_transfer_sort(&view)
@@ -1496,12 +1694,20 @@ impl World {
                             false
                         } else {
                             self.ui.set_sub_cursor(n);
-                            // Settings > Options opens on
-                            // click (Enter's path); other
-                            // entries select only.
-                            if self.ui.cursor()
+                            // Settings > Options/managers
+                            // and New Game / World entries
+                            // open on click (Enter's path,
+                            // the Classic grid click's
+                            // shape); Load/Tutorial stay
+                            // display-only (save excluded).
+                            if (self.ui.cursor()
                                 == crate::ui::TAB_SETTINGS
-                                && matches!(n, 0 | 2 | 3 | 4)
+                                && matches!(n, 0 | 2 | 3 | 4))
+                                || matches!(
+                                    self.ui.cursor(),
+                                    crate::ui::TAB_NEW_GAME
+                                        | crate::ui::TAB_WORLD
+                                )
                             {
                                 let mut input = InputT::default();
                                 input.kind = InputKind::Key;
@@ -1514,6 +1720,106 @@ impl World {
                         }
                     }
                     None => false,
+                }
+            }
+            // M1: Help + List items (global Modern only;
+            // Classic ignores every menu-action). Search
+            // clicks open filter entry through the `/` key
+            // path when not already editing (log shape);
+            // tabs/headings/rows are mouse-only selection;
+            // Help's "open that menu" executes through the
+            // centralized dispatcher, exactly the palette.
+            UiState::Help if self.ui.modern_remaining() => {
+                if id == "help-search" {
+                    if self.ui.help_filter().editing() {
+                        false
+                    } else {
+                        let mut input = InputT::default();
+                        input.kind = InputKind::Key;
+                        input.key_code = '/' as i32;
+                        input.pressed = true;
+                        return self.apply_input(reg, &input);
+                    }
+                } else if id == "help-open" {
+                    match self.ui.help_open_key() {
+                        Some(key) => {
+                            return self.execute_menu_action(
+                                reg,
+                                crate::ui::PaletteAction::Key(key),
+                            );
+                        }
+                        None => false,
+                    }
+                } else if let Some(tab) = match id {
+                    "help-tab-all" => Some(crate::ui::HelpTab::All),
+                    "help-tab-gameplay" => Some(crate::ui::HelpTab::Gameplay),
+                    "help-tab-menus" => Some(crate::ui::HelpTab::Menus),
+                    _ => None,
+                } {
+                    self.ui.set_help_tab(tab)
+                } else if let Some(ctx) = id.strip_prefix("help-heading-") {
+                    // Heading ids carry the lowercased
+                    // context; resolve against the table.
+                    match crate::ui::KEYBINDINGS
+                        .iter()
+                        .map(|(c, _, _, _)| *c)
+                        .find(|c| c.to_ascii_lowercase() == ctx)
+                    {
+                        Some(ctx) => self.ui.toggle_help_section(ctx),
+                        None => false,
+                    }
+                } else if let Some(n) = id
+                    .strip_prefix("help-row-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    if n < self.ui.help_rows().len() {
+                        self.ui.set_cursor(n);
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                }
+            }
+            UiState::ListItems if self.ui.modern_remaining() => {
+                if id == "list-search" {
+                    if self.ui.list_filter_editing() {
+                        false
+                    } else {
+                        let mut input = InputT::default();
+                        input.kind = InputKind::Key;
+                        input.key_code = '/' as i32;
+                        input.pressed = true;
+                        return self.apply_input(reg, &input);
+                    }
+                } else if let Some(tab) = match id {
+                    "list-tab-items" => Some(crate::ui::ListTab::Items),
+                    "list-tab-monsters" => Some(crate::ui::ListTab::Monsters),
+                    "list-tab-both" => Some(crate::ui::ListTab::Both),
+                    _ => None,
+                } {
+                    self.ui.set_list_tab(tab)
+                } else if id == "list-heading-items" {
+                    self.ui.toggle_list_section(false)
+                } else if id == "list-heading-monsters" {
+                    self.ui.toggle_list_section(true)
+                } else if let Some(n) = id
+                    .strip_prefix("list-row-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    let view = self.ui_view(reg);
+                    if n < self.ui.list_display_entries(&view).len() {
+                        self.ui.set_cursor(n);
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    // list-compare / list-walk: disabled
+                    // (Classic does not bind them) — a
+                    // click is an honest no-op.
+                    false
                 }
             }
             UiState::ContextMenu if self.ui.modern_selectors() => {
@@ -1530,6 +1836,1257 @@ impl World {
                     _ => false,
                 }
             }
+            // M2 two-source mode mouse dispatch.
+            UiState::AdvancedInventory if self.ui.modern_selectors() => {
+                if let Some(rest) = id.strip_prefix("uni-adv-") {
+                    if let Some(n) = rest
+                        .strip_prefix("left-")
+                        .and_then(|n| n.parse::<usize>().ok())
+                    {
+                        self.ui.adv_mouse_select(0, n)
+                    } else if let Some(n) = rest
+                        .strip_prefix("right-")
+                        .and_then(|n| n.parse::<usize>().ok())
+                    {
+                        self.ui.adv_mouse_select(1, n)
+                    } else if let Some(source) = match rest {
+                        "src-carried" => Some(crate::ui::AdvSource::Inventory),
+                        "src-worn" => Some(crate::ui::AdvSource::Worn),
+                        "src-ground" => Some(crate::ui::AdvSource::Tile(0, 0)),
+                        // M4: Adjacent = Around aggregate,
+                        // Vehicle = Classic dragged-vehicle
+                        // refusal, Container = cursor item.
+                        "src-adjacent" => Some(crate::ui::AdvSource::Around),
+                        "src-vehicle" => {
+                            Some(crate::ui::AdvSource::DraggedVehicle)
+                        }
+                        "src-container" => {
+                            Some(crate::ui::AdvSource::Container(0))
+                        }
+                        _ => None,
+                    } {
+                        let view = self.ui_view(reg);
+                        self.ui.adv_mouse_source(&view, source)
+                    } else {
+                        match id {
+                            "uni-adv-move-one" => {
+                                return self.execute_adv_action(
+                                    reg,
+                                    AdvAction::MoveSingle,
+                                )
+                            }
+                            "uni-adv-move-stack" => {
+                                return self.execute_adv_action(
+                                    reg,
+                                    AdvAction::MoveStack,
+                                )
+                            }
+                            "uni-adv-move-all" => {
+                                return self.execute_adv_action(
+                                    reg,
+                                    AdvAction::MoveAll,
+                                )
+                            }
+                            "uni-adv-move-some" => {
+                                return self.execute_adv_action(
+                                    reg,
+                                    AdvAction::MoveSome,
+                                )
+                            }
+                            _ => false,
+                        }
+                    }
+                } else {
+                    false
+                }
+            }
+            UiState::RepairSelect if self.ui.modern_selectors() => {
+                match id
+                    .strip_prefix("uni-repair-row-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    Some(n) => {
+                        self.ui.set_cursor(n);
+                        true
+                    }
+                    None => false,
+                }
+            }
+            UiState::CompareSelect | UiState::Compare
+                if self.ui.modern_selectors() =>
+            {
+                // Unified browse rows under compare states.
+                match id
+                    .strip_prefix("inv-row-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    Some(n) => {
+                        self.ui.set_cursor(n);
+                        true
+                    }
+                    None => false,
+                }
+            }
+            UiState::RelatedRecipes if self.ui.modern_selectors() => {
+                if let Some(ri) = id
+                    .strip_prefix("craft-related-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    let view = self.ui_view(reg);
+                    self.ui.related_jump_to(&view, ri)
+                } else if id == "craft-batch-plus" || id == "craft-batch-minus" {
+                    let view = self.ui_view(reg);
+                    let size = self.ui.craft_batch_size();
+                    let next = if id == "craft-batch-plus" {
+                        size + 1
+                    } else {
+                        size.saturating_sub(1).max(1)
+                    };
+                    self.ui.craft_set_batch(&view, next)
+                } else {
+                    false
+                }
+            }
+            // M2b Equipment clicks (Modern-only; Classic
+            // never enters the state). Slot/item selection
+            // is view state; candidates and buttons execute
+            // through execute_equipment_action.
+            UiState::Equipment if self.ui.modern_selectors() => {
+                if let Some(slug) = id.strip_prefix("eq-slot-") {
+                    match crate::ui::EQUIP_SLOTS
+                        .iter()
+                        .position(|(s, _)| *s == slug)
+                    {
+                        Some(slot) => self.ui.equip_select_slot(slot),
+                        None => false,
+                    }
+                } else if let Some(rest) = id.strip_prefix("eq-item-") {
+                    // eq-item-<slot-slug>-<carried source>
+                    let parsed = crate::ui::EQUIP_SLOTS
+                        .iter()
+                        .enumerate()
+                        .find_map(|(slot, (slug, _))| {
+                            rest.strip_prefix(&format!("{slug}-"))
+                                .and_then(|n| n.parse::<usize>().ok())
+                                .map(|src| (slot, src))
+                        });
+                    match parsed
+                        .and_then(|(slot, src)| {
+                            self.carried_items()
+                                .get(src)
+                                .map(|&(item_id, _)| (slot, item_id))
+                        }) {
+                        Some((slot, item_id)) => {
+                            self.ui.equip_select_item(slot, item_id)
+                        }
+                        None => false,
+                    }
+                } else if let Some(src) = id
+                    .strip_prefix("eq-cand-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    return self.execute_equipment_action(
+                        reg,
+                        crate::ui::EquipmentAction::Candidate { source: src },
+                    );
+                } else if id == "eq-keep" {
+                    self.ui.equip_keep()
+                } else if id == "eq-pin" {
+                    let view = self.ui_view(reg);
+                    self.ui.equip_toggle_pin(&view)
+                } else if let Some(action) = match id {
+                    "eq-take-off" => Some(crate::ui::EquipmentAction::TakeOffOnly),
+                    "eq-unwield" => Some(crate::ui::EquipmentAction::Unwield),
+                    "eq-layer-up" => Some(crate::ui::EquipmentAction::LayerUp),
+                    "eq-layer-down" => Some(crate::ui::EquipmentAction::LayerDown),
+                    "eq-auto-sort" => Some(crate::ui::EquipmentAction::AutoSort),
+                    "eq-repair" => Some(crate::ui::EquipmentAction::Repair),
+                    "eq-drop" => Some(crate::ui::EquipmentAction::DropSelected),
+                    _ => None,
+                } {
+                    return self.execute_equipment_action(reg, action);
+                } else {
+                    false
+                }
+            }
+            // M3 Bionics clicks (global Modern only):
+            // search/tabs/headings/rows are mouse-only
+            // selection; verbs carry Classic keys.
+            UiState::Bionics if self.ui.modern_remaining() => {
+                if id == "bio-search" {
+                    self.ui.bio_open_search()
+                } else if let Some(tab) = match id {
+                    "bio-tab-all" => Some(crate::ui::BioTab::All),
+                    "bio-tab-active" => Some(crate::ui::BioTab::Active),
+                    "bio-tab-passive" => Some(crate::ui::BioTab::Passive),
+                    "bio-tab-faulty" => Some(crate::ui::BioTab::Faulty),
+                    _ => None,
+                } {
+                    self.ui.set_bio_tab(tab)
+                } else if id == "bio-head-installed" {
+                    self.ui.toggle_bio_section(false)
+                } else if id == "bio-head-power" {
+                    self.ui.toggle_bio_section(true)
+                } else if let Some(index) = id
+                    .strip_prefix("bio-row-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    let view = self.ui_view(reg);
+                    self.ui.bio_click_row(&view, index)
+                } else {
+                    false
+                }
+            }
+            // M3 Mutations clicks. Hiding-mode row click
+            // toggles the sprite through the centralized
+            // mutation dispatcher.
+            UiState::Mutations if self.ui.modern_remaining() => {
+                if id == "mut-search" {
+                    self.ui.mut_open_search()
+                } else if let Some(tab) = match id {
+                    "mut-tab-all" => Some(crate::ui::MutTab::All),
+                    "mut-tab-positive" => Some(crate::ui::MutTab::Positive),
+                    "mut-tab-negative" => Some(crate::ui::MutTab::Negative),
+                    "mut-tab-activatable" => {
+                        Some(crate::ui::MutTab::Activatable)
+                    }
+                    _ => None,
+                } {
+                    self.ui.set_mut_tab(tab)
+                } else if id == "mut-head-traits" {
+                    self.ui.toggle_mut_section(false)
+                } else if id == "mut-head-categories" {
+                    self.ui.toggle_mut_section(true)
+                } else if let Some(index) = id
+                    .strip_prefix("mut-row-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    if self.ui.mutation_hiding() {
+                        // Revalidate against the visible
+                        // rows before executing.
+                        let view = self.ui_view(reg);
+                        if self
+                            .ui
+                            .mutation_modern_rows(&view)
+                            .iter()
+                            .any(|r| r.index == index)
+                        {
+                            return self.execute_mutation_action(
+                                reg,
+                                crate::ui::MutationAction::ToggleSprite {
+                                    index,
+                                },
+                            );
+                        }
+                        false
+                    } else {
+                        let view = self.ui_view(reg);
+                        self.ui.mut_click_row(&view, index)
+                    }
+                } else {
+                    false
+                }
+            }
+            // M3 Medical/Body clicks: tab switch, section
+            // collapse, part/effect/stat selection, and
+            // treatment buttons through the shared
+            // Apply/heal dispatcher (revalidated: the
+            // carried source must still hold a heal item).
+            UiState::Medical | UiState::BodyStatus
+                if self.ui.modern_remaining() =>
+            {
+                if id == "med-tab-body" {
+                    self.ui.med_switch_tab(true)
+                } else if id == "med-tab-medical" {
+                    self.ui.med_switch_tab(false)
+                } else if let Some(section) =
+                    id.strip_prefix("med-head-")
+                {
+                    self.ui.toggle_med_section(section)
+                } else if let Some(part) = id
+                    .strip_prefix("med-part-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    self.ui.med_click_part(part)
+                } else if let Some(row) = id
+                    .strip_prefix("med-effect-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    let view = self.ui_view(reg);
+                    self.ui.med_click_column_row(&view, 1, row)
+                } else if let Some(row) = id
+                    .strip_prefix("med-stat-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    let view = self.ui_view(reg);
+                    self.ui.med_click_column_row(&view, 2, row)
+                } else if let Some(source) = id
+                    .strip_prefix("med-treat-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    match self.medical_treatments(reg).iter().find(|t| {
+                        t.source == source
+                    }) {
+                        Some(t) => {
+                            let item_id = t.id;
+                            return self.execute_apply_action(reg, item_id);
+                        }
+                        // Stale/forged click: honest no-op,
+                        // no turn, screen stays.
+                        None => false,
+                    }
+                } else {
+                    false
+                }
+            }
+            // M4 Construction clicks (global Modern only):
+            // search/tabs/headings/rows are mouse-only
+            // selection; Build/directions carry Classic keys.
+            UiState::Construction if self.ui.modern_remaining() => {
+                if id == "con-search" {
+                    self.ui.con_open_search()
+                } else if let Some(tab) = id
+                    .strip_prefix("con-tab-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    let view = self.ui_view(reg);
+                    self.ui.set_con_tab(tab, &view)
+                } else if id == "con-head-can" {
+                    self.ui.toggle_con_section(false)
+                } else if id == "con-head-missing" {
+                    self.ui.toggle_con_section(true)
+                } else if let Some(n) = id
+                    .strip_prefix("con-row-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    let view = self.ui_view(reg);
+                    self.ui.con_click_row(&view, n)
+                } else {
+                    false
+                }
+            }
+            // M4 Zones clicks: tabs/headings/rows/type rows
+            // are mouse-only selection; edit-submenu entries
+            // and new-of-type enter the Classic flows;
+            // execution stays execute_zone_action.
+            UiState::Zones if self.ui.modern_remaining() => {
+                if id == "zone-tab-zones" {
+                    self.ui.set_zone_types_tab(false)
+                } else if id == "zone-tab-types" {
+                    self.ui.set_zone_types_tab(true)
+                } else if id == "zone-head-zones" {
+                    self.ui.toggle_zone_section(false)
+                } else if id == "zone-head-types" {
+                    self.ui.toggle_zone_section(true)
+                } else if id == "zone-search" {
+                    self.ui.zone_open_search()
+                } else if let Some(zid) = id
+                    .strip_prefix("zone-row-")
+                    .and_then(|n| n.parse::<u32>().ok())
+                {
+                    let view = self.ui_view(reg);
+                    self.ui.zone_click_row(&view, zid)
+                } else if let Some(n) = id
+                    .strip_prefix("zone-typepick-row-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    let view = self.ui_view(reg);
+                    self.ui.zone_click_typepick(&view, n)
+                } else if let Some(n) = id
+                    .strip_prefix("zone-type-row-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    let view = self.ui_view(reg);
+                    self.ui.zone_click_type(&view, n)
+                } else if let Some(idx) = match id {
+                    "zone-edit-name" => Some(0),
+                    "zone-edit-type" => Some(1),
+                    "zone-edit-options" => Some(2),
+                    "zone-edit-position" => Some(3),
+                    "zone-move-position" => Some(4),
+                    _ => id
+                        .strip_prefix("zone-edit-entry-")
+                        .and_then(|n| n.parse::<usize>().ok()),
+                } {
+                    let view = self.ui_view(reg);
+                    match self.ui.zone_mouse_edit_pick(&view, idx) {
+                        Some(action) => {
+                            return self.execute_zone_action(reg, action)
+                        }
+                        None => true,
+                    }
+                } else if id == "zone-new-type"
+                    || id == "zone-new-type-personal"
+                {
+                    let view = self.ui_view(reg);
+                    match self.ui.zone_start_add_type(
+                        &view,
+                        id == "zone-new-type-personal",
+                    ) {
+                        Some(action) => {
+                            return self.execute_zone_action(reg, action)
+                        }
+                        None => true,
+                    }
+                } else {
+                    false
+                }
+            }
+            // M5 Overmap clicks (global Modern only): tabs,
+            // grid cells, note/danger rows are mouse-only
+            // selection; overlay toggles send their Classic
+            // key through the one OVERMAP key path, so
+            // toggle interplay/notices cannot drift.
+            UiState::Overmap if self.ui.modern_remaining() => {
+                if let Some(tab) = match id {
+                    "ovm-tab-map" => Some(crate::ui::OvermapTab::Map),
+                    "ovm-tab-notes" => Some(crate::ui::OvermapTab::Notes),
+                    "ovm-tab-danger" => Some(crate::ui::OvermapTab::Danger),
+                    "ovm-tab-overlays" => {
+                        Some(crate::ui::OvermapTab::Overlays)
+                    }
+                    _ => None,
+                } {
+                    let view = self.ui_view(reg);
+                    self.ui.set_overmap_tab(tab, &view)
+                } else if let Some(rest) = id.strip_prefix("ovm-cell_") {
+                    match rest.split_once('_').and_then(|(x, y)| {
+                        Some((x.parse::<i32>().ok()?, y.parse::<i32>().ok()?))
+                    }) {
+                        Some((x, y)) => self.ui.overmap_click_cell(x, y),
+                        None => false,
+                    }
+                } else if let Some(n) = id
+                    .strip_prefix("ovm-note-row-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    let view = self.ui_view(reg);
+                    self.ui.overmap_click_note(&view, n, false)
+                } else if let Some(n) = id
+                    .strip_prefix("ovm-danger-row-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    let view = self.ui_view(reg);
+                    self.ui.overmap_click_note(&view, n, true)
+                } else if let Some(key) = match id {
+                    "ovm-toggle-overlays" => Some('O'),
+                    "ovm-toggle-blinking" => Some('B'),
+                    "ovm-toggle-map-notes" => Some('G'),
+                    "ovm-toggle-city-labels" => Some('C'),
+                    "ovm-toggle-land-use" => Some('A'),
+                    "ovm-toggle-map-reveals" => Some('V'),
+                    "ovm-toggle-hordes" => Some('H'),
+                    "ovm-toggle-weather" => Some('w'),
+                    "ovm-toggle-forest-trails" => Some('T'),
+                    "ovm-toggle-fast-travel" => Some('x'),
+                    "ovm-toggle-fast-scroll" => Some('f'),
+                    _ => None,
+                } {
+                    // Modal text entry captures keys: a
+                    // toggle click there must not type.
+                    if self.ui.overmap_capturing()
+                        && !matches!(
+                            self.ui.overmap_mode(),
+                            crate::ui::OvermapMode::NotesList { .. }
+                        )
+                    {
+                        false
+                    } else {
+                        let mut input = InputT::default();
+                        input.kind = InputKind::Key;
+                        input.key_code = key as i32;
+                        input.pressed = true;
+                        return self.apply_input(reg, &input);
+                    }
+                } else {
+                    false
+                }
+            }
+            // M6 Missions clicks (global Modern only):
+            // search/tabs/rows mouse-only selection; Track
+            // revalidates the selected Active mission and
+            // runs the centralized mission dispatcher
+            // (Classic CONFIRM). Abandon is grey (no
+            // Classic verb): forged clicks are no-ops.
+            UiState::Missions if self.ui.modern_remaining() => {
+                if id == "mis-search" {
+                    self.ui.mis_open_search()
+                } else if let Some(tab) = match id {
+                    "mis-tab-active" => Some(0),
+                    "mis-tab-completed" => Some(1),
+                    "mis-tab-failed" => Some(2),
+                    _ => None,
+                } {
+                    self.ui.set_mission_tab(tab)
+                } else if let Some(mid) = id
+                    .strip_prefix("mis-row-")
+                    .and_then(|n| n.parse::<u32>().ok())
+                {
+                    let view = self.ui_view(reg);
+                    self.ui.mission_click_row(&view, mid)
+                } else if id == "mis-track" {
+                    let view = self.ui_view(reg);
+                    match self.ui.mission_selected_id(&view) {
+                        Some(mid) => {
+                            return self.execute_mission_action(
+                                reg,
+                                crate::ui::MissionAction::SetObjective {
+                                    id: mid,
+                                },
+                            );
+                        }
+                        None => false,
+                    }
+                } else {
+                    false
+                }
+            }
+            // M6 Factions clicks: search/tabs/rows only;
+            // the verb button is grey (unmodelled Classic
+            // CONFIRM), forged clicks no-op.
+            UiState::Factions if self.ui.modern_remaining() => {
+                if id == "fac-search" {
+                    self.ui.fac_open_search()
+                } else if let Some(tab) = match id {
+                    "fac-tab-your" => Some(0),
+                    "fac-tab-followers" => Some(1),
+                    "fac-tab-other" => Some(2),
+                    "fac-tab-lore" => Some(3),
+                    "fac-tab-creatures" => Some(4),
+                    _ => None,
+                } {
+                    self.ui.set_faction_tab(tab)
+                } else if let Some(fid) = id.strip_prefix("fac-row-") {
+                    let view = self.ui_view(reg);
+                    self.ui.faction_click_row(&view, fid)
+                } else {
+                    false
+                }
+            }
+            // M6 Chat / ChatSelect clicks: row = choose,
+            // through the centralized chat dispatchers
+            // (same turn costs as the hotkeys). Text entry
+            // captures: row clicks there are no-ops.
+            UiState::ChatMenu if self.ui.modern_remaining() => {
+                if self.ui.chat_capturing() {
+                    false
+                } else if let Some(i) = id
+                    .strip_prefix("chat-row-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    if i < self.chat_entries().len() {
+                        self.ui.set_cursor(i);
+                        return self.execute_chat_action(
+                            reg,
+                            crate::ui::ChatAction::Choose(i),
+                        );
+                    }
+                    false
+                } else {
+                    false
+                }
+            }
+            UiState::ChatSelect if self.ui.modern_remaining() => {
+                if let Some(i) = id
+                    .strip_prefix("chat-sel-row-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    if i < self.chat_select.len() {
+                        self.ui.set_cursor(i);
+                        return self.execute_chat_select_action(
+                            reg,
+                            crate::ui::ChatSelectAction::Choose(i),
+                        );
+                    }
+                    false
+                } else {
+                    false
+                }
+            }
+            // M6 Dialogue clicks: response rows and the D7
+            // side buttons both resolve against the CURRENT
+            // session (stale/forged ids no-op) and run the
+            // centralized dialogue dispatcher. Give is
+            // grey: no Classic give response exists.
+            UiState::Dialogue if self.ui.modern_remaining() => {
+                use crate::ui::DialogueSideAction as A;
+                let want = match id {
+                    "dlg-act-trade" => Some(A::Trade),
+                    "dlg-act-ask" => Some(A::AskMission),
+                    "dlg-act-follow" => Some(A::Follow),
+                    "dlg-act-wait" => Some(A::Wait),
+                    _ => None,
+                };
+                if let Some(want) = want {
+                    match self.dialogue_view().and_then(|d| {
+                        d.response_actions.iter().position(|a| *a == want)
+                    }) {
+                        Some(i) => {
+                            self.ui.set_cursor(i);
+                            return self.execute_dialogue_action(
+                                reg,
+                                crate::ui::DialogueAction::Choose(i),
+                            );
+                        }
+                        None => false,
+                    }
+                } else if id == "dlg-close" {
+                    return self.execute_dialogue_action(
+                        reg,
+                        crate::ui::DialogueAction::Quit,
+                    );
+                } else if let Some(i) = id
+                    .strip_prefix("dlg-resp-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    let len = self
+                        .dialogue
+                        .as_ref()
+                        .map_or(0, |d| d.responses.len());
+                    if i < len {
+                        self.ui.set_cursor(i);
+                        return self.execute_dialogue_action(
+                            reg,
+                            crate::ui::DialogueAction::Choose(i),
+                        );
+                    }
+                    false
+                } else {
+                    false
+                }
+            }
+            // M6 Trade clicks: pane rows focus/select (click
+            // selected toggles mark, Classic grid shape);
+            // mark/count buttons reuse the Ui trade logic.
+            // Confirm/cancel/auto/bank carry Classic keys.
+            UiState::Trade if self.ui.modern_remaining() => {
+                if id == "trd-mark" {
+                    let view = self.ui_view(reg);
+                    self.ui.trade_click_mark(&view)
+                } else if id == "trd-plus" {
+                    let view = self.ui_view(reg);
+                    self.ui.trade_click_adjust(&view, 1)
+                } else if id == "trd-minus" {
+                    let view = self.ui_view(reg);
+                    self.ui.trade_click_adjust(&view, -1)
+                } else if let Some(i) = id
+                    .strip_prefix("trd-npc-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    let view = self.ui_view(reg);
+                    self.ui.trade_click_row(&view, 0, i)
+                } else if let Some(i) = id
+                    .strip_prefix("trd-you-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    let view = self.ui_view(reg);
+                    self.ui.trade_click_row(&view, 1, i)
+                } else {
+                    false
+                }
+            }
+            // M6 NPC-menu clicks: row = choose through the
+            // centralized dispatcher (disabled entries give
+            // the same refusal detail as Classic Enter).
+            UiState::NpcMenu if self.ui.modern_remaining() => {
+                if let Some(i) = id
+                    .strip_prefix("npc-row-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    let len = self
+                        .npc_menu_view()
+                        .map_or(0, |m| m.entries.len());
+                    if i < len {
+                        self.ui.set_cursor(i);
+                        return self.execute_npc_menu_action(
+                            reg,
+                            crate::ui::NpcMenuAction::Choose(i),
+                        );
+                    }
+                    false
+                } else {
+                    false
+                }
+            }
+            // M7 Managers hub clicks (global Modern only):
+            // tabs switch manager state through the
+            // centralized dispatcher (Classic prompts
+            // first); search/scope/rows are mouse-only
+            // selection; detail-editor verbs either replay
+            // their Classic key or set the Classic column
+            // and run the one CONFIRM path.
+            UiState::AutoPickup
+            | UiState::Safemode
+            | UiState::AutoNotes
+            | UiState::Distraction
+            | UiState::Colors
+                if self.ui.modern_remaining() =>
+            {
+                if id == "mgr-search" {
+                    self.ui.mgr_open_search()
+                } else if let Some(kind) = id
+                    .strip_prefix("mgr-tab-")
+                    .and_then(|slug| {
+                        crate::ui::ManagerKind::HUB
+                            .iter()
+                            .copied()
+                            .find(|k| k.slug() == slug)
+                    })
+                {
+                    return self.execute_manager_action(
+                        reg,
+                        crate::ui::ManagerAction::SwitchTab { kind },
+                    );
+                } else if id == "mgr-scope-global" {
+                    self.ui.mgr_click_scope(crate::managers::RuleScope::Global)
+                } else if id == "mgr-scope-character" {
+                    self.ui
+                        .mgr_click_scope(crate::managers::RuleScope::Character)
+                } else if let Some(idx) = id
+                    .strip_prefix("mgr-row-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    let view = self.ui_view(reg);
+                    self.ui.mgr_click_row(&view, idx)
+                } else if let Some(idx) = id
+                    .strip_prefix("mgr-pick-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    match self.ui.mgr_choose_pick(idx) {
+                        Some(action) => {
+                            return self.execute_manager_action(reg, action)
+                        }
+                        None => false,
+                    }
+                } else if let Some(col) = match id {
+                    "mgr-edit" | "mgr-toggle" | "mgr-color-normal" => Some(0),
+                    "mgr-toggle-exclude" | "mgr-cycle-attitude"
+                    | "mgr-color-invert" => Some(1),
+                    "mgr-edit-proximity" => Some(2),
+                    "mgr-toggle-whitelist" => Some(3),
+                    "mgr-toggle-category" => Some(4),
+                    "mgr-cycle-movement" => Some(5),
+                    _ => None,
+                } {
+                    let view = self.ui_view(reg);
+                    match self.ui.mgr_detail_confirm(&view, col) {
+                        Some(action) => {
+                            return self.execute_manager_action(reg, action)
+                        }
+                        // Edit/picker opened: republish.
+                        None => true,
+                    }
+                } else if id == "mgr-color-remove"
+                    || id == "mgr-color-remove-invert"
+                {
+                    let names = crate::managers::color_row_names();
+                    match names.get(self.ui.cursor()) {
+                        Some(row) => {
+                            return self.execute_manager_action(
+                                reg,
+                                crate::ui::ManagerAction::ColorRemoveCustom {
+                                    row: row.clone(),
+                                    invert: id == "mgr-color-remove-invert",
+                                },
+                            )
+                        }
+                        None => false,
+                    }
+                } else if id == "mgr-add"
+                    && self.ui.state() == UiState::Safemode
+                {
+                    // Classic `a` appends an empty rule;
+                    // Enter on the rule column edits it —
+                    // the Add button is those two keys.
+                    self.replay_key(reg, 'a' as i32);
+                    return self.replay_key(
+                        reg,
+                        ui_share::input::KEY_ENTER,
+                    );
+                } else if let Some(key) = match id {
+                    "mgr-add" => Some('a'),
+                    "mgr-delete" => Some('r'),
+                    "mgr-copy" => Some('c'),
+                    "mgr-swap" => Some('m'),
+                    "mgr-enable" => Some('e'),
+                    "mgr-disable" => Some('d'),
+                    "mgr-move-down" | "mgr-custom-symbol" => Some('='),
+                    "mgr-move-up" => Some('-'),
+                    "mgr-test" | "mgr-template" => Some('t'),
+                    "mgr-option" => Some('s'),
+                    "mgr-default-ruleset" => Some('~'),
+                    "mgr-base-theme" => Some('c'),
+                    "mgr-save-yes" | "mgr-master-yes" => Some('y'),
+                    "mgr-save-no" | "mgr-master-no" => Some('n'),
+                    _ => None,
+                } {
+                    // Modal text entry captures keys: a
+                    // verb click there must not type.
+                    if self.ui.mgr_capturing() {
+                        false
+                    } else {
+                        return self.replay_key(reg, key as i32);
+                    }
+                } else {
+                    false
+                }
+            }
+            // M7 Diary clicks: tabs enter the Classic
+            // Diary/Scores states; page rows select;
+            // verbs replay their Classic keys (n/Enter/
+            // d/e/v, query y/n).
+            UiState::Diary | UiState::Scores
+                if self.ui.modern_remaining() =>
+            {
+                if let Some(tab) = match id {
+                    "dia-tab-diary" => Some(0),
+                    "dia-tab-scores" => Some(1),
+                    "dia-tab-kills" => Some(2),
+                    _ => None,
+                } {
+                    self.ui.diary_click_tab(tab)
+                } else if let Some(idx) = id
+                    .strip_prefix("dia-row-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    let pages = self.diary.pages.len();
+                    self.ui.diary_click_page(idx, pages)
+                } else if let Some(key) = match id {
+                    "dia-new" | "dia-no" => Some('n' as i32),
+                    "dia-edit" => Some(ui_share::input::KEY_ENTER),
+                    "dia-delete" => Some('d' as i32),
+                    "dia-export" => Some('e' as i32),
+                    "dia-scores" => Some('v' as i32),
+                    "dia-yes" => Some('y' as i32),
+                    "dia-back" | "dia-close" => {
+                        Some(ui_share::input::KEY_ESCAPE)
+                    }
+                    _ => None,
+                } {
+                    if (self.ui.diary_capturing()
+                        && !matches!(id, "dia-yes" | "dia-no" | "dia-close"))
+                        || (!self.ui.diary_capturing()
+                            && matches!(id, "dia-yes" | "dia-no"))
+                    {
+                        false
+                    } else {
+                        return self.replay_key(reg, key);
+                    }
+                } else {
+                    false
+                }
+            }
+            // M8 Chargen + worldgen clicks (global Modern
+            // only): step/category tabs, row choose,
+            // steppers, search, collapse and modal rows
+            // are mouse-only selection through Ui methods;
+            // every world mutation returns a NewGameAction
+            // for the centralized executor; detail verbs
+            // with a Classic key replay that key. Modal
+            // text/confirm capture guards key replays so a
+            // click behind a popup never types.
+            UiState::CharGen
+            | UiState::WorldGen
+            | UiState::WorldGenMods
+            | UiState::WorldGenOptions
+            | UiState::TemplateSelect
+            | UiState::WorldManage
+                if self.ui.modern_remaining() =>
+            {
+                let view = self.ui_view(reg);
+                // Modal rows/buttons first.
+                if let Some(idx) = id
+                    .strip_prefix("cg-loc-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    match self.ui.cg_click_location(&view, idx) {
+                        Some(action) => {
+                            return self.execute_new_game_action(reg, action)
+                        }
+                        None => false,
+                    }
+                } else if let Some(step) = match id {
+                    "cg-step-scenario" => Some(0usize),
+                    "cg-step-profession" => Some(1),
+                    "cg-step-stats" => Some(2),
+                    "cg-step-traits" => Some(3),
+                    "cg-step-skills" => Some(4),
+                    "cg-step-review" => Some(5),
+                    _ => None,
+                } {
+                    self.ui.cg_click_step(&view, step)
+                } else if let Some(tab) = match id {
+                    "cg-sub-scenario" => Some(1usize),
+                    "cg-sub-points" => Some(0),
+                    "cg-sub-profession" => Some(2),
+                    "cg-sub-background" => Some(3),
+                    _ => None,
+                } {
+                    self.ui.cg_click_subtab(&view, tab)
+                } else if id == "cg-search" {
+                    self.ui.cg_open_search()
+                } else if let Some(section) = match id {
+                    "cg-heading-positive" => Some("positive"),
+                    "cg-heading-negative" => Some("negative"),
+                    "cg-heading-neutral" => Some("neutral"),
+                    _ => None,
+                } {
+                    self.ui.cg_toggle_trait_section(section)
+                } else if let Some(rest) = id.strip_prefix("cg-stat-") {
+                    // Derived stepper ids cg-stat-{i}-minus/plus.
+                    let parsed = rest
+                        .strip_suffix("-minus")
+                        .map(|n| (n, -1))
+                        .or_else(|| rest.strip_suffix("-plus").map(|n| (n, 1)))
+                        .and_then(|(n, dir)| {
+                            n.parse::<usize>().ok().map(|i| (i, dir))
+                        });
+                    match parsed
+                        .and_then(|(i, dir)| self.ui.cg_click_stat_stepper(i, dir))
+                    {
+                        Some(action) => {
+                            return self.execute_new_game_action(reg, action)
+                        }
+                        None => false,
+                    }
+                } else if let Some(rest) = id.strip_prefix("cg-skill-") {
+                    let parsed = rest
+                        .strip_suffix("-minus")
+                        .map(|n| (n, -1))
+                        .or_else(|| rest.strip_suffix("-plus").map(|n| (n, 1)))
+                        .and_then(|(n, dir)| {
+                            n.parse::<usize>().ok().map(|i| (i, dir))
+                        });
+                    match parsed.and_then(|(i, dir)| {
+                        self.ui.cg_click_skill_stepper(&view, i, dir)
+                    }) {
+                        Some(action) => {
+                            return self.execute_new_game_action(reg, action)
+                        }
+                        None => false,
+                    }
+                } else if let Some(idx) = id
+                    .strip_prefix("cg-row-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    match self.ui.cg_click_row(&view, idx) {
+                        Some(action) => {
+                            return self.execute_new_game_action(reg, action)
+                        }
+                        // Stats/skills select-only click.
+                        None => true,
+                    }
+                } else if id == "cg-stat-minus" || id == "cg-stat-plus" {
+                    let dir = if id.ends_with("minus") { -1 } else { 1 };
+                    // Cursor stat stepper (detail button).
+                    let idx = self
+                        .ui
+                        .chargen_menu_view(&view)
+                        .cursor
+                        .clamp(0, 3) as usize;
+                    match self.ui.cg_click_stat_stepper(idx, dir) {
+                        Some(action) => {
+                            return self.execute_new_game_action(reg, action)
+                        }
+                        None => false,
+                    }
+                } else if id == "cg-skill-minus" || id == "cg-skill-plus" {
+                    let dir = if id.ends_with("minus") { -1 } else { 1 };
+                    let idx = self
+                        .ui
+                        .chargen_menu_view(&view)
+                        .cursor
+                        .max(0) as usize;
+                    match self.ui.cg_click_skill_stepper(&view, idx, dir) {
+                        Some(action) => {
+                            return self.execute_new_game_action(reg, action)
+                        }
+                        None => false,
+                    }
+                } else if id == "cg-randomize" {
+                    match self.ui.cg_randomize_action(&view) {
+                        Some(action) => {
+                            return self.execute_new_game_action(reg, action)
+                        }
+                        None => false,
+                    }
+                } else if id == "cg-reset" {
+                    match self.ui.cg_reset_action() {
+                        Some(action) => {
+                            return self.execute_new_game_action(reg, action)
+                        }
+                        None => false,
+                    }
+                } else if id == "cg-name-edit" {
+                    self.ui.cg_edit_name(&view)
+                } else if let Some(tab) = match id {
+                    "wg-tab-world" => Some(0usize),
+                    "wg-tab-cities" => Some(1),
+                    "wg-tab-monsters" => Some(2),
+                    "wg-tab-items" => Some(3),
+                    "wg-tab-mods" => Some(4),
+                    _ => None,
+                } {
+                    let (changed, action) = self.ui.wg_click_tab(tab);
+                    match action {
+                        Some(action) => {
+                            return self.execute_new_game_action(reg, action)
+                        }
+                        None => changed,
+                    }
+                } else if id == "wg-search" {
+                    self.ui.wg_open_search()
+                } else if let Some(rest) = id.strip_prefix("wg-slider-") {
+                    let parsed = rest
+                        .strip_suffix("-minus")
+                        .map(|n| (n, -1))
+                        .or_else(|| rest.strip_suffix("-plus").map(|n| (n, 1)))
+                        .and_then(|(n, dir)| {
+                            n.parse::<usize>().ok().map(|i| (i, dir))
+                        });
+                    match parsed.and_then(|(i, dir)| {
+                        self.ui.wg_click_slider_stepper(i, dir)
+                    }) {
+                        Some(action) => {
+                            return self.execute_new_game_action(reg, action)
+                        }
+                        None => false,
+                    }
+                } else if let Some(rest) = id.strip_prefix("wg-opt-") {
+                    if rest == "minus" || rest == "plus" {
+                        let dir = if rest == "minus" { -1 } else { 1 };
+                        let row = self
+                            .ui
+                            .worldgen_menu_view(&view)
+                            .cursor
+                            .clamp(0, 16) as usize;
+                        match self.ui.wg_click_option_stepper(row, dir) {
+                            Some(action) => {
+                                return self.execute_new_game_action(reg, action)
+                            }
+                            None => false,
+                        }
+                    } else {
+                        let parsed = rest
+                            .strip_suffix("-minus")
+                            .map(|n| (n, -1))
+                            .or_else(|| {
+                                rest.strip_suffix("-plus").map(|n| (n, 1))
+                            })
+                            .and_then(|(n, dir)| {
+                                n.parse::<usize>().ok().map(|i| (i, dir))
+                            });
+                        match parsed {
+                            Some((row, dir)) => {
+                                match self.ui.wg_click_option_stepper(row, dir)
+                                {
+                                    Some(action) => {
+                                        return self
+                                            .execute_new_game_action(reg, action)
+                                    }
+                                    None => false,
+                                }
+                            }
+                            None => match rest.parse::<usize>() {
+                                Ok(row) => self.ui.wg_click_option(row),
+                                Err(_) => false,
+                            },
+                        }
+                    }
+                } else if id == "wg-seed-minus" || id == "wg-seed-plus" {
+                    let dir = if id.ends_with("minus") { -1 } else { 1 };
+                    match self.ui.wg_click_option_stepper(16, dir) {
+                        Some(action) => {
+                            return self.execute_new_game_action(reg, action)
+                        }
+                        None => false,
+                    }
+                } else if id == "wg-slider-minus" || id == "wg-slider-plus" {
+                    let dir = if id.ends_with("minus") { -1 } else { 1 };
+                    let cursor = self
+                        .ui
+                        .worldgen_menu_view(&view)
+                        .cursor
+                        .clamp(1, 3) as usize;
+                    match self.ui.wg_click_slider_stepper(cursor - 1, dir) {
+                        Some(action) => {
+                            return self.execute_new_game_action(reg, action)
+                        }
+                        None => false,
+                    }
+                } else if let Some(idx) = match id {
+                    "wg-name" => Some(0usize),
+                    "wg-slider-0" => Some(1),
+                    "wg-slider-1" => Some(2),
+                    "wg-slider-2" => Some(3),
+                    "wg-action-finish" => Some(4),
+                    "wg-action-reset" => Some(5),
+                    "wg-action-randomize" => Some(6),
+                    _ => None,
+                } {
+                    match self.ui.wg_click_basic(&view, idx) {
+                        Some(action) => {
+                            return self.execute_new_game_action(reg, action)
+                        }
+                        None => true,
+                    }
+                } else if id == "wg-seed" {
+                    // Seed row: jump to its advanced row.
+                    let (changed, _) = self.ui.wg_click_tab(1);
+                    self.ui.wg_click_option(16);
+                    changed || true
+                } else if id == "wg-create" {
+                    self.ui.wg_click_finish(&view)
+                } else if id == "wg-reset" {
+                    self.ui.wg_click_reset()
+                } else if let Some(idx) = id
+                    .strip_prefix("tmpl-row-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    match self.ui.tmpl_click_row(&view, idx) {
+                        Some(action) => {
+                            return self.execute_new_game_action(reg, action)
+                        }
+                        None => true,
+                    }
+                } else if let Some(idx) = id
+                    .strip_prefix("wg-manage-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    match self.ui.manage_click_row(idx) {
+                        Some(action) => {
+                            return self.execute_new_game_action(reg, action)
+                        }
+                        None => true,
+                    }
+                } else if let Some(key) = match id {
+                    // Detail verbs replay their Classic key.
+                    "cg-choose" | "wg-opt-edit" | "wg-name-edit"
+                    | "wg-mod-toggle" | "tmpl-choose"
+                    | "cg-edit-confirm" | "wg-edit-confirm"
+                    | "tmpl-edit-confirm" | "cg-date-confirm"
+                    | "wg-date-confirm" => Some(ui_share::input::KEY_ENTER),
+                    "cg-next" | "cg-begin" => Some(ui_share::input::KEY_TAB),
+                    "cg-quit" | "wg-abort" | "wg-back" | "tmpl-back"
+                    | "wg-manage-back" | "cg-edit-cancel"
+                    | "wg-edit-cancel" | "tmpl-edit-cancel"
+                    | "cg-loc-cancel" | "cg-date-cancel"
+                    | "wg-date-cancel" => Some(ui_share::input::KEY_ESCAPE),
+                    "cg-sort" => Some('s' as i32),
+                    "cg-filter-reset" => Some('r' as i32),
+                    "cg-gender" => Some('@' as i32),
+                    "cg-outfit" => Some('$' as i32),
+                    "cg-random-name" => Some('n' as i32),
+                    "cg-random-desc" => Some('*' as i32),
+                    "cg-save-template" => Some('!' as i32),
+                    "cg-location" => Some('/' as i32),
+                    "cg-date-cataclysm" => Some('#' as i32),
+                    "cg-date-game" => Some('&' as i32),
+                    "cg-reset-calendar" => Some('~' as i32),
+                    "cg-reroll" => Some('%' as i32),
+                    "cg-reroll-scenario" => Some('^' as i32),
+                    "wg-random-name" => Some('*' as i32),
+                    "wg-randomize" => Some('a' as i32),
+                    "wg-advanced" => Some('s' as i32),
+                    "wg-mods" => Some('m' as i32),
+                    "wg-mod-save-default" => Some('s' as i32),
+                    "wg-mod-description" => Some('v' as i32),
+                    "cg-confirm-yes" | "wg-confirm-yes"
+                    | "tmpl-confirm-yes" => Some('y' as i32),
+                    "cg-confirm-no" | "wg-confirm-no"
+                    | "tmpl-confirm-no" => Some('n' as i32),
+                    "cg-template-load" | "tmpl-template-load" => {
+                        Some('l' as i32)
+                    }
+                    "cg-template-delete" | "tmpl-template-delete" => {
+                        Some('d' as i32)
+                    }
+                    "cg-template-cancel" | "tmpl-template-cancel" => {
+                        Some('c' as i32)
+                    }
+                    "cg-date-day-minus" | "wg-date-day-minus" => {
+                        Some(ui_share::input::KEY_LEFT)
+                    }
+                    "cg-date-day-plus" | "wg-date-day-plus" => {
+                        Some(ui_share::input::KEY_RIGHT)
+                    }
+                    "cg-date-week-minus" | "wg-date-week-minus" => {
+                        Some(ui_share::input::KEY_PAGE_UP)
+                    }
+                    "cg-date-week-plus" | "wg-date-week-plus" => {
+                        Some(ui_share::input::KEY_PAGE_DOWN)
+                    }
+                    "cg-date-hour-minus" | "wg-date-hour-minus" => {
+                        Some(ui_share::input::KEY_DOWN)
+                    }
+                    "cg-date-hour-plus" | "wg-date-hour-plus" => {
+                        Some(ui_share::input::KEY_UP)
+                    }
+                    "cg-date-reset" | "wg-date-reset" => Some('~' as i32),
+                    "wg-manage-choose" => {
+                        // Cursor entry's hotkey.
+                        let cursor = self
+                            .ui
+                            .world_manage_menu_view(&view)
+                            .cursor
+                            .clamp(0, 5) as usize;
+                        Some(['m', 's', 't', 'c', 'd', 'r'][cursor] as i32)
+                    }
+                    _ => None,
+                } {
+                    // Capturing guards: filter entry takes
+                    // printable keys as text; modal modes
+                    // only answer their own buttons (the
+                    // ids above that belong to the modal).
+                    let modal = self.ui.cg_capturing()
+                        && !self.ui.cg_filter_editing()
+                        && !self.ui.wg_search_capturing();
+                    let modal_button = [
+                        "-confirm-yes", "-confirm-no", "-edit-confirm",
+                        "-edit-cancel", "-template-load",
+                        "-template-delete", "-template-cancel",
+                        "-loc-cancel", "-date-day-minus",
+                        "-date-day-plus", "-date-week-minus",
+                        "-date-week-plus", "-date-hour-minus",
+                        "-date-hour-plus", "-date-confirm",
+                        "-date-cancel", "-date-reset",
+                    ]
+                    .iter()
+                    .any(|suffix| id.ends_with(suffix));
+                    if (self.ui.cg_filter_editing()
+                        || self.ui.wg_search_capturing())
+                        && key != ui_share::input::KEY_ESCAPE
+                        && key != ui_share::input::KEY_ENTER
+                    {
+                        false
+                    } else if modal && !modal_button {
+                        false
+                    } else if !modal && modal_button {
+                        // Modal buttons only exist inside
+                        // their modal.
+                        false
+                    } else {
+                        return self.replay_key(reg, key);
+                    }
+                } else {
+                    false
+                }
+            }
+            // M9: ActionMenu / debug / editmap / wish /
+            // minigames (mockups 23-26), global Modern.
+            UiState::ActionMenu
+            | UiState::DebugMenu
+            | UiState::DebugMode
+            | UiState::DebugPick
+            | UiState::EditMap
+            | UiState::GameChoice
+            | UiState::Sokoban
+            | UiState::Minesweeper
+            | UiState::LightsOn
+                if self.ui.modern_remaining() =>
+            {
+                return self.apply_m9_menu_action(reg, id);
+            }
             _ => false,
         };
         if changed {
@@ -1537,6 +3094,513 @@ impl World {
         } else {
             Vec::new()
         }
+    }
+
+    /// M9 menu-action dispatch (mockups 23-26 +
+    /// ActionMenu): centralized -- debug entries run
+    /// `execute_debug_action`, picks `execute_pick_action`,
+    /// games replay Classic keys, exit spends 900s via
+    /// `execute_minigame_action`. Wish count/target,
+    /// editmap brush paint/undo are the Modern
+    /// conveniences; Classic keys unchanged.
+    fn apply_m9_menu_action(
+        &mut self,
+        reg: &DefRegistry,
+        id: &str,
+    ) -> Vec<MessageT> {
+        use ui_share::input::{KEY_ENTER, KEY_ESCAPE, KEY_TAB};
+        let state = self.ui.state();
+        // Capturing guard: while search/text/count entry
+        // is open, only confirm/cancel/search ids act.
+        if self.ui.debug_capturing()
+            && !matches!(
+                id,
+                "dbg-search" | "dbg-close" | "dbg-confirm" | "dbg-cancel"
+            )
+        {
+            return Vec::new();
+        }
+        match state {
+            UiState::ActionMenu => {
+                if let Some(n) = id
+                    .strip_prefix("act-row-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    if n < self.ui.action_menu_rows().len() {
+                        return self.execute_action_menu_entry(reg, n);
+                    }
+                    return Vec::new();
+                }
+                match id {
+                    "act-enter" => self.replay_key(reg, KEY_ENTER),
+                    "act-close" => self.replay_key(reg, KEY_ESCAPE),
+                    _ => Vec::new(),
+                }
+            }
+            UiState::DebugMenu
+            | UiState::DebugMode
+            | UiState::DebugPick
+            | UiState::EditMap => {
+                // Tabs.
+                if let Some(tab) = id.strip_prefix("dbg-tab-") {
+                    if tab == "editmap" && state != UiState::EditMap {
+                        // Fresh editor centred on player,
+                        // unless returning from its picker.
+                        let from_picker = state == UiState::DebugPick;
+                        if from_picker {
+                            self.ui.open_editmap_keep();
+                        } else {
+                            self.ui.open_editmap(
+                                self.player_pos(),
+                                crate::ui::EditMode::Normal,
+                            );
+                        }
+                        return self.ui_flush(reg);
+                    }
+                    if self.ui.dbg_click_tab(tab) {
+                        return self.ui_flush(reg);
+                    }
+                    return Vec::new();
+                }
+                if id == "dbg-search" {
+                    let changed = match state {
+                        UiState::DebugPick => {
+                            // Picker filter: the `/` key path.
+                            return self.replay_key(reg, '/' as i32);
+                        }
+                        _ => self.ui.dbg_open_search(),
+                    };
+                    return if changed {
+                        self.ui_flush(reg)
+                    } else {
+                        Vec::new()
+                    };
+                }
+                if let Some(slug) = id.strip_prefix("dbg-heading-") {
+                    let name = crate::debug::DEBUG_CATEGORIES
+                        .iter()
+                        .find(|c| {
+                            c.name.to_ascii_lowercase().replace(' ', "-")
+                                == slug
+                        })
+                        .map(|c| c.name);
+                    return match name {
+                        Some(name) if self.ui.dbg_toggle_section(name) => {
+                            self.ui_flush(reg)
+                        }
+                        _ => Vec::new(),
+                    };
+                }
+                if let Some(rest) = id.strip_prefix("dbg-row-") {
+                    let mut parts = rest.split('-');
+                    let cat = parts.next().and_then(|v| v.parse::<usize>().ok());
+                    let idx = parts.next().and_then(|v| v.parse::<usize>().ok());
+                    if let (Some(cat), Some(idx)) = (cat, idx) {
+                        return match self.ui.dbg_activate_entry(cat, idx) {
+                            Some(action) => {
+                                self.execute_debug_ui_action(reg, action)
+                            }
+                            None => self.ui_flush(reg),
+                        };
+                    }
+                    return Vec::new();
+                }
+                if let Some(row) = id
+                    .strip_prefix("dbg-mode-row-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    if row < 2 + crate::debug::DEBUG_FILTERS.len() {
+                        self.ui.set_cursor(
+                            self.ui
+                                .debug_mode_visible_rows()
+                                .iter()
+                                .position(|&r| r == row)
+                                .unwrap_or(0),
+                        );
+                        return self.execute_debug_ui_action(
+                            reg,
+                            crate::ui::Ui::debug_mode_action(row),
+                        );
+                    }
+                    return Vec::new();
+                }
+                if let Some(n) = id
+                    .strip_prefix("dbg-pick-row-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    // Click selects; Choose/Enter executes
+                    // (huge lists: detail first).
+                    let view = self.ui_view(reg);
+                    if n < self.ui.pick_display_rows(&view).len() {
+                        self.ui.set_cursor(n);
+                        return self.ui_flush(reg);
+                    }
+                    return Vec::new();
+                }
+                match id {
+                    "dbg-run" => match state {
+                        UiState::DebugMenu => {
+                            let visible = self.ui.debug_visible_entries();
+                            let idx = self
+                                .ui
+                                .cursor()
+                                .min(visible.len().saturating_sub(1));
+                            match visible.get(idx) {
+                                Some(&(cat, e)) => {
+                                    match self.ui.dbg_activate_entry(cat, e) {
+                                        Some(action) => self
+                                            .execute_debug_ui_action(reg, action),
+                                        None => self.ui_flush(reg),
+                                    }
+                                }
+                                None => Vec::new(),
+                            }
+                        }
+                        UiState::DebugMode => {
+                            let visible = self.ui.debug_mode_visible_rows();
+                            let idx = self
+                                .ui
+                                .cursor()
+                                .min(visible.len().saturating_sub(1));
+                            match visible.get(idx) {
+                                Some(&row) => self.execute_debug_ui_action(
+                                    reg,
+                                    crate::ui::Ui::debug_mode_action(row),
+                                ),
+                                None => Vec::new(),
+                            }
+                        }
+                        _ => Vec::new(),
+                    },
+                    "dbg-pick-choose" => {
+                        let view = self.ui_view(reg);
+                        let (changed, action) =
+                            self.ui.dbg_pick_activate_cursor(&view);
+                        match action {
+                            Some(action) => {
+                                self.execute_debug_ui_action(reg, action)
+                            }
+                            None if changed => self.ui_flush(reg),
+                            None => Vec::new(),
+                        }
+                    }
+                    "dbg-wish-count-minus" => {
+                        if self.ui.wish_adjust_count(-1) {
+                            self.ui_flush(reg)
+                        } else {
+                            Vec::new()
+                        }
+                    }
+                    "dbg-wish-count-plus" => {
+                        if self.ui.wish_adjust_count(1) {
+                            self.ui_flush(reg)
+                        } else {
+                            Vec::new()
+                        }
+                    }
+                    "dbg-wish-count-edit" => {
+                        if self.ui.wish_open_count_edit() {
+                            self.ui_flush(reg)
+                        } else {
+                            Vec::new()
+                        }
+                    }
+                    "dbg-wish-target-inventory" => {
+                        if self.ui.wish_set_target(false) {
+                            self.ui_flush(reg)
+                        } else {
+                            Vec::new()
+                        }
+                    }
+                    "dbg-wish-target-ground" => {
+                        if self.ui.wish_set_target(true) {
+                            self.ui_flush(reg)
+                        } else {
+                            Vec::new()
+                        }
+                    }
+                    "dbg-wish-spawn" => self.execute_wish_spawn(reg),
+                    "edit-brush-terrain"
+                    | "edit-brush-furniture"
+                    | "edit-brush-trap" => {
+                        let (key, purpose, title) = match id {
+                            "edit-brush-terrain" => (
+                                'e',
+                                crate::debug::PickPurpose::EditTerrain,
+                                "Paint terrain",
+                            ),
+                            "edit-brush-furniture" => (
+                                'r',
+                                crate::debug::PickPurpose::EditFurniture,
+                                "Paint furniture",
+                            ),
+                            _ => (
+                                't',
+                                crate::debug::PickPurpose::EditTrap,
+                                "Paint trap",
+                            ),
+                        };
+                        let _ = key;
+                        self.ui.set_edit_brush_pick(true);
+                        self.ui.open_pick(purpose, title, UiState::EditMap);
+                        self.ui_flush(reg)
+                    }
+                    "edit-brush-clear" => {
+                        self.ui.set_edit_brush(None);
+                        self.ui_flush(reg)
+                    }
+                    "edit-undo" => self.execute_edit_undo(reg),
+                    "edit-shape" => self.replay_key(reg, KEY_TAB),
+                    "edit-show-all" => self.replay_key(reg, 'v' as i32),
+                    "edit-confirm" => self.replay_key(reg, KEY_ENTER),
+                    "edit-close" | "dbg-close" | "dbg-cancel" => {
+                        self.replay_key(reg, KEY_ESCAPE)
+                    }
+                    "dbg-confirm" => self.replay_key(reg, KEY_ENTER),
+                    _ => {
+                        if let Some(key) = id
+                            .strip_prefix("edit-feature-")
+                            .and_then(|s| s.chars().next())
+                        {
+                            return self.execute_edit_feature(reg, key);
+                        }
+                        if let Some(rest) = id.strip_prefix("edit-cell_") {
+                            let mut parts = rest.split('_');
+                            let x = parts
+                                .next()
+                                .and_then(|v| v.parse::<i32>().ok());
+                            let y = parts
+                                .next()
+                                .and_then(|v| v.parse::<i32>().ok());
+                            if let (Some(x), Some(y)) = (x, y) {
+                                let z = self.ui.edit_state().cursor[2];
+                                return self.execute_edit_click(
+                                    reg,
+                                    [x, y, z],
+                                );
+                            }
+                        }
+                        Vec::new()
+                    }
+                }
+            }
+            UiState::GameChoice
+            | UiState::Sokoban
+            | UiState::Minesweeper
+            | UiState::LightsOn => {
+                if let Some(n) = id
+                    .strip_prefix("game-row-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    // Choice / difficulty row: cursor +
+                    // the Classic Enter path.
+                    self.ui.set_cursor(n);
+                    return self.replay_key(reg, KEY_ENTER);
+                }
+                if let Some(rest) = id.strip_prefix("game-flag-") {
+                    let mut parts = rest.split('-');
+                    let x = parts.next().and_then(|v| v.parse::<usize>().ok());
+                    let y = parts.next().and_then(|v| v.parse::<usize>().ok());
+                    if let (Some(x), Some(y)) = (x, y) {
+                        if self.ui.game_flag_cell(x, y) {
+                            return self.ui_flush(reg);
+                        }
+                    }
+                    return Vec::new();
+                }
+                if let Some(rest) = id.strip_prefix("game-cell-") {
+                    let mut parts = rest.split('-');
+                    let x = parts.next().and_then(|v| v.parse::<usize>().ok());
+                    let y = parts.next().and_then(|v| v.parse::<usize>().ok());
+                    if let (Some(x), Some(y)) = (x, y) {
+                        let (changed, action) =
+                            self.ui.game_click_cell(x, y);
+                        if let Some(action) = action {
+                            return self.execute_minigame_action(reg, action);
+                        }
+                        if changed {
+                            return self.ui_flush(reg);
+                        }
+                    }
+                    return Vec::new();
+                }
+                if let Some(rest) = id.strip_prefix("game-lights-size-") {
+                    let mut parts = rest.split('x');
+                    let w = parts.next().and_then(|v| v.parse::<usize>().ok());
+                    let h = parts.next().and_then(|v| v.parse::<usize>().ok());
+                    if let (Some(w), Some(h)) = (w, h) {
+                        if self.ui.game_lights_resize(Some((w, h))) {
+                            return self.ui_flush(reg);
+                        }
+                    }
+                    return Vec::new();
+                }
+                match id {
+                    "game-choose" | "game-confirm" | "game-reveal" => {
+                        self.replay_key(reg, KEY_ENTER)
+                    }
+                    "game-quit" | "game-back" => {
+                        self.replay_key(reg, KEY_ESCAPE)
+                    }
+                    "game-pad-up" => self.replay_key(reg, 'k' as i32),
+                    "game-pad-down" => self.replay_key(reg, 'j' as i32),
+                    "game-pad-left" => self.replay_key(reg, 'h' as i32),
+                    "game-pad-right" => self.replay_key(reg, 'l' as i32),
+                    "game-undo" => self.replay_key(reg, 'u' as i32),
+                    "game-restart" => self.replay_key(reg, 'r' as i32),
+                    "game-next" => self.replay_key(reg, '=' as i32),
+                    "game-prev" => self.replay_key(reg, '-' as i32),
+                    "game-flag-btn" => self.replay_key(reg, 'f' as i32),
+                    "game-new" => match state {
+                        UiState::LightsOn => {
+                            if self.ui.game_lights_resize(None) {
+                                self.ui_flush(reg)
+                            } else {
+                                Vec::new()
+                            }
+                        }
+                        _ => self.replay_key(reg, 'n' as i32),
+                    },
+                    _ => Vec::new(),
+                }
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// Modern wish spawn (mockup 23): count + target over
+    /// the Classic single carried grant.
+    fn execute_wish_spawn(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
+        let view = self.ui_view(reg);
+        let Some(id) = self.ui.wish_selected_id(&view) else {
+            return Vec::new();
+        };
+        let item = reg.id_of(crate::Kind::Item, &id);
+        if item == 0 {
+            self.log(format!("No such item: {id}"));
+            return self.debug_done(reg);
+        }
+        let count = self.ui.wish_count().clamp(1, 999);
+        if self.ui.wish_ground() {
+            let Some(pos) = self.player_pos() else {
+                return Vec::new();
+            };
+            if !self.add_tile_item(pos, item, count as u16) {
+                self.ui.set_debug_notice(
+                    "Ground spawn refused: no tile under you.".to_string(),
+                );
+                return self.ui_flush(reg);
+            }
+            self.log(format!(
+                "You wish for {} x{count} (ground).",
+                Self::item_display_name(reg, item)
+            ));
+        } else {
+            for _ in 0..count {
+                self.carried_add(item);
+            }
+            self.log(format!(
+                "You wish for {} x{count}.",
+                Self::item_display_name(reg, item)
+            ));
+        }
+        self.debug_done(reg)
+    }
+
+    /// Snapshot terrain/furniture/trap at targets for
+    /// editmap undo (paint + Classic feature apply).
+    fn edit_snapshot(
+        &self,
+        targets: &[[i32; 3]],
+    ) -> Vec<([i32; 3], u32, u32, u32)> {
+        targets
+            .iter()
+            .filter_map(|&pos| {
+                let (b, i) = self.tile_at(pos)?;
+                let t = &self.blocks[b].tiles[i];
+                Some((pos, t.terrain, t.furniture, t.trap))
+            })
+            .collect()
+    }
+
+    /// Editmap Modern cell click: paint / move / confirm.
+    fn execute_edit_click(
+        &mut self,
+        reg: &DefRegistry,
+        pos: [i32; 3],
+    ) -> Vec<MessageT> {
+        use crate::ui::EditClick;
+        match self.ui.edit_click_cell(pos) {
+            EditClick::None => Vec::new(),
+            EditClick::Moved => self.ui_flush(reg),
+            EditClick::Confirm => {
+                self.replay_key(reg, ui_share::input::KEY_ENTER)
+            }
+            EditClick::Paint(pos) => {
+                let Some((kind, id, _label)) = self.ui.edit_brush() else {
+                    return Vec::new();
+                };
+                let snapshot = self.edit_snapshot(&[pos]);
+                let done = match kind {
+                    'e' => {
+                        let terrain = reg.id_of(crate::Kind::Terrain, &id);
+                        terrain != 0 && self.set_terrain(pos, terrain)
+                    }
+                    'r' => {
+                        let furniture = if id.is_empty() {
+                            0
+                        } else {
+                            reg.id_of(crate::Kind::Furniture, &id)
+                        };
+                        self.set_furniture(pos, furniture)
+                    }
+                    't' => {
+                        let trap = if id.is_empty() {
+                            0
+                        } else {
+                            reg.id_of(crate::Kind::Trap, &id)
+                        };
+                        self.set_trap(pos, trap)
+                    }
+                    _ => false,
+                };
+                if done {
+                    self.ui.push_edit_undo(snapshot);
+                    self.recompute_visibility(reg);
+                    self.ui.edit_state_mut().notice = format!(
+                        "painted {} at ({}, {})",
+                        if id.is_empty() { "(none)" } else { &id },
+                        pos[0],
+                        pos[1]
+                    );
+                    self.debug_flush(reg)
+                } else {
+                    self.ui.edit_state_mut().notice =
+                        format!("paint refused at ({}, {})", pos[0], pos[1]);
+                    self.ui_flush(reg)
+                }
+            }
+        }
+    }
+
+    /// Editmap undo: restore the last paint/apply
+    /// snapshot (terrain/furniture/trap).
+    fn execute_edit_undo(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
+        let Some(snapshot) = self.ui.pop_edit_undo() else {
+            return Vec::new();
+        };
+        let n = snapshot.len();
+        for (pos, terrain, furniture, trap) in snapshot {
+            if terrain != 0 {
+                self.set_terrain(pos, terrain);
+            }
+            self.set_furniture(pos, furniture);
+            self.set_trap(pos, trap);
+        }
+        self.recompute_visibility(reg);
+        self.ui.edit_state_mut().notice =
+            format!("undid edit on {n} tile(s)");
+        self.debug_flush(reg)
     }
 
     /// Publish the UI after a state-machine change: the
@@ -1625,10 +3689,11 @@ impl World {
                 && self.ui.contents_for().is_none())
             || (self.ui.state() == UiState::Overmap
                 && !self.ui.overmap_capturing())
-            || matches!(
-                self.ui.state(),
-                UiState::Missions | UiState::Factions | UiState::Scores
-            )
+            || ((self.ui.state() == UiState::Missions
+                && !self.ui.mis_capturing())
+                || (self.ui.state() == UiState::Factions
+                    && !self.ui.fac_capturing())
+                || self.ui.state() == UiState::Scores)
             || (self.ui.state() == UiState::Diary && !self.ui.diary_capturing())
             || (matches!(
                 self.ui.state(),
@@ -1748,11 +3813,84 @@ impl World {
             }
             // - Enter in Inventory opens the item-action menu
             //   for the cursor's stack (CDDA's
-            //   inventory_item_menu).
+            //   inventory_item_menu). M2 Modern: Enter/%
+            //   focus the detail-pane verbs on the unified
+            //   screen (no separate menu); Esc unfocuses
+            //   first; a verb hotkey while focused executes
+            //   through confirm_action_menu; Enter while
+            //   focused executes the first verb (Classic
+            //   ItemAction Enter shape).
+            if self.ui.state() == UiState::Inventory
+                && self.ui.effective_menu_style(crate::ui::MenuId::Inventory)
+                    == crate::ui::MenuStyle::Modern
+                && !self.ui.sel_editing()
+                && self.ui.contents_for().is_none()
+            {
+                let ch = char::from_u32(key_code as u32);
+                if key_code == ui_share::input::KEY_ESCAPE
+                    && self.ui.uni_verbs_focused()
+                {
+                    self.ui.set_uni_verbs_focused(false);
+                    return self.ui_flush(reg);
+                }
+                if key_code == ui_share::input::KEY_ENTER || ch == Some('%') {
+                    if self.ui.uni_verbs_focused()
+                        && key_code == ui_share::input::KEY_ENTER
+                    {
+                        return self.confirm_action_menu(reg, key_code);
+                    }
+                    let view = self.ui_view(reg);
+                    self.ui.sel_ensure(&view);
+                    if let Some(src) = self.ui.cursor_source() {
+                        if self.ui.uni_source()
+                            != crate::ui::InvSource::Ground
+                        {
+                            self.ui.set_action_source(src);
+                        }
+                    }
+                    self.ui.set_uni_verbs_focused(true);
+                    return self.ui_flush(reg);
+                }
+                if self.ui.uni_verbs_focused() {
+                    if let Some(src) = self.ui.action_source() {
+                        let entries = self.item_action_entries(reg, src);
+                        if ch.is_some_and(|c| entries.iter().any(|e| e.key == c)) {
+                            return self.confirm_action_menu(reg, key_code);
+                        }
+                    }
+                }
+            }
             if key_code == ui_share::input::KEY_ENTER
                 && self.ui.state() == UiState::Inventory
+                && !(self.ui.sel_editing()
+                    && self.ui.effective_menu_style(crate::ui::MenuId::Inventory)
+                        == crate::ui::MenuStyle::Modern)
             {
                 return self.open_action_menu(reg);
+            }
+            // M2 destination picker: direction keys choose
+            // the DropAdjacent destination while armed.
+            if self.ui.state() == UiState::DropAdjacent
+                && self.ui.modern_selectors()
+                && self.ui.uni_dest_armed()
+            {
+                let ch = char::from_u32(key_code as u32);
+                let dir = match key_code {
+                    k if k == ui_share::input::KEY_UP => Some((0, -1)),
+                    k if k == ui_share::input::KEY_DOWN => Some((0, 1)),
+                    k if k == ui_share::input::KEY_LEFT => Some((-1, 0)),
+                    k if k == ui_share::input::KEY_RIGHT => Some((1, 0)),
+                    _ => ch.and_then(direction_for_key),
+                };
+                if let (Some((dx, dy)), Some(pos)) = (dir, self.player_pos()) {
+                    self.ui.set_transfer_target(Some([
+                        pos[0] + dx,
+                        pos[1] + dy,
+                        pos[2],
+                    ]));
+                    self.ui.set_uni_dest_armed(false);
+                    return self.ui_flush(reg);
+                }
             }
             // - Enter in the item-action menu, and any of the
             //   menu entries' hotkey chars, execute the verb.
@@ -1935,6 +4073,17 @@ impl World {
                 && !self.ui.craft_editing()
                 && !self.ui.craft_requirements_open()
             {
+                // M2 Modern browse: I pins/unpins compare
+                // in place; Classic/Crafting keep the
+                // compare screens.
+                if self.ui.state() == UiState::Inventory
+                    && self.ui.effective_menu_style(crate::ui::MenuId::Inventory)
+                        == crate::ui::MenuStyle::Modern
+                {
+                    let view = self.ui_view(reg);
+                    self.ui.uni_toggle_pin(&view);
+                    return self.ui_flush(reg);
+                }
                 return self.open_compare(reg);
             }
             // Slice 3 advanced inventory execution keys
@@ -2176,6 +4325,20 @@ impl World {
             if self.ui.state() == UiState::BodyStatus {
                 let view = self.ui_view(reg);
                 if self.ui.apply_body_key(key_code, &view) {
+                    return self.ui_flush(reg);
+                }
+                return Vec::new();
+            }
+            // M2b Equipment keys: view keys are the Ui's,
+            // execution dispatches centrally.
+            if self.ui.state() == UiState::Equipment {
+                let view = self.ui_view(reg);
+                let (changed, action) =
+                    self.ui.apply_equipment_key(key_code, &view);
+                if let Some(action) = action {
+                    return self.execute_equipment_action(reg, action);
+                }
+                if changed {
                     return self.ui_flush(reg);
                 }
                 return Vec::new();
@@ -2538,13 +4701,33 @@ impl World {
             // UI-open bindings (§3.3): not turns — one UiFrame,
             // no Delta, the clock does not advance.
             'i' => {
+                // M2: browse, per-entry source memory
+                // (default Carried).
+                let source = self.ui.uni_entry_source('i');
                 self.ui.open(UiState::Inventory, self.player_pos());
+                self.ui.set_uni_source(source);
                 self.ui_flush(reg)
             }
             // Compare two items (CDDA DEFAULTMODE `compare`
             // = `I`, slice 2): pick two carried items,
             // side-by-side def fields. Not a turn.
-            'I' => self.open_compare(reg),
+            'I' => {
+                // M2 Modern: compare-pin browse on the
+                // unified screen; Classic keeps CompareSelect.
+                if self.ui.effective_menu_style(crate::ui::MenuId::Inventory)
+                    == crate::ui::MenuStyle::Modern
+                {
+                    if self.carried_items().is_empty() {
+                        self.log("There are no items to compare.".to_string());
+                        return self.ui_flush(reg);
+                    }
+                    self.ui.open(UiState::Inventory, self.player_pos());
+                    self.ui.set_uni_compare_mode(true);
+                    self.ui_flush(reg)
+                } else {
+                    self.open_compare(reg)
+                }
+            }
             '&' => {
                 self.ui.open(UiState::Crafting, self.player_pos());
                 self.ui_flush(reg)
@@ -2649,9 +4832,17 @@ impl World {
                 self.ui_flush(reg)
             }
             // Sort armor (CDDA DEFAULTMODE `sort_armor` =
-            // `+`, slice 6): not a turn.
+            // `+`, slice 6): not a turn. M3: Modern folds
+            // sort armor into the M2b Equipment screen
+            // (layer order lives there), so Modern `+`
+            // opens Equipment; Classic `+` is unchanged.
+            // Palette/Help `+` ride this same path.
             '+' => {
-                self.ui.open(UiState::SortArmor, self.player_pos());
+                if self.ui.modern_selectors() {
+                    self.ui.open_equipment(UiState::Gameplay);
+                } else {
+                    self.ui.open(UiState::SortArmor, self.player_pos());
+                }
                 self.ui_flush(reg)
             }
             // Construction (CDDA DEFAULTMODE `construct`
@@ -2736,9 +4927,11 @@ impl World {
             // direction key executes the drops there.
             'D' => {
                 if self.ui.modern_selectors() {
-                    // FO4 transfer: destination first, then
-                    // the transfer screen on that tile.
-                    self.pending = Some(PendingAction::TransferAdjacent);
+                    // M2: unified transfer opens immediately
+                    // with the 3x3 destination picker armed;
+                    // click a tile or press a direction.
+                    self.ui.open(UiState::DropAdjacent, self.player_pos());
+                    self.ui.set_uni_dest_armed(true);
                     self.log("Drop where? Choose a direction.".to_string());
                     self.ui_flush(reg)
                 } else {
@@ -3418,6 +5611,10 @@ impl World {
                 self.ui_flush(reg)
             }
             crate::ui::PaletteAction::PlayGame => self.open_play_game(reg),
+            crate::ui::PaletteAction::Equipment => {
+                self.ui.open_equipment(UiState::Gameplay);
+                self.ui_flush(reg)
+            }
         }
     }
 
@@ -4042,6 +6239,180 @@ impl World {
     /// (one turn, screen stays — CDDA's takeoff activity
     /// returns to the sort screen). Equip shares the
     /// Wear verb selector (see the `e`/`E` intercept).
+
+    /// M2b Equipment execution (centralized): every verb
+    /// runs the shared dispatcher Classic uses — swap is
+    /// TakeOff then Wear through `exec_verb` (two turns,
+    /// T+W), equip is Wear (one), wield switch/unwield is
+    /// the Wield verb / `exec_unwield` (one), layer move /
+    /// auto-sort are Sort armor's actions (no turn),
+    /// repair is `execute_repair`, drop is the shared
+    /// one-unit drop rule. Refusals (stale candidate,
+    /// integrated armor, nothing selected) log and spend
+    /// no turn; the screen stays open throughout.
+    fn execute_equipment_action(
+        &mut self,
+        reg: &DefRegistry,
+        action: crate::ui::EquipmentAction,
+    ) -> Vec<MessageT> {
+        use crate::ui::{EquipmentAction, EQUIP_WIELDED};
+        let slot = self.ui.equip_slot();
+        let view = self.ui_view(reg);
+        let eq = view.equipment.clone().unwrap_or_default();
+        let selected = eq.selected.clone();
+        // One verb + its turn, screen stays open.
+        let verb_turn = |world: &mut Self, verb: ItemVerb, id: u32| -> Vec<MessageT> {
+            if world.exec_verb(reg, verb, id) {
+                let mut msgs = world.flush_turn(reg);
+                msgs.extend(world.ui_flush(reg));
+                msgs
+            } else {
+                world.ui_flush(reg)
+            }
+        };
+        match action {
+            EquipmentAction::Candidate { source } => {
+                // Re-validate fit exactly as the candidate
+                // list was built; a stale/non-fitting click
+                // refuses with no effect and no turn.
+                if !self.equip_fit_sources(reg, slot).contains(&source) {
+                    let name = self
+                        .carried_items()
+                        .get(source)
+                        .map(|&(id, _)| Self::item_display_name(reg, id))
+                        .unwrap_or_else(|| "that".to_string());
+                    self.log(format!("The {name} does not fit this slot."));
+                    return self.ui_flush(reg);
+                }
+                let cand_id = self.carried_items()[source].0;
+                if slot == EQUIP_WIELDED {
+                    return verb_turn(self, ItemVerb::Wield, cand_id);
+                }
+                match selected {
+                    Some(sel) => {
+                        if sel.integrated {
+                            self.log("You can't remove your integrated armor!");
+                            return self.ui_flush(reg);
+                        }
+                        // Swap: take off old (T), wear new
+                        // (W) — two turns, Classic costs.
+                        // Wear eligibility was validated
+                        // above, so no partial swap.
+                        if !self.exec_verb(reg, ItemVerb::TakeOff, sel.id) {
+                            return self.ui_flush(reg);
+                        }
+                        let mut msgs = self.flush_turn(reg);
+                        if self.exec_verb(reg, ItemVerb::Wear, cand_id) {
+                            msgs.extend(self.flush_turn(reg));
+                        }
+                        self.ui.equip_select_item(slot, cand_id);
+                        msgs.extend(self.ui_flush(reg));
+                        msgs
+                    }
+                    None => {
+                        if !self.exec_verb(reg, ItemVerb::Wear, cand_id) {
+                            return self.ui_flush(reg);
+                        }
+                        let mut msgs = self.flush_turn(reg);
+                        self.ui.equip_select_item(slot, cand_id);
+                        msgs.extend(self.ui_flush(reg));
+                        msgs
+                    }
+                }
+            }
+            EquipmentAction::TakeOffOnly => match selected {
+                Some(sel) if slot != EQUIP_WIELDED => {
+                    if sel.integrated {
+                        self.log("You can't remove your integrated armor!");
+                        return self.ui_flush(reg);
+                    }
+                    self.ui.equip_select_slot(slot);
+                    verb_turn(self, ItemVerb::TakeOff, sel.id)
+                }
+                _ => self.ui_flush(reg),
+            },
+            EquipmentAction::Unwield => {
+                if self.exec_unwield(reg) {
+                    self.ui.equip_select_slot(slot);
+                    let mut msgs = self.flush_turn(reg);
+                    msgs.extend(self.ui_flush(reg));
+                    msgs
+                } else {
+                    self.ui_flush(reg)
+                }
+            }
+            EquipmentAction::LayerUp | EquipmentAction::LayerDown => {
+                // Move within the full worn order toward
+                // outer (up, index+1) / inner (down,
+                // index-1): Sort armor's Move action.
+                let Some(sel) = selected else {
+                    return self.ui_flush(reg);
+                };
+                if sel.integrated {
+                    self.log("Can't move your integrated armor!");
+                    return self.ui_flush(reg);
+                }
+                let worn: Vec<u32> = self.worn_items().to_vec();
+                let Some(from) = worn.iter().position(|&id| id == sel.id) else {
+                    return self.ui_flush(reg);
+                };
+                let to = if action == EquipmentAction::LayerUp {
+                    (from + 1).min(worn.len().saturating_sub(1))
+                } else {
+                    from.saturating_sub(1)
+                };
+                if to == from {
+                    return self.ui_flush(reg);
+                }
+                self.execute_sort_armor_action(
+                    reg,
+                    crate::ui::SortArmorAction::Move { from, to },
+                )
+            }
+            EquipmentAction::AutoSort => self.execute_sort_armor_action(
+                reg,
+                crate::ui::SortArmorAction::SortLayers,
+            ),
+            EquipmentAction::Repair => {
+                let Some(sel) = selected else {
+                    return self.ui_flush(reg);
+                };
+                let Some(offer) = self.repair_offer_for(reg, sel.id) else {
+                    return self.ui_flush(reg);
+                };
+                if offer.refusal.is_some() {
+                    let _ = self.execute_repair(reg, offer.tool_id, sel.id);
+                    return self.ui_flush(reg);
+                }
+                match self.execute_repair(reg, offer.tool_id, sel.id) {
+                    Some(seconds) => {
+                        self.set_turn_seconds(seconds.clamp(1, 86_400) as i32);
+                        let mut msgs = self.flush_turn(reg);
+                        msgs.extend(self.ui_flush(reg));
+                        msgs
+                    }
+                    None => self.ui_flush(reg),
+                }
+            }
+            EquipmentAction::DropSelected => {
+                let Some(sel) = selected else {
+                    return self.ui_flush(reg);
+                };
+                let Some(pos) = self.player_pos() else {
+                    return self.ui_flush(reg);
+                };
+                self.ui.equip_select_slot(slot);
+                if self.drop_stack_at(reg, sel.id, pos) {
+                    let mut msgs = self.flush_turn(reg);
+                    msgs.extend(self.ui_flush(reg));
+                    msgs
+                } else {
+                    self.ui_flush(reg)
+                }
+            }
+        }
+    }
+
     fn execute_sort_armor_action(
         &mut self,
         reg: &DefRegistry,
@@ -4418,6 +6789,7 @@ impl World {
                 if let Some(i) = rows.iter().position(|z| z.id == id) {
                     self.ui.set_cursor(i);
                 }
+                self.ui.zone_show_zones_tab();
             }
             ZoneAction::Remove { id } => {
                 self.zones.remove(id);
@@ -4996,6 +7368,81 @@ impl World {
                 self.ui_flush(reg)
             }
             NewGameAction::ManageWorld(idx) => self.manage_world(reg, idx),
+            NewGameAction::ResetChargenStep(tab) => {
+                // M8 step reset: that Classic tab's
+                // choices back to the default build's.
+                if let Some(session) = &mut self.new_game {
+                    let default = CharBuild::default_build();
+                    match tab {
+                        0 => session.pool = session.world.initial_pool(),
+                        1 => {
+                            session.build.scenario = default.scenario;
+                            session.build.location = None;
+                            session.build.start_cataclysm =
+                                default.start_cataclysm;
+                            session.build.start_game = default.start_game;
+                        }
+                        2 => session.build.profession = default.profession,
+                        3 => session.build.hobbies = default.hobbies,
+                        4 => session.build.stats = default.stats,
+                        5 => session.build.traits.clear(),
+                        6 => session.build.skills.clear(),
+                        _ => {
+                            session.build.name = default.name;
+                            session.build.male = default.male;
+                            session.build.outfit_male = default.outfit_male;
+                            session.build.age = default.age;
+                            session.build.height_cm = default.height_cm;
+                            session.build.blood = default.blood;
+                            session.build.location = None;
+                        }
+                    }
+                }
+                self.ui_flush(reg)
+            }
+            NewGameAction::RandomizeStats => {
+                if let Some(session) = &mut self.new_game {
+                    let mut rng = crate::world::Rng::new(
+                        session.world.seed ^ (self.game_turn + 0x57a7),
+                    );
+                    session.build.stats = [
+                        6 + rng.below(7) as i32,
+                        6 + rng.below(7) as i32,
+                        6 + rng.below(7) as i32,
+                        6 + rng.below(7) as i32,
+                    ];
+                }
+                self.ui_flush(reg)
+            }
+            NewGameAction::RandomizeSkills => {
+                if let Some(session) = &mut self.new_game {
+                    let mut rng = crate::world::Rng::new(
+                        session.world.seed ^ (self.game_turn + 0x51c1),
+                    );
+                    session.build.skills.clear();
+                    let skills: Vec<String> = reg
+                        .skills()
+                        .iter()
+                        .filter(|sk| {
+                            sk.display_category.as_deref() != Some("none")
+                        })
+                        .map(|sk| sk.id.clone())
+                        .collect();
+                    for _ in 0..3 {
+                        if skills.is_empty() {
+                            break;
+                        }
+                        let id =
+                            skills[rng.below(skills.len() as u64) as usize]
+                                .clone();
+                        session
+                            .build
+                            .skills
+                            .insert(id, 1 + rng.below(3) as i32);
+                    }
+                }
+                self.ui_flush(reg)
+            }
         }
     }
 
@@ -5462,6 +7909,20 @@ impl World {
             return self.ui_flush(reg);
         }
         self.manager_snapshot = None;
+        self.manager_finish_close(reg)
+    }
+
+    /// After save/revert/master-prompt: a pending M7 hub
+    /// tab opens on the same origin (fresh snapshot);
+    /// otherwise back to the origin, as Classic.
+    fn manager_finish_close(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
+        if let Some(kind) = self.ui.take_mgr_pending_tab() {
+            let origin = self.ui.mgr_origin();
+            let row = self.ui.mgr_settings_row();
+            self.snapshot_manager(kind);
+            self.ui.open_manager(kind, origin, row);
+            return self.ui_flush(reg);
+        }
         self.ui.manager_back();
         self.ui_flush(reg)
     }
@@ -5486,6 +7947,22 @@ impl World {
             }
             ManagerAction::QuitSave => {
                 self.manager_snapshot = None;
+                self.ui.colors_commit();
+                return self.manager_close(reg);
+            }
+            ManagerAction::SwitchTab { kind } => {
+                // M7 hub tab click: Classic close semantics
+                // first (save-changes prompt, then the
+                // auto-notes master prompt), pending tab
+                // parked on the Ui until they resolve.
+                if kind.state() == state || self.ui.mgr_capturing() {
+                    return Vec::new();
+                }
+                self.ui.set_mgr_pending_tab(Some(kind));
+                if self.manager_changed() {
+                    self.ui.set_mgr_mode(crate::ui::MgrMode::SaveConfirm);
+                    return self.ui_flush(reg);
+                }
                 return self.manager_close(reg);
             }
             ManagerAction::QuitRevert => {
@@ -5497,8 +7974,7 @@ impl World {
                     self.autonotes.master_enabled = true;
                 }
                 self.manager_snapshot = None;
-                self.ui.manager_back();
-                return self.ui_flush(reg);
+                return self.manager_finish_close(reg);
             }
             ManagerAction::ToggleOption => match state {
                 UiState::AutoPickup => {
@@ -7677,14 +10153,64 @@ impl World {
                 self.debug_done(reg)
             }
             // Editmap feature pickers: apply, stay in editor.
+            // M9 brush pick: arm the brush instead.
+            P::EditTerrain if self.ui.edit_brush_pick() => {
+                self.ui.set_edit_brush(Some((
+                    'e',
+                    id.to_string(),
+                    id.to_string(),
+                )));
+                self.ui.edit_state_mut().notice =
+                    format!("brush: terrain {id}");
+                self.ui.open_editmap_keep();
+                self.ui_flush(reg)
+            }
+            P::EditFurniture if self.ui.edit_brush_pick() => {
+                self.ui.set_edit_brush(Some((
+                    'r',
+                    id.to_string(),
+                    if id.is_empty() {
+                        "(none)".to_string()
+                    } else {
+                        id.to_string()
+                    },
+                )));
+                self.ui.edit_state_mut().notice = format!(
+                    "brush: furniture {}",
+                    if id.is_empty() { "(none)" } else { id }
+                );
+                self.ui.open_editmap_keep();
+                self.ui_flush(reg)
+            }
+            P::EditTrap if self.ui.edit_brush_pick() => {
+                self.ui.set_edit_brush(Some((
+                    't',
+                    id.to_string(),
+                    if id.is_empty() {
+                        "(none)".to_string()
+                    } else {
+                        id.to_string()
+                    },
+                )));
+                self.ui.edit_state_mut().notice = format!(
+                    "brush: trap {}",
+                    if id.is_empty() { "(none)" } else { id }
+                );
+                self.ui.open_editmap_keep();
+                self.ui_flush(reg)
+            }
             P::EditTerrain => {
                 let terrain = reg.id_of(crate::Kind::Terrain, id);
                 let targets = self.edit_targets();
+                let snapshot = self.edit_snapshot(&targets);
                 let mut done = 0;
                 for pos in &targets {
                     if terrain != 0 && self.set_terrain(*pos, terrain) {
                         done += 1;
                     }
+                }
+                if done > 0 {
+                    self.ui.push_edit_undo(snapshot);
                 }
                 self.recompute_visibility(reg);
                 self.ui.edit_state_mut().notice = format!("terrain {id} on {done} tile(s)");
@@ -7694,11 +10220,15 @@ impl World {
             P::EditFurniture => {
                 let furniture = if id.is_empty() { 0 } else { reg.id_of(crate::Kind::Furniture, id) };
                 let targets = self.edit_targets();
+                let snapshot = self.edit_snapshot(&targets);
                 let mut done = 0;
                 for pos in &targets {
                     if self.set_furniture(*pos, furniture) {
                         done += 1;
                     }
+                }
+                if done > 0 {
+                    self.ui.push_edit_undo(snapshot);
                 }
                 self.recompute_visibility(reg);
                 self.ui.edit_state_mut().notice =
@@ -7709,11 +10239,15 @@ impl World {
             P::EditTrap => {
                 let trap = if id.is_empty() { 0 } else { reg.id_of(crate::Kind::Trap, id) };
                 let targets = self.edit_targets();
+                let snapshot = self.edit_snapshot(&targets);
                 let mut done = 0;
                 for pos in &targets {
                     if self.set_trap(*pos, trap) {
                         done += 1;
                     }
+                }
+                if done > 0 {
+                    self.ui.push_edit_undo(snapshot);
                 }
                 self.ui.edit_state_mut().notice =
                     format!("trap {} on {done} tile(s)", if id.is_empty() { "(none)" } else { id });
@@ -8772,6 +11306,11 @@ impl World {
         &mut self,
         reg: &DefRegistry,
     ) -> Vec<MessageT> {
+        // Cursor source is a carried index only for
+        // Carried/Worn/Container browse sources.
+        if self.ui.uni_source().is_noncarried() {
+            return Vec::new();
+        }
         let view = self.ui_view(reg);
         self.ui.sel_ensure(&view);
         let Some(src) = self.ui.cursor_source() else {

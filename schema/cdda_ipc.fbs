@@ -676,6 +676,13 @@ table MenuRow {
   /// `menu-action:<id>` Text input (section toggles,
   /// tab/row/part selection) or inert (Examine).
   action_keys: [int32];
+  /// M2 unified inventory (additive): per-item durability
+  /// percent (100 = undamaged; -1 = not an item row / no
+  /// condition model) and the Classic damage label
+  /// (condition adjective / fully intact / lightly
+  /// damaged / damaged, as item_property_lines reports).
+  durability_pct: int32 = -1;
+  damage_label: string;
 }
 
 /// The detail pane of a Modern menu (slice 8): the
@@ -701,6 +708,63 @@ table MenuDetail {
   buttons: [MenuRow];
   /// Footnote lines under the buttons, verbatim.
   notes: [string];
+}
+
+/// M2b Equipment screen (additive): one body slot box
+/// (Head/Torso/L arm/R arm/L leg/R leg/Wielded) with its
+/// per-slot identity, HP percent (-1 = Wielded/no part),
+/// armor/encumbrance summary as Classic reports it, and
+/// worn rows outer-first (durability fields ride the rows,
+/// M2 shape). Empty rows = "(empty - click to equip)".
+table MenuEquipSlot {
+  slot_id: string;
+  label: string;
+  hp_pct: int32 = -1;
+  summary: string;
+  selected: bool;
+  rows: [MenuRow];
+}
+
+/// M5 MenuGrid (D6, additive): one cell of a 2D tile
+/// grid (overmap, zones footprint; editmap/minigames
+/// reuse). The sim publishes the tileset id + glyph
+/// fallback, the engine resolves/composites sprites
+/// exactly as CDDA does with a tileset installed
+/// (id -> bg+fg, multitile/rotation variants,
+/// looks_like/fallback chains); glyph+class render
+/// only when no tileset is installed or the id has no
+/// sprite. `overlays` are sprite ids drawn over the
+/// cell in order (danger `note_!_red`, tileset
+/// `cursor` for the player, `highlight` destination);
+/// a `glyph:<char>` overlay is a text badge (map-note
+/// glyph / zone marker, which have no tileset sprite).
+/// `neighbors` is the same-tile_id neighbour bitmask
+/// (N=1, E=2, S=4, W=8) the engine's multitile/
+/// rotation resolution reads; -1 = not applicable.
+table MenuGridCell {
+  tile_id: string;
+  /// Declared fallback id when the tileset has no
+  /// entry for `tile_id` (e.g. forest_thick -> forest).
+  fallback_id: string;
+  glyph: string;
+  /// Presentation class tokens (oter id, zone/player/
+  /// danger-area tints) for the glyph fallback + tint.
+  class: string;
+  selected: bool;
+  overlays: [string];
+  /// Document element id (click dispatch); empty =
+  /// not clickable.
+  id: string;
+  neighbors: int32 = -1;
+}
+
+/// M5 MenuGrid: width x height cells, row-major.
+table MenuGrid {
+  width: int32;
+  height: int32;
+  cells: [MenuGridCell];
+  title: string;
+  note: string;
 }
 
 table MenuView {
@@ -751,6 +815,35 @@ table MenuView {
   /// CraftRequirementsView message still precedes the
   /// UiFrame as before; this is the same evaluation).
   requirements: CraftRequirementsView;
+  /// M2 unified inventory (additive): second pane rows
+  /// (transfer ground pane / two-source pane B; the
+  /// transfer precedent carried both panes in `rows`,
+  /// the unified screen splits them), its cursor, and
+  /// per-pane source identity as "slug:Label"
+  /// (carried/worn/ground/adjacent/vehicle/container).
+  rows_b: [MenuRow];
+  cursor_b: int32 = -1;
+  source_a: string;
+  source_b: string;
+  /// M2b Equipment screen (additive, PROTOCOL_VERSION
+  /// unchanged): the paper-doll sprite id list in draw
+  /// order (base player_male, worn overlays
+  /// overlay_male_worn_<item id> inner-first, wielded
+  /// overlay last) for the engine to composite from the
+  /// tileset exactly as CDDA draws the player; absent/
+  /// empty or no tileset = slot boxes only. Plus the
+  /// seven slot boxes with per-slot identity.
+  doll_sprite_ids: [string];
+  equip_slots: [MenuEquipSlot];
+  /// M5 (additive, PROTOCOL_VERSION unchanged): the
+  /// 2D tile grid (overmap / zones footprint) and the
+  /// modal text-entry state (note editor, danger
+  /// radius, search) — `edit_prompt` names the prompt,
+  /// `edit_text` is the live buffer; absent = no grid /
+  /// no text entry.
+  grid: MenuGrid;
+  edit_text: string;
+  edit_prompt: string;
 }
 
 /// Message-log entry category (HUD redesign, mockup 03

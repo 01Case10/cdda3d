@@ -2509,6 +2509,96 @@ impl World {
     /// component need and removes one damage step (1000);
     /// a damaging failure adds one step (destroying at the
     /// ceiling) and stops.
+    /// M2 unified inventory: the repair offer for a
+    /// carried item — the same evaluation the Classic
+    /// selector runs, presented in the detail pane.
+    /// None = undamaged or not repairable (no button).
+    /// A refusal offer names the missing tool/material/
+    /// skill honestly instead of a dead button.
+    /// Repair method word from the tool's
+    /// `item_action_type` (M2b button label).
+    fn repair_method(reg: &DefRegistry, tool_id: u32) -> String {
+        match reg
+            .def_by_id(Kind::Item, tool_id)
+            .and_then(|d| d.item.as_ref())
+            .and_then(|it| it.repair.as_ref())
+            .and_then(|r| r.item_action_type.as_deref())
+        {
+            Some("repair_fabric") => "sew".to_string(),
+            Some("repair_metal") => "weld".to_string(),
+            _ => "repair".to_string(),
+        }
+    }
+
+    pub fn repair_offer_for(
+        &self,
+        reg: &DefRegistry,
+        target_id: u32,
+    ) -> Option<crate::ui::RepairOffer> {
+        if self.item_damage(target_id) <= 0
+            || !Self::repairable_type(reg, target_id)
+        {
+            return None;
+        }
+        let mut best: Option<crate::ui::RepairOffer> = None;
+        for &(tool_id, _) in &self.carried {
+            if reg
+                .def_by_id(Kind::Item, tool_id)
+                .and_then(|d| d.item.as_ref())
+                .and_then(|it| it.repair.as_ref())
+                .is_none()
+                || !self.repair_material_match(reg, tool_id, target_id)
+            {
+                continue;
+            }
+            let eval = self.repair_eval(reg, tool_id, target_id);
+            let offer = crate::ui::RepairOffer {
+                method: Self::repair_method(reg, tool_id),
+                tool_id,
+                tool_name: Self::item_display_name(reg, tool_id),
+                skill: eval.skill_id.clone(),
+                component_name: Self::item_display_name(reg, eval.component_id),
+                have: eval.have,
+                need: eval.need,
+                refusal: self.repair_refusal(reg, tool_id, target_id),
+            };
+            if offer.refusal.is_none() {
+                return Some(offer);
+            }
+            if best.is_none() {
+                best = Some(offer);
+            }
+        }
+        if best.is_some() {
+            return best;
+        }
+        // No matching tool carried: name one from the defs
+        // that could repair this item (requirement line).
+        for def in reg.defs() {
+            if def.kind != Kind::Item as i64
+                || def.item.as_ref().and_then(|it| it.repair.as_ref()).is_none()
+                || !self.repair_material_match(reg, def.id, target_id)
+            {
+                continue;
+            }
+            let eval = self.repair_eval(reg, def.id, target_id);
+            return Some(crate::ui::RepairOffer {
+                method: Self::repair_method(reg, def.id),
+                tool_id: def.id,
+                tool_name: Self::item_display_name(reg, def.id),
+                skill: eval.skill_id.clone(),
+                component_name: Self::item_display_name(reg, eval.component_id),
+                have: eval.have,
+                need: eval.need,
+                refusal: Some(format!(
+                    "You need a {} to repair this.",
+                    Self::item_display_name(reg, def.id)
+                )),
+            });
+        }
+        None
+    }
+
     pub fn execute_repair(
         &mut self,
         reg: &DefRegistry,
@@ -3327,6 +3417,7 @@ impl World {
                     pos,
                     category: row.category,
                     description: row.description,
+                    monster: false,
                 });
             }
         }
@@ -3367,6 +3458,7 @@ impl World {
                 pos,
                 category: String::new(),
                 description,
+                monster: true,
             });
         }
         (items, monsters)
@@ -3957,6 +4049,20 @@ impl World {
             .ui
             .contents_for()
             .map(|id| self.contents_view(reg, id));
+        // M2: repair offer for the unified browse cursor
+        // (carried/worn sources only; ground has no
+        // per-stack damage model). Publish recomputes
+        // after sel_ensure settles the cursor.
+        let repair_offer = if self.ui.state() == UiState::Inventory
+            && !self.ui.uni_source().is_noncarried()
+        {
+            self.ui
+                .cursor_source()
+                .and_then(|src| self.carried.get(src))
+                .and_then(|&(id, _)| self.repair_offer_for(reg, id))
+        } else {
+            None
+        };
         // Slice 4 overmap publish (sprite-id view; only
         // built while the Overmap state is up).
         let overmap = if self.ui.state() == UiState::Overmap {
@@ -4054,7 +4160,7 @@ impl World {
         };
         let worn_rows = if matches!(
             self.ui.state(),
-            UiState::SortArmor | UiState::Medical | UiState::BodyStatus
+            UiState::SortArmor | UiState::Medical | UiState::BodyStatus | UiState::Equipment
         ) {
             self.worn_rows(reg)
         } else {
@@ -4062,9 +4168,17 @@ impl World {
         };
         let part_rows = if matches!(
             self.ui.state(),
-            UiState::SortArmor | UiState::Medical | UiState::BodyStatus
+            UiState::SortArmor | UiState::Medical | UiState::BodyStatus | UiState::Equipment
         ) {
             self.part_rows(reg)
+        } else {
+            Vec::new()
+        };
+        let medical_treatments = if matches!(
+            self.ui.state(),
+            UiState::Medical | UiState::BodyStatus
+        ) {
+            self.medical_treatments(reg)
         } else {
             Vec::new()
         };
@@ -4078,6 +4192,21 @@ impl World {
             (self.zone_rows(reg), self.zone_type_rows(reg))
         } else {
             (Vec::new(), Vec::new())
+        };
+        let zone_footprint = if self.ui.state() == UiState::Zones {
+            self.zone_footprint_view(reg, &zones)
+        } else {
+            None
+        };
+        // M4 Adjacent browse rows (surrounding aggregate).
+        let adjacent_rows = if self.ui.state() == UiState::Inventory {
+            self.adv_pane_view(reg, crate::ui::AdvSource::Around)
+                .rows
+                .into_iter()
+                .map(|r| r.row)
+                .collect()
+        } else {
+            Vec::new()
         };
         // Slice 8 manager data: clones while a manager is
         // up (small state; colors is Ui-owned).
@@ -4197,6 +4326,7 @@ impl World {
             nearby_items,
             nearby_monsters,
             repair_rows,
+            repair_offer,
             repair_tool_name,
             repair_skill_line,
             volume_used_ml: self.volume_used_ml(reg),
@@ -4213,8 +4343,16 @@ impl World {
             mutations,
             worn_rows,
             part_rows,
+            medical_treatments,
+            equipment: if self.ui.state() == UiState::Equipment {
+                Some(self.equipment_view(reg))
+            } else {
+                None
+            },
             construction,
             zones,
+            zone_footprint,
+            adjacent_rows,
             zone_types,
             managers,
             chargen,
@@ -4273,6 +4411,46 @@ impl World {
     // tables; ui.rs renders plain rows.
     // -----------------------------------------------------
 
+    /// Carried heal items for the M3 Medical/Body
+    /// treatment buttons: carried stacks whose def
+    /// carries a `heal` use action (the same set the
+    /// Apply/heal dispatcher accepts), in carried order.
+    pub fn medical_treatments(
+        &self,
+        reg: &DefRegistry,
+    ) -> Vec<crate::ui::UiTreatmentRow> {
+        self.carried
+            .iter()
+            .enumerate()
+            .filter_map(|(source, &(id, count))| {
+                let heal = reg
+                    .def_by_id(Kind::Item, id)
+                    .and_then(|d| d.item.as_ref())
+                    .and_then(|it| it.heal.as_ref())?;
+                let mut parts: Vec<String> = Vec::new();
+                if let Some(p) = heal.bandages_power {
+                    parts.push(format!("bandages power {p}"));
+                }
+                if let Some(p) = heal.disinfectant_power {
+                    parts.push(format!("disinfectant power {p}"));
+                }
+                if let Some(b) = heal.bleed {
+                    parts.push(format!("stops bleeding {b}"));
+                }
+                if let Some(p) = heal.limb_power {
+                    parts.push(format!("heals {p} HP (limb)"));
+                }
+                Some(crate::ui::UiTreatmentRow {
+                    source,
+                    id,
+                    name: Self::item_display_name(reg, id),
+                    count,
+                    detail: parts.join(", "),
+                })
+            })
+            .collect()
+    }
+
     /// Bionics rows (install order) joined with defs.
     pub fn bionic_rows(&self, reg: &DefRegistry) -> Vec<crate::ui::UiBionicRow> {
         self.player_bionics
@@ -4309,6 +4487,9 @@ impl World {
                     show_sprite: entry.show_sprite,
                     safe_fuel: entry.safe_fuel,
                     auto_start: entry.auto_start,
+                    faulty: def
+                        .map(|d| d.has_flag("BIONIC_FAULTY"))
+                        .unwrap_or(false),
                     def_missing: def.is_none(),
                 }
             })
@@ -4381,6 +4562,9 @@ impl World {
                     purifiable: def.map(|d| d.purifiable).unwrap_or(true),
                     show_sprite: entry.show_sprite,
                     def_missing: def.is_none(),
+                    categories: def
+                        .map(|d| d.category.clone())
+                        .unwrap_or_default(),
                 }
             })
             .collect()
@@ -4538,6 +4722,321 @@ impl World {
                 }
             })
             .collect()
+    }
+
+
+    // -----------------------------------------------------
+    // M2b Equipment screen view data (mockup 29, plan §3d).
+    // Fit = Classic wear compatibility narrowed to the
+    // slot: carried, not worn, armor portion covering the
+    // part (feet under legs, hands under arms); Wielded =
+    // carried, not wielded (CDDA can wield any item, the
+    // verb_eligible Wield rule). The candidate list and
+    // the execution validation share `equip_fit_sources`.
+    // -----------------------------------------------------
+
+    /// Def `covers` ids that fit an equipment slot.
+    pub fn equip_slot_covers(slot: usize) -> &'static [&'static str] {
+        match slot {
+            0 => &["head"],
+            1 => &["torso"],
+            2 => &["arm_l", "hand_l"],
+            3 => &["arm_r", "hand_r"],
+            4 => &["leg_l", "foot_l"],
+            5 => &["leg_r", "foot_r"],
+            _ => &[],
+        }
+    }
+
+    /// Carried source indices that fit `slot` (candidate
+    /// list identity; execution re-checks membership).
+    pub fn equip_fit_sources(&self, reg: &DefRegistry, slot: usize) -> Vec<usize> {
+        let covers = Self::equip_slot_covers(slot);
+        self.carried
+            .iter()
+            .enumerate()
+            .filter(|&(_, &(id, _))| {
+                if slot == crate::ui::EQUIP_WIELDED {
+                    return self.wielded_item() != Some(id);
+                }
+                if self.is_worn(id) {
+                    return false;
+                }
+                reg.def_by_id(Kind::Item, id)
+                    .and_then(|d| d.item.as_ref())
+                    .is_some_and(|info| {
+                        info.armor.iter().any(|portion| {
+                            portion.covers.iter().any(|c| covers.contains(&c.as_str()))
+                        })
+                    })
+            })
+            .map(|(src, _)| src)
+            .collect()
+    }
+
+    /// (protection bash, cut, encumbrance, warmth) summary
+    /// of one item for delta text: portion protection
+    /// averaged over portions covering the slot (all
+    /// portions for Wielded), encumbrance summed maxima
+    /// (min when no max), def warmth. Real def values;
+    /// absent protection reads 0 in the delta only.
+    fn equip_item_stats(
+        reg: &DefRegistry,
+        id: u32,
+        slot: usize,
+    ) -> (f32, f32, i32, i32) {
+        let Some(info) = reg
+            .def_by_id(Kind::Item, id)
+            .and_then(|d| d.item.as_ref())
+        else {
+            return (0.0, 0.0, 0, 0);
+        };
+        let covers = Self::equip_slot_covers(slot);
+        let (mut bash, mut cut, mut n, mut enc) = (0f32, 0f32, 0i32, 0i32);
+        for portion in &info.armor {
+            let relevant = slot == crate::ui::EQUIP_WIELDED
+                || portion.covers.iter().any(|c| covers.contains(&c.as_str()));
+            if !relevant {
+                continue;
+            }
+            if let (Some(b), Some(c)) = (
+                reg.portion_protection(info, portion, "bash"),
+                reg.portion_protection(info, portion, "cut"),
+            ) {
+                bash += b;
+                cut += c;
+                n += 1;
+            }
+            enc += portion
+                .encumbrance_max
+                .or(portion.encumbrance_min)
+                .unwrap_or(0);
+        }
+        if n > 0 {
+            bash /= n as f32;
+            cut /= n as f32;
+        }
+        (bash, cut, enc, info.warmth.unwrap_or(0))
+    }
+
+    /// Build the Equipment view (only while Equipment is
+    /// up): slot boxes outer-first, effective selection,
+    /// candidates with deltas, repair offer, header, doll.
+    pub fn equipment_view(&self, reg: &DefRegistry) -> crate::ui::EquipmentView {
+        use crate::ui::{EquipCandidate, EquipItemRow, EquipSlotView, EQUIP_WIELDED};
+        let slot = self.ui.equip_slot();
+        let worn = self.worn_rows(reg);
+        let parts = self.part_rows(reg);
+        let source_of = |id: u32| {
+            self.carried
+                .iter()
+                .position(|&(c, _)| c == id)
+                .unwrap_or(usize::MAX)
+        };
+        let mark_of = |covers: &[String]| -> String {
+            let has = |c: &str| covers.iter().any(|x| x == c);
+            if has("leg_l") && has("leg_r") {
+                "(covers both legs)".to_string()
+            } else if has("arm_l") && has("arm_r") {
+                "(covers both arms)".to_string()
+            } else if has("foot_l") || has("foot_r") {
+                "(feet)".to_string()
+            } else if has("hand_l") || has("hand_r") {
+                "(hands)".to_string()
+            } else {
+                String::new()
+            }
+        };
+        let mut slots: Vec<EquipSlotView> = Vec::new();
+        for i in 0..7 {
+            if i == EQUIP_WIELDED {
+                let items = self
+                    .wielded_item()
+                    .map(|id| {
+                        vec![EquipItemRow {
+                            source: source_of(id),
+                            id,
+                            name: Self::item_display_name(reg, id),
+                            mark: String::new(),
+                            damage: self.item_damage(id),
+                            props: reg
+                                .def_by_id(Kind::Item, id)
+                                .map(|d| reg.item_property_lines(d, self.item_damage(id)))
+                                .unwrap_or_default(),
+                            integrated: false,
+                        }]
+                    })
+                    .unwrap_or_default();
+                slots.push(EquipSlotView {
+                    hp_pct: -1,
+                    summary: "one wielded item, as Classic".to_string(),
+                    items,
+                });
+                continue;
+            }
+            let covers = Self::equip_slot_covers(i);
+            // Worn order is inner-first; slot boxes list
+            // outer-first, as Sort armor orders them.
+            let items: Vec<EquipItemRow> = worn
+                .iter()
+                .rev()
+                .filter(|r| r.covers.iter().any(|c| covers.contains(&c.as_str())))
+                .map(|r| EquipItemRow {
+                    source: source_of(r.id),
+                    id: r.id,
+                    name: r.name.clone(),
+                    mark: mark_of(&r.covers),
+                    damage: self.item_damage(r.id),
+                    props: r.props.clone(),
+                    integrated: r.integrated,
+                })
+                .collect();
+            let part = &parts[i];
+            let summary = match (part.protection_bash, part.protection_cut) {
+                (Some(b), Some(c)) => format!(
+                    "armor bash {b:.0}/cut {c:.0} - encumbrance {}-{}",
+                    part.encumbrance.0, part.encumbrance.1
+                ),
+                _ => format!(
+                    "armor 0 - encumbrance {}-{}",
+                    part.encumbrance.0, part.encumbrance.1
+                ),
+            };
+            slots.push(EquipSlotView {
+                hp_pct: part.hp,
+                summary,
+                items,
+            });
+        }
+        // Effective selection: clicked item if still in the
+        // slot, else the slot's outermost item, else None.
+        let selected: Option<EquipItemRow> = slots[slot]
+            .items
+            .iter()
+            .find(|it| Some(it.id) == self.ui.equip_selected())
+            .cloned()
+            .or_else(|| slots[slot].items.first().cloned());
+        let selected_row = selected.as_ref().map(|sel| {
+            let count = self
+                .carried
+                .get(sel.source)
+                .map(|&(_, n)| n)
+                .unwrap_or(1);
+            let mut row = Self::item_row(reg, sel.id, count);
+            row.worn = self.is_worn(sel.id);
+            row.wielded = self.wielded_item() == Some(sel.id);
+            row.damage = self.item_damage(sel.id);
+            if let Some(def) = reg.def_by_id(Kind::Item, sel.id) {
+                row.props = reg.item_property_lines(def, row.damage);
+            }
+            row
+        });
+        let sel_stats = selected
+            .as_ref()
+            .map(|sel| Self::equip_item_stats(reg, sel.id, slot));
+        let candidates: Vec<EquipCandidate> = self
+            .equip_fit_sources(reg, slot)
+            .into_iter()
+            .map(|src| {
+                let (id, n) = self.carried[src];
+                let mut row = Self::item_row(reg, id, n);
+                row.worn = self.is_worn(id);
+                row.wielded = self.wielded_item() == Some(id);
+                row.damage = self.item_damage(id);
+                if let Some(def) = reg.def_by_id(Kind::Item, id) {
+                    row.props = reg.item_property_lines(def, row.damage);
+                }
+                let (bash, cut, enc, warmth) = Self::equip_item_stats(reg, id, slot);
+                let dur = crate::ui::Ui::durability_pct(row.damage);
+                let delta = match (sel_stats, &selected) {
+                    (Some((sb, sc, senc, swarm)), Some(sel)) => format!(
+                        "prot {:+.0} enc {:+} warmth {:+} dur {:+}%",
+                        (bash + cut) - (sb + sc),
+                        enc - senc,
+                        warmth - swarm,
+                        dur - crate::ui::Ui::durability_pct(sel.damage)
+                    ),
+                    _ => format!(
+                        "prot {:+.0} enc {:+} warmth {:+} dur {}%",
+                        bash + cut,
+                        enc,
+                        warmth,
+                        dur
+                    ),
+                };
+                let layers = reg
+                    .def_by_id(Kind::Item, id)
+                    .and_then(|d| d.item.as_ref())
+                    .map(|info| {
+                        info.layers
+                            .iter()
+                            .map(|l| crate::defs::layer_display_name(l))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    })
+                    .unwrap_or_default();
+                let sub = if layers.is_empty() {
+                    format!("prot {bash:.0}/{cut:.0} - warmth {warmth}")
+                } else {
+                    format!("prot {bash:.0}/{cut:.0} - warmth {warmth} - layer {layers}")
+                };
+                EquipCandidate {
+                    source: src,
+                    id,
+                    row,
+                    delta,
+                    sub,
+                }
+            })
+            .collect();
+        let repair_offer = selected
+            .as_ref()
+            .and_then(|sel| self.repair_offer_for(reg, sel.id));
+        let vol_ml: u64 = self
+            .carried
+            .iter()
+            .map(|&(id, n)| Self::item_row(reg, id, n).volume_ml * n as u64)
+            .sum();
+        let header_line = format!(
+            "Weight {:.1} / {:.1} lbs\u{a0}\u{a0}\u{a0}Volume {:.1} L\u{a0}\u{a0}\u{a0}Encumbrance: torso {}-{}, legs {}-{}, arms {}-{}",
+            self.carried_weight_g(reg) as f64 / 453.592,
+            self.weight_capacity_g() as f64 / 453.592,
+            vol_ml as f64 / 1000.0,
+            parts[1].encumbrance.0,
+            parts[1].encumbrance.1,
+            parts[4].encumbrance.0.max(parts[5].encumbrance.0),
+            parts[4].encumbrance.1.max(parts[5].encumbrance.1),
+            parts[2].encumbrance.0.max(parts[3].encumbrance.0),
+            parts[2].encumbrance.1.max(parts[3].encumbrance.1),
+        );
+        // Doll: base + worn overlays inner-first (worn
+        // order, hidden pieces skipped as CDDA hides them)
+        // + wielded last. Overlay id convention is CDDA's
+        // get_overlay_ids; the engine resolves them
+        // through the tileset entry table.
+        let mut doll_sprite_ids = vec!["player_male".to_string()];
+        for &id in self.worn_items() {
+            if self.worn_hidden(id) {
+                continue;
+            }
+            if let Some(sid) = reg.string_of(Kind::Item, id) {
+                doll_sprite_ids.push(format!("overlay_male_worn_{sid}"));
+            }
+        }
+        if let Some(id) = self.wielded_item() {
+            if let Some(sid) = reg.string_of(Kind::Item, id) {
+                doll_sprite_ids.push(format!("overlay_male_wielded_{sid}"));
+            }
+        }
+        crate::ui::EquipmentView {
+            slots,
+            selected,
+            selected_row,
+            candidates,
+            repair_offer,
+            header_line,
+            doll_sprite_ids,
+        }
     }
 
     // -----------------------------------------------------
@@ -4775,6 +5274,127 @@ impl World {
                 .then_with(|| a.id.cmp(&b.id))
         });
         rows
+    }
+
+    /// M4 zone footprint preview: windowed cells around
+    /// the selected zone / painting rect with terrain or
+    /// furniture sprite ids, fallback glyphs, zone and
+    /// player masks. On the wire as MenuGrid cells (M5).
+    pub fn zone_footprint_view(
+        &self,
+        reg: &DefRegistry,
+        zones: &[crate::ui::UiZoneRow],
+    ) -> Option<crate::ui::UiZoneFootprint> {
+        use crate::ui::ZoneMode;
+        let player = self.player_pos().unwrap_or([0, 0, 0]);
+        let shown: Vec<&crate::ui::UiZoneRow> = zones
+            .iter()
+            .filter(|z| {
+                self.ui.zone_show_all()
+                    || crate::zones::rl_dist(player, z.center)
+                        <= crate::zones::MAX_VIEW_DISTANCE
+            })
+            .collect();
+        let selected = shown
+            .get(self.ui.cursor().min(shown.len().saturating_sub(1)))
+            .copied();
+        let (title, start, end) = match self.ui.zone_mode() {
+            ZoneMode::Position { first, cursor_pos, .. } => {
+                let a = first.unwrap_or(cursor_pos);
+                (
+                    "FOOTPRINT".to_string(),
+                    [a[0].min(cursor_pos[0]), a[1].min(cursor_pos[1]), cursor_pos[2]],
+                    [a[0].max(cursor_pos[0]), a[1].max(cursor_pos[1]), cursor_pos[2]],
+                )
+            }
+            ZoneMode::MovePosition { cursor_pos, size, .. } => (
+                "FOOTPRINT".to_string(),
+                cursor_pos,
+                [
+                    cursor_pos[0] + size[0],
+                    cursor_pos[1] + size[1],
+                    cursor_pos[2] + size[2],
+                ],
+            ),
+            ZoneMode::EditMenu { id, .. } => {
+                let z = zones.iter().find(|z| z.id == id)?;
+                (format!("FOOTPRINT: {}", z.name), z.start, z.end)
+            }
+            _ => {
+                let z = selected?;
+                (format!("FOOTPRINT: {}", z.name), z.start, z.end)
+            }
+        };
+        // Window: rect + 2 margin, capped 25x15 centred on
+        // the rect (assistant default; clipping is noted).
+        let (mut x0, mut x1) = (start[0] - 2, end[0] + 2);
+        let (mut y0, mut y1) = (start[1] - 2, end[1] + 2);
+        let mut clipped = false;
+        if x1 - x0 + 1 > 25 {
+            let c = (start[0] + end[0]) / 2;
+            x0 = c - 12;
+            x1 = c + 12;
+            clipped = true;
+        }
+        if y1 - y0 + 1 > 15 {
+            let c = (start[1] + end[1]) / 2;
+            y0 = c - 7;
+            y1 = c + 7;
+            clipped = true;
+        }
+        let z = start[2];
+        let string_id = |kind: Kind, id: Option<u32>| -> String {
+            id.and_then(|id| reg.def_by_id(kind, id))
+                .map(|d| d.string_id.clone())
+                .unwrap_or_default()
+        };
+        let mut rows = Vec::new();
+        for y in y0..=y1 {
+            let mut glyphs = String::new();
+            let mut sprite_ids = Vec::new();
+            let mut zone_mask = String::new();
+            let mut player_mask = String::new();
+            for x in x0..=x1 {
+                let pos = [x, y, z];
+                let terrain = string_id(Kind::Terrain, self.terrain_at(pos));
+                let furniture =
+                    string_id(Kind::Furniture, self.furniture_at(pos));
+                glyphs.push(crate::editmap::glyph_for(&terrain, &furniture));
+                sprite_ids.push(if furniture.is_empty() {
+                    terrain
+                } else {
+                    furniture
+                });
+                zone_mask.push(
+                    if x >= start[0] && x <= end[0] && y >= start[1] && y <= end[1] {
+                        'Z'
+                    } else {
+                        '.'
+                    },
+                );
+                player_mask.push(if pos == player { '@' } else { '.' });
+            }
+            rows.push(crate::ui::UiZoneFootprintRow {
+                glyphs,
+                sprite_ids,
+                zone_mask,
+                player_mask,
+            });
+        }
+        Some(crate::ui::UiZoneFootprint {
+            title,
+            note: if clipped {
+                format!(
+                    "Preview clipped; footprint is {}x{}x{}.",
+                    end[0] - start[0] + 1,
+                    end[1] - start[1] + 1,
+                    end[2] - start[2] + 1
+                )
+            } else {
+                String::new()
+            },
+            rows,
+        })
     }
 
     pub fn overmap_view(&self, reg: &DefRegistry) -> crate::overmap::OvermapView {
@@ -5536,7 +6156,7 @@ impl World {
         // `craft_requirements_message` / `refresh_ui` do,
         // so a standalone pre-frame call (no refresh
         // first) still publishes the real display model.
-        if matches!(self.ui.state(), UiState::Crafting | UiState::Palette)
+        if matches!(self.ui.state(), UiState::Crafting | UiState::RelatedRecipes | UiState::Palette)
             && !self.ui.has_crafting_index()
             && reg.recipe_count() > 0
         {
@@ -5564,56 +6184,31 @@ impl World {
         };
         let menu_modern = match self.ui.state() {
             UiState::Gameplay => false,
-            // Classic-menus interim (slices 1-2): Help /
-            // ListItems / ActionMenu / Compare / Related
-            // render the Classic
-            // grid under global Modern with NO MenuView
-            // publish and NO HudView seating/suppression
-            // until their Modern slices land.
-            UiState::Help
-            | UiState::ListItems
-            | UiState::ActionMenu
-            | UiState::CompareSelect
-            | UiState::Compare
-            | UiState::RelatedRecipes
-            | UiState::RepairSelect
-            | UiState::AdvancedInventory
-            | UiState::Overmap
-            | UiState::Missions
-            | UiState::Factions
-            | UiState::Diary
-            | UiState::Scores
-            | UiState::Bionics
-            | UiState::Mutations
-            | UiState::Medical
-            | UiState::BodyStatus
-            | UiState::SortArmor
-            | UiState::Construction
-            | UiState::Zones
-            | UiState::AutoPickup
-            | UiState::Safemode
-            | UiState::AutoNotes
-            | UiState::Distraction
-            | UiState::Colors
-            | UiState::WorldGen
-            | UiState::WorldGenMods
-            | UiState::WorldGenOptions
-            | UiState::CharGen
-            | UiState::TemplateSelect
-            | UiState::WorldManage
-            | UiState::ChatMenu
-            | UiState::ChatSelect
-            | UiState::Dialogue
-            | UiState::Trade
-            | UiState::NpcMenu
-            | UiState::DebugMenu
-            | UiState::DebugMode
-            | UiState::DebugPick
-            | UiState::EditMap
-            | UiState::GameChoice
-            | UiState::Sokoban
-            | UiState::Minesweeper
-            | UiState::LightsOn => false,
+            // Classic-menus interim: these render the
+            // Classic grid under global Modern with NO
+            // MenuView publish and NO HudView
+            // seating/suppression until their Modern
+            // slices land. Help / ListItems left in M1
+            // (mockups 11/12): they follow the global
+            // style below like the slice-8b menus.
+            // M9 FINAL: ActionMenu / debug / editmap /
+            // wish / minigames follow the global style
+            // (mockups 23-26). SortArmor alone stays
+            // interim (declared fallback).
+            // M5: Overmap follows the global style
+            // (Modern MenuGrid document, mockup 01).
+            // M6: Missions/Factions/Chat/Dialogue/Trade/
+            // NpcMenu follow the global style (mockups
+            // 03/04/22).
+            // M7: Diary/Scores + the five managers follow
+            // the global style (mockups 14/13).
+            // M3: Bionics/Mutations/Medical/BodyStatus
+            // follow the global style (Modern documents).
+            // SortArmor stays interim (Modern `+` routes
+            // to Equipment; declared fallback).
+            // M4: Construction/Zones follow the global
+            // style (Modern documents, mockups 09/10).
+            | UiState::SortArmor => false,
             UiState::Inventory => {
                 self.ui.effective_menu_style(MenuId::Inventory)
                     == MenuStyle::Modern
@@ -5655,13 +6250,40 @@ impl World {
                     // Verb entries for the cursor item,
                     // after the display model settles (the
                     // builder re-ensures; cursor_source
-                    // must read the settled model).
+                    // must read the settled model). Ground
+                    // source: no carried verbs (pick up
+                    // first); repair offer recomputed on
+                    // the settled cursor.
                     self.ui.sel_ensure(&view);
-                    let entries = match self.ui.cursor_source() {
-                        Some(src) => self.item_action_entries(reg, src),
-                        None => Vec::new(),
+                    let mut view = view.clone();
+                    // Non-carried sources (Ground/Adjacent/
+                    // Vehicle): no carried verbs or repair.
+                    let ground = self.ui.uni_source().is_noncarried();
+                    let entries = if ground {
+                        Vec::new()
+                    } else {
+                        match self.ui.cursor_source() {
+                            Some(src) => self.item_action_entries(reg, src),
+                            None => Vec::new(),
+                        }
+                    };
+                    view.repair_offer = if ground {
+                        None
+                    } else {
+                        self.ui
+                            .cursor_source()
+                            .and_then(|src| self.carried.get(src))
+                            .and_then(|&(id, _)| self.repair_offer_for(reg, id))
                     };
                     self.ui.inventory_menu_view(&view, &entries)
+                }
+                UiState::CompareSelect | UiState::Compare => {
+                    self.ui.compare_menu_view(&view)
+                }
+                UiState::RepairSelect => self.ui.repair_menu_view(&view),
+                UiState::AdvancedInventory => self.ui.adv_menu_view(&view),
+                UiState::RelatedRecipes => {
+                    self.ui.related_menu_view(&view)
                 }
                 UiState::Crafting => self.ui.crafting_menu_view(&view),
                 UiState::Character => self.ui.character_menu_view(&view),
@@ -5684,54 +6306,75 @@ impl World {
                 UiState::MessageLog => self.ui.log_menu_view(&view),
                 UiState::MainMenu => self.ui.main_menu_menu_view(&view),
                 UiState::ContextMenu => self.ui.context_menu_view(),
+                // M1: Help + List items, born live-published.
+                UiState::Help => self.ui.help_menu_view(),
+                UiState::ListItems => self.ui.list_menu_view(&view),
                 // Vehicle editing slice 1: interim generic
                 // rows (slice 5 builds the real document).
                 UiState::VehicleInteract => self.ui.vehicle_interact_menu_view(&view),
-                UiState::Gameplay
-                | UiState::Help
-                | UiState::ListItems
-                | UiState::ActionMenu
-                | UiState::CompareSelect
-                | UiState::Compare
-                | UiState::RelatedRecipes
-                | UiState::RepairSelect
-                | UiState::AdvancedInventory
-                | UiState::Overmap
-                | UiState::Missions
-                | UiState::Factions
-                | UiState::Diary
-                | UiState::Scores
-                | UiState::Bionics
-                | UiState::Mutations
-                | UiState::Medical
-                | UiState::BodyStatus
-                | UiState::SortArmor
-                | UiState::Construction
-                | UiState::Zones
-                | UiState::AutoPickup
+                // M2b Equipment (Modern-only, global style).
+                UiState::Equipment => self.ui.equipment_menu_view(&view),
+                // M3 Character family.
+                UiState::Bionics => self.ui.bionics_menu_view(&view),
+                UiState::Mutations => self.ui.mutations_menu_view(&view),
+                UiState::Medical | UiState::BodyStatus => {
+                    self.ui.medical_menu_view(&view)
+                }
+                // M4 Construction / Zones.
+                UiState::Construction => {
+                    self.ui.construction_menu_view(&view)
+                }
+                UiState::Zones => self.ui.zones_menu_view(&view),
+                // M5 Overmap (MenuGrid sprite cells).
+                UiState::Overmap => self.ui.overmap_menu_view(&view),
+                // M6 Society (mockups 03/04/22).
+                UiState::Missions => self.ui.missions_menu_view(&view),
+                UiState::Factions => self.ui.factions_menu_view(&view),
+                UiState::ChatMenu => self.ui.chat_menu_view(&view),
+                UiState::ChatSelect => self.ui.chat_select_menu_view(&view),
+                UiState::Dialogue => self.ui.dialogue_menu_view(&view),
+                UiState::Trade => self.ui.trade_menu_view(&view),
+                UiState::NpcMenu => self.ui.npc_menu_menu_view(&view),
+                // M7 Managers hub + Diary (mockups 13/14).
+                UiState::AutoPickup
                 | UiState::Safemode
                 | UiState::AutoNotes
                 | UiState::Distraction
-                | UiState::Colors
-                | UiState::WorldGen
+                | UiState::Colors => self.ui.managers_menu_view(&view),
+                UiState::Diary | UiState::Scores => {
+                    self.ui.diary_menu_view(&view)
+                }
+                // M8 Chargen + worldgen (mockups 20/21).
+                UiState::CharGen => self.ui.chargen_menu_view(&view),
+                UiState::WorldGen
                 | UiState::WorldGenMods
-                | UiState::WorldGenOptions
-                | UiState::CharGen
-                | UiState::TemplateSelect
-                | UiState::WorldManage
-                | UiState::ChatMenu
-                | UiState::ChatSelect
-                | UiState::Dialogue
-                | UiState::Trade
-                | UiState::NpcMenu
-                | UiState::DebugMenu
+                | UiState::WorldGenOptions => {
+                    self.ui.worldgen_menu_view(&view)
+                }
+                UiState::TemplateSelect => {
+                    self.ui.templates_menu_view(&view)
+                }
+                UiState::WorldManage => {
+                    self.ui.world_manage_menu_view(&view)
+                }
+                // M9 Debug/editmap/wish + minigames +
+                // ActionMenu (mockups 23-26).
+                UiState::ActionMenu => {
+                    self.ui.action_menu_view(&view)
+                }
+                UiState::DebugMenu
                 | UiState::DebugMode
                 | UiState::DebugPick
-                | UiState::EditMap
-                | UiState::GameChoice
+                | UiState::EditMap => {
+                    self.ui.debug_menu_view(&view)
+                }
+                UiState::GameChoice
                 | UiState::Sokoban
                 | UiState::Minesweeper
                 | UiState::LightsOn => {
+                    self.ui.minigame_menu_view(&view)
+                }
+                UiState::Gameplay | UiState::SortArmor => {
                     unreachable!("menu_modern gates these states out")
                 }
             };
@@ -6372,6 +7015,8 @@ impl World {
     }
 
     pub fn dialogue_view(&self) -> Option<crate::ui::DialogueView> {
+        use crate::npc::DialogueEffect as E;
+        use crate::ui::DialogueSideAction as A;
         let session = self.dialogue.as_ref()?;
         let npc = self.npcs.get(session.npc_id)?;
         let op = &npc.opinion;
@@ -6389,7 +7034,38 @@ impl World {
                 .map(|r| r.text.clone())
                 .collect(),
             hotkeys: crate::npc::response_hotkeys(session.responses.len()),
+            attitude_label: npc.attitude.label().to_string(),
+            health_pct: self.npc_health_pct(session.npc_id),
+            // M6 side-button classification (D7): a button
+            // is live exactly when the current topic offers
+            // the mirroring Classic response. Follow =
+            // suggest-follow entry or stop-guard; Wait =
+            // assign-guard. Trial responses themselves stay
+            // list-only (no bypassing the persuasion pick).
+            response_actions: session
+                .responses
+                .iter()
+                .map(|r| match r.effect {
+                    E::StartTrade => A::Trade,
+                    E::AssignGuard => A::Wait,
+                    E::StopGuard => A::Follow,
+                    _ => match r.next_topic {
+                        "TALK_MISSION_LIST" | "TALK_MISSION_INQUIRE" => {
+                            A::AskMission
+                        }
+                        "TALK_SUGGEST_FOLLOW" => A::Follow,
+                        _ => A::Other,
+                    },
+                })
+                .collect(),
         })
+    }
+
+    /// NPC health as a percentage of PLAYER_MAX_HP (the
+    /// bounded NPC HP pool), for the M6 side panel.
+    fn npc_health_pct(&self, npc_id: u64) -> i32 {
+        let hp = self.hp.get(&npc_id).copied().unwrap_or(PLAYER_MAX_HP);
+        (hp.max(0) * 100 / PLAYER_MAX_HP.max(1)).min(100)
     }
 
     /// CDDA `npc_trading::adjusted_price` bounded: base
@@ -6485,6 +7161,8 @@ impl World {
             .collect();
         Some(crate::ui::TradeView {
             npc_name: npc.name.clone(),
+            faction_name: self.faction_display_name(&npc.faction),
+            attitude_label: npc.attitude.label().to_string(),
             npc_rows,
             player_rows,
             exchange: npc.exchanges_freely(),
@@ -6521,6 +7199,14 @@ impl World {
         Some(crate::ui::NpcMenuView {
             name: npc.name.clone(),
             entries,
+            faction_name: self.faction_display_name(&npc.faction),
+            attitude_label: npc.attitude.label().to_string(),
+            health_pct: self.npc_health_pct(npc.entity_id),
+            opinion_line: format!(
+                "Trust {}, Fear {}, Value {}, Anger {}",
+                npc.opinion.trust, npc.opinion.fear, npc.opinion.value,
+                npc.opinion.anger
+            ),
         })
     }
 
