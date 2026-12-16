@@ -511,6 +511,7 @@ fn headless_main(args: &[String]) -> ExitCode {
             && m != "log"
             && m != "main-menu"
             && m != "context"
+<<<<<<< HEAD
             && m != "help"
             && m != "list-items"
             && m != "bionics"
@@ -542,6 +543,13 @@ fn headless_main(args: &[String]) -> ExitCode {
         {
             eprintln!(
                 "headless-capture: --blitz-menu must be options, options-video, options-video-confirm, inventory, inventory-repair, inventory-collapsed, crafting, crafting-batch, crafting-req-materials, crafting-req-skill, character, hud, hud-moved, pickup, transfer, transfer-amount, selector, item-action, palette, look, extended-desc, targeting, wait, log, main-menu, context, help, list-items, bionics, mutations, medical, construction, zones, overmap, missions, missions-populated, factions, dialogue, trade, managers, managers-safemode, diary, chargen-stats, chargen-traits, worldgen, two-source-adjacent, two-source-vehicle, equipment, equipment-empty, debug, editmap, sokoban, minesweeper or lights-on (got '{m}')"
+=======
+            && m != "vehicle"
+            && m != "vehicle-install"
+        {
+            eprintln!(
+                "headless-capture: --blitz-menu must be options, options-video, options-video-confirm, inventory, inventory-collapsed, crafting, crafting-req-materials, crafting-req-skill, character, hud, hud-moved, pickup, transfer, transfer-amount, selector, item-action, palette, look, extended-desc, targeting, wait, log, main-menu, context, vehicle or vehicle-install (got '{m}')"
+>>>>>>> veh-edit-slice5
             );
             return ExitCode::from(2);
         }
