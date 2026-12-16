@@ -1,11 +1,31 @@
 # Phase 3 — game-side export in the fork: how `fork/` maps into a real CDDA checkout
 
-**Status (2026-11-15): CONDITIONAL gate at harness level.** The exporter
-core is built and gate-tested against a mock world through the *real*
-Phase 1 FlatBuffers schema. The fork has **not** been compiled anywhere:
-tests 0.1/0.2 (curses build + baseline `cata_test`) have not run on any
-machine yet, and per the Phase 0 record they are a hard precondition for
-Phase 3's full gate. Nothing in this document claims an in-game pass.
+**Status (2026-12-16): applied, compiled, linked, voxel tests green,
+live Hello proven; in-world TileDefs/Snapshot smoke pending chargen.**
+The real-CDDA integration lane (branch `real-cdda-integration`) applied
+the fork + hooks H1-H8 + backports B1-B4 to pristine 0.I-1 with the
+reproducible `tools/fork-apply/apply_fork.py` (46 anchored edits,
+preflight-verified, idempotent, `--check`; adaptations A1-A7 in
+`tools/fork-apply/README.md`). Full curses Debug build (TILES=OFF,
+CURSES=ON, TESTS=ON, -j2) linked both `cataclysm` and `cata_test`;
+`--help` lists `--frontend/--ipc-path`; `cata_test "[voxel]"`:
+**all tests passed (39,691 assertions in 6 test cases)**. Live smoke
+(PTY main menu + `voxel-engine --connect`): socket created, engine
+received `hello from game "CDDA-fork" tileset "UltiCa" (protocol 1)`;
+TileDefs correctly waits for world load (registries load with the
+world, not at the main menu; `defs_ready()` gate) and PTY chargen
+stalled in the world-name edit, so in-world TileDefs/Snapshot over the
+live socket is not yet proven -- the exporter itself is proven in the
+cata_test world. Winsock AF_UNIX transport is implemented in
+`voxel_server` (mingw cross-compile gate green for the server TU;
+runtime acceptance is Joey's PC via `tools/pc-build/Launch-RealCdda.ps1`).
+Still outstanding: baseline 0.1/0.2 comparison (3.19), in-world live
+smoke, MenuView/HudView publish port (sim-only today). Load-bearing
+adaptation A1: game TUs include only the lightweight `voxel_hooks.h`,
+never `voxel_frontend.h` (FlatBuffers 24.3.25 vs upstream 1.12.0
+guard collision). Monster/vpart wire ids are factory get_all()
+indices (no upstream `string_id<T>::id()` specialization for those
+types).
 
 ## 1. File map (repo `fork/` → CDDA checkout)
 
@@ -18,6 +38,7 @@ Phase 3's full gate. Nothing in this document claims an in-game pass.
 | `fork/src/voxel_ipc/voxel_input.{h,cpp}` | same | Engine `Input` → queued game events |
 | `fork/src/voxel_ipc/voxel_frontend.{h,cpp}` | same | Singleton the hooks call; handshake, boundary flush, slow-consumer policy, clean shutdown |
 | `fork/src/voxel_ipc/voxel_real_adapter.{h,cpp}` | same | **Fork-only TU**: reads the real game via the verified APIs (below). Never compiled in the harness |
+| `fork/src/voxel_ipc/voxel_hooks.h` + `voxel_hooks_{game,frontend}.cpp` | same | Lightweight hook glue split (A1): game TUs include only the header; game side / Frontend side definitions never mix game headers with the generated IPC header |
 | `fork/src/voxel_ipc/cdda_ipc_generated.h` | same | Checked-in flatc 24.3.25 output for `schema/cdda_ipc.fbs` (`--cpp --gen-object-api`), same policy as the Phase 1 stub |
 | `fork/hooks/hook_patches.md` | (applied, not copied) | H1–H7: flag parse, build lines, send boundaries, dirty hooks, shift hook, input injection, trap accessor |
 | `fork/tests/voxel_exporter_tests.cpp` | `tests/voxel_exporter_tests.cpp` | Catch2 `TEST_CASE`s for 3.1/3.3/3.5/3.5b/3.6/3.7/3.8, run via `cata_test "[voxel]"` |
