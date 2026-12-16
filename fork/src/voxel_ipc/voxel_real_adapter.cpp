@@ -155,6 +155,30 @@ uint32_t RealAdapter::item_wire_id( const std::string &string_id )
     return it == item_ids_.end() ? 0 : it->second;
 }
 
+uint32_t RealAdapter::monster_wire_id( const std::string &string_id )
+{
+    if( monster_ids_.empty() ) {
+        const std::vector<mtype> &all = MonsterGenerator::generator().get_all_mtypes();
+        for( size_t i = 0; i < all.size(); ++i ) {
+            monster_ids_[all[i].id.str()] = static_cast<uint32_t>( i );
+        }
+    }
+    auto it = monster_ids_.find( string_id );
+    return it == monster_ids_.end() ? 0 : it->second;
+}
+
+uint32_t RealAdapter::vpart_wire_id( const std::string &string_id )
+{
+    if( vpart_ids_.empty() ) {
+        const std::vector<vpart_info> &all = vehicles::parts::get_all();
+        for( size_t i = 0; i < all.size(); ++i ) {
+            vpart_ids_[all[i].id.str()] = static_cast<uint32_t>( i );
+        }
+    }
+    auto it = vpart_ids_.find( string_id );
+    return it == vpart_ids_.end() ? 0 : it->second;
+}
+
 std::vector<std::string> RealAdapter::connect_group_table()
 {
     // connect_group registry: indices are the bit positions used by
@@ -242,7 +266,7 @@ std::vector<DefVal> RealAdapter::tile_defs()
     }
     for( const mtype &d : MonsterGenerator::generator().get_all_mtypes() ) {
         DefVal v;
-        v.id = static_cast<uint32_t>( d.id.id().to_i() );
+        v.id = monster_wire_id( d.id.str() );
         v.string_id = d.id.str();
         v.kind = 4; // Monster
         v.name = d.nname();
@@ -259,7 +283,7 @@ std::vector<DefVal> RealAdapter::tile_defs()
     }
     for( const vpart_info &d : vehicles::parts::get_all() ) {
         DefVal v;
-        v.id = static_cast<uint32_t>( d.id.id().to_i() );
+        v.id = vpart_wire_id( d.id.str() );
         v.string_id = d.id.str();
         v.kind = 6; // VehiclePart
         v.name = d.name(); // already translated string
@@ -321,7 +345,7 @@ std::vector<EntVal> RealAdapter::entities()
         const monster &m = *mp;
         EntVal e;
         e.id = 2000000 + static_cast<uint64_t>( get_creature_tracker().temporary_id( m ) );
-        e.type_def = static_cast<uint32_t>( m.type->id.id().to_i() );
+        e.type_def = monster_wire_id( m.type->id.str() );
         e.sprite_id = m.type->id.str();
         const tripoint_bub_ms pos = m.pos_bub( here_ );
         e.x = pos.x(); e.y = pos.y(); e.z = pos.z();
@@ -350,7 +374,7 @@ std::vector<VehVal> RealAdapter::vehicles()
             const vehicle_part &part = veh->part( i );
             if( part.removed ) { continue; }
             VPartVal p;
-            p.vpart = static_cast<uint32_t>( part.info().id.id().to_i() );
+            p.vpart = vpart_wire_id( part.info().id.str() );
             const tripoint_bub_ms abs = veh->bub_part_pos( here_, i ); // vehicle.h:1555
             p.ax = abs.x(); p.ay = abs.y(); p.az = abs.z();
             p.mx = part.mount.x(); p.my = part.mount.y(); p.mz = 0;

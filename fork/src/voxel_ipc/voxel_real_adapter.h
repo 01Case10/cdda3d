@@ -44,12 +44,20 @@ class RealAdapter : public IGameAdapter
 
     private:
         uint32_t item_wire_id( const std::string &string_id );
+        // mtype/vpart_info have no string_id<T>::id() specialization
+        // upstream (it is opt-in per type; using it is a link error).
+        // Their wire ids are the index into the factory get_all()
+        // vector -- the same value an int_id would carry.
+        uint32_t monster_wire_id( const std::string &string_id );
+        uint32_t vpart_wire_id( const std::string &string_id );
         // The composed-config fg/bg table (lazy-loaded once from
         // the CDDA_VOXEL_FG_REFS env path; empty when unset).
         const FgBgRefs &fg_bg();
         map &here_;
         std::map<std::string, uint32_t> item_ids_;
         bool item_ids_built_ = false;
+        std::map<std::string, uint32_t> monster_ids_;
+        std::map<std::string, uint32_t> vpart_ids_;
         FgBgRefs fg_bg_;
         bool fg_bg_loaded_ = false;
 };
