@@ -12,6 +12,7 @@
 #include <string>
 
 #include "voxel_exporter.h"
+#include "voxel_hooks.h" // frontend_requested/set_frontend_requested decls
 #include "voxel_input.h"
 #include "voxel_server.h"
 
@@ -66,9 +67,8 @@ class Frontend
         Heartbeat hb_;
 };
 
-// Process-wide flag set by main.cpp's --frontend=ipc parse (cli_opts).
-bool frontend_requested();
-void set_frontend_requested( const std::string &ipc_path );
-const std::string &frontend_ipc_path();
+// frontend_requested()/set_frontend_requested()/frontend_ipc_path()
+// are declared in voxel_hooks.h (game TUs include only that header)
+// and defined in voxel_frontend.cpp.
 
 } // namespace voxel_ipc
