@@ -33,6 +33,7 @@ class RealAdapter : public IGameAdapter
         void prepare_visibility( int z ) override;
         bool in_bubble( int x, int y, int z ) const override;
         std::vector<DefVal> tile_defs() override;
+        bool defs_ready() const override;
         std::vector<std::string> connect_group_table() override;
         std::vector<EntVal> entities() override;
         std::vector<VehVal> vehicles() override;

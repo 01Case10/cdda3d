@@ -57,6 +57,7 @@ class Frontend
         bool enabled_ = false;
         bool started_ = false;
         bool hello_sent_ = false;
+        bool ack_received_ = false;
         bool handshaken_ = false;
         std::string path_;
         IGameAdapter *adapter_ = nullptr;

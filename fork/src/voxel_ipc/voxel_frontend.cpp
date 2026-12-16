@@ -53,6 +53,7 @@ void Frontend::disable()
     enabled_ = false;
     started_ = false;
     hello_sent_ = false;
+    ack_received_ = false;
     handshaken_ = false;
 }
 
@@ -76,18 +77,22 @@ bool Frontend::handshake_done()
         hello_sent_ = true;
         return false;
     }
-    bool ok = false;
-    bool alive = server_.poll_input( [&]( const ipc::MessageUnion & m ) {
-        if( m.type == ipc::Message_HelloAck ) {
-            const auto *ack = m.AsHelloAck();
-            ok = ack != nullptr && ack->protocol_version == kProtocolVersion; // mismatch = clean stop
-        } else if( m.type == ipc::Message_Input ) {
-            // Input racing the handshake is queued, not dropped.
-            input_.enqueue( *m.AsInput() );
-        }
-    } );
-    if( !alive ) { disable(); return false; }
-    if( !ok ) { return false; }
+    if( !ack_received_ ) {
+        bool ok = false;
+        bool alive = server_.poll_input( [&]( const ipc::MessageUnion & m ) {
+            if( m.type == ipc::Message_HelloAck ) {
+                const auto *ack = m.AsHelloAck();
+                ok = ack != nullptr && ack->protocol_version == kProtocolVersion; // mismatch = clean stop
+            } else if( m.type == ipc::Message_Input ) {
+                // Input racing the handshake is queued, not dropped.
+                input_.enqueue( *m.AsInput() );
+            }
+        } );
+        if( !alive ) { disable(); return false; }
+        if( !ok ) { return false; }
+        ack_received_ = true;
+    }
+    if( !adapter_->defs_ready() ) { return false; } // data still loading
     ipc::MessageUnion defs;
     defs.Set( exp_->build_tiledefs() );
     outbox_.push( frame_message( defs ), false );

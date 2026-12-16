@@ -188,6 +188,14 @@ const FgBgRefs &RealAdapter::fg_bg()
     return fg_bg_;
 }
 
+bool RealAdapter::defs_ready() const
+{
+    // Static data (core + mods) populates these registries during
+    // load; before that they are empty and TileDefs would be a lie.
+    return !mapdata::terrain_data.get_all().empty() &&
+           !item_controller->get_generic_factory().get_all().empty();
+}
+
 std::vector<DefVal> RealAdapter::tile_defs()
 {
     std::vector<DefVal> out;

@@ -59,6 +59,12 @@ class IGameAdapter
         //   get_weather() -> weather_manager + weather_type fields.
         virtual EnvVal environment() = 0;
 
+        // True when the registries behind tile_defs() are populated.
+        // The frontend completes its handshake (TileDefs) only then:
+        // enable() happens before static data load, and an engine
+        // that connects during load must not receive empty defs.
+        virtual bool defs_ready() const { return true; }
+
         virtual std::string game_version() const = 0;
         virtual std::string tileset_id() const = 0;
 };
