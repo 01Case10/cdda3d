@@ -1,0 +1,217 @@
+# Launch-RealCdda.ps1 -- build (if asked) and launch REAL CDDA with
+# the voxel frontend, plus the renderer, in a window. The real-game
+# twin of Launch-Sim.ps1: same socket-path contract, but the server
+# is cataclysm.exe --frontend=ipc (Winsock AF_UNIX in
+# fork/src/voxel_ipc/voxel_server.cpp) instead of sim-server. The
+# engine connects to the identical filesystem path either way.
+#
+# Usage:
+#   powershell -ExecutionPolicy Bypass -File tools\pc-build\Launch-RealCdda.ps1
+#       [-Renderer rt|raster] [-SocketPath path] [-WorkDir path]
+#       [-SkipForkBuild] [-SkipEngineBuild] [-DebugBuild]
+#       [-StopGameOnExit] [-SocketWaitSeconds 180]
+#
+# What it does, in order:
+#   1. Builds the applied fork: Build-CddaVoxel.ps1 -Stage Real
+#      (stages voxel_ipc, applies hooks H1-H8 + backports via
+#      tools\fork-apply\apply_fork.py, builds cataclysm.exe in
+#      <WorkDir>\build-real). -SkipForkBuild reuses the last build.
+#      If apply_fork.py is absent this fails loudly BEFORE building
+#      anything: a hookless binary cannot serve --frontend=ipc.
+#   2. Builds voxel-engine (release; -DebugBuild for debug,
+#      -SkipEngineBuild to reuse).
+#   3. Starts cataclysm.exe --frontend=ipc --ipc-path=<socket> from
+#      the CDDA checkout dir (so data/ resolves), in its own console
+#      window. Default socket: %TEMP%\cdda-voxel.sock -- keep it
+#      short: AF_UNIX sun_path holds at most 107 chars and the game
+#      refuses (loudly) to truncate a longer path.
+#   4. Waits for the socket file to appear. The game only listens at
+#      its first send boundary (main-menu draw / first turn), so
+#      this wait is also "navigate the menus" time; the engine is
+#      NOT started until the socket exists, because its connect
+#      retry window is only ~15 s.
+#   5. Runs voxel-engine --connect-window <socket> in the
+#      foreground. Close the engine window to end the session.
+#   6. On engine exit the game is left RUNNING in its console by
+#      default (save/quit there -- it is your real game, not a fake
+#      server to kill). Pass -StopGameOnExit to stop it instead.
+#
+# Note: the real fork publishes no <socket>.ui-shm store (that is
+# sim-server's UI channel); the engine prints "ui shm open failed"
+# and carries on without it. A stale .ui-shm from a sim session is
+# removed first so the engine never reads sim UI by mistake.
+[CmdletBinding()]
+param(
+    [string]$SocketPath = "",
+    [string]$WorkDir = "",
+    [string]$Msys2Root = "",
+    [int]$Jobs = 0,
+    [int]$SocketWaitSeconds = 180,
+    [ValidateSet("rt", "raster")]
+    [string]$Renderer = "rt",
+    [switch]$SkipForkBuild,
+    [switch]$SkipEngineBuild,
+    [switch]$SkipDeps,
+    [switch]$DebugBuild,
+    [switch]$StopGameOnExit
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = "Stop"
+$LASTEXITCODE = 0
+
+# Script-dir resolution: never trust $PSScriptRoot alone (it can be
+# empty under -File); fall back to $PSCommandPath, then the CWD.
+$scriptDir = $PSScriptRoot
+if ([string]::IsNullOrEmpty($scriptDir)) {
+    if (-not [string]::IsNullOrEmpty($PSCommandPath)) {
+        $scriptDir = Split-Path $PSCommandPath -Parent
+    }
+}
+if ([string]::IsNullOrEmpty($scriptDir)) { $scriptDir = (Get-Location).Path }
+$repoRoot = Split-Path (Split-Path $scriptDir -Parent) -Parent
+Set-Location $repoRoot
+
+# Fresh shells can carry a stale PATH (e.g. cargo installed after the
+# shell opened): rebuild it from the registry, plus the cargo bin.
+$machinePath = [Environment]::GetEnvironmentVariable("Path", "Machine")
+$userPath = [Environment]::GetEnvironmentVariable("Path", "User")
+$env:Path = "$machinePath;$userPath;$HOME\.cargo\bin"
+
+if ([string]::IsNullOrEmpty($WorkDir)) {
+    $WorkDir = Join-Path ([Environment]::GetFolderPath("MyDocuments")) "cdda-voxel-build"
+}
+if ([string]::IsNullOrEmpty($SocketPath)) {
+    $SocketPath = Join-Path $env:TEMP "cdda-voxel.sock"
+}
+if ($SocketPath.Length -ge 108) {
+    throw "SocketPath is $($SocketPath.Length) chars; AF_UNIX sun_path holds at most 107. Pass a shorter -SocketPath (e.g. C:\Temp\cdda-voxel.sock)."
+}
+
+# --- 1. applied fork build -------------------------------------------------
+$applyFork = Join-Path $repoRoot "tools\fork-apply\apply_fork.py"
+if (-not $SkipForkBuild) {
+    if (-not (Test-Path $applyFork)) {
+        throw "Hook applier not found: $applyFork -- hooks H1-H8 are applied by tools\fork-apply\apply_fork.py (separate slice, not in this checkout yet). Without it cataclysm.exe has no --frontend=ipc. Merge that slice, or pass -SkipForkBuild if a previous -Stage Real build already exists."
+    }
+    $buildPs1 = Join-Path $scriptDir "Build-CddaVoxel.ps1"
+    $buildArgs = @("-ExecutionPolicy", "Bypass", "-File", $buildPs1,
+                   "-Stage", "Real", "-SkipFullSuite", "-WorkDir", $WorkDir)
+    if ($Jobs -gt 0) { $buildArgs += @("-Jobs", [string]$Jobs) }
+    if (-not [string]::IsNullOrEmpty($Msys2Root)) { $buildArgs += @("-Msys2Root", $Msys2Root) }
+    if ($SkipDeps) { $buildArgs += "-SkipDeps" }
+    Write-Host "== building applied fork (Build-CddaVoxel.ps1 -Stage Real) =="
+    # Child powershell: Build-CddaVoxel.ps1 ends with exit, which would
+    # otherwise terminate this script too.
+    & powershell @buildArgs
+    if ($LASTEXITCODE -ne 0) { throw "applied-fork build failed (exit $LASTEXITCODE); see output above and $WorkDir\logs" }
+}
+
+$checkoutDir = Join-Path $WorkDir "Cataclysm-DDA"
+$gameExe = $null
+$recorded = Join-Path $WorkDir "results\real-binary.txt"
+if (Test-Path $recorded) {
+    $candidate = (Get-Content $recorded -TotalCount 1).Trim()
+    if (Test-Path $candidate) { $gameExe = $candidate }
+}
+if ($null -eq $gameExe) {
+    $found = Get-ChildItem -Path (Join-Path $WorkDir "build-real") -Filter "cataclysm.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($found) { $gameExe = $found.FullName }
+}
+if ($null -eq $gameExe) {
+    throw "cataclysm.exe not found under $WorkDir\build-real (recorded path: $recorded). Run without -SkipForkBuild first."
+}
+if (-not (Test-Path $checkoutDir)) {
+    throw "CDDA checkout not found: $checkoutDir (the game runs from there so data\ resolves)"
+}
+
+# --- 2. engine build -------------------------------------------------------
+# The proto crate's build.rs needs flatc exactly 24.3.25 (located via
+# $FLATC first, then PATH); provision it like Launch-Sim.ps1 does.
+$profile = "release"
+if ($DebugBuild) { $profile = "debug" }
+$engineExe = Join-Path $repoRoot "target\$profile\voxel-engine.exe"
+if (-not $SkipEngineBuild) {
+    $flatcOk = $false
+    if (-not [string]::IsNullOrEmpty($env:FLATC)) {
+        if (Test-Path $env:FLATC) { $flatcOk = $true }
+    }
+    if (-not $flatcOk) {
+        $onPath = Get-Command flatc -ErrorAction SilentlyContinue
+        if ($onPath) { $flatcOk = $true }
+    }
+    if (-not $flatcOk) {
+        $flatcDir = Join-Path $repoRoot "target\tools\flatbuffers-24.3.25"
+        $flatcExe = Join-Path $flatcDir "flatc.exe"
+        if (-not (Test-Path $flatcExe)) {
+            Write-Host "== flatc not found; downloading flatbuffers 24.3.25 =="
+            New-Item -ItemType Directory -Force $flatcDir | Out-Null
+            $zip = Join-Path $flatcDir "Windows.flatc.binary.zip"
+            Invoke-WebRequest "https://github.com/google/flatbuffers/releases/download/v24.3.25/Windows.flatc.binary.zip" -OutFile $zip
+            Expand-Archive $zip -DestinationPath $flatcDir -Force
+            Remove-Item $zip -Force
+        }
+        if (-not (Test-Path $flatcExe)) { throw "flatc provisioning failed: $flatcExe missing" }
+        $env:FLATC = $flatcExe
+        Write-Host "   FLATC=$env:FLATC"
+    }
+    Write-Host "== building voxel-engine ($profile) =="
+    if ($profile -eq "release") {
+        cargo build --release -p engine
+    } else {
+        cargo build -p engine
+    }
+    if ($LASTEXITCODE -ne 0) { throw "cargo build failed ($LASTEXITCODE)" }
+}
+if (-not (Test-Path $engineExe)) { throw "missing $engineExe (build first)" }
+
+# --- 3-5. launch game, wait for socket, launch engine ----------------------
+Remove-Item $SocketPath -Force -ErrorAction SilentlyContinue
+Remove-Item "$SocketPath.ui-shm" -Force -ErrorAction SilentlyContinue
+
+Write-Host "== starting real CDDA: $gameExe --frontend=ipc --ipc-path=$SocketPath =="
+Write-Host "   (its own console window; navigate to a game -- the socket appears at the first send boundary)"
+# Both spellings, deliberately: CDDA's process_args matches handler
+# flags EXACTLY (main.cpp), so H1 as written in hook_patches.md
+# ("--frontend" + 1 arg) only fires for the two-token form, while the
+# documented user-facing form is --frontend=ipc. Unhandled tokens are
+# skipped by the parser, so passing both works whichever form the
+# applied hooks register; the path is identical either way.
+$game = Start-Process -FilePath $gameExe `
+    -ArgumentList @("--frontend=ipc", "--frontend", "ipc", "--ipc-path=$SocketPath", "--ipc-path", $SocketPath) `
+    -WorkingDirectory $checkoutDir -PassThru
+try {
+    $ready = $false
+    $deadline = (Get-Date).AddSeconds($SocketWaitSeconds)
+    while ((Get-Date) -lt $deadline) {
+        if (Test-Path $SocketPath) { $ready = $true; break }
+        if ($game.HasExited) {
+            throw "cataclysm.exe exited early (code $($game.ExitCode)) before creating $SocketPath -- check its console output; a bad --ipc-path or unapplied hooks are the first suspects"
+        }
+        Start-Sleep -Milliseconds 250
+    }
+    if (-not $ready) {
+        throw "socket $SocketPath never appeared within $SocketWaitSeconds s. The game listens at its first send boundary (menu draw / first turn); if it is still in character creation, raise -SocketWaitSeconds. The game is left running."
+    }
+    Write-Host "== socket up; launching renderer: voxel-engine --connect-window (renderer: $Renderer; close the window to end) =="
+    $engineArgs = @("--connect-window", $SocketPath, "--renderer", $Renderer)
+    if (Test-Path "assets\ultica_run1\materials.json") {
+        $engineArgs += @("--textures", "assets\ultica_run1")
+        Write-Host "   live props + trees + billboards + menus: ON (model table found in assets\ultica_run1)"
+    } else {
+        Write-Host "   live furniture props: OFF (no assets\ultica_run1\materials.json)"
+    }
+    & $engineExe @engineArgs
+    $engineExit = $LASTEXITCODE
+    Write-Host "== session ended (engine exit $engineExit) =="
+} finally {
+    if (-not $game.HasExited) {
+        if ($StopGameOnExit) {
+            Stop-Process -Id $game.Id -Force -ErrorAction SilentlyContinue
+            Write-Host "== game stopped (-StopGameOnExit) =="
+        } else {
+            Write-Host "== game still running in its console (pid $($game.Id)); save/quit there, or pass -StopGameOnExit next time =="
+        }
+    }
+    Remove-Item "$SocketPath.ui-shm" -Force -ErrorAction SilentlyContinue
+}

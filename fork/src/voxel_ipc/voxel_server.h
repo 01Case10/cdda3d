@@ -77,15 +77,19 @@ struct Heartbeat {
     bool timed_out( uint64_t now ) const { return now - last_seen_ms > timeout_ms; }
 };
 
-// Unix-socket server (Linux v1). Non-blocking accept/poll; the game loop
-// calls poll() at send boundaries, never inside simulation.
+// AF_UNIX stream server, same socket-path contract on both platforms:
+// POSIX sockets on Linux/Unix, Winsock AF_UNIX (afunix.h) on Windows --
+// the engine connects to the identical filesystem path either way
+// (std::os::unix::net::UnixStream / uds_windows::UnixStream). There is
+// no named-pipe or TCP variant. Non-blocking accept/poll; the game
+// loop calls poll() at send boundaries, never inside simulation.
 class Server
 {
     public:
         ~Server();
         bool listen_on( const std::string &path );
         bool accept_client();            // non-blocking; true once connected
-        bool connected() const { return client_fd_ >= 0; }
+        bool connected() const { return client_sock_ != kInvalidSocket; }
         // Drain the outbox to the socket (non-blocking writes). Returns
         // false when the peer is gone (caller shuts down cleanly).
         bool flush( BoundedOutbox &outbox );
@@ -93,10 +97,28 @@ class Server
         bool poll_input( const std::function<void( const cdda::ipc::MessageUnion & )> &cb );
         void close();
     private:
-        int listen_fd_ = -1;
-        int client_fd_ = -1;
+        // Opaque socket handle: a POSIX fd, or a Winsock SOCKET (an
+        // unsigned pointer-sized value whose INVALID_SOCKET is all
+        // bits set, i.e. -1 as intptr_t). Keeping the Winsock types
+        // out of this header means no game TU that includes it ever
+        // sees winsock2.h/windows.h macros.
+        static constexpr intptr_t kInvalidSocket = -1;
+        intptr_t listen_sock_ = kInvalidSocket;
+        intptr_t client_sock_ = kInvalidSocket;
+        // Windows: this instance holds one WSAStartup reference and
+        // must pair it with exactly one WSACleanup in close().
+        // Unused (always false) on POSIX.
+        bool platform_started_ = false;
         std::string path_;
         std::vector<uint8_t> inbuf_;
+        // Frame currently being written, and how much of it the
+        // socket has accepted. A frame larger than the socket
+        // buffer (TileDefs is ~1.4 MB) cannot go out in one
+        // non-blocking send; the remainder stays here and the
+        // next flush() resumes it. Dropping it would truncate
+        // the frame and desync the peer's framing permanently.
+        std::vector<uint8_t> out_pending_;
+        size_t out_sent_ = 0;
 };
 
 } // namespace voxel_ipc

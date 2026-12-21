@@ -42,6 +42,61 @@ fix round seated all of these in the windowed path — before it,
 the window showed the textured coarse world with no player, no
 menus, and dead movement keys.)
 
+## Playing REAL CDDA (applied fork + engine)
+
+One command builds the applied fork (hooks H1-H8 + backports, via
+`tools/fork-apply/apply_fork.py`), builds the engine, starts real
+`cataclysm.exe --frontend=ipc` and opens the renderer on it:
+
+```powershell
+cd <your cdda-voxel clone>
+powershell -ExecutionPolicy Bypass -File tools\pc-build\Launch-RealCdda.ps1
+```
+
+Options: `-Renderer rt|raster`, `-SocketPath <path>` (default
+`%TEMP%\cdda-voxel.sock`; keep it under 108 chars -- AF_UNIX
+`sun_path` limit, the game refuses to truncate), `-SkipForkBuild` /
+`-SkipEngineBuild` (reuse previous builds), `-DebugBuild`,
+`-SocketWaitSeconds <n>` (default 180: the game only listens at its
+first send boundary, so this covers menu/character-creation time;
+the engine starts only once the socket file exists, because its
+connect-retry window is ~15 s), `-StopGameOnExit` (default: the game
+is left running in its console when the engine window closes --
+save/quit there).
+
+The fork half alone is `Build-CddaVoxel.ps1 -Stage Real`: same
+staging as `-Stage Fork`, then hook application, then a
+`cataclysm.exe`-only build in `build-real/` (path recorded in
+`results/real-binary.txt`). It is deliberately NOT part of `-Stage
+All`: hooks dirty the checkout, and the baseline/fork gates want a
+pristine tree. A marker file (`.real-hooks-applied` in the work dir)
+lets the next run reset exactly those script-owned hook edits before
+doing anything else. If `tools/fork-apply/apply_fork.py` is absent,
+`-Stage Real` fails loudly before touching the checkout -- hook
+application is that script's job and is never reimplemented in
+PowerShell or bash. The contract assumed at the single call site in
+`build-cdda-voxel.sh` is `apply_fork.py <checkout>`; if the
+fork-apply slice lands a different CLI, that one line is the
+integration point to adjust.
+
+Transport: Winsock AF_UNIX (`afunix.h`), the same filesystem socket
+path the engine's `uds_windows::UnixStream` connects to -- no named
+pipe, no TCP. `patch_cmake.py` links `ws2_32` PUBLIC on
+`cataclysm-common`/`cataclysm-tiles-common` under `WIN32`, so
+`cataclysm`, `cataclysm-tiles` and `cata_test` all get it. For a
+hand-rolled Makefile build instead of CMake, the equivalent lines
+next to the phase3-fork.md §2 module lines are:
+
+```make
+ifeq ($(TARGETSYSTEM),WINDOWS)
+  LDFLAGS += -lws2_32
+endif
+```
+
+Note: the real fork publishes no `<socket>.ui-shm` store (that is
+sim-server's UI channel); the engine prints `ui shm open failed` and
+carries on. Menu/HUD publishing from the real game is a later slice.
+
 ## Why this exists
 
 Gates 0.1 (the fork's curses/text build compiles and runs) and 0.2 (the
@@ -98,7 +153,7 @@ and `\logs`. Exit codes: 0 = all gates passed, 2 = environment,
 
 | Switch | Effect |
 |---|---|
-| `-Stage Baseline` / `-Stage Fork` | run one stage only |
+| `-Stage Baseline` / `-Stage Fork` / `-Stage Real` | run one stage only (`Real` = applied fork with hooks, playable binary; needs `tools/fork-apply/apply_fork.py`) |
 | `-Jobs 8` | cap parallel compile jobs (default: cores, capped at 12 for RAM) |
 | `-SkipDeps` | don't run pacman (toolchain already installed) |
 | `-SkipFullSuite` | quick mode: builds + 0.1 + `[voxel]` only; no 0.2 record, no 3.19 diff |
@@ -131,22 +186,17 @@ Both were found by reading the pinned sources, not upstream docs:
 
 ## What it deliberately does NOT do
 
-- **Hooks H1–H7 are not applied.** They are prose in
-  `fork/hooks/hook_patches.md`, not applyable patches, and the
-  `[voxel]` Catch2 cases do not need them (they link the exporter
-  directly). The hooks are only needed for *live* IPC — a running game
-  serving the engine — which is the step after this one. Note H6 as
-  written calls `voxel_ipc::to_input_event(...)`, a function that does
-  not exist yet in `fork/src/voxel_ipc/`; writing it is first-compile
-  development work, not scripting. H7 (trap accessor) is likewise
-  optional for these gates: the real adapter currently emits no trap
-  defs and no `[voxel]` case checks them.
-- **The IPC server is POSIX-only.** `voxel_server.cpp`'s socket code
-  is guarded to Linux/Unix and returns `false` on Windows (named-pipe
-  transport is Phase 8 packaging scope). It *compiles* on Windows —
-  which is all these gates need — but `--frontend=ipc` cannot serve
-  the engine from a Windows build yet. Live-data seating (2h) still
-  needs either that transport or a Linux build machine.
+- **Hooks H1–H8 are not applied by the baseline/fork stages.** They
+  are only needed for *live* IPC — a running game serving the engine
+  — which is `-Stage Real` (above), applying them via
+  `tools/fork-apply/apply_fork.py`. The `[voxel]` Catch2 cases link
+  the exporter directly and do not need them, and the baseline must
+  stay pristine, so `All` never applies hooks.
+- **The IPC transport is AF_UNIX on both platforms**: POSIX sockets
+  on Linux, Winsock AF_UNIX (`afunix.h`, `ws2_32`) on Windows, same
+  socket-path contract the engine connects to. The Windows side is
+  cross-compile-gated (mingw) on the VM; its runtime acceptance is
+  the `Launch-RealCdda.ps1` run on Joey's PC.
 - **No SDL3, no tiles build, ever** (Phase 0 decision).
 
 ## Expectations and known risks

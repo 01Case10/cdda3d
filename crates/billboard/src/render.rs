@@ -406,8 +406,71 @@ pub struct BillboardPass {
     shadow_count: u32,
 }
 
+/// FSR reactive-mask variant of a billboard shader (dispatch
+/// plan slice 1): rename the fragment entry to a helper and
+/// wrap it so the pass also writes `min(alpha, 0.9)` to a
+/// second `R8Unorm` target (max-blended by the pipeline).
+/// The color output is the helper's return verbatim.
+fn reactive_shader(shader: &str) -> String {
+    let anchor = "@fragment fn fs_main(";
+    assert!(shader.contains(anchor), "reactive shader anchor missing");
+    let mut s = shader.replacen(anchor, "fn fs_color(", 1);
+    // The helper is no longer an entry point: its return
+    // loses the @location attribute (naga rejects it there).
+    let ret = "-> @location(0) vec4<f32>";
+    assert!(s.contains(ret), "reactive shader return anchor missing");
+    s = s.replacen(ret, "-> vec4<f32>", 1);
+    s.push_str(
+        r#"
+struct ReactiveOut { @location(0) color: vec4<f32>, @location(1) reactive: f32 };
+@fragment fn fs_main(input: VsOut) -> ReactiveOut {
+    let c = fs_color(input);
+    return ReactiveOut(c, min(c.a, 0.9));
+}
+"#,
+    );
+    s
+}
+
+/// The reactive target state: max blending so the mask holds
+/// the strongest overlay coverage at each pixel.
+fn reactive_target(format: wgpu::TextureFormat) -> wgpu::ColorTargetState {
+    wgpu::ColorTargetState {
+        format,
+        blend: Some(wgpu::BlendState {
+            color: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::One,
+                dst_factor: wgpu::BlendFactor::One,
+                operation: wgpu::BlendOperation::Max,
+            },
+            alpha: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::One,
+                dst_factor: wgpu::BlendFactor::One,
+                operation: wgpu::BlendOperation::Max,
+            },
+        }),
+        write_mask: wgpu::ColorWrites::RED,
+    }
+}
+
 impl BillboardPass {
-    pub fn new(device: &wgpu::Device, color_format: wgpu::TextureFormat, depth_format: wgpu::TextureFormat) -> Self {
+    pub fn new(
+        device: &wgpu::Device,
+        color_format: wgpu::TextureFormat,
+        depth_format: wgpu::TextureFormat,
+    ) -> Self {
+        Self::new_with_reactive(device, color_format, depth_format, None)
+    }
+
+    /// With `reactive_format`, shadows + sprites also write
+    /// the FSR reactive mask (second target, max-blended
+    /// alpha); the caller must attach it in the render pass.
+    pub fn new_with_reactive(
+        device: &wgpu::Device,
+        color_format: wgpu::TextureFormat,
+        depth_format: wgpu::TextureFormat,
+        reactive_format: Option<wgpu::TextureFormat>,
+    ) -> Self {
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("bb-layout"),
             entries: &[
@@ -417,19 +480,83 @@ impl BillboardPass {
                 wgpu::BindGroupLayoutEntry { binding: 3, visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None }, count: None },
             ],
         });
-        let mk = |shader_src: &str, blend: Option<wgpu::BlendState>, depth_write: bool, label: &str| {
-            let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(shader_src.into()) });
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(label),
-                layout: Some(&device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some(label), bind_group_layouts: &[Some(&layout)], immediate_size: 0 })),
-                vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs_main"), buffers: &[], compilation_options: Default::default() },
-                fragment: Some(wgpu::FragmentState { module: &shader, entry_point: Some("fs_main"), targets: &[Some(wgpu::ColorTargetState { format: color_format, blend, write_mask: wgpu::ColorWrites::ALL })], compilation_options: Default::default() }),
-                primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleList, cull_mode: None, ..Default::default() },
-                depth_stencil: Some(wgpu::DepthStencilState { format: depth_format, depth_write_enabled: Some(depth_write), depth_compare: Some(wgpu::CompareFunction::LessEqual), stencil: Default::default(), bias: Default::default() }),
-                multisample: Default::default(), multiview_mask: None, cache: None,
-            })
-        };
-        let blend_pipeline = mk(BILLBOARD_SHADER, Some(wgpu::BlendState { color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add }, alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add } }), false, "bb-blend");
+        let mk =
+            |shader_src: &str, blend: Option<wgpu::BlendState>, depth_write: bool, label: &str| {
+                let shader_owned;
+                let shader_src = match reactive_format {
+                    Some(_) => {
+                        shader_owned = reactive_shader(shader_src);
+                        &shader_owned
+                    }
+                    None => shader_src,
+                };
+                let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: Some(label),
+                    source: wgpu::ShaderSource::Wgsl(shader_src.into()),
+                });
+                let mut targets = vec![Some(wgpu::ColorTargetState {
+                    format: color_format,
+                    blend,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })];
+                if let Some(format) = reactive_format {
+                    targets.push(Some(reactive_target(format)));
+                }
+                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some(label),
+                    layout: Some(
+                        &device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                            label: Some(label),
+                            bind_group_layouts: &[Some(&layout)],
+                            immediate_size: 0,
+                        }),
+                    ),
+                    vertex: wgpu::VertexState {
+                        module: &shader,
+                        entry_point: Some("vs_main"),
+                        buffers: &[],
+                        compilation_options: Default::default(),
+                    },
+                    fragment: Some(wgpu::FragmentState {
+                        module: &shader,
+                        entry_point: Some("fs_main"),
+                        targets: &targets,
+                        compilation_options: Default::default(),
+                    }),
+                    primitive: wgpu::PrimitiveState {
+                        topology: wgpu::PrimitiveTopology::TriangleList,
+                        cull_mode: None,
+                        ..Default::default()
+                    },
+                    depth_stencil: Some(wgpu::DepthStencilState {
+                        format: depth_format,
+                        depth_write_enabled: Some(depth_write),
+                        depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                        stencil: Default::default(),
+                        bias: Default::default(),
+                    }),
+                    multisample: Default::default(),
+                    multiview_mask: None,
+                    cache: None,
+                })
+            };
+        let blend_pipeline = mk(
+            BILLBOARD_SHADER,
+            Some(wgpu::BlendState {
+                color: wgpu::BlendComponent {
+                    src_factor: wgpu::BlendFactor::One,
+                    dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+                    operation: wgpu::BlendOperation::Add,
+                },
+                alpha: wgpu::BlendComponent {
+                    src_factor: wgpu::BlendFactor::One,
+                    dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+                    operation: wgpu::BlendOperation::Add,
+                },
+            }),
+            false,
+            "bb-blend",
+        );
         let cutout_pipeline = mk(BILLBOARD_CUTOUT_SHADER, None, true, "bb-cutout");
 
         let shadow_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -439,15 +566,62 @@ impl BillboardPass {
                 wgpu::BindGroupLayoutEntry { binding: 1, visibility: wgpu::ShaderStages::VERTEX, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None }, count: None },
             ],
         });
-        let shadow_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("bb-shadow-shader"), source: wgpu::ShaderSource::Wgsl(SHADOW_SHADER.into()) });
+        let shadow_shader_owned;
+        let shadow_src = match reactive_format {
+            Some(_) => {
+                shadow_shader_owned = reactive_shader(SHADOW_SHADER);
+                &shadow_shader_owned
+            }
+            None => SHADOW_SHADER,
+        };
+        let shadow_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("bb-shadow-shader"),
+            source: wgpu::ShaderSource::Wgsl(shadow_src.into()),
+        });
+        let mut shadow_targets = vec![Some(wgpu::ColorTargetState {
+            format: color_format,
+            blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+            write_mask: wgpu::ColorWrites::ALL,
+        })];
+        if let Some(format) = reactive_format {
+            shadow_targets.push(Some(reactive_target(format)));
+        }
         let shadow_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("bb-shadow-pipeline"),
-            layout: Some(&device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("bb-shadow-pl"), bind_group_layouts: &[Some(&shadow_layout)], immediate_size: 0 })),
-            vertex: wgpu::VertexState { module: &shadow_shader, entry_point: Some("vs_main"), buffers: &[], compilation_options: Default::default() },
-            fragment: Some(wgpu::FragmentState { module: &shadow_shader, entry_point: Some("fs_main"), targets: &[Some(wgpu::ColorTargetState { format: color_format, blend: Some(wgpu::BlendState::ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })], compilation_options: Default::default() }),
-            primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleList, cull_mode: None, ..Default::default() },
-            depth_stencil: Some(wgpu::DepthStencilState { format: depth_format, depth_write_enabled: Some(false), depth_compare: Some(wgpu::CompareFunction::LessEqual), stencil: Default::default(), bias: Default::default() }),
-            multisample: Default::default(), multiview_mask: None, cache: None,
+            layout: Some(
+                &device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: Some("bb-shadow-pl"),
+                    bind_group_layouts: &[Some(&shadow_layout)],
+                    immediate_size: 0,
+                }),
+            ),
+            vertex: wgpu::VertexState {
+                module: &shadow_shader,
+                entry_point: Some("vs_main"),
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shadow_shader,
+                entry_point: Some("fs_main"),
+                targets: &shadow_targets,
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: depth_format,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
         });
         BillboardPass { blend_pipeline, cutout_pipeline, shadow_pipeline, layout, shadow_layout, bind_group: None, shadow_bind_group: None, count: 0, shadow_count: 0 }
     }

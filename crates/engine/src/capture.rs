@@ -95,6 +95,18 @@ pub struct CaptureArgs {
     /// pre-Stage-A behavior, byte-for-byte). Sizes should be
     /// multiples of the scale for an exact integer upscale.
     pub render_scale: u32,
+    /// FSR upscaling mode (dispatch plan slice 1). Default
+    /// `Off` (Joey D1, 2026-12-14: off until toggled). When
+    /// on, the world + overlays compose at
+    /// `fsr_mode.render_size(size)`, FSR (pass-through bilinear
+    /// until slice 3 dispatch) upscales to `size`, and post/UI
+    /// run at `size` (D1=A). FSR on forces `render_scale = 1`
+    /// (D4=A: the two internal-resolution paths never stack).
+    /// `CDDA_VOXEL_FSR` in the environment overrides this field
+    /// (env first, until the slice-4 Options row exists).
+    /// FSR is hw-RT-only: raster or software-tracer frames fall
+    /// back to native resolution, logged once.
+    pub fsr_mode: hwrt::FsrMode,
     /// Stage F proof mode (`--macro-debug-height`): render macro
     /// materials' top faces as their height-layer grayscale
     /// instead of color, in both renderers. Off = normal render.
@@ -226,6 +238,7 @@ impl Default for CaptureArgs {
             distance: 28.0,
             size: (1280, 720),
             render_scale: 1,
+            fsr_mode: hwrt::FsrMode::Off,
             macro_debug_height: false,
             out: PathBuf::from("captures/house.png"),
             cutaway_z: 1,

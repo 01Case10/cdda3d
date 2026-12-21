@@ -1669,6 +1669,26 @@ impl World {
                     _ => false,
                 }
             }
+            // Vehicle-editing slice 6: the extended
+            // description's vehicle tab links into
+            // VEH_INTERACT (mouse-only button; no key is
+            // invented for EXTENDED_DESCRIPTION). Same
+            // examine path, cursor on the looked-at mount;
+            // out of reach refuses by name.
+            UiState::ExtendedDesc if id == "rem-desc-edit-vehicle" => {
+                let tile = self.ui.look_cursor();
+                let in_reach = self.player_pos().is_some_and(|p| {
+                    tile[2] == p[2]
+                        && (tile[0] - p[0]).abs().max((tile[1] - p[1]).abs()) <= 1
+                });
+                if in_reach && self.vehicle_part_at(tile).is_some() {
+                    self.ui.open(UiState::Gameplay, self.player_pos());
+                    self.apply_examine(reg, tile);
+                } else {
+                    self.log("No vehicle within reach to edit.");
+                }
+                return self.ui_flush(reg);
+            }
             UiState::MessageLog if self.ui.modern_remaining() => {
                 if id == "rem-log-search" {
                     // The in-process forward sends `/`
@@ -3068,6 +3088,176 @@ impl World {
                     } else {
                         return self.replay_key(reg, key);
                     }
+                } else {
+                    false
+                }
+            }
+            UiState::VehicleInteract
+                if self.ui.menu_style() == MenuStyle::Modern =>
+            {
+                // Slice 5: Modern vehicle-interact mouse
+                // dispatch. Verb/confirm buttons carry
+                // their CDDA key in action_keys and never
+                // come here; these are the mouse-only
+                // selections (diagram cell, part row,
+                // install/contents/shape row, section
+                // toggle, search box). Row picks seat the
+                // session cursor exactly as j/k would, then
+                // synthesize Enter so execution stays on
+                // the one veh_edit_key path.
+                use crate::veh_edit::{VehEditMode, INSTALL_TABS};
+                let enter = |world: &mut Self| {
+                    let mut input = InputT::default();
+                    input.kind = InputKind::Key;
+                    input.key_code = ui_share::input::KEY_ENTER;
+                    input.pressed = true;
+                    world.apply_input(reg, &input)
+                };
+                if let Some(key) = id
+                    .strip_prefix("veh-toggle-")
+                    .or_else(|| id.strip_prefix("veh-heading-"))
+                {
+                    self.ui.toggle_veh_section(key)
+                } else if id == "veh-search" || id == "veh-match-count" {
+                    // Search-box click opens filter entry
+                    // on the upstream _filter tab (typing is
+                    // rules-intercepted; Enter commits).
+                    match self.ui.veh_edit_session_mut() {
+                        Some(s)
+                            if s.mode == VehEditMode::InstallList
+                                && !s.install_filter_editing =>
+                        {
+                            s.install_tab = INSTALL_TABS.len() - 1;
+                            s.install_filter_editing = true;
+                            true
+                        }
+                        _ => false,
+                    }
+                } else if let Some(rest) = id.strip_prefix("veh-cell-") {
+                    // veh-cell-<x>-<y>, coords may be negative.
+                    let parse = |t: &str| -> Option<(i32, i32)> {
+                        let bytes = t.as_bytes();
+                        for i in 1..bytes.len() {
+                            if bytes[i] == b'-' {
+                                if let (Ok(x), Ok(y)) = (
+                                    t[..i].parse::<i32>(),
+                                    t[i + 1..].parse::<i32>(),
+                                ) {
+                                    return Some((x, y));
+                                }
+                            }
+                        }
+                        None
+                    };
+                    match (parse(rest), self.veh_edit_view(reg)) {
+                        (Some((x, y)), Some(view))
+                            if x >= view.bounds_min[0]
+                                && x <= view.bounds_max[0]
+                                && y >= view.bounds_min[1]
+                                && y <= view.bounds_max[1] =>
+                        {
+                            match self.ui.veh_edit_session_mut() {
+                                Some(s)
+                                    if s.mode == VehEditMode::Browse
+                                        && s.cursor_mount[..2] != [x, y] =>
+                                {
+                                    s.cursor_mount[0] = x;
+                                    s.cursor_mount[1] = y;
+                                    s.selected = 0;
+                                    s.desc_scroll = 0;
+                                    true
+                                }
+                                _ => false,
+                            }
+                        }
+                        _ => false,
+                    }
+                } else if let Some(n) = id
+                    .strip_prefix("veh-part-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    match (self.veh_edit_view(reg), self.ui.veh_edit_session_mut()) {
+                        (Some(view), Some(s))
+                            if s.mode == VehEditMode::Browse
+                                && n < view.parts_at_cursor.len() =>
+                        {
+                            s.selected = n;
+                            s.desc_scroll = n;
+                            true
+                        }
+                        _ => false,
+                    }
+                } else if let Some(sid) = id.strip_prefix("veh-install-") {
+                    // Seat the tab-list cursor on this
+                    // candidate (switching to the _all tab /
+                    // clearing a hiding filter when needed),
+                    // then Enter opens its confirm — the
+                    // keyboard path, mouse-seated.
+                    let Some(view) = self.veh_edit_view(reg) else {
+                        return Vec::new();
+                    };
+                    if view.mode != VehEditMode::InstallList
+                        || !view.install_all.iter().any(|c| c.string_id == sid)
+                    {
+                        false
+                    } else {
+                        if let Some(s) = self.ui.veh_edit_session_mut() {
+                            s.install_tab = 0;
+                            if !view
+                                .install_candidates
+                                .iter()
+                                .any(|c| c.string_id == sid)
+                            {
+                                s.install_filter.clear();
+                            }
+                        }
+                        let view = self.veh_edit_view(reg);
+                        let pos = view.and_then(|v| {
+                            v.install_candidates
+                                .iter()
+                                .position(|c| c.string_id == sid)
+                        });
+                        match pos {
+                            Some(pos) => {
+                                if let Some(s) = self.ui.veh_edit_session_mut() {
+                                    s.install_cursor = pos;
+                                    s.msg_scroll = 0;
+                                }
+                                return enter(self);
+                            }
+                            None => false,
+                        }
+                    }
+                } else if let Some(n) = id
+                    .strip_prefix("veh-contents-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    let ok = match self.ui.veh_edit_session_mut() {
+                        Some(s) if s.mode == VehEditMode::ContentsList => {
+                            s.contents_cursor = n;
+                            true
+                        }
+                        _ => false,
+                    };
+                    if ok {
+                        return enter(self);
+                    }
+                    false
+                } else if let Some(n) = id
+                    .strip_prefix("veh-shape-")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    let ok = match self.ui.veh_edit_session_mut() {
+                        Some(s) if s.mode == VehEditMode::ShapeList => {
+                            s.shape_cursor = n;
+                            true
+                        }
+                        _ => false,
+                    };
+                    if ok {
+                        return enter(self);
+                    }
+                    false
                 } else {
                     false
                 }
@@ -5218,10 +5408,10 @@ impl World {
     /// `can_examine_at`, PLUS vehicle tiles (vehicle
     /// editing slice 1: upstream `game::exam_vehicle`
     /// opens VEH_INTERACT there; the pre-slice-1 exclusion
-    /// is removed). `can_examine_at` itself is unchanged,
-    /// so slice 9's dropdown does not gain a vehicle entry
-    /// this slice — that seam (`tile_actions` reading
-    /// `can_examine_at`) is slice 5/6's to open.
+    /// is removed). `can_examine_at` itself is unchanged;
+    /// slice 6 opened the dropdown seam separately
+    /// (`tile_actions` Edit vehicle entry, same
+    /// `apply_examine` path).
     pub fn examine_targets(&self, reg: &DefRegistry) -> Vec<[i32; 3]> {
         let Some(pos) = self.player_pos() else {
             return Vec::new();
@@ -5615,7 +5805,42 @@ impl World {
                 self.ui.open_equipment(UiState::Gameplay);
                 self.ui_flush(reg)
             }
+            crate::ui::PaletteAction::EditVehicle => {
+                self.open_edit_vehicle(reg)
+            }
         }
+    }
+
+    /// Vehicle-editing slice 6 palette entry: open
+    /// VEH_INTERACT on a vehicle in reach through examine
+    /// `e`'s exact path (`apply_examine` vehicle branch).
+    /// Assistant default target choice: the player's own
+    /// tile first (sitting in/on the vehicle), then the
+    /// adjacent ring in examine_targets order. No vehicle
+    /// in reach refuses by name, no turn (PlayGame shape).
+    fn open_edit_vehicle(&mut self, reg: &DefRegistry) -> Vec<MessageT> {
+        let Some(pos) = self.player_pos() else {
+            return Vec::new();
+        };
+        let mut ring = vec![pos];
+        for dy in -1..=1 {
+            for dx in -1..=1 {
+                if dx != 0 || dy != 0 {
+                    ring.push([pos[0] + dx, pos[1] + dy, pos[2]]);
+                }
+            }
+        }
+        match ring.into_iter().find(|&p| self.vehicle_part_at(p).is_some()) {
+            Some(tile) => {
+                self.ui.open(UiState::Gameplay, self.player_pos());
+                self.apply_examine(reg, tile);
+            }
+            None => {
+                self.ui.open(UiState::Gameplay, self.player_pos());
+                self.log("No vehicle within reach to edit.");
+            }
+        }
+        self.ui_flush(reg)
     }
 
     /// Slice 13 declared entry: "Play a game" opens the

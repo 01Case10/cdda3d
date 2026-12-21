@@ -5864,3 +5864,562 @@ fn t_no_interim_modern_audit() {
     drive(&mut w, &reg, "+");
     assert_eq!(w.ui_state(), sim::ui::UiState::Equipment);
 }
+
+// Vehicle editing slice 5: vehicle-interact dual-drive rows.
+// The Modern Blitz document replaces the slice-1 interim
+// generic rows; Classic is the slice-3 exact screen. Keyboard
+// is CDDA's in both styles (only mouse is added in Modern),
+// so each row drives the IDENTICAL key script — lifted from
+// veh_edit_slice2_gate / veh_edit_slice4_gate /
+// veh_edit_shape_gate — in Classic and Modern and asserts the
+// same world outcome, plus the Modern-distinct evidence: a
+// published MenuView payload with menu_id "vehicle-interact"
+// in Modern, and no MenuView at all in Classic.
+// ---------------------------------------------------------------------
+
+use sim::veh_edit::VehEditMode;
+
+/// The slice-4 lot plus the parts the other verb gates need:
+/// player (5,5), vehicle origin (6,5); frame+seat(labelled
+/// "driver seat")+controls+halfboard (multi-variant, shape
+/// gate) at mount [0,0,0], tank (gasoline `tank_charges`)
+/// [-1,0,0], trunk (cargo rock:3 stick:1) [-2,0,0],
+/// battery_car (battery 10) [0,1,0], turret_m249 (ammo
+/// 556:10) [1,0,0], wheel hp 100/200 (damaged, slice-2
+/// repair/remove) [1,-1,0]. Examine 'e' then 'l' opens
+/// VehicleInteract at mount [0,0,0], frame selected.
+fn veh_scene_text(extra_top: &str, tank_charges: i64) -> String {
+    let row = "RRRRRRRRRRRR";
+    let map = (0..12)
+        .map(|_| format!("  \"{row}\","))
+        .collect::<Vec<_>>()
+        .join("\n");
+    format!(
+        r#"
+name = "menu_equivalence_veh"
+seed = 1
+time = "noon"
+weather = "clear"
+player = [5, 5, 0]
+environment = true
+{extra_top}
+[z0]
+legend = {{ "R" = "t_pavement" }}
+map = [
+{map}
+]
+
+[[spawn]]
+type = "player"
+pos = [5, 5, 0]
+hp_frac = 255
+facing = "NONE"
+
+[[vehicle]]
+id = 1
+name = "gate car"
+origin = [6, 5, 0]
+face_deg = 0.0
+
+[[vpart]]
+vehicle = 1
+type = "frame"
+mount = [0, 0, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 1
+type = "seat"
+mount = [0, 0, 0]
+hp_frac = 255
+flags = 0
+label = "driver seat"
+
+[[vpart]]
+vehicle = 1
+type = "controls"
+mount = [0, 0, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 1
+type = "halfboard"
+mount = [0, 0, 0]
+hp_frac = 255
+flags = 0
+
+[[vpart]]
+vehicle = 1
+type = "tank"
+mount = [-1, 0, 0]
+hp_frac = 255
+flags = 0
+fuel_item = "gasoline"
+fuel_charges = {tank_charges}
+
+[[vpart]]
+vehicle = 1
+type = "trunk"
+mount = [-2, 0, 0]
+hp_frac = 255
+flags = 0
+cargo = ["rock:3", "stick:1"]
+
+[[vpart]]
+vehicle = 1
+type = "battery_car"
+mount = [0, 1, 0]
+hp_frac = 255
+flags = 0
+fuel_item = "battery"
+fuel_charges = 10
+
+[[vpart]]
+vehicle = 1
+type = "turret_m249"
+mount = [1, 0, 0]
+hp_frac = 255
+flags = 0
+ammo_item = "556"
+ammo_charges = 10
+
+[[vpart]]
+vehicle = 1
+type = "wheel"
+mount = [1, -1, 0]
+hp = 100
+flags = 0
+"#
+    )
+}
+
+fn veh_carried(items: &[(&str, u16)]) -> String {
+    items
+        .iter()
+        .map(|(id, n)| format!("[[carried]]\ntype = \"{id}\"\ncount = {n}\n"))
+        .collect()
+}
+
+/// One style's drive: every message the script produced is
+/// kept, so the MenuView evidence covers the whole script,
+/// not just the opening frame.
+struct VehDriver {
+    style: MenuStyle,
+    reg: DefRegistry,
+    world: World,
+    msgs: Vec<MessageT>,
+}
+
+impl VehDriver {
+    fn new(style: MenuStyle, extra_top: &str, tank_charges: i64) -> VehDriver {
+        let reg = DefRegistry::load(&defs_path()).expect("registry loads");
+        let scene =
+            Scene::parse(&veh_scene_text(extra_top, tank_charges)).expect("scene parses");
+        let mut world = World::from_scene(&reg, &scene).expect("world builds");
+        // Prime the Snapshot baseline (slice-2 gate): the
+        // first flush_turn IS the Snapshot and would eat a
+        // turn cost.
+        let _ = world.snapshot(&reg);
+        world.ui.set_menu_style(style);
+        VehDriver { style, reg, world, msgs: Vec::new() }
+    }
+    fn key(&mut self, c: char) {
+        self.key_code(c as i32);
+    }
+    fn key_code(&mut self, code: i32) {
+        let msgs = self.world.apply_input(&self.reg, &key_code_input(code));
+        self.msgs.extend(msgs);
+    }
+    fn type_text(&mut self, text: &str) {
+        for c in text.chars() {
+            self.key(c);
+        }
+    }
+    /// Examine east onto the frame mount (slice-2/4 open).
+    fn open(&mut self) {
+        self.key('e');
+        self.key('l');
+        assert_eq!(
+            self.world.ui_state(),
+            sim::ui::UiState::VehicleInteract,
+            "{:?}: examine opens VehicleInteract",
+            self.style
+        );
+        assert_eq!(
+            self.world.veh_edit_session().expect("session").cursor_mount,
+            [0, 0, 0],
+            "{:?}: session opens at the examined mount",
+            self.style
+        );
+    }
+    fn mode(&self) -> VehEditMode {
+        self.world.veh_edit_session().expect("session").mode
+    }
+    fn carried_count(&self, sid: &str) -> u16 {
+        let id = self.reg.id_of(sim::defs::Kind::Item, sid);
+        self.world
+            .carried_items()
+            .iter()
+            .find(|(s, _)| *s == id)
+            .map(|(_, n)| *n)
+            .unwrap_or(0)
+    }
+    fn part(&self, sid: &str) -> Option<&sim::world::VehiclePartState> {
+        let vid = self.reg.id_of(sim::defs::Kind::VehiclePart, sid);
+        self.world.vehicles[0].parts.iter().find(|p| p.vpart == vid)
+    }
+    /// Move install-list cursor to candidate `sid`, Enter
+    /// into Confirm (slice-2 gate helper).
+    fn install_select(&mut self, sid: &str) {
+        let view = self.world.veh_edit_view(&self.reg).expect("view");
+        let idx = view
+            .install_candidates
+            .iter()
+            .position(|c| c.string_id == sid)
+            .unwrap_or_else(|| panic!("{:?}: candidate {sid} in list", self.style));
+        for _ in 0..idx {
+            self.key('j');
+        }
+        self.key_code(KEY_ENTER);
+    }
+}
+
+/// The world outcome both styles must agree on exactly:
+/// vehicle name, every part (def, mount, hp, variant, label,
+/// contents), carried stacks, turn count, UI state.
+fn veh_outcome(
+    drv: &VehDriver,
+) -> (
+    String,
+    Vec<(u32, [i32; 3], i32, String, Option<String>, sim::veh_edit::PartContents)>,
+    Vec<(u32, u16)>,
+    i64,
+    sim::ui::UiState,
+) {
+    let vehicle = &drv.world.vehicles[0];
+    (
+        vehicle.name.clone(),
+        vehicle
+            .parts
+            .iter()
+            .map(|p| {
+                (
+                    p.vpart,
+                    p.mount,
+                    p.hp,
+                    p.variant.clone(),
+                    p.label.clone(),
+                    p.contents.clone(),
+                )
+            })
+            .collect(),
+        drv.world.carried_items().to_vec(),
+        drv.world.game_turn,
+        drv.world.ui_state(),
+    )
+}
+
+/// Modern-distinct evidence for the whole script: Modern
+/// publishes the vehicle-interact MenuView payload; Classic
+/// publishes no MenuView at all.
+fn veh_menu_evidence(classic: &VehDriver, modern: &VehDriver) {
+    assert!(
+        modern.msgs.iter().any(|m| matches!(
+            m,
+            MessageT::MenuView(v) if v.menu_id.as_deref() == Some("vehicle-interact")
+        )),
+        "Modern publishes a vehicle-interact MenuView"
+    );
+    assert!(
+        !classic
+            .msgs
+            .iter()
+            .any(|m| matches!(m, MessageT::MenuView(_))),
+        "Classic publishes no MenuView"
+    );
+}
+
+/// Open/browse/rename/label/shape/cancel: examine opens both
+/// styles, vi-key cursor moves, rename + label text entry
+/// (slice-2 script), shape chooser cancel-revert then commit
+/// on the multi-variant halfboard (shape-gate script), Esc
+/// and 'q' both close. Navigation, text and shape cost no
+/// turn in either style.
+#[test]
+fn t_veh_open_browse_rename_label_shape_cancel() {
+    fn script(drv: &mut VehDriver) {
+        let style = drv.style;
+        drv.open();
+        let t0 = drv.world.game_turn;
+        // Browse: cursor to the tank mount and back, then
+        // to the battery mount and back (slice-4 moves).
+        drv.key('h');
+        assert_eq!(
+            drv.world.veh_edit_session().unwrap().cursor_mount,
+            [-1, 0, 0],
+            "{style:?}: 'h' to the tank mount"
+        );
+        drv.key('l');
+        drv.key('j');
+        assert_eq!(
+            drv.world.veh_edit_session().unwrap().cursor_mount,
+            [0, 1, 0],
+            "{style:?}: 'j' to the battery mount"
+        );
+        drv.key('k');
+        assert_eq!(
+            drv.world.veh_edit_session().unwrap().cursor_mount,
+            [0, 0, 0],
+            "{style:?}: back at the frame mount"
+        );
+        // Rename via text entry (slice-2 script).
+        drv.key('e');
+        assert_eq!(drv.mode(), VehEditMode::TextEntry, "{style:?}");
+        drv.type_text("Rig");
+        drv.key_code(KEY_ENTER);
+        assert_eq!(drv.mode(), VehEditMode::Browse, "{style:?}");
+        assert_eq!(drv.world.vehicles[0].name, "Rig", "{style:?}");
+        // Label the seat: '.' scrolls selection frame ->
+        // seat, 'a' seeds the existing label, append '!'.
+        drv.key('.');
+        drv.key('a');
+        assert_eq!(drv.mode(), VehEditMode::TextEntry, "{style:?}");
+        drv.key('!');
+        drv.key_code(KEY_ENTER);
+        assert_eq!(drv.mode(), VehEditMode::Browse, "{style:?}");
+        assert_eq!(
+            drv.part("seat").unwrap().label.as_deref(),
+            Some("driver seat!"),
+            "{style:?}"
+        );
+        // Shape on the halfboard: '.' x2 seat -> controls
+        // -> halfboard. Cancel reverts, then commit sticks
+        // (shape-gate script).
+        drv.key('.');
+        drv.key('.');
+        assert_eq!(
+            drv.part("halfboard").unwrap().variant,
+            "horizontal",
+            "{style:?}: unseeded halfboard takes the default variant"
+        );
+        drv.key('p');
+        assert_eq!(drv.mode(), VehEditMode::ShapeList, "{style:?}");
+        drv.key('j');
+        drv.key_code(KEY_ESCAPE);
+        assert_eq!(drv.mode(), VehEditMode::Browse, "{style:?}");
+        assert_eq!(
+            drv.part("halfboard").unwrap().variant,
+            "horizontal",
+            "{style:?}: shape cancel reverts"
+        );
+        drv.key('p');
+        assert_eq!(drv.mode(), VehEditMode::ShapeList, "{style:?}");
+        drv.key('j');
+        drv.key_code(KEY_ENTER);
+        assert_eq!(drv.mode(), VehEditMode::Browse, "{style:?}");
+        assert_ne!(
+            drv.part("halfboard").unwrap().variant,
+            "horizontal",
+            "{style:?}: shape commit changes the variant"
+        );
+        assert_eq!(
+            drv.world.game_turn, t0,
+            "{style:?}: navigation/text/shape cost no turn"
+        );
+        // Esc closes; reopen and 'q' (Back) closes too.
+        drv.key_code(KEY_ESCAPE);
+        assert_eq!(
+            drv.world.ui_state(),
+            sim::ui::UiState::Gameplay,
+            "{style:?}: Esc closes to Gameplay"
+        );
+        drv.open();
+        drv.key('q');
+        assert_eq!(
+            drv.world.ui_state(),
+            sim::ui::UiState::Gameplay,
+            "{style:?}: 'q' closes to Gameplay"
+        );
+        assert_eq!(drv.world.game_turn, t0, "{style:?}: still no turn spent");
+    }
+    let mut classic = VehDriver::new(MenuStyle::Classic, "", 100);
+    script(&mut classic);
+    let mut modern = VehDriver::new(MenuStyle::Modern, "", 100);
+    script(&mut modern);
+    assert_eq!(
+        veh_outcome(&classic),
+        veh_outcome(&modern),
+        "identical open/browse/rename/label/shape outcome both styles"
+    );
+    veh_menu_evidence(&classic, &modern);
+}
+
+/// Install/remove/repair with confirm + cancel: install a
+/// headlight from the carried item through the filter script
+/// (slice-2), opening the confirm and Esc-cancelling first
+/// (nothing consumed, no turn), then confirming for real;
+/// repair the damaged wheel (slice-2 scaled cost), then
+/// remove it (item returns). Identical part counts, hp,
+/// carried and time outcomes both styles.
+#[test]
+fn t_veh_install_remove_repair_confirm_cancel() {
+    // mechanics 4 covers install (1), repair (4) and remove.
+    let top = format!(
+        "skills = {{ mechanics = 4 }}\n{}",
+        veh_carried(&[
+            ("car_headlight", 1),
+            ("screwdriver", 1),
+            ("lug_wrench", 1),
+            ("rubber_cement", 5),
+            ("chunk_rubber", 10),
+        ])
+    );
+    fn script(drv: &mut VehDriver) {
+        let style = drv.style;
+        drv.open();
+        let t0 = drv.world.game_turn;
+        // Install list + filter (slice-2 script), select the
+        // headlight into Confirm, then Esc cancels: nothing
+        // consumed, no time, back to Browse.
+        drv.key('i');
+        assert_eq!(drv.mode(), VehEditMode::InstallList, "{style:?}");
+        drv.key('/');
+        drv.type_text("head");
+        drv.key_code(KEY_ENTER);
+        drv.install_select("headlight");
+        assert_eq!(drv.mode(), VehEditMode::Confirm, "{style:?}");
+        drv.key_code(KEY_ESCAPE);
+        assert_eq!(
+            drv.mode(),
+            VehEditMode::Browse,
+            "{style:?}: Esc cancels the confirm to Browse"
+        );
+        assert_eq!(drv.carried_count("car_headlight"), 1, "{style:?}: nothing consumed");
+        assert!(drv.part("headlight").is_none(), "{style:?}: nothing installed");
+        assert_eq!(drv.world.game_turn, t0, "{style:?}: cancel costs no turn");
+        // Confirm executes: headlight in at full hp, base
+        // item consumed, tool kept, 200s (slice-2 numbers).
+        drv.key('i');
+        assert_eq!(drv.mode(), VehEditMode::InstallList, "{style:?}");
+        drv.install_select("headlight");
+        assert_eq!(drv.mode(), VehEditMode::Confirm, "{style:?}");
+        drv.key_code(KEY_ENTER);
+        assert_eq!(drv.mode(), VehEditMode::Browse, "{style:?}");
+        assert_eq!(drv.part("headlight").map(|p| p.hp), Some(20), "{style:?}");
+        assert_eq!(drv.carried_count("car_headlight"), 0, "{style:?}");
+        assert_eq!(drv.carried_count("screwdriver"), 1, "{style:?}");
+        assert_eq!(drv.world.game_turn, t0 + 200, "{style:?}: install time");
+        // Repair the wheel (100/200, damage levels 3):
+        // rubber_cement 3 + chunk_rubber 6, 1800s, full hp.
+        drv.key('l');
+        drv.key('k'); // wheel mount [1,-1,0]
+        drv.key('r');
+        assert_eq!(drv.mode(), VehEditMode::Confirm, "{style:?}");
+        drv.key_code(KEY_ENTER);
+        assert_eq!(drv.mode(), VehEditMode::Browse, "{style:?}");
+        assert_eq!(drv.part("wheel").map(|p| p.hp), Some(200), "{style:?}");
+        assert_eq!(drv.carried_count("rubber_cement"), 2, "{style:?}");
+        assert_eq!(drv.carried_count("chunk_rubber"), 4, "{style:?}");
+        assert_eq!(drv.world.game_turn, t0 + 200 + 1800, "{style:?}: repair time");
+        // Remove the wheel: item returns, 900s.
+        drv.key('o');
+        assert_eq!(drv.mode(), VehEditMode::Confirm, "{style:?}");
+        drv.key_code(KEY_ENTER);
+        assert_eq!(drv.mode(), VehEditMode::Browse, "{style:?}");
+        assert!(drv.part("wheel").is_none(), "{style:?}: wheel removed");
+        assert_eq!(drv.carried_count("wheel"), 1, "{style:?}: item returned");
+        assert_eq!(drv.carried_count("lug_wrench"), 1, "{style:?}");
+        assert_eq!(
+            drv.world.game_turn,
+            t0 + 200 + 1800 + 900,
+            "{style:?}: remove time"
+        );
+        drv.key_code(KEY_ESCAPE);
+        assert_eq!(drv.world.ui_state(), sim::ui::UiState::Gameplay, "{style:?}");
+    }
+    let mut classic = VehDriver::new(MenuStyle::Classic, &top, 100);
+    script(&mut classic);
+    let mut modern = VehDriver::new(MenuStyle::Modern, &top, 100);
+    script(&mut modern);
+    assert_eq!(
+        veh_outcome(&classic),
+        veh_outcome(&modern),
+        "identical install/repair/remove outcome both styles"
+    );
+    veh_menu_evidence(&classic, &modern);
+}
+
+/// Contents verbs (slice-4 scripts): refill the tank from
+/// carried gasoline with an amount entry, siphon back out
+/// with hose + jerrycan (empty amount = max, container-bound
+/// 52), unload the trunk cargo. Identical charges, carried
+/// and time outcomes both styles.
+#[test]
+fn t_veh_contents_refill_siphon_unload() {
+    let top = veh_carried(&[("gasoline", 50), ("hose", 1), ("jerrycan", 1)]);
+    fn script(drv: &mut VehDriver) {
+        let style = drv.style;
+        let tank_charges = |drv: &VehDriver| {
+            drv.part("tank")
+                .unwrap()
+                .contents
+                .fuel
+                .as_ref()
+                .map(|f| f.charges)
+                .unwrap_or(0)
+        };
+        drv.open();
+        let t0 = drv.world.game_turn;
+        // Refill 20 of 50 carried gasoline into the tank
+        // (100 -> 120), 1s per charge.
+        drv.key('h'); // tank mount
+        drv.key('f');
+        assert_eq!(drv.mode(), VehEditMode::ContentsList, "{style:?}");
+        drv.key_code(KEY_ENTER);
+        assert_eq!(drv.mode(), VehEditMode::ContentsAmount, "{style:?}");
+        drv.type_text("20");
+        drv.key_code(KEY_ENTER);
+        assert_eq!(drv.mode(), VehEditMode::Browse, "{style:?}");
+        assert_eq!(tank_charges(drv), 120, "{style:?}");
+        assert_eq!(drv.carried_count("gasoline"), 30, "{style:?}");
+        assert_eq!(drv.world.game_turn, t0 + 20, "{style:?}: refill time");
+        // Siphon the max the jerrycan holds (52 charges):
+        // tank 120 -> 68, carried gasoline 30 -> 82.
+        drv.key('s');
+        assert_eq!(drv.mode(), VehEditMode::ContentsList, "{style:?}");
+        drv.key_code(KEY_ENTER);
+        assert_eq!(drv.mode(), VehEditMode::ContentsAmount, "{style:?}");
+        drv.key_code(KEY_ENTER); // empty amount = max
+        assert_eq!(drv.mode(), VehEditMode::Browse, "{style:?}");
+        assert_eq!(tank_charges(drv), 68, "{style:?}");
+        assert_eq!(drv.carried_count("gasoline"), 82, "{style:?}");
+        // Unload the trunk cargo (rock:3 stick:1), 1s/unit.
+        let t1 = drv.world.game_turn;
+        drv.key('h'); // trunk mount
+        drv.key('d');
+        assert_eq!(drv.mode(), VehEditMode::ContentsList, "{style:?}");
+        drv.key_code(KEY_ENTER);
+        assert_eq!(drv.mode(), VehEditMode::Browse, "{style:?}");
+        assert_eq!(drv.carried_count("rock"), 3, "{style:?}");
+        assert_eq!(drv.carried_count("stick"), 1, "{style:?}");
+        assert!(
+            drv.part("trunk").unwrap().contents.cargo.is_empty(),
+            "{style:?}: trunk emptied"
+        );
+        assert_eq!(drv.world.game_turn, t1 + 4, "{style:?}: unload time");
+        drv.key_code(KEY_ESCAPE);
+        assert_eq!(drv.world.ui_state(), sim::ui::UiState::Gameplay, "{style:?}");
+    }
+    let mut classic = VehDriver::new(MenuStyle::Classic, &top, 100);
+    script(&mut classic);
+    let mut modern = VehDriver::new(MenuStyle::Modern, &top, 100);
+    script(&mut modern);
+    assert_eq!(
+        veh_outcome(&classic),
+        veh_outcome(&modern),
+        "identical refill/siphon/unload outcome both styles"
+    );
+    veh_menu_evidence(&classic, &modern);
+}

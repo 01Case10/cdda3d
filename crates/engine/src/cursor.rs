@@ -170,10 +170,37 @@ pub struct CursorPass {
 }
 
 impl CursorPass {
-    pub fn new(device: &wgpu::Device, color_format: wgpu::TextureFormat, depth_format: wgpu::TextureFormat) -> Self {
+    pub fn new(
+        device: &wgpu::Device,
+        color_format: wgpu::TextureFormat,
+        depth_format: wgpu::TextureFormat,
+    ) -> Self {
+        Self::new_with_reactive(device, color_format, depth_format, None)
+    }
+
+    /// With `reactive_format`, the marker also writes the FSR
+    /// reactive mask (second target, max-blended alpha clamped
+    /// to 0.9; dispatch plan slice 1).
+    pub fn new_with_reactive(
+        device: &wgpu::Device,
+        color_format: wgpu::TextureFormat,
+        depth_format: wgpu::TextureFormat,
+        reactive_format: Option<wgpu::TextureFormat>,
+    ) -> Self {
+        let shader_src = match reactive_format {
+            Some(_) => SHADER.replace(
+                "@fragment\nfn fs(in: VsOut) -> @location(0) vec4<f32> {\n    return in.color;\n}",
+                "struct ReactiveOut { @location(0) color: vec4<f32>, @location(1) reactive: f32 };\n@fragment\nfn fs(in: VsOut) -> ReactiveOut {\n    return ReactiveOut(in.color, min(in.color.a, 0.9));\n}",
+            ),
+            None => SHADER.to_string(),
+        };
+        assert!(
+            reactive_format.is_none() || shader_src.contains("ReactiveOut"),
+            "cursor reactive shader anchor missing"
+        );
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("look-cursor-shader"),
-            source: wgpu::ShaderSource::Wgsl(SHADER.into()),
+            source: wgpu::ShaderSource::Wgsl(shader_src.into()),
         });
         let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("look-cursor-bgl"),
@@ -205,50 +232,55 @@ impl CursorPass {
                 },
             ],
         };
-        let make = |topology: wgpu::PrimitiveTopology, blend: Option<wgpu::BlendState>, label: &str| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(label),
-                layout: Some(&layout),
-                vertex: wgpu::VertexState {
-                    module: &shader,
-                    entry_point: Some("vs"),
-                    compilation_options: Default::default(),
-                    buffers: &[Some(vertex_layout.clone())],
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &shader,
-                    entry_point: Some("fs"),
-                    compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: color_format,
-                        blend,
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                }),
-                primitive: wgpu::PrimitiveState {
-                    topology,
-                    strip_index_format: None,
-                    front_face: wgpu::FrontFace::Ccw,
-                    cull_mode: None,
-                    unclipped_depth: false,
-                    polygon_mode: wgpu::PolygonMode::Fill,
-                    conservative: false,
-                },
-                // D2=A: depth-TESTED against the world depth,
-                // never depth-writing (the marker must not
-                // occlude the passes after it).
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: depth_format,
-                    depth_write_enabled: Some(false),
-                    depth_compare: Some(wgpu::CompareFunction::LessEqual),
-                    stencil: wgpu::StencilState::default(),
-                    bias: wgpu::DepthBiasState::default(),
-                }),
-                multisample: wgpu::MultisampleState::default(),
-                multiview_mask: None,
-                cache: None,
-            })
-        };
+        let make =
+            |topology: wgpu::PrimitiveTopology, blend: Option<wgpu::BlendState>, label: &str| {
+                let mut targets = vec![Some(wgpu::ColorTargetState {
+                    format: color_format,
+                    blend,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })];
+                if let Some(format) = reactive_format {
+                    targets.push(Some(fx::passes::reactive_target(format)));
+                }
+                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some(label),
+                    layout: Some(&layout),
+                    vertex: wgpu::VertexState {
+                        module: &shader,
+                        entry_point: Some("vs"),
+                        compilation_options: Default::default(),
+                        buffers: &[Some(vertex_layout.clone())],
+                    },
+                    fragment: Some(wgpu::FragmentState {
+                        module: &shader,
+                        entry_point: Some("fs"),
+                        compilation_options: Default::default(),
+                        targets: &targets,
+                    }),
+                    primitive: wgpu::PrimitiveState {
+                        topology,
+                        strip_index_format: None,
+                        front_face: wgpu::FrontFace::Ccw,
+                        cull_mode: None,
+                        unclipped_depth: false,
+                        polygon_mode: wgpu::PolygonMode::Fill,
+                        conservative: false,
+                    },
+                    // D2=A: depth-TESTED against the world depth,
+                    // never depth-writing (the marker must not
+                    // occlude the passes after it).
+                    depth_stencil: Some(wgpu::DepthStencilState {
+                        format: depth_format,
+                        depth_write_enabled: Some(false),
+                        depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                        stencil: wgpu::StencilState::default(),
+                        bias: wgpu::DepthBiasState::default(),
+                    }),
+                    multisample: wgpu::MultisampleState::default(),
+                    multiview_mask: None,
+                    cache: None,
+                })
+            };
         Self {
             faces: make(
                 wgpu::PrimitiveTopology::TriangleList,
@@ -271,6 +303,23 @@ impl CursorPass {
         view_proj: Mat4,
         color_view: &wgpu::TextureView,
         depth_view: &wgpu::TextureView,
+    ) {
+        self.draw_with_reactive(device, queue, tile, view_proj, color_view, depth_view, None);
+    }
+
+    /// [`draw`](Self::draw) plus the FSR reactive mask as a
+    /// second loaded attachment (requires
+    /// [`new_with_reactive`](Self::new_with_reactive)).
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_with_reactive(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        tile: [i32; 3],
+        view_proj: Mat4,
+        color_view: &wgpu::TextureView,
+        depth_view: &wgpu::TextureView,
+        reactive_view: Option<&wgpu::TextureView>,
     ) {
         use wgpu::util::DeviceExt;
         let uniforms = Uniforms { view_proj: view_proj.to_cols_array_2d() };
@@ -300,18 +349,30 @@ impl CursorPass {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("look-cursor-encoder"),
         });
+        let mut attachments = vec![Some(wgpu::RenderPassColorAttachment {
+            view: color_view,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Load,
+                store: wgpu::StoreOp::Store,
+            },
+            depth_slice: None,
+        })];
+        if let Some(view) = reactive_view {
+            attachments.push(Some(wgpu::RenderPassColorAttachment {
+                view,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                },
+                depth_slice: None,
+            }));
+        }
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("look-cursor-pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: color_view,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
-                    },
-                    depth_slice: None,
-                })],
+                color_attachments: &attachments,
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: depth_view,
                     depth_ops: Some(wgpu::Operations {

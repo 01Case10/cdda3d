@@ -420,35 +420,64 @@ fn fsr_motion_vectors_static_zero_and_pan_consistent() {
     let mut config = HwRtConfig::default();
     match hwrt::renderer_for_scene(&scene(), None, None, 3.0) {
         Ok(mut renderer) => {
-            // FSR off (D1 default): no MV readback, no jitter.
+            // FSR off (D1 default): no MV/reactive readback, no
+            // jitter. First frame of the renderer: reset.
             let off = renderer
                 .render(&config, &camera(), (64, 64))
                 .expect("off frame");
             assert!(off.motion_vectors.is_empty());
+            assert!(off.reactive_alpha.is_empty());
             assert_eq!(off.jitter, [0.0, 0.0]);
             assert_eq!(off.fsr_mode, FsrMode::Off);
+            assert!(off.reset, "first frame must reset FSR history");
 
             config.fsr_mode = FsrMode::Quality;
-            // Prime + duplicate + one static frame: the third
-            // collect has prev == curr camera.
-            let _ = renderer
+            // Mode toggle: the returned frame is the ring's
+            // prime duplicate (reset — same temporal sample as
+            // the off frame, never a second history entry);
+            // the next collect is the first Quality frame,
+            // traced with no previous camera after the toggle
+            // (reset); the third has prev == curr camera and a
+            // valid history (no reset).
+            let dup = renderer
                 .render(&config, &camera(), (64, 64))
-                .expect("prime");
-            let _ = renderer.render(&config, &camera(), (64, 64)).expect("dup");
+                .expect("prime duplicate");
+            assert!(dup.reset, "ring prime duplicate must be marked reset");
+            let first_quality = renderer
+                .render(&config, &camera(), (64, 64))
+                .expect("first quality");
+            assert_eq!(first_quality.fsr_mode, FsrMode::Quality);
+            assert!(
+                first_quality.reset,
+                "mode toggle must reset FSR history (no previous camera)"
+            );
             let static_frame = renderer
                 .render(&config, &camera(), (64, 64))
                 .expect("static");
+            assert!(!static_frame.reset, "steady-state frame keeps history");
             assert_eq!(static_frame.motion_vectors.len(), 64 * 64);
+            assert_eq!(static_frame.reactive_alpha.len(), 64 * 64);
             assert_eq!(static_frame.fsr_mode, FsrMode::Quality);
+            // Jitter-free MVs (slice 0): a static camera yields
+            // MV ≈ 0 everywhere — hits and sky alike — NOT
+            // MV ≈ jitter. The pre-fix shader fails this by up
+            // to half a pixel.
             let max_static = static_frame
                 .motion_vectors
                 .iter()
                 .map(|mv| mv[0].abs().max(mv[1].abs()))
                 .fold(0.0f32, f32::max);
             assert!(
-                max_static < 1.0,
-                "static camera MVs should be sub-pixel (jitter only), max {max_static}"
+                max_static < 0.01,
+                "static camera MVs must be ~0 (jitter-free), max {max_static}, jitter {:?}",
+                static_frame.jitter
             );
+            // Opaque scene: no transparent overlay anywhere.
+            let max_reactive = static_frame
+                .reactive_alpha
+                .iter()
+                .fold(0.0f32, |a, b| a.max(*b));
+            assert_eq!(max_reactive, 0.0, "opaque scene reactive alpha");
 
             // Pan the camera +x by one grid unit (eye and
             // target together): the collected pan frame's MVs
@@ -459,6 +488,7 @@ fn fsr_motion_vectors_static_zero_and_pan_consistent() {
             let _ = renderer.render(&config, &panned, (64, 64)).expect("pan 1");
             let pan_frame = renderer.render(&config, &panned, (64, 64)).expect("pan 2");
             assert_eq!(pan_frame.camera, panned);
+            assert!(!pan_frame.reset, "pan keeps temporal history");
             // Median MV over hit pixels.
             let mut hits: Vec<[f32; 2]> = pan_frame
                 .motion_vectors
@@ -483,6 +513,35 @@ fn fsr_motion_vectors_static_zero_and_pan_consistent() {
                 consistent as f32 > 0.9 * hits.len() as f32,
                 "pan MV field inconsistent: {consistent}/{} agree with median",
                 hits.len()
+            );
+            // Explicit sign: the camera panned +x in grid
+            // space; with this camera basis (right ≈
+            // (+0.71, -0.71, 0), up ≈ (+0.38, +0.38, +0.93))
+            // a fixed world point moves left/down on screen,
+            // so prev - curr is (+x, -y) in pixel space. A
+            // flipped MV convention fails here, not just in
+            // magnitude.
+            assert!(
+                median[0] > 1.0 && median[1] < -0.5,
+                "pan median MV sign wrong (want +x/-y): {median:?}"
+            );
+            // Sky (miss at max depth): translation parallax at
+            // max_distance is negligible — sky MVs are
+            // rotation-only in effect, far smaller than hit
+            // MVs under a pure pan.
+            let mut sky: Vec<f32> = pan_frame
+                .motion_vectors
+                .iter()
+                .zip(&pan_frame.depth)
+                .filter(|(_, d)| **d >= config.max_distance)
+                .map(|(mv, _)| (mv[0] * mv[0] + mv[1] * mv[1]).sqrt())
+                .collect();
+            assert!(!sky.is_empty(), "scene must contain sky pixels");
+            sky.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            let sky_median = sky[sky.len() / 2];
+            assert!(
+                sky_median < 0.25 * magnitude,
+                "sky MV median {sky_median} not rotation-only vs hit median {magnitude}"
             );
         }
         Err(HwRtError::Unsupported(msg)) => {
@@ -625,14 +684,15 @@ fn cutout_hole_and_transparent_overlay() {
         let i = (32 * 64 + 32) * 4;
         f.rgba[i..i + 4].try_into().unwrap()
     };
-    let opaque = match render_voxel_world(&HwRtConfig::default(), &build(0, 1.0), &camera(), (64, 64)) {
-        Ok(f) => f,
-        Err(HwRtError::Unsupported(msg)) => {
-            eprintln!("hwrt unsupported here: {msg}");
-            return;
-        }
-        Err(other) => panic!("render failed: {other}"),
-    };
+    let opaque =
+        match render_voxel_world(&HwRtConfig::default(), &build(0, 1.0), &camera(), (64, 64)) {
+            Ok(f) => f,
+            Err(HwRtError::Unsupported(msg)) => {
+                eprintln!("hwrt unsupported here: {msg}");
+                return;
+            }
+            Err(other) => panic!("render failed: {other}"),
+        };
     let cutout = render_voxel_world(
         &HwRtConfig::default(),
         &build(FLAG_CUTOUT, 0.0),
@@ -656,4 +716,31 @@ fn cutout_hole_and_transparent_overlay() {
         g[0] > c[0] && g[0] < o[0],
         "glass centre should blend red over blue: opaque={o:?} glass={g:?} cutout={c:?}"
     );
+
+    // FSR slice 0/1: with FSR on, the transparent overlay's
+    // alpha is read back as the reactive-mask source — glass
+    // centre ≈ its 0.5 alpha, opaque centre 0. FSR off (the
+    // renders above) carries no reactive buffer at all.
+    assert!(glass.reactive_alpha.is_empty());
+    let fsr_config = HwRtConfig {
+        fsr_mode: FsrMode::Quality,
+        ..Default::default()
+    };
+    let glass_fsr = render_voxel_world(
+        &fsr_config,
+        &build(FLAG_TRANSPARENT, 0.5),
+        &camera(),
+        (64, 64),
+    )
+    .expect("glass FSR render");
+    assert_eq!(glass_fsr.reactive_alpha.len(), 64 * 64);
+    assert!(glass_fsr.reset, "one-shot renderer first frame resets");
+    let centre_alpha = glass_fsr.reactive_alpha[32 * 64 + 32];
+    assert!(
+        (centre_alpha - 0.5).abs() < 0.05,
+        "glass centre reactive alpha should be ~0.5, got {centre_alpha}"
+    );
+    let opaque_fsr =
+        render_voxel_world(&fsr_config, &build(0, 1.0), &camera(), (64, 64)).expect("opaque FSR");
+    assert_eq!(opaque_fsr.reactive_alpha[32 * 64 + 32], 0.0);
 }

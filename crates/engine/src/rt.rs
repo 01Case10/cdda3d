@@ -798,6 +798,21 @@ pub struct RtFrameOut {
     pub max_dist: f32,
     pub camera: RtCamera,
     pub size: (u32, u32),
+    /// FSR inputs (dispatch plan slice 1) and the TAA
+    /// resolve's motion vectors, carried from the
+    /// hwrt frame: per-pixel jitter-free motion vectors
+    /// (render-res pixels, prev - curr), transparent-overlay
+    /// reactive alpha, the sub-pixel jitter applied, the mode
+    /// traced for, and the history-reset flag. The software
+    /// tracer produces none of these: empty vectors, zero
+    /// jitter, `FsrMode::Off`, reset — which is how the frame
+    /// composition knows to force the native path (FSR is
+    /// hw-RT-only in v1).
+    pub motion_vectors: Vec<[f32; 2]>,
+    pub reactive_alpha: Vec<f32>,
+    pub jitter: [f32; 2],
+    pub fsr_mode: hwrt::FsrMode,
+    pub reset: bool,
     pub leaves: usize,
     pub nodes: usize,
     /// Phase 9 (9.5): fine-tree leaf/node counts when the frame
@@ -809,12 +824,6 @@ pub struct RtFrameOut {
     /// built tree (0 on the unpruned / cached path).
     pub culled_chunks: usize,
     pub texture_stats: Option<crate::textures::TextureStats>,
-    /// TAA lane: HW RT motion vectors (prev-pixel minus
-    /// curr-pixel) when temporal jitter was seated and
-    /// the hardware path produced the frame; empty on
-    /// the software path / unjittered frames, where the
-    /// TAA resolve reprojects by depth instead.
-    pub motion_vectors: Vec<[f32; 2]>,
 }
 
 /// A fully built RT scene: the renderer (compiled pipelines),
@@ -945,6 +954,7 @@ fn log_hw_rt_fallback_once(error: &hwrt::HwRtError) {
 /// tracer produces (Rgba8Unorm color texture + linear depth
 /// buffer, `max_dist` on miss), so fx/present/readback
 /// downstream are unchanged.
+#[allow(clippy::too_many_arguments)]
 fn try_render_hw_rt(
     built: &BuiltRtScene,
     device: &wgpu::Device,
@@ -955,6 +965,7 @@ fn try_render_hw_rt(
     emitters: Option<&lighting::EmitterUniforms>,
     ao: crate::video::AoMode,
     jitter: Option<[f32; 2]>,
+    fsr_mode: hwrt::FsrMode,
 ) -> Result<RtFrameOut, hwrt::HwRtError> {
     let mut config = hwrt::HwRtConfig {
         // Match the software tracer's miss depth (treebuild
@@ -976,17 +987,22 @@ fn try_render_hw_rt(
         config.sky = *sky;
     }
     log_hw_caps_once();
-    // FSR (slice 3): CDDA_VOXEL_FSR selects the mode (default
-    // off, D1). Dispatch is a declared stub until PC
-    // verification, so an on-mode logs its fallback reason
-    // once and traces native; config.fsr_mode stays Off so no
-    // jitter/MV cost is paid for an upscale that cannot run.
-    if let Some(reason) = crate::fsr::attempt_once(hwrt::FsrMode::from_env()) {
+    // FSR (dispatch plan slice 1): the caller resolved the
+    // mode (CaptureArgs, CDDA_VOXEL_FSR override first) and
+    // the render size; trace jittered at render resolution
+    // and carry MVs/reactive/jitter/reset out in RtFrameOut.
+    // Real dispatch is slice 3 (PC-verified); until then the
+    // frame composition upscales with the declared
+    // pass-through bilinear stand-in, so an on-mode logs the
+    // dispatch stub's reason once instead of silently
+    // claiming FSR ran.
+    config.fsr_mode = fsr_mode;
+    if let Some(reason) = crate::fsr::attempt_once(fsr_mode) {
         static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         if !LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
             eprintln!(
-                "[fsr] mode={:?} unavailable: {reason}; tracing at native resolution",
-                hwrt::FsrMode::from_env()
+                "[fsr] mode={fsr_mode:?} dispatch unavailable: {reason}; \
+                 tracing at render resolution with pass-through upscale"
             );
         }
     }
@@ -1076,7 +1092,12 @@ fn try_render_hw_rt(
             fov_y_deg: frame.camera.fov_y_deg,
             aspect: frame.camera.aspect,
         },
-        size,
+        size: (width, height),
+        motion_vectors: frame.motion_vectors,
+        reactive_alpha: frame.reactive_alpha,
+        jitter: frame.jitter,
+        fsr_mode: frame.fsr_mode,
+        reset: frame.reset,
         leaves: built.leaves,
         nodes: built.nodes,
         fine_leaves: built.fine_leaves,
@@ -1084,7 +1105,6 @@ fn try_render_hw_rt(
         build_ms: frame.stats.blas_build_ms,
         culled_chunks: built.culled_chunks,
         texture_stats: built.texture_stats.clone(),
-        motion_vectors: frame.motion_vectors,
     })
 }
 
@@ -1123,7 +1143,12 @@ fn render_built_rt(
     // Hardware pipeline first when preferred (live path) or
     // forced; any hwrt error falls through to the software
     // tracer below. Macro-debug height is a software-only view.
-    let hw_wanted = hw_rt_env_override().unwrap_or(hw_preferred);
+    // FSR on implies the hardware path (FSR is hw-RT-only in
+    // v1; the software tracer has no MVs/jitter) unless the
+    // env override forces software, in which case the frame
+    // below carries FsrMode::Off and the composition forces
+    // the native path.
+    let hw_wanted = hw_rt_env_override().unwrap_or(hw_preferred || args.fsr_mode.is_on());
     if hw_wanted && !args.macro_debug_height {
         match try_render_hw_rt(
             built,
@@ -1135,6 +1160,7 @@ fn render_built_rt(
             emitters,
             args.ao_mode,
             jitter,
+            args.fsr_mode,
         ) {
             Ok(out) => return out,
             Err(error) => log_hw_rt_fallback_once(&error),
@@ -1191,6 +1217,12 @@ fn render_built_rt(
         max_dist: frame.max_dist,
         camera,
         size: (width, height),
+        // Software tracer: no FSR inputs (see RtFrameOut docs).
+        motion_vectors: Vec::new(),
+        reactive_alpha: Vec::new(),
+        jitter: [0.0, 0.0],
+        fsr_mode: hwrt::FsrMode::Off,
+        reset: true,
         leaves: built.leaves,
         nodes: built.nodes,
         fine_leaves: built.fine_leaves,
@@ -1198,7 +1230,6 @@ fn render_built_rt(
         build_ms,
         culled_chunks: built.culled_chunks,
         texture_stats: built.texture_stats.clone(),
-        motion_vectors: Vec::new(),
     }
 }
 
