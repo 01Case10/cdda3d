@@ -12,6 +12,7 @@
 #include <string>
 
 #include "voxel_exporter.h"
+#include "voxel_hooks.h" // frontend_requested/set_frontend_requested decls
 #include "voxel_input.h"
 #include "voxel_server.h"
 
@@ -36,6 +37,13 @@ class Frontend
         void on_creatures_changed() { if( exp_ ) { exp_->mark_entities_dirty(); } }
         void on_vehicles_changed() { if( exp_ ) { exp_->mark_vehicles_dirty(); } }
 
+        // Drain peer messages into the input queue (Input/Ping/Shutdown),
+        // driving the handshake if it has not completed yet. Called at
+        // send boundaries and from the H6 input hook, which is what lets
+        // engine input wake a game blocked waiting for a key. Returns
+        // false when the peer is gone (frontend disabled).
+        bool poll_peer();
+
         InputInjector &input() { return input_; }
         Exporter *exporter() { return exp_.get(); }
         bool peer_alive( uint64_t now_ms ) const { return !hb_.timed_out( now_ms ); }
@@ -48,6 +56,8 @@ class Frontend
 
         bool enabled_ = false;
         bool started_ = false;
+        bool hello_sent_ = false;
+        bool ack_received_ = false;
         bool handshaken_ = false;
         std::string path_;
         IGameAdapter *adapter_ = nullptr;
@@ -58,9 +68,8 @@ class Frontend
         Heartbeat hb_;
 };
 
-// Process-wide flag set by main.cpp's --frontend=ipc parse (cli_opts).
-bool frontend_requested();
-void set_frontend_requested( const std::string &ipc_path );
-const std::string &frontend_ipc_path();
+// frontend_requested()/set_frontend_requested()/frontend_ipc_path()
+// are declared in voxel_hooks.h (game TUs include only that header)
+// and defined in voxel_frontend.cpp.
 
 } // namespace voxel_ipc

@@ -37,6 +37,9 @@
 #include "vehicle.h"           // vehicle::bub_part_pos / face
 #include "weather.h"           // get_weather(), incident_sunlight/moonlight (Phase 10)
 #include "weather_type.h"      // weather_type resolved fields (Phase 10)
+// NOTE: no voxel_frontend.h here -- this TU includes game headers
+// (flatbuffers 1.12 via units.h) and the generated IPC header needs
+// 24.3.25; the send-boundary glue lives in voxel_hooks_game.cpp.
 
 namespace voxel_ipc
 {
@@ -100,7 +103,7 @@ TileVal RealAdapter::query_tile( int x, int y, int z )
     TileVal t;
     t.terrain = static_cast<uint32_t>( here_.ter( p ).to_i() );   // map.h:1045
     t.furniture = static_cast<uint32_t>( here_.furn( p ).to_i() ); // map.h:1020 (by value)
-    t.trap = static_cast<uint32_t>( here_.tr_at( p ).id.to_i() );  // map.h:1614
+    t.trap = static_cast<uint32_t>( here_.tr_at( p ).id.id().to_i() );  // map.h:1614
     const field &fld = here_.field_at( p );                        // map.h:1660, FULL map
     for( const auto &[type_id, entry] : fld ) {
         if( entry.is_field_alive() ) {
@@ -152,6 +155,30 @@ uint32_t RealAdapter::item_wire_id( const std::string &string_id )
     return it == item_ids_.end() ? 0 : it->second;
 }
 
+uint32_t RealAdapter::monster_wire_id( const std::string &string_id )
+{
+    if( monster_ids_.empty() ) {
+        const std::vector<mtype> &all = MonsterGenerator::generator().get_all_mtypes();
+        for( size_t i = 0; i < all.size(); ++i ) {
+            monster_ids_[all[i].id.str()] = static_cast<uint32_t>( i );
+        }
+    }
+    auto it = monster_ids_.find( string_id );
+    return it == monster_ids_.end() ? 0 : it->second;
+}
+
+uint32_t RealAdapter::vpart_wire_id( const std::string &string_id )
+{
+    if( vpart_ids_.empty() ) {
+        const std::vector<vpart_info> &all = vehicles::parts::get_all();
+        for( size_t i = 0; i < all.size(); ++i ) {
+            vpart_ids_[all[i].id.str()] = static_cast<uint32_t>( i );
+        }
+    }
+    auto it = vpart_ids_.find( string_id );
+    return it == vpart_ids_.end() ? 0 : it->second;
+}
+
 std::vector<std::string> RealAdapter::connect_group_table()
 {
     // connect_group registry: indices are the bit positions used by
@@ -185,6 +212,14 @@ const FgBgRefs &RealAdapter::fg_bg()
     return fg_bg_;
 }
 
+bool RealAdapter::defs_ready() const
+{
+    // Static data (core + mods) populates these registries during
+    // load; before that they are empty and TileDefs would be a lie.
+    return !mapdata::terrain_data.get_all().empty() &&
+           !item_controller->get_generic_factory().get_all().empty();
+}
+
 std::vector<DefVal> RealAdapter::tile_defs()
 {
     std::vector<DefVal> out;
@@ -211,24 +246,27 @@ std::vector<DefVal> RealAdapter::tile_defs()
         if( d.bash && !d.bash->furn_set.is_null() ) { v.bash_result = d.bash->furn_set.str(); }
         out.push_back( std::move( v ) );
     }
-    // Traps: trap_factory is file-local to trap.cpp; the public route is
-    // iterating trap_id int range via trap::count-like accessor if present.
-    // NOTE (flagged in docs/phase3-fork.md): upstream exposes no public
-    // get_all() for traps in the pinned source — the fork adds a 3-line
-    // accessor next to trap_factory (hook patch H7) rather than inventing
-    // one here. Trap DEFS are therefore emitted by that accessor's TU;
-    // per-tile trap ids in query_tile() above are already exact.
+    // Traps via the H7 accessor (trap_factory is file-local to
+    // trap.cpp and upstream exposes no public get_all()).
+    for( const trap &d : get_all_traps_for_voxel() ) {
+        DefVal v;
+        v.id = static_cast<uint32_t>( d.id.id().to_i() );
+        v.string_id = d.id.str();
+        v.kind = 2; // Trap
+        v.name = d.name();
+        out.push_back( std::move( v ) );
+    }
     for( const field_type &d : get_all_field_types().get_all() ) {
         DefVal v;
         v.id = static_cast<uint32_t>( d.id.id().to_i() );
         v.string_id = d.id.str();
         v.kind = 3; // Field
-        v.name = d.name( 0 );
+        v.name = d.get_name( 0 );
         out.push_back( std::move( v ) );
     }
     for( const mtype &d : MonsterGenerator::generator().get_all_mtypes() ) {
         DefVal v;
-        v.id = static_cast<uint32_t>( d.id.to_i() );
+        v.id = monster_wire_id( d.id.str() );
         v.string_id = d.id.str();
         v.kind = 4; // Monster
         v.name = d.nname();
@@ -240,15 +278,15 @@ std::vector<DefVal> RealAdapter::tile_defs()
         v.id = item_wire_id( d.id.str() );
         v.string_id = d.id.str();
         v.kind = 5; // Item
-        v.name = d.name.translated();
+        v.name = d.nname( 1 );
         out.push_back( std::move( v ) );
     }
     for( const vpart_info &d : vehicles::parts::get_all() ) {
         DefVal v;
-        v.id = static_cast<uint32_t>( d.id.id().to_i() );
+        v.id = vpart_wire_id( d.id.str() );
         v.string_id = d.id.str();
         v.kind = 6; // VehiclePart
-        v.name = d.name().translated();
+        v.name = d.name(); // already translated string
         out.push_back( std::move( v ) );
     }
     // fg/bg sprite refs from the composed tile_config mapping
@@ -268,7 +306,7 @@ std::vector<DefVal> RealAdapter::tile_defs()
 std::vector<EntVal> RealAdapter::entities()
 {
     std::vector<EntVal> out;
-    game &g = get_game();
+    // No get_game() on 0.I-1: g is the extern unique_ptr<game>.
     // Player (avatar) first, then NPCs, then tracked monsters — all from
     // creature tracking / the active lists, never from submaps.
     auto push_creature = [&]( const Creature &c, uint64_t stable_id, uint32_t type_def,
@@ -288,7 +326,7 @@ std::vector<EntVal> RealAdapter::entities()
         e.hp_frac = hp_frac_of( c );
         out.push_back( std::move( e ) );
     };
-    avatar &u = g.u;
+    avatar &u = get_avatar();
     // The sprite id is the tile-entry id the game itself draws
     // for the base body (`cata_tiles::draw_entity_with_overlays`:
     // `player_male`/`player_female`, `npc_male`/`npc_female`) —
@@ -298,7 +336,7 @@ std::vector<EntVal> RealAdapter::entities()
     push_creature( u, 1, 0, u.male ? "player_male" : "player_female",
                    u.get_overlay_ids() );
     uint64_t npc_id = 1000000;
-    for( npc &n : g.all_npcs() ) {
+    for( npc &n : g->all_npcs() ) {
         push_creature( n, npc_id + static_cast<uint64_t>( n.getID().get_value() ),
                        0, n.male ? "npc_male" : "npc_female",
                        n.get_overlay_ids() );
@@ -307,7 +345,7 @@ std::vector<EntVal> RealAdapter::entities()
         const monster &m = *mp;
         EntVal e;
         e.id = 2000000 + static_cast<uint64_t>( get_creature_tracker().temporary_id( m ) );
-        e.type_def = static_cast<uint32_t>( m.type->id.to_i() );
+        e.type_def = monster_wire_id( m.type->id.str() );
         e.sprite_id = m.type->id.str();
         const tripoint_bub_ms pos = m.pos_bub( here_ );
         e.x = pos.x(); e.y = pos.y(); e.z = pos.z();
@@ -332,12 +370,12 @@ std::vector<VehVal> RealAdapter::vehicles()
         v.id = vid++;
         v.name = veh->name;
         v.face_deg = static_cast<float>( units::to_degrees( veh->face.dir() ) ); // float, continuous
-        for( size_t i = 0; i < veh->parts.size(); ++i ) {
-            const vehicle_part &part = veh->parts[i];
+        for( int i = 0; i < veh->part_count(); ++i ) {
+            const vehicle_part &part = veh->part( i );
             if( part.removed ) { continue; }
             VPartVal p;
-            p.vpart = static_cast<uint32_t>( part.info().id.id().to_i() );
-            const tripoint_bub_ms abs = veh->bub_part_pos( here_, static_cast<int>( i ) ); // vehicle.h:1555
+            p.vpart = vpart_wire_id( part.info().id.str() );
+            const tripoint_bub_ms abs = veh->bub_part_pos( here_, i ); // vehicle.h:1555
             p.ax = abs.x(); p.ay = abs.y(); p.az = abs.z();
             p.mx = part.mount.x(); p.my = part.mount.y(); p.mz = 0;
             const double hp = part.health_percent();
@@ -367,7 +405,7 @@ std::vector<MemVal> RealAdapter::memory_tiles()
             for( int x = 0; x < MAPSIZE_Y; ++x ) {
                 const tripoint_abs_ms ap = origin + tripoint_rel_ms( x, y, z );
                 const memorized_tile &mt = u.get_memorized_tile( ap );
-                if( mt == memorized_tile::default_tile ) { continue; }
+                if( mt == mm_submap::default_tile ) { continue; }
                 MemVal m;
                 m.x = x; m.y = y; m.z = z;
                 m.terrain = static_cast<uint32_t>( ter_id( mt.get_ter_id() ).to_i() );
@@ -429,3 +467,4 @@ std::string RealAdapter::game_version() const { return "CDDA-fork"; } // fork st
 std::string RealAdapter::tileset_id() const { return "UltiCa"; }
 
 } // namespace voxel_ipc
+

@@ -52,6 +52,8 @@ void Frontend::disable()
     server_.close();
     enabled_ = false;
     started_ = false;
+    hello_sent_ = false;
+    ack_received_ = false;
     handshaken_ = false;
 }
 
@@ -63,52 +65,48 @@ bool Frontend::handshake_done()
         started_ = true;
     }
     if( !server_.accept_client() ) { return false; }
-    ipc::MessageUnion hello;
-    hello.Set( exp_->build_hello() );
-    outbox_.push( frame_message( hello ), false );
-    server_.flush( outbox_ );
-    bool ok = false;
-    server_.poll_input( [&]( const ipc::MessageUnion & m ) {
-        if( m.type == ipc::Message_HelloAck ) {
-            const auto *ack = m.AsHelloAck();
-            ok = ack != nullptr && ack->protocol_version == kProtocolVersion; // mismatch = clean stop
-        }
-    } );
-    if( !ok ) { return false; }
+    if( !hello_sent_ ) {
+        // Send Hello exactly once; the ack is polled for on later
+        // boundaries / input-hook polls. (Resending Hello every
+        // boundary until the ack landed was the pre-integration shape:
+        // the ack cannot arrive in the same instant Hello is flushed.)
+        ipc::MessageUnion hello;
+        hello.Set( exp_->build_hello() );
+        outbox_.push( frame_message( hello ), false );
+        server_.flush( outbox_ );
+        hello_sent_ = true;
+        return false;
+    }
+    if( !ack_received_ ) {
+        bool ok = false;
+        bool alive = server_.poll_input( [&]( const ipc::MessageUnion & m ) {
+            if( m.type == ipc::Message_HelloAck ) {
+                const auto *ack = m.AsHelloAck();
+                ok = ack != nullptr && ack->protocol_version == kProtocolVersion; // mismatch = clean stop
+            } else if( m.type == ipc::Message_Input ) {
+                // Input racing the handshake is queued, not dropped.
+                input_.enqueue( *m.AsInput() );
+            }
+        } );
+        if( !alive ) { disable(); return false; }
+        if( !ok ) { return false; }
+        ack_received_ = true;
+    }
+    if( !adapter_->defs_ready() ) { return false; } // data still loading
     ipc::MessageUnion defs;
     defs.Set( exp_->build_tiledefs() );
     outbox_.push( frame_message( defs ), false );
     server_.flush( outbox_ );
     hb_.note_seen( now_ms() );
+    hb_.last_ping_ms = now_ms();
     handshaken_ = true;
     return true;
 }
 
-void Frontend::send_snapshot( const ViewSpec &view )
+bool Frontend::poll_peer()
 {
-    ipc::MessageUnion m;
-    m.Set( exp_->build_snapshot( view ) );
-    outbox_.push( frame_message( m ), false ); // snapshots evict deltas, never drop
-}
-
-void Frontend::send_delta()
-{
-    ipc::MessageUnion m;
-    m.Set( exp_->build_delta() );
-    if( outbox_.push( frame_message( m ), true ) == BoundedOutbox::Push::DroppedDelta ) {
-        // Test 3.17 policy: drop the delta, force resync via new epoch.
-        exp_->force_resync();
-    }
-}
-
-void Frontend::on_send_boundary( const ViewSpec &view )
-{
-    if( !enabled_ || !handshake_done() ) { return; }
-    const uint64_t now = now_ms();
-    if( hb_.timed_out( now ) ) {
-        disable(); // peer dead: clean frontend shutdown, game continues headless-safe
-        return;
-    }
+    if( !enabled_ ) { return false; }
+    if( !handshake_done() ) { return enabled_; }
     bool alive = server_.poll_input( [&]( const ipc::MessageUnion & m ) {
         hb_.note_seen( now_ms() );
         switch( m.type ) {
@@ -131,7 +129,41 @@ void Frontend::on_send_boundary( const ViewSpec &view )
                 break;
         }
     } );
-    if( !alive ) { disable(); return; }
+    if( !alive ) { disable(); return false; }
+    if( enabled_ ) { server_.flush( outbox_ ); } // Pongs queued above
+    return enabled_;
+}
+
+void Frontend::send_snapshot( const ViewSpec &view )
+{
+    ipc::MessageUnion m;
+    m.Set( exp_->build_snapshot( view ) );
+    outbox_.push( frame_message( m ), false ); // snapshots evict deltas, never drop
+}
+
+void Frontend::send_delta()
+{
+    ipc::MessageUnion m;
+    m.Set( exp_->build_delta() );
+    if( outbox_.push( frame_message( m ), true ) == BoundedOutbox::Push::DroppedDelta ) {
+        // Test 3.17 policy: drop the delta, force resync via new epoch.
+        exp_->force_resync();
+    }
+}
+
+void Frontend::on_send_boundary( const ViewSpec &view )
+{
+    if( !enabled_ ) { return; }
+    // Heartbeat timeout applies only once a peer has handshaken: the
+    // engine may connect long after enable() (main menu, world load),
+    // and timing out before first contact would kill the frontend
+    // before it ever served a frame.
+    if( handshaken_ && hb_.timed_out( now_ms() ) ) {
+        disable(); // peer dead: clean frontend shutdown, game continues headless-safe
+        return;
+    }
+    if( !poll_peer() || !handshaken_ ) { return; }
+    const uint64_t now = now_ms();
     if( exp_->needs_snapshot() ) {
         send_snapshot( view );
     } else {

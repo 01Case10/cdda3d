@@ -99,9 +99,11 @@ body end and the early `turn_handler::cleanup_at_end()` returns
 voxel_ipc_hook_send_boundary(); // -> Frontend::on_send_boundary(view of u)
 ```
 
-Implemented as a tiny free function in `voxel_frontend.cpp`'s fork glue
-(it builds the `ViewSpec` from `u.pos_bub()` and the cutaway setting) so
-the hook site stays one line. This is the boundary test 0.3 verified:
+Implemented as a tiny free function in `voxel_real_adapter.cpp`'s fork
+glue (declared in voxel_real_adapter.h; it builds the `ViewSpec` from
+`get_avatar().pos_bub( get_map() )`, radius/z-window at ViewSpec
+defaults) so the hook site stays one line. Hook TUs include
+`voxel_ipc/voxel_real_adapter.h`. This is the boundary test 0.3 verified:
 every state change is flushed before the next input is consumed.
 
 ## H4 — `src/game.cpp`: redraw-point flush + map-draw suppression
@@ -150,25 +152,37 @@ at the send boundary is the mechanism (no per-tile hook exists).
   (Entity/vehicle diffs are also cheap enough to run unconditionally at
   a boundary; the flags exist so the common no-change turn skips them.)
 
-## H6 — `src/input_context` path: input injection
+## H6 — `src/input_context.cpp`: input injection
 
-`input_context::get_raw_input()` (input_context.h:427): before draining
-the platform queue, drain the frontend queue first:
+**Corrected 2026-12-16 during first application.** The original site,
+`input_context::get_raw_input()`, is wrong on 0.I-1: it only returns
+`next_action` (input_context.cpp:1127), so injecting there feeds
+nothing. The one site that feeds every context/menu (they all read
+`next_action` or the action `handle_input` resolves from it) is the
+`handle_input( int timeout )` loop. Replace its platform call
+(input_context.cpp ~444):
 
 ```cpp
-if( voxel_ipc::QueuedInput q; voxel_ipc::Frontend::instance().input().next( q ) ) {
-    return voxel_ipc::to_input_event( q ); // in voxel_real_adapter glue
-}
+next_action = inp_mngr.get_input_event( preferred_keyboard_mode );
+```
+with
+```cpp
+next_action = voxel_ipc::get_input_event_or_platform( inp_mngr, preferred_keyboard_mode, timeout );
 ```
 
-`to_input_event` builds an `input_event` (input_enums.h:63): KeyCode →
-`input_event(keycode, input_event_t::keyboard_code)` with modifiers
-mapped to `keymod_t`; Text → `keyboard_char` events with `text` set;
-mouse kinds → `input_event_t::mouse` with `mouse_pos` converted from
-display-buffer pixels to cells (cell = pixel / font size, the same
-conversion the SDL backend performs). Because injection happens at
-`get_raw_input()`, all `input_context` action resolution, keybindings
-and menus work unchanged (recon test 0.7 shape).
+plus `#include "voxel_ipc/voxel_input.h"` at the top of
+input_context.cpp. The wrapper (voxel_input.cpp, game-header-guarded)
+is exactly `mgr.get_input_event( mode )` when the frontend is not
+requested; when it is, queued engine input returns first and platform
+input is polled in 50 ms slices (caller timeout semantics preserved)
+so engine input wakes a game blocked in `getch()`. Conversion is
+`to_input_event` (voxel_input.h documents the wire key space and why
+printable/named keys emit `keyboard_char` while keypad keys emit
+`keyboard_code`; mouse_pos passes through in display-buffer pixels,
+as the SDL backend stores them — curses cell conversion is a named
+gap there). Direct `inp_mngr.get_input_event()` callers
+(animation.cpp, debug.cpp, keybindings UI in input.cpp) bypass the
+hook — named gap.
 
 ## H7 — `src/trap.cpp`: trap registry accessor (3 lines)
 

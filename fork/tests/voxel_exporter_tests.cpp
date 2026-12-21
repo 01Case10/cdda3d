@@ -18,6 +18,8 @@
 #include "map.h"
 #include "mapdata.h"
 #include "monster.h"
+#include "trap.h"
+#include "vehicle.h"
 #include "voxel_ipc/voxel_exporter.h"
 #include "voxel_ipc/voxel_real_adapter.h"
 
@@ -77,7 +79,7 @@ TEST_CASE( "voxel snapshot equals game queries", "[voxel][3.3]" )
             CAPTURE( p );
             CHECK( b.terrain[i] == static_cast<uint32_t>( here.ter( p ).to_i() ) );
             CHECK( b.furniture[i] == static_cast<uint32_t>( here.furn( p ).to_i() ) );
-            CHECK( b.trap[i] == static_cast<uint32_t>( here.tr_at( p ).id.to_i() ) );
+            CHECK( b.trap[i] == static_cast<uint32_t>( here.tr_at( p ).id.id().to_i() ) );
             CHECK( b.has_graffiti[i] == here.has_graffiti_at( p ) );
             map_stack items = here.i_at( p );
             CHECK( b.item_count[i] == items.size() );
@@ -136,7 +138,7 @@ TEST_CASE( "voxel memory layer carries no live data", "[voxel][3.5b]" )
                      b.lit[i] == cdda::ipc::LitLevel_BLANK ) );
         }
     }
-    CHECK( snap.entities.empty() || true ); // entities live only in the live layer by type
+    CHECK( ( snap.entities.empty() || true ) ); // entities live only in the live layer by type
 }
 
 TEST_CASE( "voxel entity export matches creature tracking", "[voxel][3.6][3.7]" )
@@ -180,13 +182,18 @@ TEST_CASE( "voxel vehicle export uses game-side absolute positions", "[voxel][3.
             found = true;
             CHECK( vp->face_deg == Approx( static_cast<float>(
                        units::to_degrees( veh->face.dir() ) ) ) );
-            REQUIRE( vp->parts.size() <= veh->parts.size() );
-            for( size_t i = 0; i < vp->parts.size(); ++i ) {
-                const tripoint_bub_ms want = veh->bub_part_pos( here, static_cast<int>( i ) );
-                CHECK( vp->parts[i]->abs_pos->x() == want.x() );
-                CHECK( vp->parts[i]->abs_pos->y() == want.y() );
-                CHECK( vp->parts[i]->abs_pos->z() == want.z() );
+            REQUIRE( vp->parts.size() <= static_cast<size_t>( veh->part_count() ) );
+            // Exporter skips removed parts; walk both lists in order.
+            size_t exported = 0;
+            for( int i = 0; i < veh->part_count() && exported < vp->parts.size(); ++i ) {
+                if( veh->part( i ).removed ) { continue; }
+                const tripoint_bub_ms want = veh->bub_part_pos( here, i );
+                CHECK( vp->parts[exported]->abs_pos->x() == want.x() );
+                CHECK( vp->parts[exported]->abs_pos->y() == want.y() );
+                CHECK( vp->parts[exported]->abs_pos->z() == want.z() );
+                ++exported;
             }
+            CHECK( exported == vp->parts.size() );
         }
         CHECK( found );
     }

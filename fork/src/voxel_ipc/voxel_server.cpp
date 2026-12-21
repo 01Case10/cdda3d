@@ -4,9 +4,27 @@
 
 #include "voxel_types.h"
 
+#include <cstddef>
+#include <cstdio>
 #include <cstring>
 
-#if defined(__linux__) || defined(__unix__)
+#if defined(_WIN32)
+// Winsock AF_UNIX: the same filesystem socket path the engine's
+// uds_windows::UnixStream connects to. winsock2.h must precede
+// windows.h (and afunix.h needs winsock2.h first); LEAN_AND_MEAN +
+// NOMINMAX keep this TU free of the legacy winsock.h and the min/max
+// macros. Link: ws2_32 (tools/pc-build/patch_cmake.py wires it).
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <winsock2.h>
+#include <afunix.h>
+#include <windows.h>
+#else
+#include <cerrno>
 #include <fcntl.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -108,79 +126,344 @@ DeltaDecision SeqTracker::observe_delta( uint64_t seq, uint64_t epoch )
     return DeltaDecision::NeedsSnapshot;                          // seq gap (3.11)
 }
 
+// ---------------------------------------------------------------------------
+// Platform socket primitives: the ONLY platform-specific code in this
+// file. Everything above (framing, outbox, SeqTracker) and the Server
+// methods below (accept cadence, flush/partial-write policy, inbound
+// frame reassembly, EOF semantics) are one shared implementation over
+// these primitives, so POSIX and Winsock cannot drift apart.
+//
+// Primitive contract:
+//  - handles are intptr_t; kInvalid (-1) is both POSIX's error fd and
+//    Winsock's INVALID_SOCKET bit pattern;
+//  - every fallible primitive reports the platform error code through
+//    `err` (errno / WSAGetLastError) instead of hiding it;
+//  - would_block(err) is the single "try again later" test
+//    (EAGAIN/EWOULDBLOCK / WSAEWOULDBLOCK);
+//  - sockets handed out by prim_listen/prim_accept are non-blocking.
+// ---------------------------------------------------------------------------
+namespace
+{
+
+constexpr intptr_t kInvalid = -1;
+
+void log_error( const char *what, const std::string &path, int err )
+{
+    std::fprintf( stderr, "voxel_ipc: %s failed for socket path '%s' (error %d)\n",
+                  what, path.c_str(), err );
+}
+
+#if defined(_WIN32)
+
+bool prim_startup( int &err )
+{
+    WSADATA wsa;
+    const int rc = ::WSAStartup( MAKEWORD( 2, 2 ), &wsa );
+    if( rc != 0 ) {
+        err = rc; // WSAStartup returns the error code itself
+        return false;
+    }
+    return true;
+}
+
+void prim_shutdown()
+{
+    ::WSACleanup();
+}
+
+bool prim_would_block( int err )
+{
+    return err == WSAEWOULDBLOCK;
+}
+
+int prim_last_error()
+{
+    return ::WSAGetLastError();
+}
+
+void prim_close( intptr_t sock )
+{
+    ::closesocket( static_cast<SOCKET>( sock ) );
+}
+
+void prim_remove_socket_file( const std::string &path )
+{
+    // Stale socket file from a previous run: bind() refuses an
+    // existing AF_UNIX path on Windows exactly as on POSIX. A missing
+    // file is the normal case; any other failure is left for bind()
+    // to report loudly rather than guessed at here.
+    if( !::DeleteFileA( path.c_str() ) ) {
+        const DWORD e = ::GetLastError();
+        if( e != ERROR_FILE_NOT_FOUND && e != ERROR_PATH_NOT_FOUND ) {
+            std::fprintf( stderr,
+                          "voxel_ipc: could not remove stale socket file '%s' (error %lu); bind may fail\n",
+                          path.c_str(), static_cast<unsigned long>( e ) );
+        }
+    }
+}
+
+bool prim_set_nonblocking( intptr_t sock, int &err )
+{
+    u_long nonblocking = 1;
+    if( ::ioctlsocket( static_cast<SOCKET>( sock ), FIONBIO, &nonblocking ) == SOCKET_ERROR ) {
+        err = prim_last_error();
+        return false;
+    }
+    return true;
+}
+
+#else // POSIX
+
+bool prim_startup( int & /*err*/ )
+{
+    return true; // no process-wide socket init on POSIX
+}
+
+void prim_shutdown() {}
+
+bool prim_would_block( int err )
+{
+#if EAGAIN == EWOULDBLOCK
+    return err == EAGAIN; // identical on Linux; -Wlogical-op rejects the or-form
+#else
+    return err == EAGAIN || err == EWOULDBLOCK;
+#endif
+}
+
+int prim_last_error()
+{
+    return errno;
+}
+
+void prim_close( intptr_t sock )
+{
+    ::close( static_cast<int>( sock ) );
+}
+
+void prim_remove_socket_file( const std::string &path )
+{
+    ::unlink( path.c_str() );
+}
+
+bool prim_set_nonblocking( intptr_t sock, int &err )
+{
+    const int fd = static_cast<int>( sock );
+    const int flags = ::fcntl( fd, F_GETFL, 0 );
+    if( flags < 0 || ::fcntl( fd, F_SETFL, flags | O_NONBLOCK ) < 0 ) {
+        err = prim_last_error();
+        return false;
+    }
+    return true;
+}
+
+#endif
+
+// Create a non-blocking AF_UNIX stream listener bound to `path`.
+// Removes a stale socket file first. On failure returns kInvalid and
+// sets `err`; a path that cannot fit sun_path is rejected loudly
+// (never silently truncated -- a truncated path would bind a
+// different socket than the engine connects to).
+intptr_t prim_listen( const std::string &path, int &err )
+{
+    sockaddr_un addr{};
+    if( path.empty() || path.size() >= sizeof( addr.sun_path ) ) {
+        std::fprintf( stderr,
+                      "voxel_ipc: socket path '%s' is %zu chars; AF_UNIX sun_path holds at most %zu -- refusing to truncate\n",
+                      path.c_str(), path.size(), sizeof( addr.sun_path ) - 1 );
+        err = 0;
+        return kInvalid;
+    }
+    prim_remove_socket_file( path );
+#if defined(_WIN32)
+    const SOCKET raw = ::socket( AF_UNIX, SOCK_STREAM, 0 );
+    if( raw == INVALID_SOCKET ) {
+        err = prim_last_error();
+        return kInvalid;
+    }
+    const intptr_t sock = static_cast<intptr_t>( raw );
+#else
+    const int raw = ::socket( AF_UNIX, SOCK_STREAM, 0 );
+    if( raw < 0 ) {
+        err = prim_last_error();
+        return kInvalid;
+    }
+    const intptr_t sock = raw;
+#endif
+    addr.sun_family = AF_UNIX;
+    std::memcpy( addr.sun_path, path.c_str(), path.size() + 1 );
+#if defined(_WIN32)
+    const int bind_rc = ::bind( raw, reinterpret_cast<const sockaddr *>( &addr ),
+                                static_cast<int>( sizeof( addr ) ) );
+    const int listen_rc = bind_rc == 0 ? ::listen( raw, 1 ) : SOCKET_ERROR;
+    if( bind_rc == SOCKET_ERROR || listen_rc == SOCKET_ERROR ) {
+#else
+    if( ::bind( raw, reinterpret_cast<const sockaddr *>( &addr ), sizeof( addr ) ) < 0 ||
+        ::listen( raw, 1 ) < 0 ) {
+#endif
+        err = prim_last_error();
+        prim_close( sock );
+        prim_remove_socket_file( path );
+        return kInvalid;
+    }
+    if( !prim_set_nonblocking( sock, err ) ) {
+        prim_close( sock );
+        prim_remove_socket_file( path );
+        return kInvalid;
+    }
+    return sock;
+}
+
+// Non-blocking accept. Returns kInvalid with err set; would_block(err)
+// means "no client yet", anything else is a real failure.
+intptr_t prim_accept( intptr_t listen_sock, int &err )
+{
+#if defined(_WIN32)
+    const SOCKET raw = ::accept( static_cast<SOCKET>( listen_sock ), nullptr, nullptr );
+    if( raw == INVALID_SOCKET ) {
+        err = prim_last_error();
+        return kInvalid;
+    }
+    const intptr_t sock = static_cast<intptr_t>( raw );
+#else
+    const int raw = ::accept( static_cast<int>( listen_sock ), nullptr, nullptr );
+    if( raw < 0 ) {
+        err = prim_last_error();
+        return kInvalid;
+    }
+    const intptr_t sock = raw;
+#endif
+    // Do not rely on the accepted socket inheriting the listener's
+    // non-blocking mode (Winsock inheritance rules differ from POSIX):
+    // set it explicitly on both platforms.
+    if( !prim_set_nonblocking( sock, err ) ) {
+        prim_close( sock );
+        return kInvalid;
+    }
+    return sock;
+}
+
+// Returns bytes sent (>0), or -1 with err set. Never blocks: the
+// socket is non-blocking (plus MSG_DONTWAIT on POSIX, as before).
+long long prim_send( intptr_t sock, const uint8_t *data, size_t len, int &err )
+{
+#if defined(_WIN32)
+    // Winsock takes an int length; frames are capped at kMaxFrame
+    // (32 MiB) by the protocol, so this cannot overflow in practice.
+    const int n = ::send( static_cast<SOCKET>( sock ),
+                          reinterpret_cast<const char *>( data ),
+                          static_cast<int>( len ), 0 );
+    if( n == SOCKET_ERROR ) {
+        err = prim_last_error();
+        return -1;
+    }
+    return n;
+#else
+    const ssize_t n = ::send( static_cast<int>( sock ), data, len,
+                              MSG_NOSIGNAL | MSG_DONTWAIT );
+    if( n < 0 ) {
+        err = prim_last_error();
+        return -1;
+    }
+    return static_cast<long long>( n );
+#endif
+}
+
+// Returns bytes read (>0), 0 on clean EOF (peer closed), or -1 with
+// err set (would_block(err) = nothing to read right now).
+long long prim_recv( intptr_t sock, uint8_t *data, size_t len, int &err )
+{
+#if defined(_WIN32)
+    const int n = ::recv( static_cast<SOCKET>( sock ),
+                          reinterpret_cast<char *>( data ),
+                          static_cast<int>( len ), 0 );
+    if( n == SOCKET_ERROR ) {
+        err = prim_last_error();
+        return -1;
+    }
+    return n;
+#else
+    const ssize_t n = ::recv( static_cast<int>( sock ), data, len, MSG_DONTWAIT );
+    if( n < 0 ) {
+        err = prim_last_error();
+        return -1;
+    }
+    return static_cast<long long>( n );
+#endif
+}
+
+} // namespace
+
 Server::~Server() { close(); }
 
 bool Server::listen_on( const std::string &path )
 {
-#if defined(__linux__) || defined(__unix__)
-    path_ = path;
-    ::unlink( path.c_str() );
-    listen_fd_ = ::socket( AF_UNIX, SOCK_STREAM, 0 );
-    if( listen_fd_ < 0 ) { return false; }
-    sockaddr_un addr{};
-    addr.sun_family = AF_UNIX;
-    std::strncpy( addr.sun_path, path.c_str(), sizeof( addr.sun_path ) - 1 );
-    if( ::bind( listen_fd_, reinterpret_cast<sockaddr *>( &addr ), sizeof( addr ) ) < 0 ) {
+    close(); // re-listen starts from a clean slate (no leaked handles)
+    int err = 0;
+    if( !prim_startup( err ) ) {
+        log_error( "socket startup (WSAStartup)", path, err );
         return false;
     }
-    if( ::listen( listen_fd_, 1 ) < 0 ) { return false; }
-    ::fcntl( listen_fd_, F_SETFL, ::fcntl( listen_fd_, F_GETFL, 0 ) | O_NONBLOCK );
+    platform_started_ = true;
+    listen_sock_ = prim_listen( path, err );
+    if( listen_sock_ == kInvalidSocket ) {
+        if( err != 0 ) { // err==0: prim_listen already logged (bad path)
+            log_error( "listen", path, err );
+        }
+        prim_shutdown();
+        platform_started_ = false;
+        return false;
+    }
+    path_ = path;
     return true;
-#else
-    ( void )path;
-    return false; // Windows named-pipe transport is Phase 8 packaging scope
-#endif
 }
 
 bool Server::accept_client()
 {
-#if defined(__linux__) || defined(__unix__)
-    if( client_fd_ >= 0 ) { return true; }
-    client_fd_ = ::accept( listen_fd_, nullptr, nullptr );
-    if( client_fd_ < 0 ) { return false; }
-    ::fcntl( client_fd_, F_SETFL, ::fcntl( client_fd_, F_GETFL, 0 ) | O_NONBLOCK );
+    if( client_sock_ != kInvalidSocket ) { return true; }
+    int err = 0;
+    client_sock_ = prim_accept( listen_sock_, err );
+    if( client_sock_ == kInvalidSocket ) {
+        if( !prim_would_block( err ) ) {
+            log_error( "accept", path_, err );
+        }
+        return false;
+    }
     return true;
-#else
-    return false;
-#endif
 }
 
 bool Server::flush( BoundedOutbox &outbox )
 {
-#if defined(__linux__) || defined(__unix__)
     std::vector<uint8_t> frame;
     while( outbox.pop( frame ) ) {
         size_t sent = 0;
         while( sent < frame.size() ) {
-            ssize_t w = ::send( client_fd_, frame.data() + sent, frame.size() - sent,
-                                MSG_NOSIGNAL | MSG_DONTWAIT );
+            int err = 0;
+            const long long w = prim_send( client_sock_, frame.data() + sent,
+                                           frame.size() - sent, err );
             if( w < 0 ) {
-                if( errno == EAGAIN || errno == EWOULDBLOCK ) {
+                if( prim_would_block( err ) ) {
                     // Slow consumer: put it back at the head is not
                     // supported by the deque API; treat as would-block and
-                    // stop — the frame is re-queued by the caller policy
+                    // stop -- the frame is re-queued by the caller policy
                     // (deltas are droppable; see voxel_frontend.cpp).
                     return true;
                 }
                 return false; // peer gone
             }
+            if( w == 0 ) { return false; } // no progress possible: peer gone
             sent += static_cast<size_t>( w );
         }
     }
     return true;
-#else
-    ( void )outbox;
-    return false;
-#endif
 }
 
 bool Server::poll_input( const std::function<void( const ipc::MessageUnion & )> &cb )
 {
-#if defined(__linux__) || defined(__unix__)
     uint8_t buf[16384];
-    ssize_t r = ::recv( client_fd_, buf, sizeof( buf ), MSG_DONTWAIT );
+    int err = 0;
+    const long long r = prim_recv( client_sock_, buf, sizeof( buf ), err );
     if( r == 0 ) { return false; } // clean EOF == Shutdown (protocol.md)
-    if( r < 0 ) { return errno == EAGAIN || errno == EWOULDBLOCK; }
+    if( r < 0 ) { return prim_would_block( err ); }
     inbuf_.insert( inbuf_.end(), buf, buf + r );
     for( ;; ) {
         if( inbuf_.size() < 4 ) { break; }
@@ -196,19 +479,30 @@ bool Server::poll_input( const std::function<void( const ipc::MessageUnion & )> 
         inbuf_.erase( inbuf_.begin(), inbuf_.begin() + 4 + len );
     }
     return true;
-#else
-    ( void )cb;
-    return false;
-#endif
 }
 
 void Server::close()
 {
-#if defined(__linux__) || defined(__unix__)
-    if( client_fd_ >= 0 ) { ::close( client_fd_ ); client_fd_ = -1; }
-    if( listen_fd_ >= 0 ) { ::close( listen_fd_ ); listen_fd_ = -1; }
-    if( !path_.empty() ) { ::unlink( path_.c_str() ); path_.clear(); }
-#endif
+    if( client_sock_ != kInvalidSocket ) {
+        prim_close( client_sock_ );
+        client_sock_ = kInvalidSocket;
+    }
+    if( listen_sock_ != kInvalidSocket ) {
+        prim_close( listen_sock_ );
+        listen_sock_ = kInvalidSocket;
+    }
+    // Remove the socket file only after closing: on Windows the file
+    // is the rendezvous point and must not outlive the listener (the
+    // next listen_on would delete it as stale anyway).
+    if( !path_.empty() ) {
+        prim_remove_socket_file( path_ );
+        path_.clear();
+    }
+    inbuf_.clear();
+    if( platform_started_ ) {
+        prim_shutdown(); // WSACleanup, paired with listen_on's startup
+        platform_started_ = false;
+    }
 }
 
 } // namespace voxel_ipc
