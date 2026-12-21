@@ -111,6 +111,14 @@ class Server
         bool platform_started_ = false;
         std::string path_;
         std::vector<uint8_t> inbuf_;
+        // Frame currently being written, and how much of it the
+        // socket has accepted. A frame larger than the socket
+        // buffer (TileDefs is ~1.4 MB) cannot go out in one
+        // non-blocking send; the remainder stays here and the
+        // next flush() resumes it. Dropping it would truncate
+        // the frame and desync the peer's framing permanently.
+        std::vector<uint8_t> out_pending_;
+        size_t out_sent_ = 0;
 };
 
 } // namespace voxel_ipc
