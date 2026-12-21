@@ -53,9 +53,33 @@
 //! Preset (assistant defaults, Joey's to flip): 8
 //! Halton phases, history weight ramping `n/(n+1)`
 //! after a reset (running average while converging)
-//! capped at 0.9, AABB neighborhood clamp. Effective
-//! only when `video::taa_effective` says so (row on,
-//! render_scale 1, FSR dispatch not live).
+//! capped at [`TAA_HISTORY_BLEND`], AABB neighborhood
+//! clamp. Effective only when `video::taa_effective`
+//! says so (row on, render_scale 1, FSR dispatch not
+//! live).
+//!
+//! Sharpness tuning (2026-12-21, Joey on the Dec 16
+//! captures: "The taa looks really blurry"). Root
+//! causes confirmed in the as-built resolve: history
+//! was resampled bilinearly on every feedback frame
+//! (the classic TAA blur source), the blend cap was
+//! 0.9, and there was no post-resolve sharpening.
+//! The history is 8-bit sRGB; the blend itself runs
+//! in linear (sRGB decode on sample, encode on
+//! write), but each feedback round-trip quantizes to
+//! 8 bits. Jitter (8 Halton phases, +-0.5 px) was
+//! standard and not implicated. Fixes: Catmull-Rom
+//! (5-tap) history sampling, a lower blend cap, and
+//! an edge-aware sharpening pass over the resolved
+//! frame only — the history texture always stores
+//! the unsharpened resolve, so sharpening never
+//! feeds back. Tuning knobs for reproducible A/B
+//! captures (assistant defaults, declared):
+//! `CDDA_VOXEL_TAA_BLEND` (history weight cap,
+//! 0.0..=0.95) and `CDDA_VOXEL_TAA_SHARPEN`
+//! (sharpening strength, 0.0..=1.0, 0 = off).
+//! Invalid values fall back to the default with a
+//! warning, never a crash.
 
 use glam::{Mat4, Vec3};
 
@@ -67,7 +91,79 @@ use crate::render::CAPTURE_FORMAT;
 pub const TAA_PHASES: u32 = 8;
 /// Assistant default: history weight cap once
 /// converged (current frame keeps at least 1 - this).
-pub const TAA_HISTORY_BLEND: f32 = 0.9;
+/// Lowered from 0.9 in the 2026-12-21 sharpness pass
+/// (see module docs); `CDDA_VOXEL_TAA_BLEND`
+/// overrides for tuning captures.
+pub const TAA_HISTORY_BLEND: f32 = 0.85;
+/// Assistant default: post-resolve sharpening
+/// strength, 0.0 (off) ..= 1.0. Applied to the
+/// resolved frame only, never fed back into history;
+/// `CDDA_VOXEL_TAA_SHARPEN` overrides for tuning
+/// captures.
+pub const TAA_SHARPEN: f32 = 0.5;
+
+/// Resolved tuning for this process: the assistant
+/// defaults above, overridden by the
+/// `CDDA_VOXEL_TAA_BLEND` / `CDDA_VOXEL_TAA_SHARPEN`
+/// env knobs when they hold valid values.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TaaTuning {
+    pub blend_cap: f32,
+    pub sharpen: f32,
+}
+
+impl Default for TaaTuning {
+    fn default() -> Self {
+        Self {
+            blend_cap: TAA_HISTORY_BLEND,
+            sharpen: TAA_SHARPEN,
+        }
+    }
+}
+
+/// Parse the tuning env values over the defaults.
+/// Returns the tuning plus one warning per invalid
+/// value (the caller prints them; invalid falls back
+/// to the default for that knob, never a crash).
+fn parse_tuning(blend: Option<&str>, sharpen: Option<&str>) -> (TaaTuning, Vec<String>) {
+    let mut tuning = TaaTuning::default();
+    let mut warnings = Vec::new();
+    if let Some(v) = blend {
+        match v.parse::<f32>() {
+            Ok(x) if (0.0..=0.95).contains(&x) => tuning.blend_cap = x,
+            _ => warnings.push(format!(
+                "CDDA_VOXEL_TAA_BLEND='{v}' is not a number in 0.0..=0.95; \
+                 using default {TAA_HISTORY_BLEND}"
+            )),
+        }
+    }
+    if let Some(v) = sharpen {
+        match v.parse::<f32>() {
+            Ok(x) if (0.0..=1.0).contains(&x) => tuning.sharpen = x,
+            _ => warnings.push(format!(
+                "CDDA_VOXEL_TAA_SHARPEN='{v}' is not a number in 0.0..=1.0; \
+                 using default {TAA_SHARPEN}"
+            )),
+        }
+    }
+    (tuning, warnings)
+}
+
+/// This process's tuning, resolved once from the env
+/// (warnings printed once, on first TAA frame).
+pub fn tuning() -> TaaTuning {
+    static TUNING: std::sync::OnceLock<TaaTuning> = std::sync::OnceLock::new();
+    *TUNING.get_or_init(|| {
+        let (tuning, warnings) = parse_tuning(
+            std::env::var("CDDA_VOXEL_TAA_BLEND").ok().as_deref(),
+            std::env::var("CDDA_VOXEL_TAA_SHARPEN").ok().as_deref(),
+        );
+        for w in warnings {
+            eprintln!("taa: {w}");
+        }
+        tuning
+    })
+}
 /// Assistant default: camera-cut thresholds — a target
 /// jump past this many world units, or a yaw/pitch
 /// jump past this many degrees, or a distance ratio
@@ -144,6 +240,7 @@ pub struct TaaState {
     accumulated: u32,
     prev: Option<PrevFrame>,
     pipeline: Option<(wgpu::RenderPipeline, wgpu::BindGroupLayout)>,
+    sharpen_pipeline: Option<(wgpu::RenderPipeline, wgpu::BindGroupLayout)>,
 }
 
 impl TaaState {
@@ -198,14 +295,18 @@ impl TaaState {
     }
 
     /// History weight for a plan: 0 on a reset frame,
-    /// else the `n/(n+1)` ramp capped at
-    /// [`TAA_HISTORY_BLEND`].
+    /// else the `n/(n+1)` ramp capped at the tuning's
+    /// blend cap ([`TAA_HISTORY_BLEND`] by default).
     fn blend(plan: &TaaPlan) -> f32 {
+        Self::blend_with_cap(plan, tuning().blend_cap)
+    }
+
+    fn blend_with_cap(plan: &TaaPlan, cap: f32) -> f32 {
         if plan.reset || plan.accumulated <= 1 {
             0.0
         } else {
             let n = (plan.accumulated - 1) as f32;
-            (n / (n + 1.0)).min(TAA_HISTORY_BLEND)
+            (n / (n + 1.0)).min(cap)
         }
     }
 
@@ -240,12 +341,15 @@ impl TaaState {
         let write = 1 - self.read;
         let blend = Self::blend(&plan);
         if blend <= 0.0 {
-            // Reset frame: current stands as-is; copy it
-            // into history for the next frame.
+            // Reset frame: current stands as the resolve;
+            // copy it (unsharpened) into history for the
+            // next frame, and sharpen only the copy
+            // UI/present receives.
             let history = self.history.as_ref().expect("history ensured");
             copy_texture(device, queue, &current, &history[write], size);
+            let out = self.sharpen_or_copy(device, queue, &current, size);
             self.finish_frame(view_proj, camera, size, renderer, scene_key, plan, write);
-            return current;
+            return out;
         }
         let prev_view_proj = self
             .prev
@@ -365,8 +469,28 @@ impl TaaState {
             pass.draw(0..3, 0..1);
         }
         queue.submit([encoder.finish()]);
-        // UI/present gets a copy: the history texture
-        // itself must stay pre-UI for the next frame.
+        // UI/present gets its own texture: the history
+        // texture itself must stay pre-UI (and
+        // unsharpened) for the next frame.
+        let resolved = self.history.as_ref().expect("history ensured")[write].clone();
+        let out = self.sharpen_or_copy(device, queue, &resolved, size);
+        self.finish_frame(view_proj, camera, size, renderer, scene_key, plan, write);
+        out
+    }
+
+    /// Produce the UI/present texture from a resolved
+    /// (unsharpened) frame: the edge-aware sharpening
+    /// pass when the tuning asks for it, else a plain
+    /// copy. The source is never modified, so history
+    /// feedback stays unsharpened.
+    fn sharpen_or_copy(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        src: &wgpu::Texture,
+        size: (u32, u32),
+    ) -> wgpu::Texture {
+        let (width, height) = (size.0.max(1), size.1.max(1));
         let out = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("taa-out"),
             size: wgpu::Extent3d {
@@ -384,9 +508,70 @@ impl TaaState {
                 | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         });
-        let history = self.history.as_ref().expect("history ensured");
-        copy_texture(device, queue, &history[write], &out, size);
-        self.finish_frame(view_proj, camera, size, renderer, scene_key, plan, write);
+        let strength = tuning().sharpen;
+        if strength <= 0.0 {
+            copy_texture(device, queue, src, &out, size);
+            return out;
+        }
+        let (pipeline, layout) = {
+            if self.sharpen_pipeline.is_none() {
+                self.sharpen_pipeline = Some(build_sharpen_pipeline(device));
+            }
+            let (p, l) = self.sharpen_pipeline.as_ref().expect("pipeline built");
+            (p.clone(), l.clone())
+        };
+        let uniforms = SharpenUniforms {
+            viewport: [width as f32, height as f32],
+            strength,
+            _pad: 0.0,
+        };
+        use wgpu::util::DeviceExt;
+        let ubuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("taa-sharpen-uniforms"),
+            contents: bytemuck::bytes_of(&uniforms),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let src_view = src.create_view(&Default::default());
+        let out_view = out.create_view(&Default::default());
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("taa-sharpen-bg"),
+            layout: &layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: ubuf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&src_view),
+                },
+            ],
+        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("taa-sharpen-encoder"),
+        });
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("taa-sharpen-pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &out_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(&pipeline);
+            pass.set_bind_group(0, &bind_group, &[]);
+            pass.draw(0..3, 0..1);
+        }
+        queue.submit([encoder.finish()]);
         out
     }
 
@@ -553,6 +738,46 @@ struct U {
     return vec4<f32>(x, y, 0.0, 1.0);
 }
 
+// Catmull-Rom history sampling (5 bilinear taps, the
+// Karis / UE4 formulation). Bilinear feedback
+// resampling was the as-built blur source: every
+// frame's history is a tent-filtered copy of the
+// last, compounding into visible softness at high
+// blend. Catmull-Rom's negative lobes preserve
+// detail across feedback; overshoot is bounded by
+// the neighborhood AABB clamp below.
+fn sample_history(uv: vec2<f32>) -> vec3<f32> {
+    let tex_size = u.viewport;
+    let sample_pos = uv * tex_size;
+    let tex_pos1 = floor(sample_pos - 0.5) + 0.5;
+    let f = sample_pos - tex_pos1;
+    let w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
+    let w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+    let w2 = f * (0.5 + f * (2.0 - 1.5 * f));
+    let w3 = f * f * (-0.5 + 0.5 * f);
+    let w12 = w1 + w2;
+    let offset12 = w2 / w12;
+    let tex_pos0 = tex_pos1 - 1.0;
+    let tex_pos3 = tex_pos1 + 2.0;
+    let tex_pos12 = tex_pos1 + offset12;
+    let result = textureSample(
+            history_tex, history_sampler,
+            vec2<f32>(tex_pos12.x, tex_pos0.y) / tex_size).rgb * (w12.x * w0.y)
+        + textureSample(
+            history_tex, history_sampler,
+            vec2<f32>(tex_pos0.x, tex_pos12.y) / tex_size).rgb * (w0.x * w12.y)
+        + textureSample(
+            history_tex, history_sampler,
+            vec2<f32>(tex_pos12.x, tex_pos12.y) / tex_size).rgb * (w12.x * w12.y)
+        + textureSample(
+            history_tex, history_sampler,
+            vec2<f32>(tex_pos3.x, tex_pos12.y) / tex_size).rgb * (w3.x * w12.y)
+        + textureSample(
+            history_tex, history_sampler,
+            vec2<f32>(tex_pos12.x, tex_pos3.y) / tex_size).rgb * (w12.x * w3.y);
+    return result;
+}
+
 @fragment fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let px = vec2<i32>(pos.xy);
     let cur = textureLoad(current_tex, px, 0);
@@ -604,7 +829,7 @@ struct U {
         || prev_uv.y < 0.0 || prev_uv.y > 1.0) {
         return cur;
     }
-    let hist = textureSample(history_tex, history_sampler, prev_uv).rgb;
+    let hist = sample_history(prev_uv);
     let clamped = clamp(hist, lo, hi);
     return vec4<f32>(mix(cur.rgb, clamped, u.blend), cur.a);
 }
@@ -685,6 +910,129 @@ fn build_pipeline(device: &wgpu::Device) -> (wgpu::RenderPipeline, wgpu::BindGro
     (pipeline, layout)
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct SharpenUniforms {
+    viewport: [f32; 2],
+    strength: f32,
+    _pad: f32,
+}
+
+// Edge-aware sharpening over the resolved frame
+// (RCAS-style): unsharp detail from the cross
+// neighborhood, with the gain limited by the local
+// min/max so flat areas and hard edges do not ring
+// or halo. `strength` 0..=1 maps to the detail gain;
+// the output is clamped to the local range expanded
+// by the same factor, bounding overshoot.
+const SHARPEN_SHADER: &str = r#"
+struct U {
+    viewport: vec2<f32>,
+    strength: f32,
+};
+@group(0) @binding(0) var<uniform> u: U;
+@group(0) @binding(1) var src_tex: texture_2d<f32>;
+
+@vertex fn vs_main(@builtin(vertex_index) vi: u32) -> @builtin(position) vec4<f32> {
+    let x = f32(i32(vi) - 1) * 2.0;
+    let y = f32(i32(vi & 1u)) * 4.0 - 1.0;
+    return vec4<f32>(x, y, 0.0, 1.0);
+}
+
+@fragment fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    let px = vec2<i32>(pos.xy);
+    let max_px = vec2<i32>(u.viewport) - vec2<i32>(1, 1);
+    let c = textureLoad(src_tex, px, 0);
+    let n = textureLoad(src_tex, clamp(px + vec2<i32>(0, -1), vec2<i32>(0, 0), max_px), 0).rgb;
+    let s = textureLoad(src_tex, clamp(px + vec2<i32>(0, 1), vec2<i32>(0, 0), max_px), 0).rgb;
+    let w = textureLoad(src_tex, clamp(px + vec2<i32>(-1, 0), vec2<i32>(0, 0), max_px), 0).rgb;
+    let e = textureLoad(src_tex, clamp(px + vec2<i32>(1, 0), vec2<i32>(0, 0), max_px), 0).rgb;
+    let lo = min(c.rgb, min(min(n, s), min(w, e)));
+    let hi = max(c.rgb, max(max(n, s), max(w, e)));
+    // RCAS limiter: gain shrinks toward hard edges
+    // (where lo/hi approach the 0/1 rails) so edges
+    // sharpen less than texture detail does.
+    let range = max(hi - lo, vec3<f32>(1.0 / 255.0));
+    let amp = clamp(
+        min(lo, vec3<f32>(1.0) - hi) / range,
+        vec3<f32>(0.0), vec3<f32>(1.0));
+    let gain = u.strength * amp;
+    let detail = c.rgb - 0.25 * (n + s + w + e);
+    let sharpened = c.rgb + gain * detail;
+    // Bound overshoot to the local range expanded by
+    // the strength, so no new extremes appear.
+    let pad = range * u.strength * 0.5;
+    return vec4<f32>(clamp(sharpened, lo - pad, hi + pad), c.a);
+}
+"#;
+
+fn build_sharpen_pipeline(
+    device: &wgpu::Device,
+) -> (wgpu::RenderPipeline, wgpu::BindGroupLayout) {
+    let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("taa-sharpen-layout"),
+        entries: &[
+            wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+        ],
+    });
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("taa-sharpen-shader"),
+        source: wgpu::ShaderSource::Wgsl(SHARPEN_SHADER.into()),
+    });
+    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("taa-sharpen-pipeline"),
+        layout: Some(&device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("taa-sharpen-pl"),
+            bind_group_layouts: &[Some(&layout)],
+            immediate_size: 0,
+        })),
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vs_main"),
+            buffers: &[],
+            compilation_options: Default::default(),
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some("fs_main"),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: CAPTURE_FORMAT,
+                blend: None,
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+            compilation_options: Default::default(),
+        }),
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            ..Default::default()
+        },
+        depth_stencil: None,
+        multisample: Default::default(),
+        multiview_mask: None,
+        cache: None,
+    });
+    (pipeline, layout)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -716,7 +1064,37 @@ mod tests {
         assert_eq!(TaaState::blend(&plan(1, true)), 0.0);
         assert_eq!(TaaState::blend(&plan(2, false)), 0.5);
         assert!((TaaState::blend(&plan(3, false)) - 2.0 / 3.0).abs() < 1e-6);
-        assert_eq!(TaaState::blend(&plan(100, false)), TAA_HISTORY_BLEND);
+        assert_eq!(
+            TaaState::blend_with_cap(&plan(100, false), TAA_HISTORY_BLEND),
+            TAA_HISTORY_BLEND
+        );
+        // Env-knob cap: the ramp respects an explicit
+        // cap below the default (variant A captures
+        // reproduce the old 0.9 through this path).
+        assert_eq!(TaaState::blend_with_cap(&plan(100, false), 0.9), 0.9);
+        assert_eq!(TaaState::blend_with_cap(&plan(100, false), 0.8), 0.8);
+        assert_eq!(TaaState::blend_with_cap(&plan(2, false), 0.9), 0.5);
+    }
+
+    #[test]
+    fn tuning_env_parse_defaults_overrides_and_fallback() {
+        let (t, w) = parse_tuning(None, None);
+        assert_eq!(t, TaaTuning::default());
+        assert!(w.is_empty());
+        let (t, w) = parse_tuning(Some("0.9"), Some("0"));
+        assert_eq!(t.blend_cap, 0.9);
+        assert_eq!(t.sharpen, 0.0);
+        assert!(w.is_empty());
+        // Invalid values fall back per-knob with a
+        // warning, never a crash; the valid knob in
+        // the same call still applies.
+        let (t, w) = parse_tuning(Some("banana"), Some("0.75"));
+        assert_eq!(t.blend_cap, TAA_HISTORY_BLEND);
+        assert_eq!(t.sharpen, 0.75);
+        assert_eq!(w.len(), 1);
+        let (t, w) = parse_tuning(Some("1.5"), Some("-0.5"));
+        assert_eq!(t, TaaTuning::default());
+        assert_eq!(w.len(), 2);
     }
 
     #[test]
