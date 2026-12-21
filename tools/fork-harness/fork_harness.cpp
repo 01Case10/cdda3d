@@ -9,6 +9,11 @@
 #include <fstream>
 #include <map>
 #include <set>
+#if !defined( _WIN32 )
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+#endif
 
 #include "mock_world.h"
 #include "voxel_exporter.h"
@@ -819,6 +824,54 @@ int main( int argc, char **argv )
         report( "INPUT2", conv,
                 "convert_input: char/keypad/text/mouse mapping incl. shift-tab, ctrl-letter, error cases" );
     }
+
+    // ---- Server::flush partial-send regression ----
+    // A frame larger than the socket buffer (real TileDefs ~1.4 MB)
+    // cannot leave in one non-blocking send. flush() must keep the
+    // unsent remainder and resume on the next call; dropping it
+    // truncates the frame and the peer waits forever / desyncs.
+    // Found by the real-CDDA chargen smoke 2026-12-21: Hello arrived,
+    // TileDefs never did.
+#if !defined( _WIN32 )
+    {
+        const std::string path = "out/flush-test.sock";
+        Server server;
+        BoundedOutbox outbox;
+        bool ok = server.listen_on( path );
+        int client = ::socket( AF_UNIX, SOCK_STREAM, 0 );
+        sockaddr_un addr{};
+        addr.sun_family = AF_UNIX;
+        std::strncpy( addr.sun_path, path.c_str(), sizeof( addr.sun_path ) - 1 );
+        ok = ok && client >= 0 &&
+             ::connect( client, reinterpret_cast<sockaddr *>( &addr ),
+                        sizeof( addr ) ) == 0;
+        ok = ok && server.accept_client();
+        std::vector<uint8_t> frame( 4 * 1024 * 1024 );
+        for( size_t i = 0; i < frame.size(); ++i ) {
+            frame[i] = static_cast<uint8_t>( i * 31 + 7 );
+        }
+        outbox.push( frame, false );
+        std::vector<uint8_t> got;
+        got.reserve( frame.size() );
+        // Slow reader: small reads interleaved with flush() calls,
+        // exactly the send-boundary cadence of the real frontend.
+        for( int iter = 0; iter < 100000 && got.size() < frame.size(); ++iter ) {
+            ok = ok && server.flush( outbox );
+            uint8_t buf[8192];
+            const ssize_t r = ::recv( client, buf, sizeof( buf ), MSG_DONTWAIT );
+            if( r > 0 ) {
+                got.insert( got.end(), buf, buf + r );
+            } else if( r == 0 ) {
+                break; // peer closed early: truncated frame
+            }
+        }
+        ok = ok && got == frame;
+        report( "FLUSH1", ok,
+                "4 MiB frame survives partial non-blocking sends byte-identical" );
+        if( client >= 0 ) { ::close( client ); }
+        server.close();
+    }
+#endif
 
     std::printf( "%s (%d failures)\n", g_fail == 0 ? "ALL HARNESS TESTS PASS" : "FAILURES PRESENT", g_fail );
     return g_fail == 0 ? 0 : 1;

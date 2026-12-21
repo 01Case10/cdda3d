@@ -433,28 +433,33 @@ bool Server::accept_client()
 
 bool Server::flush( BoundedOutbox &outbox )
 {
-    std::vector<uint8_t> frame;
-    while( outbox.pop( frame ) ) {
-        size_t sent = 0;
-        while( sent < frame.size() ) {
+    for( ;; ) {
+        if( out_pending_.empty() ) {
+            if( !outbox.pop( out_pending_ ) ) { return true; }
+            out_sent_ = 0;
+        }
+        while( out_sent_ < out_pending_.size() ) {
             int err = 0;
-            const long long w = prim_send( client_sock_, frame.data() + sent,
-                                           frame.size() - sent, err );
+            const long long w = prim_send( client_sock_,
+                                           out_pending_.data() + out_sent_,
+                                           out_pending_.size() - out_sent_, err );
             if( w < 0 ) {
                 if( prim_would_block( err ) ) {
-                    // Slow consumer: put it back at the head is not
-                    // supported by the deque API; treat as would-block and
-                    // stop -- the frame is re-queued by the caller policy
-                    // (deltas are droppable; see voxel_frontend.cpp).
+                    // Slow consumer: keep the unsent remainder in
+                    // out_pending_; the next flush() (send boundary
+                    // or input poll) resumes exactly here. The frame
+                    // must never be truncated -- the peer's framing
+                    // would desync on the partial length prefix.
                     return true;
                 }
                 return false; // peer gone
             }
             if( w == 0 ) { return false; } // no progress possible: peer gone
-            sent += static_cast<size_t>( w );
+            out_sent_ += static_cast<size_t>( w );
         }
+        out_pending_.clear();
+        out_sent_ = 0;
     }
-    return true;
 }
 
 bool Server::poll_input( const std::function<void( const ipc::MessageUnion & )> &cb )
@@ -499,6 +504,8 @@ void Server::close()
         path_.clear();
     }
     inbuf_.clear();
+    out_pending_.clear();
+    out_sent_ = 0;
     if( platform_started_ ) {
         prim_shutdown(); // WSACleanup, paired with listen_on's startup
         platform_started_ = false;
