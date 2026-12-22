@@ -216,7 +216,7 @@ fn vehicle_materials_allocate_deterministically() {
     assert!(sa.open && !sa.broken);
     // A wheel has no state subtile in its material: an open or
     // broken wheel still takes the plain wheel allocation.
-    let mut broken_wheel = m.parts[1];
+    let mut broken_wheel = m.parts[1].clone();
     broken_wheel.broken = true;
     assert_eq!(mats.block_for(&broken_wheel), ID_WHEEL);
     // Unnamed scene resolves nothing.
