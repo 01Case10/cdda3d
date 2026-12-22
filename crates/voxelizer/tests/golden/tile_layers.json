@@ -1,0 +1,142 @@
+{
+  "big_thing": {
+    "fg": [
+      "big_thing"
+    ]
+  },
+  "f_bookcase": {
+    "fg": [
+      "bookcase"
+    ]
+  },
+  "f_table": {
+    "fg": [
+      "table"
+    ]
+  },
+  "filler": {
+    "fg": [
+      "filler"
+    ]
+  },
+  "mon_tall": {
+    "fg": [
+      "tall_thing"
+    ]
+  },
+  "t_chainfence": {
+    "bg": "t_pavement",
+    "fg": [
+      "t_chainfence_unconnected"
+    ],
+    "multitile": true,
+    "additional": {
+      "edge": {
+        "bg": "t_pavement",
+        "fg": [
+          "t_chainfence_edge_ns",
+          "t_chainfence_edge_ew"
+        ]
+      }
+    }
+  },
+  "t_dirt": {
+    "fg": [
+      "dirt"
+    ]
+  },
+  "t_dirt_lookalike": {
+    "fg": [
+      "dirt"
+    ]
+  },
+  "t_door_c": {
+    "fg": [
+      "door"
+    ]
+  },
+  "t_fence": {
+    "fg": [
+      "fence"
+    ]
+  },
+  "t_floor_wood": {
+    "fg": [
+      "wood_floor"
+    ]
+  },
+  "t_glass_window": {
+    "fg": [
+      "glass"
+    ]
+  },
+  "t_grass": {
+    "bg": "grass_bg",
+    "fg": [
+      "grass_fg"
+    ]
+  },
+  "t_open_air": {
+    "fg": [
+      "open_air_fg"
+    ]
+  },
+  "t_rock_var_red": {
+    "fg": [
+      "rock_red"
+    ]
+  },
+  "t_seasonal_season_spring": {
+    "fg": [
+      "seasonal_spring"
+    ]
+  },
+  "t_wall": {
+    "fg": [
+      "t_wall_unconnected"
+    ],
+    "multitile": true,
+    "additional": {
+      "center": {
+        "fg": [
+          "t_wall_center"
+        ]
+      },
+      "corner": {
+        "fg": [
+          "t_wall_corner_nw",
+          "t_wall_corner_ne",
+          "t_wall_corner_se",
+          "t_wall_corner_sw"
+        ]
+      },
+      "edge": {
+        "fg": [
+          "t_wall_edge_ns",
+          "t_wall_edge_ew"
+        ]
+      },
+      "end_piece": {
+        "fg": [
+          "t_wall_end_piece_n",
+          "t_wall_end_piece_e",
+          "t_wall_end_piece_s",
+          "t_wall_end_piece_w"
+        ]
+      },
+      "t_connection": {
+        "fg": [
+          "t_wall_t_connection_n",
+          "t_wall_t_connection_e",
+          "t_wall_t_connection_s",
+          "t_wall_t_connection_w"
+        ]
+      },
+      "unconnected": {
+        "fg": [
+          "t_wall_unconnected"
+        ]
+      }
+    }
+  }
+}
