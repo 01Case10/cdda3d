@@ -124,8 +124,13 @@ fn t1_render_half_midnight_and_memory() {
         input.pressed = true;
         world.apply_input(&reg, &input);
     };
-    // (S6 amendment: east steps use the vi-key `l` — `d` is
-    // the drop key since S6. Same walk.)
+    // Vi-keys only (S6/M2 keymap settlement): `l` east, `h`
+    // west. The WASD aliases are gone — `d` is drop and `a`
+    // is apply (rules.rs direction_for_key), so an `a` walk
+    // back opens the apply selector and the player never
+    // leaves the middle room: every memorized tile stays
+    // visible and no memory blocks are exported. The
+    // position pins below keep that drift loud.
     for _ in 0..4 {
         key(&mut world, 'l');
     }
@@ -134,9 +139,19 @@ fn t1_render_half_midnight_and_memory() {
     for _ in 0..6 {
         key(&mut world, 'l');
     }
+    assert_eq!(
+        world.player_pos(),
+        Some([13, 5, 0]),
+        "the visit reached the middle room"
+    );
     for _ in 0..6 {
-        key(&mut world, 'a');
+        key(&mut world, 'h');
     }
+    assert_eq!(
+        world.player_pos(),
+        Some([7, 5, 0]),
+        "the walk back reached the west room"
+    );
     key(&mut world, 'c');
     key(&mut world, 'l'); // close
     let snap = world.build_snapshot(&reg, 0, 0);
