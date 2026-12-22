@@ -244,7 +244,7 @@ fn state_subtile_selection_real_ultica_and_part_flags() {
         .find(|p| p.key.vpart == vehicles::fixtures::VPART_DOOR)
         .expect("fixture car has a door part");
     assert_eq!(vehicles::part_state_subtile(door), None, "closed intact door: no state subtile");
-    let mut open_door = *door;
+    let mut open_door = door.clone();
     open_door.open = true;
     open_door.broken = true;
     assert_eq!(
@@ -252,7 +252,7 @@ fn state_subtile_selection_real_ultica_and_part_flags() {
         Some("open"),
         "open+broken selects open (game's order)"
     );
-    let mut broken_door = *door;
+    let mut broken_door = door.clone();
     broken_door.broken = true;
     assert_eq!(vehicles::part_state_subtile(&broken_door), Some("broken"));
 
