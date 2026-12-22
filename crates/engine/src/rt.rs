@@ -1520,6 +1520,34 @@ pub fn render_rt_frame_cached_live_jittered(
     )
 }
 
+/// [`render_rt_frame_cached`] with a TAA sub-pixel jitter
+/// offset (pixels) — the oracle counterpart of
+/// [`render_rt_frame_cached_live_jittered`]: software tracer
+/// unless `CDDA_VOXEL_HW_RT` forces hardware, so a cached
+/// TAA sequence is pixel-identical to the uncached sequence
+/// driven through the same scratch state.
+#[allow(clippy::too_many_arguments)]
+pub fn render_rt_frame_cached_jittered(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    args: &CaptureArgs,
+    sky: Option<&lighting::SkyUniforms>,
+    emitters: Option<&lighting::EmitterUniforms>,
+    cache: &mut Option<RtSceneCache>,
+    jitter: [f32; 2],
+) -> Result<RtFrameOut, CaptureError> {
+    render_rt_frame_cached_inner(
+        device,
+        queue,
+        args,
+        sky,
+        emitters,
+        cache,
+        false,
+        Some(jitter),
+    )
+}
+
 fn render_rt_frame_cached_inner(
     device: &wgpu::Device,
     queue: &wgpu::Queue,

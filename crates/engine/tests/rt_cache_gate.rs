@@ -32,13 +32,31 @@
 //! Plus the original core proof: a cached frame is
 //! pixel-identical to the uncached frame, and a camera move
 //! does not rebuild.
+//!
+//! Tracer note (2026-12-21): every cached render here goes
+//! through `render_frame_with_rt_cache_oracle` (software
+//! tracer), NOT the live entry. Since hwrt went default-on
+//! in the live path (2026-12-14) the live cached frame
+//! traces on the hardware pipeline through its async
+//! readback ring — a different tracer than the one-shot
+//! software oracle, returning the previous submitted frame
+//! by design — so live-vs-oracle identity is false by
+//! construction (on llvmpipe, where `hw_rt=true`, that read
+//! as a sky/emitter leak plus ~2.3k px of tracer delta).
+//! HW-vs-SW parity is the hwrt gates' contract; this gate
+//! proves the CACHE is transparent, on the oracle tracer
+//! both sides. The TAA-on variant at the end proves the
+//! same identity with temporal accumulation running.
 
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::Instant;
 
 use engine::capture::{CaptureArgs, RendererKind};
-use engine::frame::{readback_rgba, render_frame, render_frame_with_rt_cache};
+use engine::frame::{
+    readback_rgba, render_frame, render_frame_oracle, render_frame_with_rt_cache_oracle,
+    FrameScratch,
+};
 use engine::wire::WireScene;
 use sim::{DefRegistry, Scene, World};
 
@@ -143,7 +161,7 @@ fn rt_scene_cache_builds_once_and_matches_uncached() {
     let ref_px = pixels(&device, &queue, &reference);
 
     let mut cache: Option<engine::rt::RtSceneCache> = None;
-    let first = render_frame_with_rt_cache(&device, &queue, &args, &mut cache, None).expect("cached 1");
+    let first = render_frame_with_rt_cache_oracle(&device, &queue, &args, &mut cache, None).expect("cached 1");
     assert_eq!(
         pixels(&device, &queue, &first),
         ref_px,
@@ -151,7 +169,7 @@ fn rt_scene_cache_builds_once_and_matches_uncached() {
     );
     let mut moved = args.clone();
     moved.yaw_deg += 25.0;
-    let _ = render_frame_with_rt_cache(&device, &queue, &moved, &mut cache, None).expect("cached 2");
+    let _ = render_frame_with_rt_cache_oracle(&device, &queue, &moved, &mut cache, None).expect("cached 2");
     assert_eq!(
         builds(&cache),
         1,
@@ -160,7 +178,7 @@ fn rt_scene_cache_builds_once_and_matches_uncached() {
 
     let mut cut = args.clone();
     cut.cutaway_z = -1;
-    let _ = render_frame_with_rt_cache(&device, &queue, &cut, &mut cache, None).expect("cached 3");
+    let _ = render_frame_with_rt_cache_oracle(&device, &queue, &cut, &mut cache, None).expect("cached 3");
     assert_eq!(builds(&cache), 2, "changing the cutaway must rebuild the scene");
 }
 
@@ -248,7 +266,7 @@ fn steady_state_frames_are_cheaper_than_the_build_frame() {
         let mut a = args.clone();
         a.yaw_deg += i as f32 * 3.0;
         let t = Instant::now();
-        let _ = render_frame_with_rt_cache(&device, &queue, &a, &mut cache, None).expect("frame");
+        let _ = render_frame_with_rt_cache_oracle(&device, &queue, &a, &mut cache, None).expect("frame");
         let _ = device.poll(wgpu::PollType::wait_indefinitely());
         times.push(t.elapsed().as_secs_f64());
     }
@@ -276,7 +294,7 @@ fn cache_invalidation_matrix() {
     };
     let base = demo_args(true);
     let mut cache: Option<engine::rt::RtSceneCache> = None;
-    let _ = render_frame_with_rt_cache(&device, &queue, &base, &mut cache, None).expect("base frame");
+    let _ = render_frame_with_rt_cache_oracle(&device, &queue, &base, &mut cache, None).expect("base frame");
     assert_eq!(builds(&cache), 1);
     let mut expected = 1usize;
 
@@ -286,7 +304,7 @@ fn cache_invalidation_matrix() {
                  mutated: CaptureArgs,
                  cache: &mut Option<engine::rt::RtSceneCache>,
                  expected: &mut usize| {
-        let got = render_frame_with_rt_cache(&device, &queue, &mutated, cache, None)
+        let got = render_frame_with_rt_cache_oracle(&device, &queue, &mutated, cache, None)
             .unwrap_or_else(|e| panic!("{name}: cached render failed: {e:?}"));
         *expected += 1;
         assert_eq!(
@@ -349,12 +367,12 @@ fn cached_frames_do_not_leak_sky_or_emitters() {
     let mut dressed = base.clone();
     dressed.sky = Some(engine::frame::SkyScene::fake_day(12.0, 4));
     dressed.transients = Some(engine::frame::TransientScene::fixture_burst(120));
-    let _ = render_frame_with_rt_cache(&device, &queue, &dressed, &mut cache, None).expect("dressed");
+    let _ = render_frame_with_rt_cache_oracle(&device, &queue, &dressed, &mut cache, None).expect("dressed");
 
     // Frame 2: neither — must equal the uncached plain frame,
     // bit for bit (a cached renderer that kept frame 1's sky
     // or emitter uniforms would glow here).
-    let plain = render_frame_with_rt_cache(&device, &queue, &base, &mut cache, None).expect("plain");
+    let plain = render_frame_with_rt_cache_oracle(&device, &queue, &base, &mut cache, None).expect("plain");
     let reference = render_frame(&device, &queue, &base).expect("uncached plain");
     assert_eq!(
         pixels(&device, &queue, &plain),
@@ -381,13 +399,13 @@ fn resize_and_sky_change_trace_without_rebuild() {
     let mut base = demo_args(true);
     base.sky = Some(engine::frame::SkyScene::fake_day(12.0, 4));
     let mut cache: Option<engine::rt::RtSceneCache> = None;
-    let noon = render_frame_with_rt_cache(&device, &queue, &base, &mut cache, None).expect("noon");
+    let noon = render_frame_with_rt_cache_oracle(&device, &queue, &base, &mut cache, None).expect("noon");
     assert_eq!(builds(&cache), 1);
 
     // Resize: new size, same build, pixels match uncached.
     let mut small = base.clone();
     small.size = (256, 144);
-    let resized = render_frame_with_rt_cache(&device, &queue, &small, &mut cache, None).expect("resize");
+    let resized = render_frame_with_rt_cache_oracle(&device, &queue, &small, &mut cache, None).expect("resize");
     assert_eq!(resized.size, (256, 144));
     assert_eq!(builds(&cache), 1, "a resize must not rebuild the scene");
     let reference = render_frame(&device, &queue, &small).expect("uncached resize");
@@ -402,7 +420,7 @@ fn resize_and_sky_change_trace_without_rebuild() {
     let mut night = base.clone();
     night.sky = Some(engine::frame::SkyScene::fake_day(0.0, 4));
     let night_frame =
-        render_frame_with_rt_cache(&device, &queue, &night, &mut cache, None).expect("night");
+        render_frame_with_rt_cache_oracle(&device, &queue, &night, &mut cache, None).expect("night");
     assert_eq!(builds(&cache), 1, "a sky change must not rebuild the scene");
     assert_ne!(
         pixels(&device, &queue, &night_frame),
@@ -415,4 +433,55 @@ fn resize_and_sky_change_trace_without_rebuild() {
         pixels(&device, &queue, &reference),
         "night cached frame must match the uncached render"
     );
+}
+
+// ----------------------------------------------------------------
+// #7: TAA-on identity — a cached TAA sequence (jitter phases +
+// history accumulation in the scratch) is pixel-identical to
+// the uncached sequence driven through an identical scratch.
+// The cache must not perturb jitter phase, history, or reset
+// verdicts. (The live entry cannot prove this: its hardware
+// ring returns the previous frame, so its jitter lags the
+// resolve plan by construction.)
+
+#[test]
+fn taa_on_cached_sequence_matches_uncached() {
+    let _guard = GPU_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if !have_table() {
+        eprintln!("SKIP rt_cache_gate: real UltiCa table absent (assets/ultica_run1)");
+        return;
+    }
+    let Some((device, queue)) = gpu() else {
+        eprintln!("SKIP rt_cache_gate: no wgpu adapter available");
+        return;
+    };
+    let mut args = demo_args(true);
+    args.aa_mode = engine::video::AaMode::Taa;
+    // Smaller than the core proof's 320x180: identity is
+    // size-independent and SW RT frames are the suite's
+    // expensive half.
+    args.size = (160, 90);
+
+    let mut cache: Option<engine::rt::RtSceneCache> = None;
+    let mut cached_scratch = FrameScratch::new();
+    let mut uncached_scratch = FrameScratch::new();
+    for frame in 0..4 {
+        let cached = render_frame_with_rt_cache_oracle(
+            &device,
+            &queue,
+            &args,
+            &mut cache,
+            Some(&mut cached_scratch),
+        )
+        .expect("cached TAA frame");
+        let uncached =
+            render_frame_oracle(&device, &queue, &args, Some(&mut uncached_scratch))
+                .expect("uncached TAA frame");
+        assert_eq!(
+            pixels(&device, &queue, &cached),
+            pixels(&device, &queue, &uncached),
+            "TAA frame {frame}: cached sequence must match the uncached sequence bit for bit"
+        );
+    }
+    assert_eq!(builds(&cache), 1, "a TAA sequence must not rebuild the scene");
 }
