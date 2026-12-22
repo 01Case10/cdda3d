@@ -93,9 +93,31 @@ fn gate_5_1_fixture_golden() {
         "output file sets differ (run UPDATE_GOLDEN=1 if intentional)"
     );
     for (g, w) in got.iter().zip(want.iter()) {
+        // ATTRIBUTION.md embeds the fixture's absolute path, which
+        // differs per checkout/worktree; canonicalize that one line
+        // on both sides so the golden is checkout-independent.
+        let normalize = |bytes: Vec<u8>| -> Vec<u8> {
+            let Ok(text) = String::from_utf8(bytes.clone()) else {
+                return bytes;
+            };
+            if !text.contains("Tileset: FixtureTileset (") {
+                return bytes;
+            }
+            text.lines()
+                .map(|line| {
+                    if line.starts_with("Tileset: FixtureTileset (") {
+                        "Tileset: FixtureTileset (<fixture>)".to_string()
+                    } else {
+                        line.to_string()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+                .into_bytes()
+        };
         assert_eq!(
-            std::fs::read(g).unwrap(),
-            std::fs::read(w).unwrap(),
+            normalize(std::fs::read(g).unwrap()),
+            normalize(std::fs::read(w).unwrap()),
             "golden mismatch: {}",
             g.display()
         );

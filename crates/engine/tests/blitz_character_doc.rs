@@ -164,7 +164,11 @@ fn blitz_character_added_systems_display_state() {
     assert!(html.contains("quick"), "trait displays");
     world.apply_input(&reg, &key_input('x'));
     let html = blitz_menu::character_html(&mut world, &reg);
-    assert!(html.contains("bio_batteries"), "bionic displays");
+    // Slice 6 imported the bionic def table: the character
+    // screen (Classic grid and Modern document share
+    // character_sections) shows the def's display name, as
+    // CDDA does, not the string id bio_batteries.
+    assert!(html.contains("Battery System"), "bionic displays: {html}");
     assert!(html.contains("Power: 250 / 1000"), "power pool displays");
     world.apply_input(&reg, &key_input('c'));
     let html = blitz_menu::character_html(&mut world, &reg);

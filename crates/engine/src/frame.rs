@@ -1635,7 +1635,7 @@ pub fn render_frame(
     queue: &wgpu::Queue,
     args: &CaptureArgs,
 ) -> Result<FrameOutcome, CaptureError> {
-    render_frame_scaled(device, queue, args, None, None)
+    render_frame_scaled(device, queue, args, None, None, false)
 }
 
 /// [`render_frame`] with a caller-held RT scene cache (the
@@ -1644,6 +1644,16 @@ pub fn render_frame(
 /// scene-determining inputs are unchanged — see
 /// `rt::RtSceneCache`. One-shot callers use [`render_frame`],
 /// which builds per call exactly as before.
+///
+/// This is the LIVE entry: the hardware RT pipeline is
+/// preferred by default (Joey, 2026-12-14), including its
+/// async readback ring, which returns the previous submitted
+/// frame (one frame of latency by design). A live frame is
+/// therefore NOT pixel-identical to the one-shot software
+/// oracle — different tracer, and one frame behind on
+/// per-frame inputs (camera, sky, emitters). Callers that
+/// need the cache identity contract (cached == uncached,
+/// bit for bit) use [`render_frame_with_rt_cache_oracle`].
 pub fn render_frame_with_rt_cache(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -1651,7 +1661,42 @@ pub fn render_frame_with_rt_cache(
     rt_cache: &mut Option<crate::rt::RtSceneCache>,
     scratch: Option<&mut FrameScratch>,
 ) -> Result<FrameOutcome, CaptureError> {
-    render_frame_scaled(device, queue, args, Some(rt_cache), scratch)
+    render_frame_scaled(device, queue, args, Some(rt_cache), scratch, true)
+}
+
+/// [`render_frame_with_rt_cache`] on the software tracer —
+/// the cache/gate oracle entry, mirroring
+/// `rt::render_rt_frame_cached` vs
+/// `rt::render_rt_frame_cached_live`. The cached frame is
+/// pixel-identical to the uncached [`render_frame`] of the
+/// same args (same tracer, same composition; only the scene
+/// build is reused), which is the identity the rt_cache gate
+/// proves. `CDDA_VOXEL_HW_RT=1` still forces hardware (the
+/// documented override wins over both entries), and an FSR
+/// mode still implies the hardware path.
+pub fn render_frame_with_rt_cache_oracle(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    args: &CaptureArgs,
+    rt_cache: &mut Option<crate::rt::RtSceneCache>,
+    scratch: Option<&mut FrameScratch>,
+) -> Result<FrameOutcome, CaptureError> {
+    render_frame_scaled(device, queue, args, Some(rt_cache), scratch, false)
+}
+
+/// [`render_frame`] with a caller-held [`FrameScratch`] and
+/// no RT scene cache: the uncached half of a multi-frame
+/// oracle sequence (TAA history lives in the scratch, so a
+/// cached-vs-uncached TAA identity proof needs the same
+/// scratch sequence on both sides). Software tracer, like
+/// [`render_frame`].
+pub fn render_frame_oracle(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    args: &CaptureArgs,
+    scratch: Option<&mut FrameScratch>,
+) -> Result<FrameOutcome, CaptureError> {
+    render_frame_scaled(device, queue, args, None, scratch, false)
 }
 
 fn render_frame_scaled(
@@ -1660,6 +1705,7 @@ fn render_frame_scaled(
     args: &CaptureArgs,
     mut rt_cache: Option<&mut Option<crate::rt::RtSceneCache>>,
     mut scratch: Option<&mut FrameScratch>,
+    hw_preferred: bool,
 ) -> Result<FrameOutcome, CaptureError> {
     // FSR internal resolution (dispatch plan slice 1): the
     // second internal-resolution branch beside render_scale.
@@ -1701,6 +1747,7 @@ fn render_frame_scaled(
                 rt_cache.as_mut().map(|c| &mut **c),
                 Some(scratch_ref),
                 Some(display_size),
+                hw_preferred,
             )?;
             if !outcome.stats.fsr_fell_back {
                 return Ok(outcome);
@@ -1719,6 +1766,7 @@ fn render_frame_scaled(
                 rt_cache,
                 Some(scratch_ref),
                 None,
+                hw_preferred,
             );
         }
         // FSR requested but native: render_scale stays forced
@@ -1726,11 +1774,11 @@ fn render_frame_scaled(
         let mut native_args = args.clone();
         native_args.render_scale = 1;
         native_args.fsr_mode = hwrt::FsrMode::Off;
-        return render_frame_inner(device, queue, &native_args, rt_cache, scratch, None);
+        return render_frame_inner(device, queue, &native_args, rt_cache, scratch, None, hw_preferred);
     }
     let scale = args.render_scale.max(1);
     if scale == 1 {
-        return render_frame_inner(device, queue, args, rt_cache, scratch, None);
+        return render_frame_inner(device, queue, args, rt_cache, scratch, None, hw_preferred);
     }
     let mut inner_args = args.clone();
     inner_args.size = ((args.size.0 / scale).max(1), (args.size.1 / scale).max(1));
@@ -1747,6 +1795,7 @@ fn render_frame_scaled(
         rt_cache.as_mut().map(|c| &mut **c),
         scratch,
         None,
+        hw_preferred,
     )?;
     let (width, height) = (args.size.0.max(1), args.size.1.max(1));
     let texture = device.create_texture(&wgpu::TextureDescriptor {
@@ -1790,6 +1839,7 @@ fn render_frame_inner(
     rt_cache: Option<&mut Option<crate::rt::RtSceneCache>>,
     scratch: Option<&mut FrameScratch>,
     fsr_display: Option<(u32, u32)>,
+    hw_preferred: bool,
 ) -> Result<FrameOutcome, CaptureError> {
     let defs = fx_defs(args)?;
     let mut stats = FrameStats::default();
@@ -1897,8 +1947,16 @@ fn render_frame_inner(
         // call, since both are per-frame uniforms there.
         // Without a cache slot, one-shot callers keep the exact
         // build-per-call behaviour of the two entries below.
+        // `hw_preferred` selects the live cached entry
+        // (hardware RT preferred, async-ring latency) vs the
+        // oracle cached entry (software tracer, pixel-
+        // identical to the uncached frame) — the rt-level
+        // `render_rt_frame_cached_live` /
+        // `render_rt_frame_cached` split, threaded through
+        // the composition. One-shot callers are always the
+        // oracle.
         let frame = match (rt_cache, taa_plan) {
-            (Some(cache), Some(plan)) => {
+            (Some(cache), Some(plan)) if hw_preferred => {
                 crate::rt::render_rt_frame_cached_live_jittered(
                     device,
                     queue,
@@ -1909,7 +1967,26 @@ fn render_frame_inner(
                     plan.jitter,
                 )?
             }
-            (Some(cache), None) => crate::rt::render_rt_frame_cached_live(
+            (Some(cache), Some(plan)) => {
+                crate::rt::render_rt_frame_cached_jittered(
+                    device,
+                    queue,
+                    args,
+                    sky_grid_uniforms.as_ref(),
+                    emitter_uniforms.as_ref(),
+                    cache,
+                    plan.jitter,
+                )?
+            }
+            (Some(cache), None) if hw_preferred => crate::rt::render_rt_frame_cached_live(
+                device,
+                queue,
+                args,
+                sky_grid_uniforms.as_ref(),
+                emitter_uniforms.as_ref(),
+                cache,
+            )?,
+            (Some(cache), None) => crate::rt::render_rt_frame_cached(
                 device,
                 queue,
                 args,

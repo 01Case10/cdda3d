@@ -570,6 +570,24 @@ impl SkyExposure {
 /// tile the game's outside cache stamped indoors no longer
 /// renders its sky-facing top in pure zenith light.
 pub fn stamp_top_open(world: &mut VoxelWorld, unfiltered: &mesher::chunk::ChunkMap) {
+    let col_max = column_tops(unfiltered);
+    let cells: Vec<([i32; 3], treebuild::world::VoxelCell)> =
+        world.iter().map(|(p, c)| (*p, *c)).collect();
+    for (pos, mut cell) in cells {
+        cell.top_open = match col_max.get(&(pos[0], pos[1])) {
+            Some(&m) => pos[2] >= m,
+            None => true,
+        };
+        world.set(pos, cell);
+    }
+}
+
+/// Highest occupied block z per (x, y) column of the
+/// UNFILTERED map — the shared input to both top-open
+/// stamps (coarse and fine).
+fn column_tops(
+    unfiltered: &mesher::chunk::ChunkMap,
+) -> std::collections::HashMap<(i32, i32), i32> {
     let mut col_max: std::collections::HashMap<(i32, i32), i32> =
         std::collections::HashMap::new();
     for chunk in unfiltered.chunks.values() {
@@ -591,11 +609,35 @@ pub fn stamp_top_open(world: &mut VoxelWorld, unfiltered: &mesher::chunk::ChunkM
             }
         }
     }
+    col_max
+}
+
+/// [`stamp_top_open`] for the fine (prop) world, whose cells
+/// are in fine coordinates (`mesher::fine::FINE` per block):
+/// a fine cell is top-open iff its containing coarse block
+/// reaches the unfiltered column top — a prop under a roof
+/// the cutaway removed stays closed, a prop outdoors (its
+/// cells at or above the column's highest coarse block, the
+/// furniture block it replaced included) stays open. The
+/// props builders originally never stamped either world, so
+/// every cell kept `from_chunk_map` / `from_fine_layer`'s
+/// `top_open: true` default and interior top faces took
+/// direct sun in the props path only (the phase9 blank-tile
+/// gate's 26,073 px: placements were masked correctly, the
+/// coarse world around them was sunlit where the stamped
+/// coarse-only frame was not).
+pub fn stamp_top_open_fine(world: &mut VoxelWorld, unfiltered: &mesher::chunk::ChunkMap) {
+    let col_max = column_tops(unfiltered);
     let cells: Vec<([i32; 3], treebuild::world::VoxelCell)> =
         world.iter().map(|(p, c)| (*p, *c)).collect();
     for (pos, mut cell) in cells {
-        cell.top_open = match col_max.get(&(pos[0], pos[1])) {
-            Some(&m) => pos[2] >= m,
+        let tile = (
+            pos[0].div_euclid(mesher::fine::FINE),
+            pos[1].div_euclid(mesher::fine::FINE),
+        );
+        let coarse_z = pos[2].div_euclid(mesher::fine::FINE);
+        cell.top_open = match col_max.get(&tile) {
+            Some(&m) => coarse_z >= m,
             None => true,
         };
         world.set(pos, cell);
@@ -1478,6 +1520,34 @@ pub fn render_rt_frame_cached_live_jittered(
     )
 }
 
+/// [`render_rt_frame_cached`] with a TAA sub-pixel jitter
+/// offset (pixels) — the oracle counterpart of
+/// [`render_rt_frame_cached_live_jittered`]: software tracer
+/// unless `CDDA_VOXEL_HW_RT` forces hardware, so a cached
+/// TAA sequence is pixel-identical to the uncached sequence
+/// driven through the same scratch state.
+#[allow(clippy::too_many_arguments)]
+pub fn render_rt_frame_cached_jittered(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    args: &CaptureArgs,
+    sky: Option<&lighting::SkyUniforms>,
+    emitters: Option<&lighting::EmitterUniforms>,
+    cache: &mut Option<RtSceneCache>,
+    jitter: [f32; 2],
+) -> Result<RtFrameOut, CaptureError> {
+    render_rt_frame_cached_inner(
+        device,
+        queue,
+        args,
+        sky,
+        emitters,
+        cache,
+        false,
+        Some(jitter),
+    )
+}
+
 fn render_rt_frame_cached_inner(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -2327,6 +2397,13 @@ fn build_rt_scene_props(
         .map_err(CaptureError::Device)?;
     let mut coarse_world = VoxelWorld::from_chunk_map(&filtered);
     let mut fine_world = VoxelWorld::from_fine_layer(&layer);
+    // Top-face sun stamp (2026-11-30), judged on the
+    // unfiltered map exactly as the coarse-only builder's
+    // `world_for_levels_svm` does — without it every cell
+    // keeps the `top_open: true` conversion default and
+    // interior top faces take direct sun in this path only.
+    stamp_top_open(&mut coarse_world, &map);
+    stamp_top_open_fine(&mut fine_world, &map);
     if let Some(lit) = &args.lighting {
         // Phase 10 (10.6): exposure from the scene's light
         // grid (the wire outside[] feed), as in
@@ -2628,6 +2705,14 @@ fn build_rt_scene_wire_props(
     }
     let mut coarse_world = VoxelWorld::from_chunk_map(&filtered);
     let mut fine_world = VoxelWorld::from_fine_layer(&layer);
+    // Top-face sun stamp (2026-11-30), judged on the
+    // unfiltered wire map exactly as the coarse-only wire
+    // builder's `world_from_wire_mapped` does — without it
+    // every cell keeps the `top_open: true` conversion
+    // default and interior top faces take direct sun in
+    // this path only.
+    stamp_top_open(&mut coarse_world, &wire.map);
+    stamp_top_open_fine(&mut fine_world, &wire.map);
     if let Some(lit) = &args.lighting {
         let exposure = SkyExposure::from_grid(&lit.grid, lit.min_game_z);
         coarse_world = lit_rewrite(&coarse_world, lit, false, &exposure);

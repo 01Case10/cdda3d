@@ -15,7 +15,7 @@
 //!
 //! Panels (11 x 2 renderers = 22 frames):
 //!   melee from N/E/S/W + diagonal (zombie attacks the waiting player)
-//!   bullet short (1 tile) / long (12 tiles, range cap) / miss (empty tile)
+//!   bullet short (1 tile) / long (12 tiles, range cap, precise-aimed) / miss (empty tile)
 //!   throw a rock at a zombie
 //!   muzzle flash at fire (+30 ms) + impact flash at hit
 //!   (70 ms after arrival) — two instants of one shot: the
@@ -481,9 +481,22 @@ fn drive_melee(spawn: [i32; 3], tag: &str) -> (LiveWorld, Emitter) {
 /// Fire: wield the Glock (one turn — the zombie closes in, so its
 /// position is read fresh), 'f' for targeting, aim, Enter.
 /// `target`: `Some(tile)` aims at a fixed tile; `None` aims at the
-/// zombie's fresh position (a hit). Returns the live world, the
-/// real bullet + muzzle emitters, and the aimed tile.
-fn drive_fire(target: Option<[i32; 3]>, tag: &str) -> (LiveWorld, Emitter, Emitter, [i32; 3]) {
+/// zombie's fresh position (a hit). `precise` fires with 'p'
+/// (PRECISE_SHOT) instead of Enter: since Classic-menus slice 9
+/// an unaimed shot rolls dispersion uniform in [0, MAX_RECOIL]
+/// arcmin (sim::aim, CDDA ranged/dispersion parity), so at the
+/// 12-tile range cap an unaimed round misses the aimed tile by
+/// tiles (hit chance ~10%) — the long panel's 12-tile tracer to
+/// the aimed tile only exists for an aimed shot. Precise aim
+/// steadies recoil to the sight floor (44 arcmin at PER 8), so
+/// missed_by <= 12*tan(44') ~= 0.15 tiles < 1 and the round
+/// impacts the aimed tile for every seed. Returns the live
+/// world, the real bullet + muzzle emitters, and the aimed tile.
+fn drive_fire(
+    target: Option<[i32; 3]>,
+    tag: &str,
+    precise: bool,
+) -> (LiveWorld, Emitter, Emitter, [i32; 3]) {
     let _session_guard = session_lock();
     let sess = start_session(m2_yard_path(), &format!("fire-{tag}"));
     send_keys(&sess.tx, &[b'w' as i32]);
@@ -509,12 +522,19 @@ fn drive_fire(target: Option<[i32; 3]>, tag: &str) -> (LiveWorld, Emitter, Emitt
         Some(aim_at),
         "fire-{tag}: aim cursor never reached {aim_at:?} (last seen {cursor:?})"
     );
-    send_keys(&sess.tx, &[KEY_ENTER]);
+    if precise {
+        send_keys(&sess.tx, &[b'p' as i32]);
+    } else {
+        send_keys(&sess.tx, &[KEY_ENTER]);
+    }
     assert!(
         wait_emitter(
             &sess.transient_share,
             |e| e.kind == EffectKind::Projectile,
-            10,
+            // A precise shot spends 6 aim turns (each a world
+            // flush + UI publish) before firing; the unaimed
+            // budget starts at a drained queue and stays 10 s.
+            if precise { 60 } else { 10 },
         ),
         "fire-{tag}: no projectile published after the shot"
     );
@@ -814,7 +834,7 @@ fn sheet_melee_diagonal() {
 
 #[test]
 fn sheet_bullet_short() {
-    let (mut live, bullet, _muzzle, _aimed) = drive_fire(Some([6, 10, 0]), "short");
+    let (mut live, bullet, _muzzle, _aimed) = drive_fire(Some([6, 10, 0]), "short", false);
     assert_eq!(tile_f(bullet.from), PLAYER, "short: shot starts at the shooter");
     assert_eq!(bullet.duration_ms, 80, "short: 1 tile clamps to the 80 ms floor");
     // Seat at +65 ms of 80: the muzzle flash (60 ms) has expired,
@@ -835,7 +855,7 @@ fn sheet_bullet_short() {
 
 #[test]
 fn sheet_bullet_long() {
-    let (mut live, bullet, _muzzle, _aimed) = drive_fire(Some([17, 10, 0]), "long");
+    let (mut live, bullet, _muzzle, _aimed) = drive_fire(Some([17, 10, 0]), "long", true);
     assert_eq!(tile_f(bullet.from), PLAYER, "long: shot starts at the shooter");
     assert_eq!(bullet.duration_ms, 400, "long: 12 tiles clamps to the 400 ms cap");
     let seat = bullet.start_ms + 200;
@@ -853,7 +873,7 @@ fn sheet_bullet_long() {
 
 #[test]
 fn sheet_bullet_miss() {
-    let (mut live, bullet, _muzzle, _aimed) = drive_fire(Some([2, 10, 0]), "miss");
+    let (mut live, bullet, _muzzle, _aimed) = drive_fire(Some([2, 10, 0]), "miss", false);
     assert_eq!(tile_f(bullet.from), PLAYER, "miss: shot starts at the shooter");
     assert_eq!(bullet.duration_ms, 105, "miss: 3 tiles at 35 ms/tile");
     // A miss draws its flight: no HitFlash rides this flush.
@@ -899,7 +919,7 @@ fn sheet_throw_rock() {
 
 #[test]
 fn sheet_muzzle() {
-    let (mut live, _bullet, muzzle, aimed) = drive_fire(None, "hit");
+    let (mut live, _bullet, muzzle, aimed) = drive_fire(None, "hit", false);
     assert_eq!(tile_f(muzzle.from), PLAYER, "muzzle: flash starts at the shooter");
     assert_eq!(muzzle.duration_ms, 60, "muzzle: D7 60 ms");
     // The aimed tile is the zombie's fresh position after the
@@ -936,7 +956,7 @@ fn sheet_muzzle() {
 
 #[test]
 fn sheet_impact() {
-    let (mut live, bullet, _muzzle, aimed) = drive_fire(None, "hit");
+    let (mut live, bullet, _muzzle, aimed) = drive_fire(None, "hit", false);
     assert_eq!(tile_f(bullet.from), PLAYER, "impact: shot starts at the shooter");
     assert_eq!(tile_f(bullet.to), aimed, "impact: bullet ends at the zombie's tile");
     // Duration is the D7 formula on the real flight, not a
