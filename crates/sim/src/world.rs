@@ -2928,6 +2928,89 @@ impl World {
     }
 
     // -----------------------------------------------------------------
+    // Entity wire derivation: worn/wielded overlay sync.
+    // -----------------------------------------------------------------
+
+    /// The player's equipment overlay ids derived from live
+    /// worn/wielded state, in CDDA draw order: worn pieces
+    /// inner-first (worn order, hidden pieces skipped as
+    /// CDDA hides them), then the wielded item last. The
+    /// id convention is CDDA's `get_overlay_ids`
+    /// (`overlay_<gender>_worn_<item>` /
+    /// `overlay_<gender>_wielded_<item>`); the engine
+    /// resolves them through the tileset entry table.
+    /// Shared by the equipment-screen doll and the
+    /// in-world player entity (`entities_wire`) so the two
+    /// can never disagree about what the player is wearing.
+    fn equipment_overlay_ids(&self, reg: &DefRegistry, gender: &str) -> Vec<String> {
+        let mut ids = Vec::new();
+        for &id in self.worn_items() {
+            if self.worn_hidden(id) {
+                continue;
+            }
+            if let Some(sid) = reg.string_of(Kind::Item, id) {
+                ids.push(format!("overlay_{gender}_worn_{sid}"));
+            }
+        }
+        if let Some(id) = self.wielded_item() {
+            if let Some(sid) = reg.string_of(Kind::Item, id) {
+                ids.push(format!("overlay_{gender}_wielded_{sid}"));
+            }
+        }
+        ids
+    }
+
+    /// True for an overlay id in the equipment family
+    /// (`overlay_*_worn_*` / `overlay_*_wielded_*`, any
+    /// gender prefix including the genderless
+    /// `overlay_worn_*`): these come from live equipment
+    /// state only, never from scene authoring.
+    fn is_equipment_overlay_id(id: &str) -> bool {
+        id.starts_with("overlay_") && (id.contains("_worn_") || id.contains("_wielded_"))
+    }
+
+    /// All entities in wire form, in store order — the
+    /// `vehicles_wire` shape. The store itself keeps only
+    /// scene-authored overlays; the wire form derives the
+    /// PLAYER entity's overlays per send: authored
+    /// non-equipment overlays first (mutation/effect
+    /// stand-ins like `mut_base`, which precede worn gear
+    /// in CDDA's overlay order), then the worn+wielded ids
+    /// from live state, gendered by the player sprite
+    /// (`player_female` -> `overlay_female_*`, else male).
+    /// NPCs/monsters pass through unchanged. Both the
+    /// Snapshot builder and the Delta diff/baseline go
+    /// through here, so wearing, taking off, hiding, or
+    /// wielding shows up as an ordinary entity update.
+    pub fn entities_wire(&self, reg: &DefRegistry) -> Vec<EntityT> {
+        let mut entities = self.entities.clone();
+        if let Some(pid) = self.player_id {
+            if let Some(player) = entities.iter_mut().find(|e| e.id == pid) {
+                let gender = if player.sprite_id.as_deref() == Some("player_female") {
+                    "female"
+                } else {
+                    "male"
+                };
+                let mut overlays: Vec<String> = player
+                    .overlays
+                    .as_deref()
+                    .unwrap_or(&[])
+                    .iter()
+                    .filter(|id| !Self::is_equipment_overlay_id(id))
+                    .cloned()
+                    .collect();
+                overlays.extend(self.equipment_overlay_ids(reg, gender));
+                player.overlays = if overlays.is_empty() {
+                    None
+                } else {
+                    Some(overlays)
+                };
+            }
+        }
+        entities
+    }
+
+    // -----------------------------------------------------------------
     // Vehicle store (S6): wire derivation + the mutation APIs
     // the gates drive (the S7 scenario DSL wraps these).
     // -----------------------------------------------------------------
@@ -5009,25 +5092,13 @@ impl World {
             parts[2].encumbrance.0.max(parts[3].encumbrance.0),
             parts[2].encumbrance.1.max(parts[3].encumbrance.1),
         );
-        // Doll: base + worn overlays inner-first (worn
-        // order, hidden pieces skipped as CDDA hides them)
-        // + wielded last. Overlay id convention is CDDA's
-        // get_overlay_ids; the engine resolves them
-        // through the tileset entry table.
+        // Doll: base + equipment overlays from the shared
+        // derivation (`equipment_overlay_ids` — worn
+        // inner-first, hidden skipped, wielded last), so
+        // the doll and the in-world billboard always agree.
+        // The doll base stays player_male, as before.
         let mut doll_sprite_ids = vec!["player_male".to_string()];
-        for &id in self.worn_items() {
-            if self.worn_hidden(id) {
-                continue;
-            }
-            if let Some(sid) = reg.string_of(Kind::Item, id) {
-                doll_sprite_ids.push(format!("overlay_male_worn_{sid}"));
-            }
-        }
-        if let Some(id) = self.wielded_item() {
-            if let Some(sid) = reg.string_of(Kind::Item, id) {
-                doll_sprite_ids.push(format!("overlay_male_wielded_{sid}"));
-            }
-        }
+        doll_sprite_ids.extend(self.equipment_overlay_ids(reg, "male"));
         crate::ui::EquipmentView {
             slots,
             selected,
@@ -6551,10 +6622,11 @@ impl World {
         snap.view_radius = self.view_radius;
         snap.blocks = Some(blocks);
         snap.memory_blocks = self.build_memory_blocks();
-        snap.entities = if self.entities.is_empty() {
+        let entities = self.entities_wire(reg);
+        snap.entities = if entities.is_empty() {
             None
         } else {
-            Some(self.entities.clone())
+            Some(entities)
         };
         let vehicles = self.vehicles_wire();
         snap.vehicles = if vehicles.is_empty() {
@@ -8320,16 +8392,24 @@ impl World {
         // flush — the old code did a linear find per entity plus
         // a linear scan per removed id, so the diff was O(N^2)
         // per turn.
+        // Diff the WIRE form (entities_wire), not the raw
+        // store: the player's overlays derive from live
+        // worn/wielded state, so an equipment change is an
+        // entity update even though the store never moved.
+        // The baseline below takes the same wire form —
+        // record_sent already baselines from the Snapshot's
+        // (wire-form) entities.
+        let cur_entities = self.entities_wire(reg);
         let mut entity_updates: Vec<EntityT> = Vec::new();
         let last_by_id: HashMap<u64, &EntityT> =
             self.last_entities.iter().map(|e| (e.id, e)).collect();
-        for e in &self.entities {
+        for e in &cur_entities {
             match last_by_id.get(&e.id) {
                 Some(old) if *old == e => {}
                 _ => entity_updates.push(e.clone()),
             }
         }
-        let cur_ids: HashSet<u64> = self.entities.iter().map(|e| e.id).collect();
+        let cur_ids: HashSet<u64> = cur_entities.iter().map(|e| e.id).collect();
         let entity_removed: Vec<u64> = self
             .last_entities
             .iter()
@@ -8363,7 +8443,7 @@ impl World {
 
         self.dirty.clear();
         self.last_blocks = cur_blocks;
-        self.last_entities = self.entities.clone();
+        self.last_entities = cur_entities;
         self.last_vehicles = cur_vehicles;
 
         let env_due = self.env_due();
