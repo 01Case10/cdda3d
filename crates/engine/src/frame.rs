@@ -2589,6 +2589,19 @@ fn render_frame_inner(
     // Phase 10 slice 10.3: the frame's sky (background pass +
     // GI uniforms), evaluated once above.
     renderer.set_sky(queue, &sky_uniforms, view_proj.inverse(), (width, height));
+    // Black-unseen: classified background (sky only where
+    // the walk escapes / player outside). Eye in grid space.
+    {
+        let (policy, grid) = background_for(args);
+        let eye = camera.eye();
+        renderer.set_background(
+            device,
+            queue,
+            &policy,
+            &grid,
+            [eye.x, -eye.z, eye.y],
+        );
+    }
     // Addendum 11 (emitter prototype): the frame's emitters,
     // converted to mesher world space — the empty block when no
     // emitter scene is seated, so group 3 is always current and

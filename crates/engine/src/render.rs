@@ -22,7 +22,10 @@
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
-use lighting::{EmitterUniforms, SkyUniforms, EMITTER_WGSL, SKY_WGSL};
+use lighting::{
+    BackgroundGrid, BackgroundPolicy, BackgroundUniforms, EmitterUniforms, SkyUniforms,
+    BACKGROUND_WGSL, EMITTER_WGSL, SKY_WGSL,
+};
 use mesher::block::Pass;
 use mesher::mesh::{Mesh, PassMeshes, FLAT_LAYER};
 
@@ -79,6 +82,10 @@ struct SkyCam {
     inv_view_proj: [[f32; 4]; 4],
     viewport: [f32; 2],
     _pad: [f32; 2],
+    /// Black-unseen: camera eye in grid space (x east,
+    /// y south tiles; z up blocks) — the classification
+    /// walk's ray origin. Seated by `set_background`.
+    eye_grid: [f32; 4],
 }
 
 #[repr(C)]
@@ -170,13 +177,17 @@ pub fn world_shader_source() -> String {
 /// reconstruction of the ray direction from the inverse
 /// view-projection.
 pub fn sky_shader_source() -> String {
-    format!("{SKY_WGSL}\n{SKY_PASS_WGSL}")
+    format!("{SKY_WGSL}\n{BACKGROUND_WGSL}\n{SKY_PASS_WGSL}")
 }
 
 const SKY_PASS_WGSL: &str = r#"
-struct SkyCam { inv_view_proj: mat4x4<f32>, viewport: vec2<f32>, _pad: vec2<f32> };
+struct SkyCam { inv_view_proj: mat4x4<f32>, viewport: vec2<f32>, _pad: vec2<f32>, eye_grid: vec4<f32> };
 @group(0) @binding(0) var<uniform> sky_cam: SkyCam;
 @group(1) @binding(0) var<uniform> sky: SkyUniforms;
+// Black-unseen (2026-12-24): background classification
+// (lighting::BACKGROUND_WGSL declares the struct + walk).
+@group(2) @binding(0) var<uniform> bg_u: BackgroundUniforms;
+@group(2) @binding(1) var<storage, read> bg_grid: array<u32>;
 
 struct SkyVsOut {
     @builtin(position) clip: vec4<f32>,
@@ -200,6 +211,14 @@ fn fs_sky(input: SkyVsOut) -> @location(0) vec4<f32> {
     let far4 = sky_cam.inv_view_proj * vec4<f32>(ndc, 1.0, 1.0);
     let near4 = sky_cam.inv_view_proj * vec4<f32>(ndc, 0.0, 1.0);
     let rd = normalize(far4.xyz / far4.w - near4.xyz / near4.w);
+    // Black-unseen: classify the background ray in grid
+    // space (world (x, up, north) -> grid (x, south, up)).
+    // Geometry draws over this pass, so geometry always
+    // wins; only uncovered pixels take the verdict.
+    let rd_grid = vec3<f32>(rd.x, -rd.z, rd.y);
+    if !bg_is_sky(sky_cam.eye_grid.xyz, rd_grid) {
+        return vec4<f32>(0.0, 0.0, 0.0, 1.0);
+    }
     // World space is Y-up here: rd_up = rd.y (the freeze
     // contract for world-space callers).
     return vec4<f32>(sky_color(rd, rd.y, sky), 1.0);
@@ -676,6 +695,19 @@ pub struct Renderer {
     emitter_bind_group: wgpu::BindGroup,
     sky_cam_buffer: wgpu::Buffer,
     sky_cam_bind_group: wgpu::BindGroup,
+    /// Black-unseen background state: classifier uniforms +
+    /// packed classification grid at the sky pass's group 2,
+    /// the last seated SkyCam (eye updates preserve the
+    /// inverse view-projection), and whether this frame can
+    /// show sky at all (clear colour follows).
+    bg_layout: wgpu::BindGroupLayout,
+    bg_uniform_buffer: wgpu::Buffer,
+    bg_grid_buffer: wgpu::Buffer,
+    bg_grid_capacity: usize,
+    bg_bind_group: wgpu::BindGroup,
+    sky_cam: SkyCam,
+    horizon_color: wgpu::Color,
+    bg_can_show_sky: bool,
     /// The frame's horizon colour — the sky pass's clear colour
     /// (§4: uncovered pixels are still right).
     clear_color: wgpu::Color,
@@ -782,14 +814,68 @@ impl Renderer {
                 count: None,
             }],
         });
+        let sky_cam = SkyCam {
+            inv_view_proj: Mat4::IDENTITY.to_cols_array_2d(),
+            viewport: [1.0, 1.0],
+            _pad: [0.0, 0.0],
+            eye_grid: [0.0, 0.0, 0.0, 0.0],
+        };
         let sky_cam_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("sky-cam-uniform"),
-            contents: bytemuck::bytes_of(&SkyCam {
-                inv_view_proj: Mat4::IDENTITY.to_cols_array_2d(),
-                viewport: [1.0, 1.0],
-                _pad: [0.0, 0.0],
-            }),
+            contents: bytemuck::bytes_of(&sky_cam),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+        // Black-unseen: classifier layout/buffers, starting
+        // at ForceSky so a Renderer that never gets
+        // `set_background` draws the legacy sky frame.
+        let bg_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("background-layout"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let bg_uniform_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("background-uniform"),
+            contents: bytemuck::cast_slice(&BackgroundUniforms::force_sky().as_rows()),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+        let bg_grid_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("background-grid"),
+            contents: bytemuck::cast_slice(&[0u32; 1]),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        });
+        let bg_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("background-bg"),
+            layout: &bg_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: bg_uniform_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: bg_grid_buffer.as_entire_binding(),
+                },
+            ],
         });
         let sky_cam_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("sky-cam-bg"),
@@ -805,7 +891,7 @@ impl Renderer {
         });
         let sky_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("sky-pipeline-layout"),
-            bind_group_layouts: &[Some(&sky_cam_layout), Some(&sky_layout)],
+            bind_group_layouts: &[Some(&sky_cam_layout), Some(&sky_layout), Some(&bg_layout)],
             immediate_size: 0,
         });
         let sky_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -989,6 +1075,14 @@ impl Renderer {
             emitter_bind_group,
             sky_cam_buffer,
             sky_cam_bind_group,
+            bg_layout,
+            bg_uniform_buffer,
+            bg_grid_buffer,
+            bg_grid_capacity: 1,
+            bg_bind_group,
+            sky_cam,
+            horizon_color: CLEAR_COLOR,
+            bg_can_show_sky: true,
             clear_color: CLEAR_COLOR,
             _tex_texture,
             _macro_texture,
@@ -1019,19 +1113,77 @@ impl Renderer {
             0,
             bytemuck::bytes_of(&gi_uniforms_for(uniforms).as_rows()),
         );
-        let cam = SkyCam {
-            inv_view_proj: inv_view_proj.to_cols_array_2d(),
-            viewport: [viewport.0.max(1) as f32, viewport.1.max(1) as f32],
-            _pad: [0.0, 0.0],
-        };
-        queue.write_buffer(&self.sky_cam_buffer, 0, bytemuck::bytes_of(&cam));
+        self.sky_cam.inv_view_proj = inv_view_proj.to_cols_array_2d();
+        self.sky_cam.viewport = [viewport.0.max(1) as f32, viewport.1.max(1) as f32];
+        queue.write_buffer(&self.sky_cam_buffer, 0, bytemuck::bytes_of(&self.sky_cam));
         let h = uniforms.horizon3();
-        self.clear_color = wgpu::Color {
+        self.horizon_color = wgpu::Color {
             r: h[0] as f64,
             g: h[1] as f64,
             b: h[2] as f64,
             a: 1.0,
         };
+        self.refresh_clear_color();
+    }
+
+    fn refresh_clear_color(&mut self) {
+        self.clear_color = if self.bg_can_show_sky {
+            self.horizon_color
+        } else {
+            wgpu::Color::BLACK
+        };
+    }
+
+    /// Black-unseen: install the frame's background policy +
+    /// classification grid + camera eye (grid space). Called
+    /// once per frame by `frame::render_frame_inner` after
+    /// `set_sky`; the grid buffer grows only when a larger
+    /// grid arrives. The clear colour goes black when the
+    /// policy cannot show sky, so uncovered pixels agree
+    /// with the classified pass.
+    pub fn set_background(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        policy: &BackgroundPolicy,
+        grid: &BackgroundGrid,
+        eye_grid: [f32; 3],
+    ) {
+        let uniforms = BackgroundUniforms::new(policy, grid);
+        queue.write_buffer(
+            &self.bg_uniform_buffer,
+            0,
+            bytemuck::cast_slice(&uniforms.as_rows()),
+        );
+        let packed = grid.packed();
+        if packed.len() > self.bg_grid_capacity {
+            self.bg_grid_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("background-grid"),
+                size: (packed.len() * 4) as u64,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            self.bg_grid_capacity = packed.len();
+            self.bg_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("background-bg"),
+                layout: &self.bg_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: self.bg_uniform_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: self.bg_grid_buffer.as_entire_binding(),
+                    },
+                ],
+            });
+        }
+        queue.write_buffer(&self.bg_grid_buffer, 0, bytemuck::cast_slice(&packed));
+        self.sky_cam.eye_grid = [eye_grid[0], eye_grid[1], eye_grid[2], 0.0];
+        queue.write_buffer(&self.sky_cam_buffer, 0, bytemuck::bytes_of(&self.sky_cam));
+        self.bg_can_show_sky = policy.can_show_sky();
+        self.refresh_clear_color();
     }
 
     /// Addendum 11 (emitter prototype): install the frame's
@@ -1326,6 +1478,7 @@ impl Renderer {
             rpass.set_pipeline(&self.sky_pipeline);
             rpass.set_bind_group(0, &self.sky_cam_bind_group, &[]);
             rpass.set_bind_group(1, &self.sky_bind_group, &[]);
+            rpass.set_bind_group(2, &self.bg_bind_group, &[]);
             rpass.draw(0..3, 0..1);
         }
         {
