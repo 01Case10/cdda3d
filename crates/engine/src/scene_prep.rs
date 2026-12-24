@@ -866,15 +866,16 @@ pub(crate) fn extend_prop_scene_with_wire_terrain(
 }
 
 /// The prop-colour scene for a wire world's fine stamping:
-/// the furniture scene's models plus the tree and shrub
-/// scenes' models, so `prep_prop_spec`'s colour set covers
-/// all three (its placements are never read — the scenes
-/// stamp through different seaters). Without trees/shrubs
-/// this is exactly the furniture scene.
+/// the furniture scene's models plus the tree, shrub and
+/// stair scenes' models, so `prep_prop_spec`'s colour set
+/// covers all four (its placements are never read — the
+/// scenes stamp through different seaters). Without
+/// trees/shrubs/stairs this is exactly the furniture scene.
 pub(crate) fn wire_color_scene(
     furniture: Option<&crate::frame::PropScene>,
     trees: Option<&crate::frame::PropScene>,
     shrubs: Option<&crate::frame::PropScene>,
+    stairs: Option<&crate::frame::PropScene>,
 ) -> crate::frame::PropScene {
     let mut out = furniture.cloned().unwrap_or(crate::frame::PropScene {
         models: Vec::new(),
@@ -886,24 +887,45 @@ pub(crate) fn wire_color_scene(
     if let Some(s) = shrubs {
         out.models.extend(s.models.iter().cloned());
     }
+    if let Some(s) = stairs {
+        out.models.extend(s.models.iter().cloned());
+    }
     out
 }
 
-/// Stamp a wire world's tree or shrub models into `layer`
-/// (built by the furniture stamper over the same `map`):
-/// the models stand on their tiles' floor SLAB via
-/// `snapshot_world::stamp_slab_top_standing`, with each
+/// Which wire standing-terrain scene is being seated, and
+/// therefore how: trees and shrubs stand on their tile's
+/// floor slab with the slab dressed as ground; stairs span
+/// their whole level and keep their own slab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WireStandingKind {
+    /// Slab-top seating + treetop roof slab cleared.
+    Tree,
+    /// Slab-top seating, no roof slab.
+    Shrub,
+    /// Level-base seating for the full-storey stepped
+    /// model (`stamp_level_standing`), slab kept as the
+    /// stair material (no ground replacement).
+    Stairs,
+}
+
+/// Stamp a wire world's tree, shrub or stair models into
+/// `layer` (built by the furniture stamper over the same
+/// `map`). Trees/shrubs stand on their tiles' floor SLAB
+/// via `snapshot_world::stamp_slab_top_standing`, with each
 /// modelled tile's coarse column replaced by the scene's own
 /// grass block (the first `t_grass` block in the map, copied
 /// verbatim — colour and texture layers travel with it), so
 /// the model stands on the same surface the surrounding
-/// ground presents. The stamper itself skips tiles the
-/// cutaway/mask aired. With `clear_tree_roofs` (the tree
-/// scene), each seated tree's treetop roof slab above it is
-/// cleared (`WireScene::tree_roof_ids` — the model is the
-/// canopy; the slab has no material and rendered as a flat
-/// green cube). Shrubs pass `false`: they carry no roof
-/// slab. Errors: a model exceeding its tile.
+/// ground presents. Stairs seat via
+/// `snapshot_world::stamp_level_standing` with no ground
+/// replacement: the stepped model spans its level and the
+/// slab keeps the stair material. The stamper itself skips
+/// tiles the cutaway/mask aired. For the tree scene, each
+/// seated tree's treetop roof slab above it is cleared
+/// (`WireScene::tree_roof_ids` — the model is the canopy;
+/// the slab has no material and rendered as a flat green
+/// cube). Errors: a model exceeding its tile.
 pub(crate) fn stamp_wire_standing_into(
     map: &mut mesher::chunk::ChunkMap,
     layer: &mut mesher::fine::FineLayer,
@@ -911,7 +933,7 @@ pub(crate) fn stamp_wire_standing_into(
     scene: &crate::frame::PropScene,
     prep: &PropPrep,
     scale: mesher::scale::WorldScale,
-    clear_tree_roofs: bool,
+    kind: WireStandingKind,
 ) -> Result<(), String> {
     // Ground replacement for the modelled tile's slab:
     // grass preferred (the surface trees/shrubs stand on
@@ -973,14 +995,26 @@ pub(crate) fn stamp_wire_standing_into(
         .filter(|p| resolve(p.furn_id).is_some())
         .map(|p| (p.x, p.y, p.level))
         .collect();
-    crate::snapshot_world::stamp_slab_top_standing(
-        map,
-        layer,
-        &scene.placements,
-        scale,
-        &resolve,
-        grass_block,
-    )
+    match kind {
+        WireStandingKind::Tree | WireStandingKind::Shrub => {
+            crate::snapshot_world::stamp_slab_top_standing(
+                map,
+                layer,
+                &scene.placements,
+                scale,
+                &resolve,
+                grass_block,
+            )
+        }
+        WireStandingKind::Stairs => crate::snapshot_world::stamp_level_standing(
+            map,
+            layer,
+            &scene.placements,
+            scale,
+            &resolve,
+            None,
+        ),
+    }
     .map_err(|e| format!("wire standing-model stamp: {e}"))?;
     // Clear each seated tree's treetop roof slab (see
     // `WireScene::tree_roof_ids`): the column builder stamps
@@ -991,7 +1025,7 @@ pub(crate) fn stamp_wire_standing_into(
     // hiding the fine model's canopy top (2026-12-08). The
     // model IS the canopy. Guarded by id: only a block whose
     // id is a tree roof id is cleared, never a real roof.
-    if clear_tree_roofs && !wire.tree_roof_ids.is_empty() {
+    if kind == WireStandingKind::Tree && !wire.tree_roof_ids.is_empty() {
         let per = scale.blocks_per_z_level.max(1);
         let slab = scale.floor_slab_blocks.min(per).max(1) as i32;
         for (x, y, level) in modelled {
@@ -1913,7 +1947,12 @@ pub fn prepare_raster_wire(
     // their fences unseated. The no-props arms below
     // survive for UNTEXURED wire worlds only (the
     // palette/gate posture: no table, no models exist).
-    if tex_ids.is_none() && wire.props.is_none() && wire.trees.is_none() && wire.shrubs.is_none() {
+    if tex_ids.is_none()
+        && wire.props.is_none()
+        && wire.trees.is_none()
+        && wire.shrubs.is_none()
+        && wire.stairs.is_none()
+    {
         // No-props arms: the full textured spec (shore +
         // blend assignments over the filtered map).
         let mut spec_opt = None;
@@ -2020,7 +2059,12 @@ pub fn prepare_raster_wire(
         Some((_, c)) => c.clone(),
         None => Default::default(),
     };
-    let color_scene = wire_color_scene(Some(props), wire.trees.as_ref(), wire.shrubs.as_ref());
+    let color_scene = wire_color_scene(
+        Some(props),
+        wire.trees.as_ref(),
+        wire.shrubs.as_ref(),
+        wire.stairs.as_ref(),
+    );
     // Lane V: with textures seated, the vehicle scene's
     // vpart materials join the base spec (merged id map +
     // state assignments) and the resolved materials stamp
@@ -2071,10 +2115,37 @@ pub fn prepare_raster_wire(
         // Unlit with props: stamp + fine-mesh.
         let mut layer = stamp_props_into(&mut filtered, &props.placements, props, &prep, scale)?;
         if let Some(trees) = &wire.trees {
-            stamp_wire_standing_into(&mut filtered, &mut layer, wire, trees, &prep, scale, true)?;
+            stamp_wire_standing_into(
+                &mut filtered,
+                &mut layer,
+                wire,
+                trees,
+                &prep,
+                scale,
+                WireStandingKind::Tree,
+            )?;
         }
         if let Some(shrubs) = &wire.shrubs {
-            stamp_wire_standing_into(&mut filtered, &mut layer, wire, shrubs, &prep, scale, false)?;
+            stamp_wire_standing_into(
+                &mut filtered,
+                &mut layer,
+                wire,
+                shrubs,
+                &prep,
+                scale,
+                WireStandingKind::Shrub,
+            )?;
+        }
+        if let Some(stairs) = &wire.stairs {
+            stamp_wire_standing_into(
+                &mut filtered,
+                &mut layer,
+                wire,
+                stairs,
+                &prep,
+                scale,
+                WireStandingKind::Stairs,
+            )?;
         }
         let (meshes, stats) = mesh_filtered_fine(&filtered, &layer, frustum);
         return Ok((meshes, stats, spec_opt));
@@ -2095,10 +2166,37 @@ pub fn prepare_raster_wire(
         .collect();
     let mut layer = stamp_props_into(&mut filtered, &kept, props, &prep, scale)?;
     if let Some(trees) = &wire.trees {
-        stamp_wire_standing_into(&mut filtered, &mut layer, wire, trees, &prep, scale, true)?;
+        stamp_wire_standing_into(
+            &mut filtered,
+            &mut layer,
+            wire,
+            trees,
+            &prep,
+            scale,
+            WireStandingKind::Tree,
+        )?;
     }
     if let Some(shrubs) = &wire.shrubs {
-        stamp_wire_standing_into(&mut filtered, &mut layer, wire, shrubs, &prep, scale, false)?;
+        stamp_wire_standing_into(
+            &mut filtered,
+            &mut layer,
+            wire,
+            shrubs,
+            &prep,
+            scale,
+            WireStandingKind::Shrub,
+        )?;
+    }
+    if let Some(stairs) = &wire.stairs {
+        stamp_wire_standing_into(
+            &mut filtered,
+            &mut layer,
+            wire,
+            stairs,
+            &prep,
+            scale,
+            WireStandingKind::Stairs,
+        )?;
     }
     let (mut meshes, stats) = mesh_filtered_fine(&filtered, &layer, frustum);
     lighting::bake_pass_meshes(&mut meshes, &lit.grid, lit.env, scale, lit.min_game_z);
@@ -2789,6 +2887,7 @@ mod fence_composition_gate {
             trees: None,
             tree_roof_ids: std::collections::HashSet::new(),
             shrubs: None,
+            stairs: None,
             vehicles: None,
             // Conditional cutaway (main): this hermetic scene
             // derives no roof cuts.
@@ -2893,6 +2992,7 @@ mod tree_top_gate {
             trees: None,
             tree_roof_ids: [1003u32].into_iter().collect(),
             shrubs: None,
+            stairs: None,
             vehicles: None,
             roof_cuts: std::collections::HashSet::new(),
             roof_cut_player_z: None,
@@ -2917,7 +3017,15 @@ mod tree_top_gate {
         let mut layer = FineLayer::new(
             scale.blocks_per_z_level as i32 * mesher::fine::FINE,
         );
-        stamp_wire_standing_into(&mut map, &mut layer, &wire, &trees, &prep, scale, true)
+        stamp_wire_standing_into(
+            &mut map,
+            &mut layer,
+            &wire,
+            &trees,
+            &prep,
+            scale,
+            WireStandingKind::Tree,
+        )
             .expect("tree stamp");
 
         assert!(

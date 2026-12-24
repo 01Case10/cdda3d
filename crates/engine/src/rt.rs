@@ -1399,14 +1399,20 @@ impl RtCacheKey {
                 })
             }),
             wire_props: args.wire.as_ref().and_then(|w| {
-                match (w.props.as_ref(), w.trees.as_ref(), w.shrubs.as_ref()) {
-                    (None, None, None) => None,
-                    (p, t, s) => {
+                match (
+                    w.props.as_ref(),
+                    w.trees.as_ref(),
+                    w.shrubs.as_ref(),
+                    w.stairs.as_ref(),
+                ) {
+                    (None, None, None, None) => None,
+                    (p, t, s, st) => {
                         use std::hash::{Hash, Hasher};
                         let mut h = std::collections::hash_map::DefaultHasher::new();
                         p.map(hash_prop_scene).hash(&mut h);
                         t.map(hash_prop_scene).hash(&mut h);
                         s.map(hash_prop_scene).hash(&mut h);
+                        st.map(hash_prop_scene).hash(&mut h);
                         Some(h.finish())
                     }
                 }
@@ -1971,6 +1977,7 @@ fn build_rt_scene(
         if wire.props.is_some()
             || wire.trees.is_some()
             || wire.shrubs.is_some()
+            || wire.stairs.is_some()
             || (args.textures.is_some() && wire.material_ids.is_some())
         {
             return build_rt_scene_wire_props(device, queue, args, wire, dispatch_cap, frustum);
@@ -2635,8 +2642,12 @@ fn build_rt_scene_wire_props(
             veh_mats.as_ref(),
         );
     }
-    let color_scene =
-        crate::scene_prep::wire_color_scene(Some(props), wire.trees.as_ref(), wire.shrubs.as_ref());
+    let color_scene = crate::scene_prep::wire_color_scene(
+        Some(props),
+        wire.trees.as_ref(),
+        wire.shrubs.as_ref(),
+        wire.stairs.as_ref(),
+    );
     let kept: Vec<crate::snapshot_world::FurniturePlacement>;
     let placements: &[crate::snapshot_world::FurniturePlacement] = match &args.lighting {
         Some(lit) => {
@@ -2674,11 +2685,10 @@ fn build_rt_scene_wire_props(
     let mut layer =
         crate::scene_prep::stamp_props_into(&mut filtered, placements, props, &prep, scale)
             .map_err(CaptureError::Device)?;
-    // Tree and shrub seating (the raster wire path's
-    // twin): the trees/shrubs stamp into the same fine
-    // layer on their tiles' level top, after the lit mask
-    // above so a tree or shrub on a masked-out tile drops
-    // with its column like any prop.
+    // Tree, shrub and stair seating (the raster wire
+    // path's twin): the models stamp into the same fine
+    // layer, after the lit mask above so a model on a
+    // masked-out tile drops with its column like any prop.
     if let Some(trees) = &wire.trees {
         crate::scene_prep::stamp_wire_standing_into(
             &mut filtered,
@@ -2687,7 +2697,7 @@ fn build_rt_scene_wire_props(
             trees,
             &prep,
             scale,
-            true,
+            crate::scene_prep::WireStandingKind::Tree,
         )
         .map_err(CaptureError::Device)?;
     }
@@ -2699,7 +2709,19 @@ fn build_rt_scene_wire_props(
             shrubs,
             &prep,
             scale,
-            false,
+            crate::scene_prep::WireStandingKind::Shrub,
+        )
+        .map_err(CaptureError::Device)?;
+    }
+    if let Some(stairs) = &wire.stairs {
+        crate::scene_prep::stamp_wire_standing_into(
+            &mut filtered,
+            &mut layer,
+            wire,
+            stairs,
+            &prep,
+            scale,
+            crate::scene_prep::WireStandingKind::Stairs,
         )
         .map_err(CaptureError::Device)?;
     }
