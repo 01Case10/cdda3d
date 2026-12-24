@@ -96,9 +96,10 @@ pub struct Vertex {
     /// vertices and for meshes that record none). A colour
     /// channel cannot carry it — the bake replaces a
     /// textured vertex's RGB with the pure light multiplier
-    /// and the shader reads that only as the emitter
-    /// ceiling — so it rides as its own attribute and the
-    /// textured fragment multiplies its diffuse term by it.
+    /// and the shader multiplies its whole textured term
+    /// (diffuse + emitter) by that — so it rides as its own
+    /// attribute and the textured fragment multiplies its
+    /// diffuse term by it separately.
     pub occ: f32,
 }
 
@@ -423,7 +424,12 @@ fn shade_fragment(input: VsOut, cutout: bool, transparent: bool) -> vec4<f32> {
     // colour can fake. Output alpha is 1.0: the marker
     // is not opacity.
     if input.color.a > 0.30 && input.color.a < 0.40 && n.y > 0.5 {
-        let base = select(texel.rgb, input.color.rgb, flat);
+        // The flat base is albedo x bake (vertex-colour
+        // contract below); the textured base takes the same
+        // bake multiplier on the texel (2026-12-23: it was
+        // the bare texel, so textured water ignored the
+        // tile's lit level exactly like textured diffuse).
+        let base = select(texel.rgb * input.color.rgb, input.color.rgb, flat);
         let v = normalize(u.camera_pos - input.world_pos);
         // Merge note (Wave 2): pre-10.3 this block used the
         // shader's fixed legacy light dir; the GI block's sun
@@ -447,19 +453,24 @@ fn shade_fragment(input: VsOut, cutout: bool, transparent: bool) -> vec4<f32> {
     // pinned presentation — neither is bypassed). Vertex-colour
     // contract (lighting::bake_pass_meshes): FLAT vertices
     // carry albedo x bake in color.rgb, so multiplying
-    // (shade + emit) by the colour caps the emitter light with
-    // the tile's baked lit factor implicitly; TEXTURED vertices
-    // carry the pure bake multiplier instead (the texel
-    // supplies the albedo), and bake_ceil below is that
-    // multiplier — it caps the emitter term per channel by
-    // exactly the factor the flat path applies. (The first cut
-    // capped by the MEAN of the fused albedo x bake colour,
-    // applying albedo and bake twice; the pool vanished over
-    // textures, and the emitter gate's textured test pins the
-    // fix.) The water branch above returns before this point —
-    // emitters do not touch water shading in v1. Count 0
-    // returns exactly 0.0, so an emitter-less frame is
-    // byte-identical to the pre-Addendum-11 frame.
+    // (shade + emit) by the colour applies the tile's baked
+    // lit factor to diffuse and emitter alike; TEXTURED
+    // vertices carry the pure bake multiplier instead (the
+    // texel supplies the albedo), and bake_ceil below is that
+    // multiplier — the textured branch multiplies its whole
+    // (shade + emit) term by it, the exact analogue of the
+    // flat path. (History: the first cut capped the emitter
+    // term by the MEAN of the fused albedo x bake colour,
+    // applying albedo and bake twice and the pool vanished
+    // over textures — the emitter gate's textured test pins
+    // that fix. The second cut capped ONLY the emitter term
+    // by the multiplier and left textured diffuse unbaked,
+    // so sheltered textured interiors rendered at full
+    // albedo at every hour — the raster_bake_diffuse_gate
+    // pins the 2026-12-23 fix; the emitter term is unchanged
+    // by it, emit * bake_ceil either way.) The water branch
+    // above returns before this point — emitters do not touch
+    // water shading in v1. Count 0 returns exactly 0.0.
     let emit = emitter_light(emitters, input.world_pos);
     if flat {
         // Flat path: the vertex colour is albedo x bake. The
@@ -476,14 +487,18 @@ fn shade_fragment(input: VsOut, cutout: bool, transparent: bool) -> vec4<f32> {
     if cutout && texel.a < 0.5 {
         discard;
     }
+    // Textured: texel (albedo) x occ x bake x (shade + emit)
+    // — docs/phase10-sky-gi.md §5.2's albedo x shade x
+    // baked_light, with the emitter inside the same bake
+    // factor the flat path applies. Alpha handling is
+    // unchanged: transparent multiplies the material alpha,
+    // opaque/cutout outputs the texel's own (the input alpha
+    // was the sky factor, consumed above).
     let bake_ceil = input.color.rgb;
     if transparent {
-        return vec4<f32>(texel.rgb * input.occ * (shade + emit * bake_ceil), texel.a * input.color.a);
+        return vec4<f32>(texel.rgb * input.occ * bake_ceil * (shade + emit), texel.a * input.color.a);
     }
-    // Textured opaque/cutout: the input alpha was the sky
-    // factor (consumed), not an opacity — the texel's own alpha
-    // is the output, as it was pre-10.3 when the factor was 1.0.
-    return vec4<f32>(texel.rgb * input.occ * (shade + emit * bake_ceil), texel.a);
+    return vec4<f32>(texel.rgb * input.occ * bake_ceil * (shade + emit), texel.a);
 }
 
 @fragment

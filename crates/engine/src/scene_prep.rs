@@ -423,6 +423,32 @@ fn mesh_filtered(
     (combined, stats)
 }
 
+/// Identity bake for the UNLIT arms (2026-12-23): a textured
+/// vertex's colour RGB is the bake multiplier the raster
+/// shader multiplies its whole textured term by (diffuse +
+/// emitter; `lighting::bake_pass_meshes` writes the real one
+/// on the lit arms). With no lighting scene seated there is
+/// no bake, so the multiplier is identity — without this the
+/// mesher's block albedo sitting in the colour would multiply
+/// the texel a second time and every unlit textured capture
+/// (the goldens included) would darken by its own albedo.
+/// Alpha is preserved (sky factor / water marker / material
+/// alpha ride it). Flat vertices are untouched.
+fn identity_bake_textured(meshes: &mut PassMeshes) {
+    for mesh in meshes.meshes.iter_mut() {
+        if mesh.layers.len() != mesh.colors.len() {
+            continue;
+        }
+        for (color, layer) in mesh.colors.iter_mut().zip(mesh.layers.iter()) {
+            if *layer != mesher::mesh::FLAT_LAYER {
+                color[0] = 1.0;
+                color[1] = 1.0;
+                color[2] = 1.0;
+            }
+        }
+    }
+}
+
 /// Phase 9 slice 2 (9.4 dispatch contract): mesh an
 /// already-filtered (and already prop-stamped) map chunk by
 /// chunk — chunks flagged `has_fine` take
@@ -1723,7 +1749,8 @@ fn prepare_raster_fine_v(
         stamp_vehicles_except(&mut filtered, v, &covered);
     }
     let layer = stamp_props_into(&mut filtered, &props.placements, props, &prep, scale)?;
-    let (meshes, stats) = mesh_filtered_fine(&filtered, &layer, frustum);
+    let (mut meshes, stats) = mesh_filtered_fine(&filtered, &layer, frustum);
+    identity_bake_textured(&mut meshes);
     Ok((meshes, stats, spec_opt))
 }
 
@@ -1756,7 +1783,8 @@ fn prepare_raster_v(
             stamp_tex_layers(&mut filtered, &spec);
             stamp_shore_tops(&mut filtered, &spec, &shore_assignments);
             stamp_blend_tops(&mut filtered, &spec, &blend_assignments);
-            let (meshes, stats) = mesh_filtered(&filtered, frustum);
+            let (mut meshes, stats) = mesh_filtered(&filtered, frustum);
+            identity_bake_textured(&mut meshes);
             Ok((meshes, stats, Some(spec)))
         }
         None => match vehicles {
@@ -1984,7 +2012,8 @@ pub fn prepare_raster_wire(
             }
         }
         let Some(lit) = lit else {
-            let (meshes, stats) = mesh_filtered(&filtered, frustum);
+            let (mut meshes, stats) = mesh_filtered(&filtered, frustum);
+            identity_bake_textured(&mut meshes);
             return Ok((meshes, stats, spec_opt));
         };
         apply_visibility_mask(&mut filtered, lit);
@@ -2147,7 +2176,8 @@ pub fn prepare_raster_wire(
                 WireStandingKind::Stairs,
             )?;
         }
-        let (meshes, stats) = mesh_filtered_fine(&filtered, &layer, frustum);
+        let (mut meshes, stats) = mesh_filtered_fine(&filtered, &layer, frustum);
+        identity_bake_textured(&mut meshes);
         return Ok((meshes, stats, spec_opt));
     };
     // Lit with props: the fixture lit-fine order — mask first,

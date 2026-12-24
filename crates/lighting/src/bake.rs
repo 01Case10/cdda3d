@@ -83,10 +83,11 @@ fn shade_rgba(
 /// with the albedo step factored out (the separation
 /// `mapping::presented_sample` documents): the factor the fused
 /// composition multiplies the albedo by, per channel. The
-/// raster shader's textured path needs exactly this as its
-/// emitter ceiling: the texel supplies the albedo, so the
-/// vertex colour must carry the multiplier alone — carrying
-/// albedo x bake instead would apply both twice.
+/// raster shader's textured path needs exactly this: the texel
+/// supplies the albedo, so the vertex colour must carry the
+/// multiplier alone (the shader multiplies diffuse + emitter
+/// by it) — carrying albedo x bake instead would apply both
+/// twice.
 fn light_multiplier(sample: LightSample, vis: Visibility, env: Environment) -> [f32; 3] {
     match vis {
         Visibility::Hidden => [0.0, 0.0, 0.0],
@@ -143,7 +144,23 @@ pub fn bake_chunk_map_with_offset<S: LightSampler + ?Sized>(
                     }
                     let (sample, _) = smoothed_tile_sample(sampler, tile);
                     let mut nb = b;
-                    nb.color = shade_rgba(b.color, sample, vis, env);
+                    nb.color = if b.tex_layers.is_some() {
+                        // Textured block: the mesher will emit
+                        // this colour on textured vertices,
+                        // whose contract is the PURE bake
+                        // multiplier (the texel supplies the
+                        // albedo; the shader multiplies diffuse
+                        // + emitter by the multiplier). The fused
+                        // albedo x bake form would apply the
+                        // albedo twice — the per-block analogue
+                        // of bake_pass_meshes' textured arm
+                        // (2026-12-23). Alpha preserved exactly
+                        // as shade_rgba does.
+                        let m = light_multiplier(sample, vis, env);
+                        [m[0], m[1], m[2], b.color[3]]
+                    } else {
+                        shade_rgba(b.color, sample, vis, env)
+                    };
                     baked.grid.set(x as usize, y as usize, z as usize, nb);
                 }
             }
@@ -266,21 +283,20 @@ pub fn bake_pass_meshes<S: LightSampler + ?Sized>(
                 // layer words alike): store the pure light
                 // multiplier, NOT shade_rgba's fused
                 // albedo x bake — the shader samples the albedo
-                // from the texture array and needs the bake
-                // alone, both as the emitter ceiling and to keep
-                // the albedo applied exactly once. Alpha is
-                // preserved exactly as shade_rgba preserves it.
+                // from the texture array and multiplies its
+                // whole textured term (diffuse + emitter) by
+                // the bake alone, keeping the albedo applied
+                // exactly once. Alpha is preserved exactly as
+                // shade_rgba preserves it.
                 let m = light_multiplier(sample, vis, env);
                 mesh.colors[i] = [m[0], m[1], m[2], albedo[3]];
                 // Fine-slope-normals §14: `tex_occlusion` is
-                // deliberately NOT folded in here. The raster
-                // shader reads a textured vertex's RGB only
-                // as the emitter ceiling, so a factor folded
-                // into the multiplier would still never reach
-                // the diffuse term (and would double-apply
-                // once the shader applies the factor itself).
-                // The array passes through this bake untouched
-                // and reaches the fragment as a vertex
+                // deliberately NOT folded in here. It is a
+                // separate factor from the bake multiplier
+                // (folding it in would also scale the emitter
+                // term, which the flat path does not do); the
+                // array passes through this bake untouched and
+                // reaches the fragment as its own vertex
                 // attribute instead.
             } else {
                 mesh.colors[i] = shade_rgba(albedo, sample, vis, env);
