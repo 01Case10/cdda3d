@@ -133,6 +133,13 @@ pub fn billboard_entities(snapshot: &proto::SnapshotT) -> Vec<FakeEntity> {
 /// fail-open case. Memory blocks are excluded: a memorized
 /// tile is not currently visible, and CDDA does not draw
 /// creatures on memorized-only tiles.
+///
+/// Black-unseen audit (2026-12-24): `seen > 0` alone is not
+/// visibility. A tile whose lit level is BLANK (Hidden) or
+/// MEMORIZED must not carry an entity even if a stale seen
+/// byte survives — the entity would leak over the black /
+/// memorized tile. When a block carries a `lit` array, only
+/// Visible lit levels count as seen here.
 fn seen_tiles(snapshot: &proto::SnapshotT) -> Option<std::collections::HashSet<[i32; 3]>> {
     let blocks = snapshot.blocks.as_ref()?;
     let mut any_seen_array = false;
@@ -150,9 +157,16 @@ fn seen_tiles(snapshot: &proto::SnapshotT) -> Option<std::collections::HashSet<[
         for ly in 0..12i32 {
             for lx in 0..12i32 {
                 let i = (ly * 12 + lx) as usize;
-                if flags.get(i).copied().unwrap_or(0) != 0 {
-                    seen.insert([o[0] + lx, o[1] + ly, o[2]]);
+                if flags.get(i).copied().unwrap_or(0) == 0 {
+                    continue;
                 }
+                if let Some(lit) = &b.lit {
+                    let level = lit.get(i).copied().unwrap_or(proto::LitLevel::BLANK);
+                    if lighting::visibility_of(level, 1) != lighting::Visibility::Visible {
+                        continue;
+                    }
+                }
+                seen.insert([o[0] + lx, o[1] + ly, o[2]]);
             }
         }
     }

@@ -26,6 +26,7 @@
 //! visibility mask.
 
 pub mod atmosphere;
+pub mod background;
 pub mod bake;
 pub mod emitters;
 pub mod fixtures;
@@ -41,6 +42,10 @@ pub mod updates;
 
 pub use atmosphere::{
     day_night_at, weather_params, DayNight, Environment, WeatherKind, WeatherParams,
+};
+pub use background::{
+    build_background_grid, classify_background, BackgroundGrid, BackgroundMode,
+    BackgroundPolicy, BackgroundUniforms, TileClass, BACKGROUND_WGSL,
 };
 pub use bake::{
     bake_chunk_map, bake_chunk_map_with_offset, bake_pass_meshes, filter_levels, shade_color,
