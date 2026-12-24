@@ -410,9 +410,13 @@ fn closest_hit(
         return;
     }
     let sky_factor = select(0.0, 1.0, (face.data.z & 32u) != 0u);
+    // Sheltered shell top (2026-12-24, SW parity): up face of a
+    // sheltered occluding cell (bit 7) clamps floor/cap to the
+    // enclosed LOW band.
+    let eff_lit = select(face.data.y, min(face.data.y, 1u), normal.z > 0.5 && (face.data.z & 128u) != 0u);
     let face_sky = select(sky_factor, 1.0, normal.z > 0.5 && (face.data.z & 64u) != 0u);
     let hemi = mix(sky_u.ground_col.xyz, sky_u.zenith.xyz, normal.z * 0.5 + 0.5);
-    let cap = lit_factor(face.data.y);
+    let cap = lit_factor(eff_lit);
     // AO shade mode (u.params.w, AoShade): 1 = RTAO, same
     // 8 fixed cosine-weighted hemisphere dirs, radius 2,
     // linear falloff, strength 0.85 as SW shade()'s
@@ -497,7 +501,7 @@ fn closest_hit(
     }
     indirect = indirect * ao;
     if (sky_factor == 0.0) {
-        let fl = lit_band_floor(face.data.y);
+        let fl = lit_band_floor(eff_lit);
         if (fl > 0.0) {
             let hemi_lum = dot(hemi, vec3<f32>(0.299, 0.587, 0.114));
             let tint = clamp(hemi / max(hemi_lum, 1e-4), vec3<f32>(0.0), vec3<f32>(2.0));

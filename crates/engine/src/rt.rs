@@ -729,6 +729,24 @@ fn apply_lit_contract(mut base: VoxelWorld, lit: &crate::frame::LightingScene) -
         }
         let mut cell = *cell;
         let tile_light = lit.grid.get(tile[0], tile[1], tile[2]);
+        // Sheltered top (2026-12-24, Joey's call): a roof covers
+        // every sheltered tile's column — explicit level above
+        // or the implicit roof_result roof — and cutaway removes
+        // it visually only, so no sheltered cell's up face is
+        // open to the sky. This retires the Nov-30 top-sun
+        // override for sheltered tiles (genuinely open tops are
+        // outside=true and already take full sky factor); the
+        // stamp_top_open column judgment still governs fake
+        // scenes with no outside data. A sheltered occluding
+        // (shell) cell additionally carries the sheltered-shell
+        // stamp so the shade clamps its up face to the enclosed
+        // LOW band instead of the shell tile's BRIGHT.
+        if !tile_light.outside {
+            cell.top_open = false;
+            if tile_light.occluding {
+                cell.sheltered_shell = true;
+            }
+        }
         match vis {
             lighting::Visibility::Memorized => {
                 cell.color = lighting::present_color(cell.color, tile_light);
@@ -2258,6 +2276,24 @@ fn lit_rewrite(
             continue; // BLANK: never enters the tree
         }
         let tile_light = lit.grid.get(tile[0], tile[1], tile[2]);
+        // Sheltered top (2026-12-24, Joey's call): a roof covers
+        // every sheltered tile's column — explicit level above
+        // or the implicit roof_result roof — and cutaway removes
+        // it visually only, so no sheltered cell's up face is
+        // open to the sky. This retires the Nov-30 top-sun
+        // override for sheltered tiles (genuinely open tops are
+        // outside=true and already take full sky factor); the
+        // stamp_top_open column judgment still governs fake
+        // scenes with no outside data. A sheltered occluding
+        // (shell) cell additionally carries the sheltered-shell
+        // stamp so the shade clamps its up face to the enclosed
+        // LOW band instead of the shell tile's BRIGHT.
+        if !tile_light.outside {
+            cell.top_open = false;
+            if tile_light.occluding {
+                cell.sheltered_shell = true;
+            }
+        }
         match vis {
             lighting::Visibility::Memorized => {
                 cell.color = lighting::present_color(cell.color, tile_light);

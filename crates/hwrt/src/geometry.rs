@@ -20,7 +20,8 @@
 //! hash map.
 
 use treebuild::world::{
-    VoxelCell, VoxelWorld, FLAG_CUTOUT, FLAG_MEMORIZED, FLAG_SKY_EXPOSED, FLAG_TOP_OPEN,
+    VoxelCell, VoxelWorld, FLAG_CUTOUT, FLAG_MEMORIZED, FLAG_SHELTERED_SHELL, FLAG_SKY_EXPOSED,
+    FLAG_TOP_OPEN,
     FLAG_TRANSPARENT, LIT_BLANK, LIT_MEMORIZED,
 };
 
@@ -316,7 +317,12 @@ fn extract_world(world: &VoxelWorld, coarse: &VoxelWorld, cell_size: f32, out: &
                     } else {
                         0
                     }
-                    | if cell.top_open { FLAG_TOP_OPEN } else { 0 },
+                    | if cell.top_open { FLAG_TOP_OPEN } else { 0 }
+                    | if cell.sheltered_shell {
+                        FLAG_SHELTERED_SHELL
+                    } else {
+                        0
+                    },
                 cell: *pos,
                 cell_min: [
                     pos[0] as f32 * cell_size,

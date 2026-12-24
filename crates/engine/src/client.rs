@@ -269,7 +269,8 @@ impl LiveWorld {
             &crate::wire::palette_resolver(defs),
             self.props_table.as_deref(),
         );
-        let lighting = crate::frame::LightingScene::from_snapshot(snap, scene.min_game_z);
+        let lighting =
+            crate::frame::LightingScene::from_snapshot_with_defs(snap, scene.min_game_z, defs);
         Some(scene.with_companions(self.environment(), Some(lighting)))
     }
 

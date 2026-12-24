@@ -1103,6 +1103,15 @@ fn shade(ro: vec3<f32>, rd: vec3<f32>, h: Hit) -> vec3<f32> {
     //   interior is no longer multiplied down by its own
     //   ceiling.
     let sky_factor = select(0.0, 1.0, (e.flags & 32u) != 0u);
+    // Sheltered shell top (2026-12-24): an up face of a
+    // sheltered occluding cell (FLAG_SHELTERED_SHELL, bit 7)
+    // sits under the roof the cutaway removed visually; its
+    // tile lit is the shell's sunlit-exterior BRIGHT, so the
+    // interior floor and cap clamp to the enclosed LOW band
+    // (lit 1) — the room's tile light, matching the raster
+    // bake's enclosed-ambient rule. Side faces keep the tile
+    // verdict.
+    let eff_lit = select(e.lit, min(e.lit, 1u), n.z > 0.5 && (e.flags & 128u) != 0u);
     // Top-face sun override (2026-11-30, Joey's call): a cell
     // whose up face is open to the sky (FLAG_TOP_OPEN, bit 6 --
     // the highest occupied cell of its column in the unfiltered
@@ -1116,7 +1125,7 @@ fn shade(ro: vec3<f32>, rd: vec3<f32>, h: Hit) -> vec3<f32> {
     // interior floor, cap) keeps the tile verdict.
     let face_sky = select(sky_factor, 1.0, n.z > 0.5 && (e.flags & 64u) != 0u);
     let hemi = mix(sky_u.ground_col.xyz, sky_u.zenith.xyz, n.z * 0.5 + 0.5);
-    let cap = lit_factor(e.lit);
+    let cap = lit_factor(eff_lit);
     // AO, computed up front because Option B scopes it to the
     // indirect term below. u.ao_mode (AoShade): 1 = RTAO,
     // 8 fixed hemisphere rays, per-pixel gradient, 2-cell
@@ -1196,7 +1205,7 @@ fn shade(ro: vec3<f32>, rd: vec3<f32>, h: Hit) -> vec3<f32> {
     // per-channel max AFTER AO, so the floor is a guarantee,
     // not another factor AO can multiply away.
     if sky_factor == 0.0 {
-        let fl = lit_band_floor(e.lit);
+        let fl = lit_band_floor(eff_lit);
         if fl > 0.0 {
             let hemi_lum = dot(hemi, vec3<f32>(0.299, 0.587, 0.114));
             let tint = clamp(hemi / max(hemi_lum, 1e-4), vec3<f32>(0.0, 0.0, 0.0), vec3<f32>(2.0, 2.0, 2.0));
