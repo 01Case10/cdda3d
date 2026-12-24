@@ -1,0 +1,602 @@
+[
+ {
+  "id": "overlay_female_wielded_aketon_hood_canvas",
+  "fg": "scarf_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_aketon_hood_wool",
+  "fg": "scarf_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_altered_phone",
+  "fg": "toaster_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_american_flag",
+  "fg": "towel_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_blanket",
+  "fg": "towel_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_blanket_weighted",
+  "fg": "towel_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_blindfold",
+  "fg": "scarf_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_blindfold_duct",
+  "fg": "scarf_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_blindfold_duct_up",
+  "fg": "scarf_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_blindfold_up",
+  "fg": "scarf_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_can_opener",
+  "fg": "hand_crank_charger_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_cape_sci_fi",
+  "fg": "holo_cloak_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_clay_dutch_oven",
+  "fg": "pot_canning_clay_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_cowl_wool",
+  "fg": "scarf_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_divemask_full_modular",
+  "fg": "mask_h20survivor_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_divemask_full_scuba_notready",
+  "fg": "mask_h20survivor_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_down_blanket",
+  "fg": "towel_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_face_veil",
+  "fg": "scarf_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_fur_blanket",
+  "fg": "towel_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_gambeson_hood",
+  "fg": "scarf_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_ghost_robe_sheet",
+  "fg": "towel_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_gift_card",
+  "fg": "cash_card_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_grass_blanket",
+  "fg": "towel_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_grass_keffiyeh",
+  "fg": "scarf_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_grass_sheet",
+  "fg": "towel_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_headscarf",
+  "fg": "scarf_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_helmet_football",
+  "fg": "helmet_motor_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_helmet_scavenger_xs",
+  "fg": "mask_gas_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_id_LIXA",
+  "fg": "id_science_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_id_LIXA_2",
+  "fg": "id_science_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_id_LIXA_jason",
+  "fg": "id_science_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_id_LIXA_kai_mei",
+  "fg": "id_science_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_id_LIXA_najma",
+  "fg": "id_science_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_id_LIXA_rich",
+  "fg": "id_science_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_imperfect_doll_complete",
+  "fg": "talking_doll_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_keffiyeh",
+  "fg": "scarf_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_makeshift_blindfold",
+  "fg": "scarf_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_makeshift_blindfold_up",
+  "fg": "scarf_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_marloss_scarf",
+  "fg": "scarf_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_mask_dust",
+  "fg": "scarf_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_mask_rioter",
+  "fg": "scarf_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_national_flag",
+  "fg": "towel_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_pressure_tank",
+  "fg": "oxygen_tank_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_pride_flag",
+  "fg": "towel_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_quilt",
+  "fg": "towel_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_quilt_patchwork",
+  "fg": "towel_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_rack_test_tube",
+  "fg": "plastic_chunk_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_rack_test_tube_micro",
+  "fg": "plastic_chunk_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_santa_beard",
+  "fg": "scarf_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_sheet",
+  "fg": "towel_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_sleeping_bag",
+  "fg": "towel_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_sleeping_bag_fur",
+  "fg": "towel_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_sleeping_bag_fur_roll",
+  "fg": "towel_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_sleeping_bag_improvised",
+  "fg": "towel_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_sleeping_bag_roll",
+  "fg": "towel_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_snuggie",
+  "fg": "towel_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_state_flag",
+  "fg": "towel_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_steel_grille",
+  "fg": "lc_link_sheet_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_stopcock",
+  "fg": "plastic_chunk_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_tac_fullhelmet",
+  "fg": "helmet_motor_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_tac_helmet",
+  "fg": "helmet_motor_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_tarp",
+  "fg": "towel_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_tattered_garment",
+  "fg": "cotton_patchwork_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_tinyweldtank",
+  "fg": "pressurized_canister_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_veil_wedding",
+  "fg": "scarf_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_waterproof_camera_case",
+  "fg": "camera_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_xl_aketon_hood_canvas",
+  "fg": "scarf_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_xl_aketon_hood_nylon",
+  "fg": "scarf_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_xl_aketon_hood_wool",
+  "fg": "scarf_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_xl_gambeson_hood",
+  "fg": "scarf_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_xl_helmet_scavenger",
+  "fg": "mask_gas_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_xs_aketon_hood_canvas",
+  "fg": "scarf_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_xs_aketon_hood_nylon",
+  "fg": "scarf_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_xs_aketon_hood_wool",
+  "fg": "scarf_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_xs_gambeson_hood",
+  "fg": "scarf_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_aketon_hood_canvas",
+  "fg": "scarf_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_aketon_hood_wool",
+  "fg": "scarf_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_altered_phone",
+  "fg": "toaster_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_american_flag",
+  "fg": "towel_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_blanket",
+  "fg": "towel_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_blanket_weighted",
+  "fg": "towel_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_blindfold",
+  "fg": "scarf_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_blindfold_duct",
+  "fg": "scarf_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_blindfold_duct_up",
+  "fg": "scarf_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_blindfold_up",
+  "fg": "scarf_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_can_opener",
+  "fg": "hand_crank_charger_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_cape_sci_fi",
+  "fg": "holo_cloak_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_clay_dutch_oven",
+  "fg": "pot_canning_clay_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_cowl_wool",
+  "fg": "scarf_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_divemask_full_modular",
+  "fg": "mask_h20survivor_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_divemask_full_scuba_notready",
+  "fg": "mask_h20survivor_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_down_blanket",
+  "fg": "towel_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_face_veil",
+  "fg": "scarf_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_fur_blanket",
+  "fg": "towel_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_gambeson_hood",
+  "fg": "scarf_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_ghost_robe_sheet",
+  "fg": "towel_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_gift_card",
+  "fg": "cash_card_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_grass_blanket",
+  "fg": "towel_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_grass_keffiyeh",
+  "fg": "scarf_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_grass_sheet",
+  "fg": "towel_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_headscarf",
+  "fg": "scarf_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_helmet_football",
+  "fg": "helmet_motor_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_helmet_scavenger_xs",
+  "fg": "mask_gas_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_id_LIXA",
+  "fg": "id_science_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_id_LIXA_2",
+  "fg": "id_science_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_id_LIXA_jason",
+  "fg": "id_science_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_id_LIXA_kai_mei",
+  "fg": "id_science_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_id_LIXA_najma",
+  "fg": "id_science_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_id_LIXA_rich",
+  "fg": "id_science_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_imperfect_doll_complete",
+  "fg": "talking_doll_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_keffiyeh",
+  "fg": "scarf_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_makeshift_blindfold",
+  "fg": "scarf_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_makeshift_blindfold_up",
+  "fg": "scarf_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_marloss_scarf",
+  "fg": "scarf_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_mask_dust",
+  "fg": "scarf_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_mask_rioter",
+  "fg": "scarf_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_national_flag",
+  "fg": "towel_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_pressure_tank",
+  "fg": "oxygen_tank_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_pride_flag",
+  "fg": "towel_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_quilt",
+  "fg": "towel_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_quilt_patchwork",
+  "fg": "towel_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_rack_test_tube",
+  "fg": "plastic_chunk_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_rack_test_tube_micro",
+  "fg": "plastic_chunk_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_santa_beard",
+  "fg": "scarf_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_sheet",
+  "fg": "towel_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_sleeping_bag",
+  "fg": "towel_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_sleeping_bag_fur",
+  "fg": "towel_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_sleeping_bag_fur_roll",
+  "fg": "towel_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_sleeping_bag_improvised",
+  "fg": "towel_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_sleeping_bag_roll",
+  "fg": "towel_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_snuggie",
+  "fg": "towel_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_state_flag",
+  "fg": "towel_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_steel_grille",
+  "fg": "lc_link_sheet_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_stopcock",
+  "fg": "plastic_chunk_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_tac_fullhelmet",
+  "fg": "helmet_motor_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_tac_helmet",
+  "fg": "helmet_motor_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_tarp",
+  "fg": "towel_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_tattered_garment",
+  "fg": "cotton_patchwork_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_tinyweldtank",
+  "fg": "pressurized_canister_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_veil_wedding",
+  "fg": "scarf_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_waterproof_camera_case",
+  "fg": "camera_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_xl_aketon_hood_canvas",
+  "fg": "scarf_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_xl_aketon_hood_nylon",
+  "fg": "scarf_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_xl_aketon_hood_wool",
+  "fg": "scarf_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_xl_gambeson_hood",
+  "fg": "scarf_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_xl_helmet_scavenger",
+  "fg": "mask_gas_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_xs_aketon_hood_canvas",
+  "fg": "scarf_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_xs_aketon_hood_nylon",
+  "fg": "scarf_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_xs_aketon_hood_wool",
+  "fg": "scarf_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_xs_gambeson_hood",
+  "fg": "scarf_wielded"
+ }
+]

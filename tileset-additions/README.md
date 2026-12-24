@@ -54,17 +54,31 @@ python3 tileset-additions/overlay_audit.py --gate
 ```
 
 The audit gate asserts: every wearable item direct-resolves
-worn (both genders), every gun/weapon direct-resolves wielded
-(both genders), and every CDDA-resolving item (worn wearable /
-wielded all) direct-resolves in sim form. It fails on the
-pre-completion pack.
+worn (both genders), every gun/weapon/tool direct-resolves
+wielded (both genders), and every CDDA-resolving item (worn
+wearable / wielded all) direct-resolves in sim form. It fails
+on the pre-tools-drive pack.
+
+## Tools drive (2026-12-24)
+
+The 870 tools with no wielded overlay, classified by
+`classify_tools.py` into `inputs/tools_missing*.json`:
+filtered ground-sprite-in-hand (ground art + volume <=2.5 L +
+sprite bbox <=24px, aspect <=2.2, height >=7, flat-and-large
+excluded), garment-from-own-worn-art, family templates
+(`tools_common.py`), and degenerate (huge/machine/bot/anvil/
+barrel — template shrunk at torso, flagged in the drive
+report). Four deterministic batch generators
+`draw_tools_{a,b,c,d}.py` with per-item overrides emit
+`overlay/wielded/tools_{a,b,c,d}/`; `generate_tools_fixpoint.py`
+materializes looks_like aliases for non-tools whose chain now
+resolves through tools art. Result: tools wielded
+1,228/1,228 both genders, sim-direct == CDDA resolution for
+all wielded items.
 
 ## Remainder (named, not dropped)
 
-Tools wielded and all-other-items wielded still have truly
-missing art beyond the CDDA-resolution set (see audit report).
-A mechanical ground-sprite-in-hand derivation was sample-tested
-and rejected as a blanket rule: small hand tools read fine,
-large/flat items look like held billboards. Plan: filtered
-mechanical derivation for small items with ground art, then
-template batches by family for the rest — Joey's call.
+All-other-items wielded (non-tool) still has truly missing
+art beyond the CDDA-resolution set (7,680 of 9,912 after the
+tools drive). Same filtered-derivation + template-batch
+approach applies if Joey calls it.

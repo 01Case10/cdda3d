@@ -12,7 +12,7 @@ Usage:
 
 --gate asserts the overlay-completion contract and exits nonzero on
 failure: every wearable item direct-resolves worn (both genders),
-every gun/weapon direct-resolves wielded (both genders), and every
+every gun/weapon/tool direct-resolves wielded (both genders), and every
 item CDDA would resolve (worn wearable / wielded all) direct-
 resolves in the sim form. It fails on the pre-completion pack.
 """
@@ -114,7 +114,8 @@ def main():
         fails = []
         for label, subset, kind in [("wearable worn", wearable, "worn"),
                                     ("guns wielded", guns, "wielded"),
-                                    ("weapons wielded", weapons, "wielded")]:
+                                    ("weapons wielded", weapons, "wielded"),
+                                    ("tools wielded", tools, "wielded")]:
             for gender in ("male", "female"):
                 miss = [x["string_id"] for x in subset
                         if not a.direct(x["string_id"], kind, gender)]

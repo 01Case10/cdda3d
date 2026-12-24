@@ -1,0 +1,3372 @@
+[
+ {
+  "sid": "drum_percussion_primitive",
+  "name": "primitive drum, percussion",
+  "vol": 56629,
+  "cat": "tools",
+  "color": "white",
+  "materials": null,
+  "ground": null,
+  "worn": false,
+  "family": "instrument",
+  "mechanism": "degenerate"
+ },
+ {
+  "sid": "e_handcuffs",
+  "name": "electronic handcuffs",
+  "vol": 500,
+  "cat": null,
+  "color": "white",
+  "materials": [
+   "plastic",
+   "steel"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "kit",
+  "mechanism": "template"
+ },
+ {
+  "sid": "eink_tablet_pc",
+  "name": "e-ink tablet PC",
+  "vol": 137,
+  "cat": null,
+  "color": "blue",
+  "materials": null,
+  "ground": "eink_tablet_pc",
+  "worn": false,
+  "family": "flat",
+  "ground_bbox": [
+   8,
+   11
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "eink_tablet_pc_on",
+  "name": "e-ink tablet PC (on)",
+  "vol": 137,
+  "cat": null,
+  "color": "blue",
+  "materials": null,
+  "ground": null,
+  "worn": false,
+  "family": "flat",
+  "mechanism": "template"
+ },
+ {
+  "sid": "elec_chainsaw_cord_off",
+  "name": "corded electric chainsaw (off)",
+  "vol": 2500,
+  "cat": null,
+  "color": "red",
+  "materials": [
+   "steel",
+   "plastic"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "saw_drill",
+  "mechanism": "template"
+ },
+ {
+  "sid": "elec_chainsaw_cord_on",
+  "name": "corded electric chainsaw (on)",
+  "vol": 2500,
+  "cat": null,
+  "color": "red",
+  "materials": [
+   "steel",
+   "plastic"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "saw_drill",
+  "mechanism": "template"
+ },
+ {
+  "sid": "elec_chainsaw_off",
+  "name": "electric chainsaw (off)",
+  "vol": 2500,
+  "cat": null,
+  "color": "red",
+  "materials": [
+   "steel",
+   "plastic"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "saw_drill",
+  "mechanism": "template"
+ },
+ {
+  "sid": "elec_chainsaw_on",
+  "name": "electric chainsaw (on)",
+  "vol": 2500,
+  "cat": null,
+  "color": "red",
+  "materials": [
+   "steel",
+   "plastic"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "saw_drill",
+  "mechanism": "template"
+ },
+ {
+  "sid": "elec_hairtrimmer",
+  "name": "electric hair trimmer",
+  "vol": 191,
+  "cat": null,
+  "color": "yellow",
+  "materials": [
+   "plastic",
+   "aluminum"
+  ],
+  "ground": "elec_hairtrimmer",
+  "worn": false,
+  "family": "small",
+  "ground_bbox": [
+   9,
+   4
+  ],
+  "mechanism": "template"
+ },
+ {
+  "sid": "elec_shears",
+  "name": "electric shears",
+  "vol": 1200,
+  "cat": null,
+  "color": "dark_gray",
+  "materials": [
+   "plastic",
+   "steel"
+  ],
+  "ground": "elec_shears",
+  "worn": false,
+  "family": "saw_drill",
+  "ground_bbox": [
+   13,
+   11
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "electric_blanket",
+  "name": "electric blanket",
+  "vol": 2500,
+  "cat": null,
+  "color": "brown",
+  "materials": [
+   "nylon"
+  ],
+  "ground": "electric_blanket",
+  "worn": true,
+  "family": "flat",
+  "mechanism": "template"
+ },
+ {
+  "sid": "electric_blanket_on",
+  "name": "electric blanket (on)",
+  "vol": 2500,
+  "cat": null,
+  "color": "brown",
+  "materials": [
+   "nylon"
+  ],
+  "ground": null,
+  "worn": true,
+  "family": "flat",
+  "mechanism": "template"
+ },
+ {
+  "sid": "electric_lantern",
+  "name": "electric lantern (off)",
+  "vol": 1527,
+  "cat": null,
+  "color": "green",
+  "materials": [
+   "plastic"
+  ],
+  "ground": "electric_lantern",
+  "worn": false,
+  "family": "lamp",
+  "ground_bbox": [
+   10,
+   18
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "electric_lantern_on",
+  "name": "electric lantern (on)",
+  "vol": 1527,
+  "cat": null,
+  "color": "green",
+  "materials": [
+   "plastic"
+  ],
+  "ground": "electric_lantern_on",
+  "worn": false,
+  "family": "lamp",
+  "ground_bbox": [
+   14,
+   18
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "electric_lighter",
+  "name": "electric lighter",
+  "vol": 57,
+  "cat": null,
+  "color": "blue",
+  "materials": [
+   "plastic",
+   "zinc"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "lamp",
+  "mechanism": "template"
+ },
+ {
+  "sid": "electric_masonrysaw_off",
+  "name": "electric masonry saw (off)",
+  "vol": 2500,
+  "cat": null,
+  "color": "blue",
+  "materials": [
+   "steel",
+   "plastic"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "saw_drill",
+  "mechanism": "template"
+ },
+ {
+  "sid": "electric_masonrysaw_on",
+  "name": "electric masonry saw (on)",
+  "vol": 2500,
+  "cat": null,
+  "color": "blue",
+  "materials": [
+   "steel",
+   "plastic"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "saw_drill",
+  "mechanism": "template"
+ },
+ {
+  "sid": "electrohack",
+  "name": "electrohack",
+  "vol": 478,
+  "cat": "tools",
+  "color": "green",
+  "materials": [
+   "plastic",
+   "aluminum"
+  ],
+  "ground": "electrohack",
+  "worn": false,
+  "family": "kit",
+  "ground_bbox": [
+   11,
+   13
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "electrolysis_kit",
+  "name": "electrolysis kit",
+  "vol": 250,
+  "cat": null,
+  "color": null,
+  "materials": [
+   "steel",
+   "copper",
+   "plastic"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "kit",
+  "mechanism": "template"
+ },
+ {
+  "sid": "electrolyzer_makeshift",
+  "name": "makeshift water electrolyzer",
+  "vol": 90000,
+  "cat": null,
+  "color": "light_gray",
+  "materials": [
+   "steel"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "machine",
+  "mechanism": "degenerate"
+ },
+ {
+  "sid": "emergency_lockpick",
+  "name": "rudimentary lockpick",
+  "vol": 5,
+  "cat": null,
+  "color": "dark_gray",
+  "materials": [
+   "steel"
+  ],
+  "ground": "emergency_lockpick",
+  "worn": false,
+  "family": "key",
+  "ground_bbox": [
+   10,
+   12
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "emf_detector",
+  "name": "EMF detector (off)",
+  "vol": 355,
+  "cat": null,
+  "color": "yellow",
+  "materials": [
+   "plastic",
+   "aluminum"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "device",
+  "mechanism": "template"
+ },
+ {
+  "sid": "emf_detector_on",
+  "name": "EMF detector (on)",
+  "vol": 355,
+  "cat": null,
+  "color": "yellow",
+  "materials": [
+   "plastic",
+   "aluminum"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "device",
+  "mechanism": "template"
+ },
+ {
+  "sid": "engineering_engine_kit",
+  "name": "Stirling engine kit",
+  "vol": 1500,
+  "cat": null,
+  "color": "light_green",
+  "materials": [
+   "steel",
+   "glass"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "kit",
+  "mechanism": "template"
+ },
+ {
+  "sid": "engineering_makerspace_kit",
+  "name": "makerspace kit for STEM",
+  "vol": 1500,
+  "cat": null,
+  "color": "dark_gray",
+  "materials": [
+   "steel",
+   "plastic"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "kit",
+  "mechanism": "template"
+ },
+ {
+  "sid": "engineering_robotics_kit",
+  "name": "robotics kit for young learners",
+  "vol": 1500,
+  "cat": null,
+  "color": "dark_gray",
+  "materials": [
+   "plastic"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "kit",
+  "mechanism": "template"
+ },
+ {
+  "sid": "enhanced_nvg",
+  "name": "enhanced night vision goggles",
+  "vol": 1400,
+  "cat": "armor",
+  "color": "dark_gray",
+  "materials": [
+   "plastic",
+   "steel",
+   "glass"
+  ],
+  "ground": null,
+  "worn": true,
+  "family": "glasses",
+  "mechanism": "template"
+ },
+ {
+  "sid": "enhanced_nvg_on",
+  "name": "enhanced night vision goggles (on)",
+  "vol": 1400,
+  "cat": "armor",
+  "color": "dark_gray",
+  "materials": [
+   "plastic",
+   "steel",
+   "glass"
+  ],
+  "ground": null,
+  "worn": true,
+  "family": "glasses",
+  "mechanism": "template"
+ },
+ {
+  "sid": "epoxy_chunk",
+  "name": "epoxy chunk",
+  "vol": 100,
+  "cat": "spare_parts",
+  "color": "light_blue",
+  "materials": [
+   "epoxy"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "small",
+  "mechanism": "template"
+ },
+ {
+  "sid": "esbit_stove",
+  "name": "hexamine stove",
+  "vol": 147,
+  "cat": null,
+  "color": "light_gray",
+  "materials": [
+   "aluminum"
+  ],
+  "ground": "esbit_stove",
+  "worn": false,
+  "family": "machine",
+  "ground_bbox": [
+   17,
+   17
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "escape_stone",
+  "name": "portable portal",
+  "vol": 250,
+  "cat": null,
+  "color": "magenta",
+  "materials": null,
+  "ground": null,
+  "worn": false,
+  "family": "garment",
+  "mechanism": "template"
+ },
+ {
+  "sid": "etched_skull",
+  "name": "etched human skull",
+  "vol": 750,
+  "cat": null,
+  "color": "white",
+  "materials": [
+   "bone"
+  ],
+  "ground": "etched_skull",
+  "worn": false,
+  "family": "kit",
+  "ground_bbox": [
+   6,
+   7
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "exodii_digger",
+  "name": "sapper",
+  "vol": 2000,
+  "cat": null,
+  "color": "yellow",
+  "materials": [
+   "ch_steel",
+   "ceramic"
+  ],
+  "ground": "circsaw_off",
+  "worn": false,
+  "family": "kit",
+  "ground_bbox": [
+   18,
+   17
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "extension_cable",
+  "name": "extension cord",
+  "vol": 1200,
+  "cat": "tools",
+  "color": "light_blue",
+  "materials": [
+   "copper",
+   "plastic"
+  ],
+  "ground": "extension_cable",
+  "worn": false,
+  "family": "kit",
+  "ground_bbox": [
+   14,
+   10
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "extinguisher",
+  "name": "large fire extinguisher",
+  "vol": 20000,
+  "cat": null,
+  "color": "red",
+  "materials": [
+   "steel"
+  ],
+  "ground": "extinguisher",
+  "worn": false,
+  "family": "machine",
+  "mechanism": "template"
+ },
+ {
+  "sid": "fake_anvil",
+  "name": "anvil",
+  "vol": 1,
+  "cat": null,
+  "color": "red",
+  "materials": null,
+  "ground": null,
+  "worn": false,
+  "family": "anvil",
+  "mechanism": "degenerate"
+ },
+ {
+  "sid": "fake_anvil_heavy",
+  "name": "heavy anvil",
+  "vol": 1,
+  "cat": null,
+  "color": "red",
+  "materials": null,
+  "ground": null,
+  "worn": false,
+  "family": "anvil",
+  "mechanism": "degenerate"
+ },
+ {
+  "sid": "fake_arc_furnace",
+  "name": "arc furnace",
+  "vol": 1,
+  "cat": null,
+  "color": "red",
+  "materials": null,
+  "ground": null,
+  "worn": false,
+  "family": "small",
+  "mechanism": "template"
+ },
+ {
+  "sid": "fake_beverly_shear",
+  "name": "Beverly shear",
+  "vol": 1,
+  "cat": null,
+  "color": "red",
+  "materials": null,
+  "ground": null,
+  "worn": false,
+  "family": "saw_drill",
+  "mechanism": "template"
+ },
+ {
+  "sid": "fake_burrowing",
+  "name": "fake item",
+  "vol": 1,
+  "cat": null,
+  "color": "red",
+  "materials": null,
+  "ground": null,
+  "worn": false,
+  "family": "small",
+  "mechanism": "template"
+ },
+ {
+  "sid": "fake_butcher_rack",
+  "name": "fake butcher rack (pseudo item)",
+  "vol": 1,
+  "cat": null,
+  "color": "dark_gray",
+  "materials": null,
+  "ground": null,
+  "worn": false,
+  "family": "small",
+  "mechanism": "template"
+ },
+ {
+  "sid": "fake_char_kiln",
+  "name": "basecamp kiln",
+  "vol": 1,
+  "cat": null,
+  "color": "red",
+  "materials": null,
+  "ground": null,
+  "worn": false,
+  "family": "machine",
+  "mechanism": "template"
+ },
+ {
+  "sid": "fake_char_smoker",
+  "name": "basecamp charcoal smoker",
+  "vol": 1,
+  "cat": null,
+  "color": "red",
+  "materials": null,
+  "ground": null,
+  "worn": false,
+  "family": "small",
+  "mechanism": "template"
+ },
+ {
+  "sid": "fake_clay_kiln",
+  "name": "basecamp clay kiln",
+  "vol": 1,
+  "cat": null,
+  "color": "red",
+  "materials": null,
+  "ground": null,
+  "worn": false,
+  "family": "machine",
+  "mechanism": "template"
+ },
+ {
+  "sid": "fake_crafting_tool",
+  "name": "fake crafting tool",
+  "vol": 1,
+  "cat": null,
+  "color": "red",
+  "materials": null,
+  "ground": null,
+  "worn": false,
+  "family": "small",
+  "mechanism": "template"
+ },
+ {
+  "sid": "fake_digester_tank",
+  "name": "small anaerobic digester tank",
+  "vol": 1,
+  "cat": null,
+  "color": "red",
+  "materials": null,
+  "ground": null,
+  "worn": false,
+  "family": "canister",
+  "mechanism": "template"
+ },
+ {
+  "sid": "fake_drop_hammer",
+  "name": "basecamp drop hammer",
+  "vol": 1,
+  "cat": null,
+  "color": "red",
+  "materials": null,
+  "ground": null,
+  "worn": false,
+  "family": "handtool",
+  "mechanism": "template"
+ },
+ {
+  "sid": "fake_fireplace",
+  "name": "basecamp fireplace",
+  "vol": 1,
+  "cat": null,
+  "color": "red",
+  "materials": null,
+  "ground": null,
+  "worn": false,
+  "family": "small",
+  "mechanism": "template"
+ },
+ {
+  "sid": "fake_firestarter",
+  "name": "bionic firestarter",
+  "vol": 1,
+  "cat": null,
+  "color": "red",
+  "materials": null,
+  "ground": null,
+  "worn": false,
+  "family": "small",
+  "mechanism": "template"
+ },
+ {
+  "sid": "fake_forge",
+  "name": "basecamp forge",
+  "vol": 8000,
+  "cat": null,
+  "color": "dark_gray",
+  "materials": [
+   "steel"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "machine",
+  "mechanism": "template"
+ },
+ {
+  "sid": "fake_goggles",
+  "name": "fake item",
+  "vol": 1,
+  "cat": null,
+  "color": "red",
+  "materials": null,
+  "ground": null,
+  "worn": false,
+  "family": "glasses",
+  "mechanism": "template"
+ },
+ {
+  "sid": "fake_lift_heavy",
+  "name": "heavy-duty hoist",
+  "vol": 1,
+  "cat": null,
+  "color": "red",
+  "materials": null,
+  "ground": null,
+  "worn": false,
+  "family": "small",
+  "mechanism": "template"
+ },
+ {
+  "sid": "fake_lift_light",
+  "name": "light hoist",
+  "vol": 1,
+  "cat": null,
+  "color": "red",
+  "materials": null,
+  "ground": null,
+  "worn": false,
+  "family": "lamp",
+  "mechanism": "template"
+ },
+ {
+  "sid": "fake_lift_medium",
+  "name": "sturdy hoist",
+  "vol": 1,
+  "cat": null,
+  "color": "red",
+  "materials": null,
+  "ground": null,
+  "worn": false,
+  "family": "small",
+  "mechanism": "template"
+ },
+ {
+  "sid": "fake_power_tool",
+  "name": "fake power tool",
+  "vol": 1,
+  "cat": null,
+  "color": "red",
+  "materials": null,
+  "ground": null,
+  "worn": false,
+  "family": "small",
+  "mechanism": "template"
+ },
+ {
+  "sid": "fake_radio",
+  "name": "bionic radio",
+  "vol": 1,
+  "cat": null,
+  "color": "red",
+  "materials": null,
+  "ground": null,
+  "worn": false,
+  "family": "device",
+  "mechanism": "template"
+ },
+ {
+  "sid": "fake_razor",
+  "name": "bionic razor",
+  "vol": 1,
+  "cat": null,
+  "color": "red",
+  "materials": null,
+  "ground": null,
+  "worn": false,
+  "family": "blade",
+  "mechanism": "template"
+ },
+ {
+  "sid": "fake_sharp_metal_wreckage",
+  "name": "sharp piece of wreckage",
+  "vol": 1,
+  "cat": null,
+  "color": "red",
+  "materials": null,
+  "ground": null,
+  "worn": false,
+  "family": "instrument",
+  "mechanism": "template"
+ },
+ {
+  "sid": "fake_stove",
+  "name": "basecamp stove",
+  "vol": 1,
+  "cat": null,
+  "color": "red",
+  "materials": null,
+  "ground": null,
+  "worn": false,
+  "family": "machine",
+  "mechanism": "template"
+ },
+ {
+  "sid": "fake_tire_changer",
+  "name": "tire changer",
+  "vol": 1,
+  "cat": null,
+  "color": "red",
+  "materials": null,
+  "ground": null,
+  "worn": false,
+  "family": "wheel",
+  "mechanism": "template"
+ },
+ {
+  "sid": "fake_woodstove",
+  "name": "basecamp stove",
+  "vol": 1,
+  "cat": null,
+  "color": "red",
+  "materials": null,
+  "ground": null,
+  "worn": false,
+  "family": "machine",
+  "mechanism": "template"
+ },
+ {
+  "sid": "fan",
+  "name": "desk fan",
+  "vol": 19265,
+  "cat": null,
+  "color": "light_gray",
+  "materials": [
+   "aluminum",
+   "plastic"
+  ],
+  "ground": "fan",
+  "worn": false,
+  "family": "machine",
+  "mechanism": "template"
+ },
+ {
+  "sid": "fanning_mill",
+  "name": "fanning mill",
+  "vol": 75000,
+  "cat": null,
+  "color": "brown",
+  "materials": [
+   "wood"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "machine",
+  "mechanism": "degenerate"
+ },
+ {
+  "sid": "fc_hairpin",
+  "name": "fancy hairpin",
+  "vol": 1,
+  "cat": "clothing",
+  "color": "pink",
+  "materials": [
+   "plastic"
+  ],
+  "ground": "hairpin_filler",
+  "worn": false,
+  "family": "garment",
+  "ground_bbox": [
+   14,
+   10
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "fedora",
+  "name": "fedora",
+  "vol": 1750,
+  "cat": "clothing",
+  "color": "brown",
+  "materials": [
+   "leather"
+  ],
+  "ground": null,
+  "worn": true,
+  "family": "garment",
+  "mechanism": "garment_worn"
+ },
+ {
+  "sid": "feeding_kit",
+  "name": "feeding kit",
+  "vol": 250,
+  "cat": null,
+  "color": "red",
+  "materials": [
+   "plastic",
+   "steel"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "kit",
+  "mechanism": "template"
+ },
+ {
+  "sid": "fiber_mat",
+  "name": "fiber mat",
+  "vol": 2500,
+  "cat": null,
+  "color": "yellow",
+  "materials": [
+   "veggy"
+  ],
+  "ground": "fiber_mat",
+  "worn": false,
+  "family": "flat",
+  "mechanism": "template"
+ },
+ {
+  "sid": "filter_paper_qualitative",
+  "name": "qualitative filter paper",
+  "vol": 25,
+  "cat": null,
+  "color": "dark_gray",
+  "materials": [
+   "paper"
+  ],
+  "ground": "paper",
+  "worn": false,
+  "family": "card",
+  "ground_bbox": [
+   14,
+   11
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "filter_paper_quantitative",
+  "name": "quantitative filter paper",
+  "vol": 25,
+  "cat": null,
+  "color": "dark_gray",
+  "materials": [
+   "paper"
+  ],
+  "ground": "paper",
+  "worn": false,
+  "family": "card",
+  "ground_bbox": [
+   14,
+   11
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "fire_drill",
+  "name": "bow fire drill",
+  "vol": 400,
+  "cat": null,
+  "color": "brown",
+  "materials": [
+   "wood"
+  ],
+  "ground": "fire_drill",
+  "worn": false,
+  "family": "saw_drill",
+  "ground_bbox": [
+   13,
+   11
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "fire_drill_large",
+  "name": "pump fire drill",
+  "vol": 500,
+  "cat": null,
+  "color": "brown",
+  "materials": [
+   "wood",
+   "stone"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "saw_drill",
+  "mechanism": "template"
+ },
+ {
+  "sid": "fire_piston",
+  "name": "fire piston",
+  "vol": 750,
+  "cat": null,
+  "color": "brown",
+  "materials": [
+   "wood"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "kit",
+  "mechanism": "template"
+ },
+ {
+  "sid": "firecracker",
+  "name": "firecracker",
+  "vol": 25,
+  "cat": null,
+  "color": "red",
+  "materials": [
+   "paper"
+  ],
+  "ground": "firecracker",
+  "worn": false,
+  "family": "small",
+  "ground_bbox": [
+   6,
+   7
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "firecracker_act",
+  "name": "firecracker (lit)",
+  "vol": 10,
+  "cat": null,
+  "color": "red",
+  "materials": [
+   "paper"
+  ],
+  "ground": "firecracker_act0",
+  "worn": false,
+  "family": "small",
+  "ground_bbox": [
+   8,
+   10
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "firecracker_pack",
+  "name": "pack of firecrackers",
+  "vol": 50,
+  "cat": null,
+  "color": "red",
+  "materials": [
+   "paper"
+  ],
+  "ground": "firecracker_pack",
+  "worn": false,
+  "family": "small",
+  "ground_bbox": [
+   9,
+   6
+  ],
+  "mechanism": "template"
+ },
+ {
+  "sid": "firecracker_pack_act",
+  "name": "pack of firecrackers (lit)",
+  "vol": 250,
+  "cat": null,
+  "color": "red",
+  "materials": [
+   "paper"
+  ],
+  "ground": "firecracker_pack_act0",
+  "worn": false,
+  "family": "small",
+  "ground_bbox": [
+   13,
+   8
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "firefly_terrarium",
+  "name": "survivor giant firefly lamp",
+  "vol": 37000,
+  "cat": null,
+  "color": "white_yellow",
+  "materials": [
+   "glass"
+  ],
+  "ground": "pet_carrier",
+  "worn": false,
+  "family": "machine",
+  "mechanism": "degenerate"
+ },
+ {
+  "sid": "fish_trap",
+  "name": "plastic fish trap",
+  "vol": 2000,
+  "cat": null,
+  "color": "green",
+  "materials": [
+   "plastic"
+  ],
+  "ground": "fish_trap",
+  "worn": false,
+  "family": "trap",
+  "ground_bbox": [
+   22,
+   19
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "fish_trap_basket",
+  "name": "basket fish trap",
+  "vol": 12000,
+  "cat": null,
+  "color": "brown",
+  "materials": [
+   "dry_plant"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "trap",
+  "mechanism": "template"
+ },
+ {
+  "sid": "fitness_band",
+  "name": "fitness band",
+  "vol": 100,
+  "cat": "clothing",
+  "color": "light_gray",
+  "materials": [
+   "plastic"
+  ],
+  "ground": null,
+  "worn": true,
+  "family": "garment",
+  "mechanism": "garment_worn"
+ },
+ {
+  "sid": "flashlight_mount_wrist",
+  "name": "diving flashlight wrist mount",
+  "vol": 150,
+  "cat": "clothing",
+  "color": "light_gray",
+  "materials": [
+   "rubber",
+   "plastic"
+  ],
+  "ground": null,
+  "worn": true,
+  "family": "lamp",
+  "mechanism": "template"
+ },
+ {
+  "sid": "flashlight_on",
+  "name": "flashlight (on)",
+  "vol": 121,
+  "cat": null,
+  "color": "blue",
+  "materials": [
+   "plastic",
+   "aluminum"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "lamp",
+  "mechanism": "template"
+ },
+ {
+  "sid": "flight_helmet",
+  "name": "military flight helmet",
+  "vol": 2000,
+  "cat": "armor",
+  "color": "dark_gray",
+  "materials": [
+   "kevlar_rigid",
+   "plastic"
+  ],
+  "ground": "helmet_motor",
+  "worn": true,
+  "family": "mask",
+  "ground_bbox": [
+   8,
+   9
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "flight_helmet_on",
+  "name": "military flight helmet (on)",
+  "vol": 2000,
+  "cat": "armor",
+  "color": "dark_gray",
+  "materials": [
+   "kevlar_rigid",
+   "plastic"
+  ],
+  "ground": "helmet_motor",
+  "worn": true,
+  "family": "mask",
+  "ground_bbox": [
+   8,
+   9
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "flint_steel",
+  "name": "flint and steel",
+  "vol": 250,
+  "cat": null,
+  "color": "dark_gray",
+  "materials": [
+   "stone",
+   "hc_steel"
+  ],
+  "ground": "flint_steel",
+  "worn": false,
+  "family": "small",
+  "ground_bbox": [
+   10,
+   8
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "flute",
+  "name": "flute",
+  "vol": 500,
+  "cat": "tools",
+  "color": "light_gray",
+  "materials": [
+   "silver"
+  ],
+  "ground": "flute",
+  "worn": false,
+  "family": "instrument",
+  "ground_bbox": [
+   13,
+   15
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "fog_machine",
+  "name": "fog machine",
+  "vol": 5000,
+  "cat": null,
+  "color": "light_red",
+  "materials": [
+   "plastic"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "machine",
+  "mechanism": "degenerate"
+ },
+ {
+  "sid": "folded_bicycle",
+  "name": "folded Bicycle",
+  "vol": 18500,
+  "cat": null,
+  "color": "light_gray",
+  "materials": null,
+  "ground": null,
+  "worn": false,
+  "family": "machine",
+  "mechanism": "template"
+ },
+ {
+  "sid": "folded_inflatable_boat",
+  "name": "inflatable boat",
+  "vol": 7500,
+  "cat": null,
+  "color": "light_gray",
+  "materials": null,
+  "ground": "folded_inflatable_boat",
+  "worn": false,
+  "family": "flat",
+  "mechanism": "template"
+ },
+ {
+  "sid": "folded_skateboard_generic",
+  "name": "skateboard",
+  "vol": 3750,
+  "cat": null,
+  "color": "light_gray",
+  "materials": null,
+  "ground": null,
+  "worn": false,
+  "family": "flat",
+  "mechanism": "template"
+ },
+ {
+  "sid": "folded_wheelchair_generic",
+  "name": "folded wheelchair",
+  "vol": 12000,
+  "cat": null,
+  "color": "light_gray",
+  "materials": null,
+  "ground": null,
+  "worn": false,
+  "family": "flat",
+  "mechanism": "template"
+ },
+ {
+  "sid": "food_processor",
+  "name": "food processor",
+  "vol": 20000,
+  "cat": "tools",
+  "color": "white",
+  "materials": [
+   "plastic",
+   "steel"
+  ],
+  "ground": "food_processor",
+  "worn": false,
+  "family": "machine",
+  "mechanism": "template"
+ },
+ {
+  "sid": "foodperson_mask",
+  "name": "Foodperson mask",
+  "vol": 16000,
+  "cat": null,
+  "color": "pink",
+  "materials": [
+   "cotton",
+   "plastic"
+  ],
+  "ground": "foodperson_mask",
+  "worn": true,
+  "family": "mask",
+  "mechanism": "template"
+ },
+ {
+  "sid": "foodperson_mask_on",
+  "name": "Foodperson mask (on)",
+  "vol": 16000,
+  "cat": null,
+  "color": "pink",
+  "materials": [
+   "cotton",
+   "plastic"
+  ],
+  "ground": "foodperson_mask_on",
+  "worn": true,
+  "family": "mask",
+  "mechanism": "template"
+ },
+ {
+  "sid": "forge",
+  "name": "electric forge",
+  "vol": 6000,
+  "cat": null,
+  "color": "light_gray",
+  "materials": [
+   "steel",
+   "plastic"
+  ],
+  "ground": "forge",
+  "worn": false,
+  "family": "machine",
+  "mechanism": "template"
+ },
+ {
+  "sid": "forged_shears",
+  "name": "forged shears",
+  "vol": 750,
+  "cat": null,
+  "color": "light_gray",
+  "materials": [
+   "steel"
+  ],
+  "ground": "forged_shears",
+  "worn": false,
+  "family": "machine",
+  "ground_bbox": [
+   14,
+   8
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "funnel",
+  "name": "funnel",
+  "vol": 500,
+  "cat": null,
+  "color": "yellow",
+  "materials": [
+   "plastic"
+  ],
+  "ground": "funnel",
+  "worn": false,
+  "family": "bucket",
+  "ground_bbox": [
+   8,
+   10
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "fur_rollmat",
+  "name": "fur rollmat",
+  "vol": 3000,
+  "cat": null,
+  "color": "brown",
+  "materials": [
+   "fur"
+  ],
+  "ground": "fur_rollmat",
+  "worn": false,
+  "family": "flat",
+  "mechanism": "template"
+ },
+ {
+  "sid": "gambeson_batting",
+  "name": "gambeson batting",
+  "vol": 50,
+  "cat": "spare_parts",
+  "color": "white",
+  "materials": null,
+  "ground": null,
+  "worn": false,
+  "family": "small",
+  "mechanism": "template"
+ },
+ {
+  "sid": "game_watch",
+  "name": "game watch",
+  "vol": 250,
+  "cat": "clothing",
+  "color": "light_gray",
+  "materials": [
+   "plastic"
+  ],
+  "ground": "game_watch",
+  "worn": true,
+  "family": "garment",
+  "ground_bbox": [
+   4,
+   10
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "gas_charger",
+  "name": "gas-powered UPS (off)",
+  "vol": 2500,
+  "cat": null,
+  "color": "light_gray",
+  "materials": [
+   "aluminum",
+   "plastic"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "device",
+  "mechanism": "template"
+ },
+ {
+  "sid": "gas_charger_on",
+  "name": "gas-powered UPS (on)",
+  "vol": 2500,
+  "cat": null,
+  "color": "light_gray",
+  "materials": [
+   "aluminum",
+   "plastic"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "device",
+  "mechanism": "template"
+ },
+ {
+  "sid": "gas_forge",
+  "name": "gas forge",
+  "vol": 8000,
+  "cat": null,
+  "color": "dark_gray",
+  "materials": [
+   "steel"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "machine",
+  "mechanism": "template"
+ },
+ {
+  "sid": "gasdiscount_gold",
+  "name": "gold gas discount card",
+  "vol": 5,
+  "cat": "currency",
+  "color": "yellow",
+  "materials": [
+   "plastic"
+  ],
+  "ground": "gasdiscount_gold",
+  "worn": false,
+  "family": "small",
+  "ground_bbox": [
+   10,
+   7
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "gasdiscount_platinum",
+  "name": "platinum gas discount card",
+  "vol": 5,
+  "cat": "currency",
+  "color": "yellow",
+  "materials": [
+   "plastic"
+  ],
+  "ground": "gasdiscount_platinum",
+  "worn": false,
+  "family": "small",
+  "ground_bbox": [
+   10,
+   7
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "gasdiscount_silver",
+  "name": "silver gas discount card",
+  "vol": 5,
+  "cat": "currency",
+  "color": "yellow",
+  "materials": [
+   "plastic"
+  ],
+  "ground": "gasdiscount_silver",
+  "worn": false,
+  "family": "small",
+  "ground_bbox": [
+   10,
+   7
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "gasket_plastic",
+  "name": "plastic gasket",
+  "vol": 30,
+  "cat": null,
+  "color": "dark_gray",
+  "materials": [
+   "plastic"
+  ],
+  "ground": "plastic_chunk",
+  "worn": false,
+  "family": "small",
+  "ground_bbox": [
+   9,
+   10
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "gasket_plastic_set",
+  "name": "plastic gasket set",
+  "vol": 90,
+  "cat": "spare_parts",
+  "color": "dark_gray",
+  "materials": [
+   "plastic"
+  ],
+  "ground": "plastic_chunk",
+  "worn": false,
+  "family": "kit",
+  "ground_bbox": [
+   9,
+   10
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "gasoline_cooker",
+  "name": "gasoline cooker",
+  "vol": 1250,
+  "cat": null,
+  "color": "green",
+  "materials": [
+   "steel"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "machine",
+  "mechanism": "template"
+ },
+ {
+  "sid": "gasoline_lantern",
+  "name": "gasoline lantern (off)",
+  "vol": 750,
+  "cat": null,
+  "color": "yellow",
+  "materials": [
+   "glass",
+   "steel"
+  ],
+  "ground": "gasoline_lantern",
+  "worn": false,
+  "family": "lamp",
+  "ground_bbox": [
+   10,
+   18
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "gasoline_lantern_on",
+  "name": "gasoline lantern (on)",
+  "vol": 750,
+  "cat": null,
+  "color": "yellow",
+  "materials": [
+   "glass",
+   "steel"
+  ],
+  "ground": "gasoline_lantern_on",
+  "worn": false,
+  "family": "lamp",
+  "ground_bbox": [
+   18,
+   18
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "geiger_off",
+  "name": "Geiger counter (off)",
+  "vol": 161,
+  "cat": null,
+  "color": "green",
+  "materials": [
+   "plastic",
+   "aluminum"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "small",
+  "mechanism": "template"
+ },
+ {
+  "sid": "geiger_on",
+  "name": "Geiger counter (on)",
+  "vol": 161,
+  "cat": null,
+  "color": "green",
+  "materials": [
+   "plastic",
+   "aluminum"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "small",
+  "mechanism": "template"
+ },
+ {
+  "sid": "gelbox",
+  "name": "electrophoresis tray",
+  "vol": 5000,
+  "cat": "tools",
+  "color": "light_blue",
+  "materials": [
+   "plastic"
+  ],
+  "ground": "gelbox",
+  "worn": false,
+  "family": "kit",
+  "mechanism": "template"
+ },
+ {
+  "sid": "generic_folded_vehicle",
+  "name": "seeing this is a bug",
+  "vol": 0,
+  "cat": null,
+  "color": "light_gray",
+  "materials": null,
+  "ground": null,
+  "worn": false,
+  "family": "small",
+  "mechanism": "template"
+ },
+ {
+  "sid": "glass_cutter",
+  "name": "handheld glass cutter",
+  "vol": 500,
+  "cat": null,
+  "color": "light_gray",
+  "materials": [
+   "steel",
+   "plastic"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "saw_drill",
+  "mechanism": "template"
+ },
+ {
+  "sid": "glass_thermometer",
+  "name": "glass thermometer",
+  "vol": 700,
+  "cat": "tools",
+  "color": "light_red",
+  "materials": [
+   "glass"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "device",
+  "mechanism": "template"
+ },
+ {
+  "sid": "glassblowers_crucible_tool",
+  "name": "glassblower's crucible",
+  "vol": 1,
+  "cat": null,
+  "color": "brown",
+  "materials": null,
+  "ground": null,
+  "worn": false,
+  "family": "flat",
+  "mechanism": "template"
+ },
+ {
+  "sid": "glowstick",
+  "name": "glowstick",
+  "vol": 25,
+  "cat": null,
+  "color": "light_blue",
+  "materials": [
+   "plastic"
+  ],
+  "ground": "glowstick",
+  "worn": false,
+  "family": "small",
+  "ground_bbox": [
+   7,
+   7
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "glowstick_dead",
+  "name": "dead glowstick",
+  "vol": 25,
+  "cat": "other",
+  "color": "light_gray",
+  "materials": [
+   "plastic"
+  ],
+  "ground": "glowstick_dead",
+  "worn": false,
+  "family": "small",
+  "ground_bbox": [
+   7,
+   7
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "glowstick_lit",
+  "name": "active glowstick",
+  "vol": 25,
+  "cat": null,
+  "color": "light_blue",
+  "materials": [
+   "plastic"
+  ],
+  "ground": "glowstick_lit",
+  "worn": false,
+  "family": "small",
+  "ground_bbox": [
+   7,
+   7
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "goggles_ir",
+  "name": "pair of infrared goggles",
+  "vol": 1000,
+  "cat": "clothing",
+  "color": "dark_gray",
+  "materials": [
+   "plastic",
+   "steel"
+  ],
+  "ground": null,
+  "worn": true,
+  "family": "glasses",
+  "mechanism": "template"
+ },
+ {
+  "sid": "goggles_ir_on",
+  "name": "pair of infrared goggles (on)",
+  "vol": 1000,
+  "cat": "clothing",
+  "color": "dark_gray",
+  "materials": [
+   "plastic",
+   "steel"
+  ],
+  "ground": null,
+  "worn": true,
+  "family": "glasses",
+  "mechanism": "template"
+ },
+ {
+  "sid": "goggles_nv",
+  "name": "pair of light amp goggles",
+  "vol": 1000,
+  "cat": "clothing",
+  "color": "dark_gray",
+  "materials": [
+   "plastic",
+   "steel"
+  ],
+  "ground": null,
+  "worn": true,
+  "family": "glasses",
+  "mechanism": "template"
+ },
+ {
+  "sid": "goggles_nv_on",
+  "name": "pair of light amp goggles (on)",
+  "vol": 1000,
+  "cat": "clothing",
+  "color": "dark_gray",
+  "materials": [
+   "plastic",
+   "steel"
+  ],
+  "ground": null,
+  "worn": true,
+  "family": "glasses",
+  "mechanism": "template"
+ },
+ {
+  "sid": "green_pen",
+  "name": "green pen",
+  "vol": 40,
+  "cat": null,
+  "color": "green",
+  "materials": [
+   "plastic"
+  ],
+  "ground": "green_pen",
+  "worn": false,
+  "family": "small",
+  "ground_bbox": [
+   7,
+   9
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "hacksaw",
+  "name": "hacksaw",
+  "vol": 1000,
+  "cat": null,
+  "color": "light_gray",
+  "materials": [
+   "steel"
+  ],
+  "ground": "hacksaw",
+  "worn": false,
+  "family": "saw_drill",
+  "ground_bbox": [
+   17,
+   18
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "hair_dryer",
+  "name": "hair dryer",
+  "vol": 500,
+  "cat": null,
+  "color": "dark_gray",
+  "materials": [
+   "plastic",
+   "steel"
+  ],
+  "ground": "hair_dryer",
+  "worn": false,
+  "family": "kit",
+  "ground_bbox": [
+   15,
+   14
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "hair_dye_kit",
+  "name": "hair dye kit",
+  "vol": 2250,
+  "cat": null,
+  "color": "brown",
+  "materials": [
+   "cardboard",
+   "plastic"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "kit",
+  "mechanism": "template"
+ },
+ {
+  "sid": "hairpin",
+  "name": "hairpin",
+  "vol": 1,
+  "cat": "clothing",
+  "color": "brown",
+  "materials": [
+   "steel"
+  ],
+  "ground": "hairpin",
+  "worn": true,
+  "family": "garment",
+  "ground_bbox": [
+   5,
+   5
+  ],
+  "mechanism": "garment_worn"
+ },
+ {
+  "sid": "hand_axe",
+  "name": "stone axe head",
+  "vol": 230,
+  "cat": null,
+  "color": "light_gray",
+  "materials": [
+   "stone"
+  ],
+  "ground": "hand_axe",
+  "worn": false,
+  "family": "long",
+  "ground_bbox": [
+   6,
+   6
+  ],
+  "mechanism": "template"
+ },
+ {
+  "sid": "hand_crank_charger",
+  "name": "hand-crank charger",
+  "vol": 500,
+  "cat": "tools",
+  "color": "light_gray",
+  "materials": [
+   "plastic"
+  ],
+  "ground": "hand_crank_charger",
+  "worn": false,
+  "family": "device",
+  "ground_bbox": [
+   11,
+   12
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "hand_drill",
+  "name": "hand drill",
+  "vol": 250,
+  "cat": null,
+  "color": "light_gray",
+  "materials": [
+   "wood",
+   "steel"
+  ],
+  "ground": "hand_drill",
+  "worn": false,
+  "family": "saw_drill",
+  "ground_bbox": [
+   10,
+   11
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "hand_pump",
+  "name": "hand pump",
+  "vol": 500,
+  "cat": null,
+  "color": "blue",
+  "materials": [
+   "aluminum",
+   "plastic"
+  ],
+  "ground": "hand_pump",
+  "worn": false,
+  "family": "machine",
+  "ground_bbox": [
+   19,
+   20
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "handflare",
+  "name": "flare",
+  "vol": 250,
+  "cat": null,
+  "color": "light_red",
+  "materials": [
+   "plastic",
+   "powder"
+  ],
+  "ground": "handflare",
+  "worn": false,
+  "family": "small",
+  "ground_bbox": [
+   7,
+   5
+  ],
+  "mechanism": "template"
+ },
+ {
+  "sid": "handflare_lit",
+  "name": "active flare",
+  "vol": 250,
+  "cat": null,
+  "color": "white",
+  "materials": [
+   "plastic",
+   "powder"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "small",
+  "mechanism": "template"
+ },
+ {
+  "sid": "harmonica_holder",
+  "name": "harmonica with a holder",
+  "vol": 250,
+  "cat": "tools",
+  "color": "brown",
+  "materials": [
+   "steel"
+  ],
+  "ground": "harmonica_holder",
+  "worn": true,
+  "family": "instrument",
+  "ground_bbox": [
+   8,
+   4
+  ],
+  "mechanism": "template"
+ },
+ {
+  "sid": "hc_link_sheet",
+  "name": "high steel chainmail sheet",
+  "vol": 500,
+  "cat": "spare_parts",
+  "color": "light_gray",
+  "materials": [
+   "hc_steel"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "flat",
+  "mechanism": "template"
+ },
+ {
+  "sid": "hd_tow_cable",
+  "name": "heavy-duty tow cable",
+  "vol": 749,
+  "cat": "tools",
+  "color": "light_blue",
+  "materials": [
+   "steel",
+   "plastic"
+  ],
+  "ground": "hd_tow_cable",
+  "worn": false,
+  "family": "kit",
+  "ground_bbox": [
+   23,
+   8
+  ],
+  "mechanism": "template"
+ },
+ {
+  "sid": "heatpack",
+  "name": "heat pack",
+  "vol": 128,
+  "cat": null,
+  "color": "light_gray",
+  "materials": [
+   "plastic"
+  ],
+  "ground": "heatpack",
+  "worn": false,
+  "family": "small",
+  "ground_bbox": [
+   6,
+   7
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "heatpack_used",
+  "name": "used heat pack",
+  "vol": 128,
+  "cat": "other",
+  "color": "light_gray",
+  "materials": [
+   "plastic"
+  ],
+  "ground": "heatpack_used",
+  "worn": false,
+  "family": "small",
+  "ground_bbox": [
+   6,
+   7
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "heavy_flashlight_on",
+  "name": "heavy-duty flashlight (on)",
+  "vol": 712,
+  "cat": null,
+  "color": "blue",
+  "materials": [
+   "thermo_resin",
+   "aluminum"
+  ],
+  "ground": null,
+  "worn": true,
+  "family": "lamp",
+  "mechanism": "template"
+ },
+ {
+  "sid": "heavy_lathe_tool",
+  "name": "power lathe",
+  "vol": 1,
+  "cat": null,
+  "color": "red",
+  "materials": null,
+  "ground": null,
+  "worn": false,
+  "family": "machine",
+  "mechanism": "template"
+ },
+ {
+  "sid": "helmet_eod",
+  "name": "EOD helmet",
+  "vol": 4000,
+  "cat": "armor",
+  "color": "light_green",
+  "materials": [
+   "kevlar_rigid",
+   "plastic",
+   "plastic_pad"
+  ],
+  "ground": null,
+  "worn": true,
+  "family": "mask",
+  "mechanism": "template"
+ },
+ {
+  "sid": "helmet_eod_on",
+  "name": "EOD helmet (on)",
+  "vol": 4000,
+  "cat": "armor",
+  "color": "light_green",
+  "materials": [
+   "kevlar_rigid",
+   "plastic",
+   "plastic_pad"
+  ],
+  "ground": null,
+  "worn": true,
+  "family": "mask",
+  "mechanism": "template"
+ },
+ {
+  "sid": "helmet_motor",
+  "name": "full-face motorcycle helmet",
+  "vol": 2250,
+  "cat": "armor",
+  "color": "dark_gray",
+  "materials": [
+   "plastic",
+   "hard_plastic_transp",
+   "epoxy",
+   "plastic_pad"
+  ],
+  "ground": "helmet_motor",
+  "worn": true,
+  "family": "mask",
+  "ground_bbox": [
+   8,
+   9
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "helmet_motor_raised",
+  "name": "full-face motorcycle helmet (raised visor)",
+  "vol": 2250,
+  "cat": "armor",
+  "color": "dark_gray",
+  "materials": [
+   "plastic",
+   "epoxy"
+  ],
+  "ground": "helmet_motor",
+  "worn": true,
+  "family": "mask",
+  "ground_bbox": [
+   8,
+   9
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "helmet_nomad",
+  "name": "nomad cowl",
+  "vol": 2500,
+  "cat": null,
+  "color": "white",
+  "materials": [
+   "denim",
+   "leather",
+   "plastic"
+  ],
+  "ground": "hat_cotton",
+  "worn": true,
+  "family": "mask",
+  "ground_bbox": [
+   8,
+   9
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "helmet_riding",
+  "name": "riding helmet",
+  "vol": 1800,
+  "cat": "armor",
+  "color": "dark_gray",
+  "materials": [
+   "plastic",
+   "epoxy",
+   "plastic_pad"
+  ],
+  "ground": "hat_hard",
+  "worn": true,
+  "family": "mask",
+  "ground_bbox": [
+   11,
+   10
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "helmet_riot",
+  "name": "riot helmet",
+  "vol": 2250,
+  "cat": "armor",
+  "color": "dark_gray",
+  "materials": [
+   "plastic",
+   "thermo_resin"
+  ],
+  "ground": null,
+  "worn": true,
+  "family": "mask",
+  "mechanism": "template"
+ },
+ {
+  "sid": "helmet_riot_raised",
+  "name": "riot helmet (raised visor)",
+  "vol": 2250,
+  "cat": "armor",
+  "color": "dark_gray",
+  "materials": [
+   "plastic",
+   "thermo_resin"
+  ],
+  "ground": null,
+  "worn": true,
+  "family": "mask",
+  "mechanism": "template"
+ },
+ {
+  "sid": "helmet_scavenger",
+  "name": "mercenary cowl",
+  "vol": 2500,
+  "cat": null,
+  "color": "white",
+  "materials": [
+   "canvas",
+   "plastic"
+  ],
+  "ground": "mask_gas",
+  "worn": true,
+  "family": "mask",
+  "ground_bbox": [
+   17,
+   20
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "hobo_stove",
+  "name": "hobo stove",
+  "vol": 550,
+  "cat": "container",
+  "color": "blue",
+  "materials": [
+   "steel"
+  ],
+  "ground": "can_food",
+  "worn": false,
+  "family": "machine",
+  "ground_bbox": [
+   6,
+   7
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "holo_cloak",
+  "name": "hologram cloak",
+  "vol": 3500,
+  "cat": null,
+  "color": "light_gray",
+  "materials": [
+   "superalloy"
+  ],
+  "ground": null,
+  "worn": true,
+  "family": "garment",
+  "mechanism": "garment_worn"
+ },
+ {
+  "sid": "honey_scraper",
+  "name": "honey scraper",
+  "vol": 250,
+  "cat": null,
+  "color": "dark_gray",
+  "materials": [
+   "steel"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "small",
+  "mechanism": "template"
+ },
+ {
+  "sid": "horn_bicycle",
+  "name": "bicycle horn",
+  "vol": 500,
+  "cat": "veh_parts",
+  "color": "light_gray",
+  "materials": [
+   "plastic",
+   "aluminum"
+  ],
+  "ground": "horn_bicycle",
+  "worn": false,
+  "family": "kit",
+  "ground_bbox": [
+   11,
+   10
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "horn_big",
+  "name": "truck horn",
+  "vol": 1500,
+  "cat": "veh_parts",
+  "color": "light_gray",
+  "materials": [
+   "steel",
+   "plastic"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "kit",
+  "mechanism": "template"
+ },
+ {
+  "sid": "horn_car",
+  "name": "car horn",
+  "vol": 500,
+  "cat": "veh_parts",
+  "color": "light_gray",
+  "materials": [
+   "steel",
+   "plastic"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "kit",
+  "mechanism": "template"
+ },
+ {
+  "sid": "horse_tack",
+  "name": "horse tack",
+  "vol": 7000,
+  "cat": null,
+  "color": "yellow",
+  "materials": [
+   "leather",
+   "steel"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "kit",
+  "mechanism": "template"
+ },
+ {
+  "sid": "hose",
+  "name": "rubber hose",
+  "vol": 500,
+  "cat": null,
+  "color": "green",
+  "materials": [
+   "rubber"
+  ],
+  "ground": "hose",
+  "worn": false,
+  "family": "kit",
+  "ground_bbox": [
+   18,
+   9
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "hose_garden",
+  "name": "garden hose",
+  "vol": 1500,
+  "cat": null,
+  "color": "green",
+  "materials": [
+   "rubber"
+  ],
+  "ground": "hose",
+  "worn": false,
+  "family": "kit",
+  "ground_bbox": [
+   18,
+   9
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "hotcut",
+  "name": "hotcut",
+  "vol": 500,
+  "cat": null,
+  "color": "light_gray",
+  "materials": [
+   "steel"
+  ],
+  "ground": "hotcut",
+  "worn": false,
+  "family": "kit",
+  "ground_bbox": [
+   7,
+   9
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "hotcut_bronze",
+  "name": "hotcut",
+  "vol": 500,
+  "cat": null,
+  "color": "light_gray",
+  "materials": [
+   "bronze"
+  ],
+  "ground": "hotcut_bronze",
+  "worn": false,
+  "family": "kit",
+  "ground_bbox": [
+   7,
+   9
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "hotplate",
+  "name": "hotplate",
+  "vol": 2000,
+  "cat": null,
+  "color": "green",
+  "materials": [
+   "aluminum",
+   "plastic"
+  ],
+  "ground": "hotplate",
+  "worn": false,
+  "family": "flat",
+  "mechanism": "template"
+ },
+ {
+  "sid": "hotplate_induction",
+  "name": "induction hotplate",
+  "vol": 2000,
+  "cat": null,
+  "color": "green",
+  "materials": [
+   "aluminum",
+   "plastic"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "flat",
+  "mechanism": "template"
+ },
+ {
+  "sid": "hydraulic_press_tool",
+  "name": "hydraulic press",
+  "vol": 1,
+  "cat": null,
+  "color": "red",
+  "materials": null,
+  "ground": null,
+  "worn": false,
+  "family": "machine",
+  "mechanism": "template"
+ },
+ {
+  "sid": "hydrogen_tank",
+  "name": "hydrogen tank",
+  "vol": 1500,
+  "cat": "other",
+  "color": "light_gray",
+  "materials": [
+   "steel",
+   "plastic"
+  ],
+  "ground": "hydrogen_tank",
+  "worn": false,
+  "family": "canister",
+  "ground_bbox": [
+   17,
+   17
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "hygrometer",
+  "name": "hygrometer",
+  "vol": 50,
+  "cat": "tools",
+  "color": "light_blue",
+  "materials": [
+   "plastic"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "device",
+  "mechanism": "template"
+ },
+ {
+  "sid": "hygroscope",
+  "name": "hygroscope",
+  "vol": 2000,
+  "cat": "tools",
+  "color": "light_red",
+  "materials": [
+   "wood",
+   "steel"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "device",
+  "mechanism": "template"
+ },
+ {
+  "sid": "ice_utility_exoskeleton_off",
+  "name": "ICE utility exoskeleton",
+  "vol": 130000,
+  "cat": "armor",
+  "color": "dark_gray",
+  "materials": [
+   "steel",
+   "plastic"
+  ],
+  "ground": null,
+  "worn": true,
+  "family": "garment",
+  "mechanism": "garment_worn"
+ },
+ {
+  "sid": "ice_utility_exoskeleton_on",
+  "name": "ICE utility exoskeleton (on)",
+  "vol": 130000,
+  "cat": "armor",
+  "color": "dark_gray",
+  "materials": [
+   "steel",
+   "plastic"
+  ],
+  "ground": null,
+  "worn": true,
+  "family": "garment",
+  "mechanism": "garment_worn"
+ },
+ {
+  "sid": "iceaxe",
+  "name": "ice axe",
+  "vol": 140,
+  "cat": null,
+  "color": "dark_gray",
+  "materials": [
+   "steel",
+   "aluminum"
+  ],
+  "ground": "iceaxe",
+  "worn": false,
+  "family": "long",
+  "ground_bbox": [
+   8,
+   16
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "id_artisan_member",
+  "name": "co-op badge",
+  "vol": 5,
+  "cat": "keys",
+  "color": "green",
+  "materials": [
+   "plastic"
+  ],
+  "ground": "id_science",
+  "worn": false,
+  "family": "card",
+  "ground_bbox": [
+   13,
+   17
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "id_industrial",
+  "name": "industrial ID card",
+  "vol": 5,
+  "cat": "keys",
+  "color": "green",
+  "materials": [
+   "plastic"
+  ],
+  "ground": "id_industrial",
+  "worn": false,
+  "family": "card",
+  "ground_bbox": [
+   13,
+   17
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "id_military",
+  "name": "military ID card",
+  "vol": 5,
+  "cat": "keys",
+  "color": "green",
+  "materials": [
+   "plastic"
+  ],
+  "ground": "id_military",
+  "worn": false,
+  "family": "card",
+  "ground_bbox": [
+   16,
+   9
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "id_science",
+  "name": "science ID card",
+  "vol": 5,
+  "cat": "keys",
+  "color": "blue",
+  "materials": [
+   "plastic"
+  ],
+  "ground": "id_science",
+  "worn": false,
+  "family": "card",
+  "ground_bbox": [
+   13,
+   17
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "id_science_maintenance_blue",
+  "name": "Maintenance: blue zone badge",
+  "vol": 5,
+  "cat": "keys",
+  "color": "blue",
+  "materials": [
+   "plastic"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "card",
+  "mechanism": "template"
+ },
+ {
+  "sid": "id_science_maintenance_green",
+  "name": "Maintenance: green zone badge",
+  "vol": 5,
+  "cat": "keys",
+  "color": "blue",
+  "materials": [
+   "plastic"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "card",
+  "mechanism": "template"
+ },
+ {
+  "sid": "id_science_maintenance_yellow",
+  "name": "Maintenance: ocher zone badge",
+  "vol": 5,
+  "cat": "keys",
+  "color": "blue",
+  "materials": [
+   "plastic"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "card",
+  "mechanism": "template"
+ },
+ {
+  "sid": "id_science_medical_red",
+  "name": "Doctor: red zone badge",
+  "vol": 5,
+  "cat": "keys",
+  "color": "blue",
+  "materials": [
+   "plastic"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "card",
+  "mechanism": "template"
+ },
+ {
+  "sid": "id_science_mu",
+  "name": "System supervisor: slate zone badge",
+  "vol": 5,
+  "cat": "keys",
+  "color": "blue",
+  "materials": [
+   "plastic"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "card",
+  "mechanism": "template"
+ },
+ {
+  "sid": "id_science_mutagen_cyan",
+  "name": "Researcher: cyan zone badge",
+  "vol": 5,
+  "cat": "keys",
+  "color": "blue",
+  "materials": [
+   "plastic"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "card",
+  "mechanism": "template"
+ },
+ {
+  "sid": "id_science_mutagen_green",
+  "name": "Researcher: light green zone badge",
+  "vol": 5,
+  "cat": "keys",
+  "color": "blue",
+  "materials": [
+   "plastic"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "card",
+  "mechanism": "template"
+ },
+ {
+  "sid": "id_science_mutagen_pink",
+  "name": "Researcher: pink zone badge",
+  "vol": 5,
+  "cat": "keys",
+  "color": "blue",
+  "materials": [
+   "plastic"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "card",
+  "mechanism": "template"
+ },
+ {
+  "sid": "id_science_security_black",
+  "name": "Security: black zone badge",
+  "vol": 5,
+  "cat": "keys",
+  "color": "blue",
+  "materials": [
+   "plastic"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "card",
+  "mechanism": "template"
+ },
+ {
+  "sid": "id_science_security_magenta",
+  "name": "Security: magenta zone badge",
+  "vol": 5,
+  "cat": "keys",
+  "color": "blue",
+  "materials": [
+   "plastic"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "card",
+  "mechanism": "template"
+ },
+ {
+  "sid": "id_science_security_yellow",
+  "name": "Security: yellow zone badge",
+  "vol": 5,
+  "cat": "keys",
+  "color": "blue",
+  "materials": [
+   "plastic"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "card",
+  "mechanism": "template"
+ },
+ {
+  "sid": "id_science_transport_1",
+  "name": "transport freight employee badge",
+  "vol": 5,
+  "cat": "keys",
+  "color": "blue",
+  "materials": [
+   "plastic"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "card",
+  "mechanism": "template"
+ },
+ {
+  "sid": "id_science_visitor_1",
+  "name": "visitor's pass",
+  "vol": 5,
+  "cat": "keys",
+  "color": "blue",
+  "materials": [
+   "plastic"
+  ],
+  "ground": "id_science_visitor_1",
+  "worn": false,
+  "family": "card",
+  "ground_bbox": [
+   12,
+   16
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "inflatable_dragon",
+  "name": "inflatable dragon",
+  "vol": 5000,
+  "cat": null,
+  "color": "light_red",
+  "materials": [
+   "plastic"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "flat",
+  "mechanism": "template"
+ },
+ {
+  "sid": "inflatable_ghost",
+  "name": "inflatable ghost",
+  "vol": 5000,
+  "cat": null,
+  "color": "light_red",
+  "materials": [
+   "plastic"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "flat",
+  "mechanism": "template"
+ },
+ {
+  "sid": "inhaler",
+  "name": "inhaler",
+  "vol": 100,
+  "cat": "drugs",
+  "color": "light_blue",
+  "materials": [
+   "plastic"
+  ],
+  "ground": "inhaler",
+  "worn": false,
+  "family": "bottle",
+  "ground_bbox": [
+   4,
+   7
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "integrated_ar",
+  "name": "Integrated AR System",
+  "vol": 1,
+  "cat": null,
+  "color": "red",
+  "materials": null,
+  "ground": null,
+  "worn": false,
+  "family": "small",
+  "mechanism": "template"
+ },
+ {
+  "sid": "integrated_electrokit",
+  "name": "integrated soldering iron",
+  "vol": 25,
+  "cat": "armor",
+  "color": "brown",
+  "materials": [
+   "superalloy",
+   "copper"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "kit",
+  "mechanism": "template"
+ },
+ {
+  "sid": "integrated_multimeter",
+  "name": "integrated multimeter",
+  "vol": 25,
+  "cat": "armor",
+  "color": "brown",
+  "materials": [
+   "superalloy",
+   "copper"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "device",
+  "mechanism": "template"
+ },
+ {
+  "sid": "integrated_welder",
+  "name": "integrated welder",
+  "vol": 50,
+  "cat": "armor",
+  "color": "brown",
+  "materials": [
+   "superalloy",
+   "copper"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "garment",
+  "mechanism": "template"
+ },
+ {
+  "sid": "internal_battery_compartment",
+  "name": "internal battery compartment",
+  "vol": 750,
+  "cat": null,
+  "color": "magenta",
+  "materials": [
+   "plastic"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "device",
+  "mechanism": "template"
+ },
+ {
+  "sid": "internal_ethanol_tank",
+  "name": "internal ethanol tank",
+  "vol": 401,
+  "cat": "container",
+  "color": "magenta",
+  "materials": [
+   "plastic"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "canister",
+  "mechanism": "template"
+ },
+ {
+  "sid": "internal_gasoline_tank",
+  "name": "internal gasoline tank",
+  "vol": 501,
+  "cat": "container",
+  "color": "magenta",
+  "materials": [
+   "plastic"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "canister",
+  "mechanism": "template"
+ },
+ {
+  "sid": "internal_mp3_music",
+  "name": "WearMan Music",
+  "vol": 1,
+  "cat": null,
+  "color": "red",
+  "materials": null,
+  "ground": null,
+  "worn": false,
+  "family": "small",
+  "mechanism": "template"
+ },
+ {
+  "sid": "internal_mp3_radio",
+  "name": "WearMan Radio",
+  "vol": 1,
+  "cat": null,
+  "color": "red",
+  "materials": null,
+  "ground": null,
+  "worn": false,
+  "family": "device",
+  "mechanism": "template"
+ },
+ {
+  "sid": "internal_oil_tank",
+  "name": "internal oil tank",
+  "vol": 751,
+  "cat": "container",
+  "color": "magenta",
+  "materials": [
+   "plastic"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "canister",
+  "mechanism": "template"
+ },
+ {
+  "sid": "jack",
+  "name": "bottle jack",
+  "vol": 1500,
+  "cat": null,
+  "color": "light_gray",
+  "materials": [
+   "steel"
+  ],
+  "ground": "jack",
+  "worn": false,
+  "family": "handtool",
+  "ground_bbox": [
+   15,
+   17
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "jack_makeshift",
+  "name": "makeshift jack",
+  "vol": 1000,
+  "cat": null,
+  "color": "light_gray",
+  "materials": [
+   "steel"
+  ],
+  "ground": "jack_makeshift",
+  "worn": false,
+  "family": "handtool",
+  "ground_bbox": [
+   15,
+   15
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "jack_small",
+  "name": "scissor jack",
+  "vol": 750,
+  "cat": null,
+  "color": "light_gray",
+  "materials": [
+   "steel"
+  ],
+  "ground": "jack_small",
+  "worn": false,
+  "family": "handtool",
+  "ground_bbox": [
+   16,
+   15
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "jacket_eod",
+  "name": "EOD jacket",
+  "vol": 15000,
+  "cat": "armor",
+  "color": "light_green",
+  "materials": [
+   "kevlar",
+   "plastic_pad",
+   "nomex"
+  ],
+  "ground": null,
+  "worn": true,
+  "family": "handtool",
+  "mechanism": "template"
+ },
+ {
+  "sid": "jacket_eod_light",
+  "name": "tactical EOD jacket",
+  "vol": 15000,
+  "cat": "armor",
+  "color": "light_gray",
+  "materials": [
+   "kevlar",
+   "plastic_pad",
+   "nomex"
+  ],
+  "ground": null,
+  "worn": true,
+  "family": "lamp",
+  "mechanism": "template"
+ },
+ {
+  "sid": "jackolantern",
+  "name": "jack-o'-lantern",
+  "vol": 3000,
+  "cat": null,
+  "color": "light_red",
+  "materials": [
+   "veggy"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "lamp",
+  "mechanism": "template"
+ },
+ {
+  "sid": "jackolantern_lit",
+  "name": "lit jack-o'-lantern",
+  "vol": 3000,
+  "cat": null,
+  "color": "light_red",
+  "materials": [
+   "veggy"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "lamp",
+  "mechanism": "template"
+ },
+ {
+  "sid": "jointer_tool",
+  "name": "jointer",
+  "vol": 1,
+  "cat": null,
+  "color": "red",
+  "materials": null,
+  "ground": null,
+  "worn": false,
+  "family": "small",
+  "mechanism": "template"
+ },
+ {
+  "sid": "jumper_cable",
+  "name": "jumper cable",
+  "vol": 500,
+  "cat": "tools",
+  "color": "light_blue",
+  "materials": [
+   "copper",
+   "plastic"
+  ],
+  "ground": "jumper_cable",
+  "worn": false,
+  "family": "kit",
+  "ground_bbox": [
+   12,
+   11
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "jumper_cable_debug",
+  "name": "shiny debug cable",
+  "vol": 1,
+  "cat": "tools",
+  "color": "light_blue",
+  "materials": [
+   "copper",
+   "plastic"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "small",
+  "mechanism": "template"
+ },
+ {
+  "sid": "jumper_cable_heavy",
+  "name": "heavy-duty jumper cable",
+  "vol": 1500,
+  "cat": "tools",
+  "color": "light_blue",
+  "materials": [
+   "copper",
+   "plastic"
+  ],
+  "ground": "jumper_cable_heavy",
+  "worn": false,
+  "family": "kit",
+  "ground_bbox": [
+   22,
+   18
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "ketene_lamp",
+  "name": "ketene lamp",
+  "vol": 2000,
+  "cat": null,
+  "color": "light_gray",
+  "materials": [
+   "glass",
+   "plastic"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "lamp",
+  "mechanism": "template"
+ },
+ {
+  "sid": "kevlar_shears",
+  "name": "pair of Kevlar shears",
+  "vol": 145,
+  "cat": null,
+  "color": "yellow",
+  "materials": [
+   "steel",
+   "plastic"
+  ],
+  "ground": "kevlar_shears",
+  "worn": false,
+  "family": "saw_drill",
+  "ground_bbox": [
+   15,
+   8
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "kiln",
+  "name": "electric kiln",
+  "vol": 7500,
+  "cat": null,
+  "color": "dark_gray",
+  "materials": [
+   "steel"
+  ],
+  "ground": "kiln",
+  "worn": false,
+  "family": "machine",
+  "mechanism": "template"
+ },
+ {
+  "sid": "knife_folding",
+  "name": "folding knife",
+  "vol": 40,
+  "cat": null,
+  "color": "light_gray",
+  "materials": [
+   "steel",
+   "plastic"
+  ],
+  "ground": "knife_folding",
+  "worn": false,
+  "family": "blade",
+  "ground_bbox": [
+   10,
+   4
+  ],
+  "mechanism": "template"
+ },
+ {
+  "sid": "knife_swissarmy",
+  "name": "Swiss Army knife",
+  "vol": 60,
+  "cat": null,
+  "color": "red",
+  "materials": [
+   "steel",
+   "plastic"
+  ],
+  "ground": "knife_swissarmy",
+  "worn": false,
+  "family": "blade",
+  "ground_bbox": [
+   8,
+   10
+  ],
+  "mechanism": "filtered"
+ }
+]

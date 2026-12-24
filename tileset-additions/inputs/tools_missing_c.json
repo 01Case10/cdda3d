@@ -1,0 +1,3403 @@
+[
+ {
+  "sid": "knit_scarf",
+  "name": "knit scarf",
+  "vol": 750,
+  "cat": "clothing",
+  "color": "dark_gray",
+  "materials": [
+   "cotton"
+  ],
+  "ground": "knit_scarf",
+  "worn": true,
+  "family": "garment",
+  "ground_bbox": [
+   10,
+   11
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "knit_scarf_headwrap",
+  "name": "knit scarf (headwrap)",
+  "vol": 750,
+  "cat": "clothing",
+  "color": "dark_gray",
+  "materials": [
+   "cotton"
+  ],
+  "ground": null,
+  "worn": true,
+  "family": "garment",
+  "mechanism": "garment_worn"
+ },
+ {
+  "sid": "knit_scarf_loose",
+  "name": "knit scarf (loose)",
+  "vol": 750,
+  "cat": "clothing",
+  "color": "dark_gray",
+  "materials": [
+   "cotton"
+  ],
+  "ground": "knit_scarf",
+  "worn": true,
+  "family": "garment",
+  "ground_bbox": [
+   10,
+   11
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "landmine",
+  "name": "land mine",
+  "vol": 500,
+  "cat": "traps",
+  "color": "dark_gray",
+  "materials": [
+   "steel"
+  ],
+  "ground": "landmine",
+  "worn": false,
+  "family": "trap",
+  "ground_bbox": [
+   11,
+   10
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "lanyard",
+  "name": "lanyard",
+  "vol": 250,
+  "cat": "clothing",
+  "color": "white",
+  "materials": [
+   "plastic"
+  ],
+  "ground": "lanyard",
+  "worn": true,
+  "family": "garment",
+  "ground_bbox": [
+   12,
+   12
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "laptop_boris",
+  "name": "Ash's laptop computer",
+  "vol": 703,
+  "cat": "tools",
+  "color": "dark_gray",
+  "materials": null,
+  "ground": null,
+  "worn": false,
+  "family": "device",
+  "mechanism": "template"
+ },
+ {
+  "sid": "laptop_screen_lit",
+  "name": "laptop computer - lit screen",
+  "vol": 703,
+  "cat": "tools",
+  "color": "dark_gray",
+  "materials": null,
+  "ground": null,
+  "worn": false,
+  "family": "device",
+  "mechanism": "template"
+ },
+ {
+  "sid": "large_biogas_tank",
+  "name": "large biogas tank",
+  "vol": 80000,
+  "cat": "container",
+  "color": "light_gray",
+  "materials": [
+   "steel",
+   "plastic"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "canister",
+  "mechanism": "degenerate"
+ },
+ {
+  "sid": "large_propane_tank",
+  "name": "large propane tank",
+  "vol": 80000,
+  "cat": "tool_magazine",
+  "color": "light_gray",
+  "materials": [
+   "steel",
+   "plastic"
+  ],
+  "ground": "large_propane_tank",
+  "worn": false,
+  "family": "canister",
+  "mechanism": "degenerate"
+ },
+ {
+  "sid": "large_repairkit",
+  "name": "gunsmith repair kit",
+  "vol": 2500,
+  "cat": null,
+  "color": "dark_gray",
+  "materials": [
+   "steel",
+   "aluminum"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "kit",
+  "mechanism": "template"
+ },
+ {
+  "sid": "large_shelter_kit",
+  "name": "large shelter kit",
+  "vol": 22000,
+  "cat": null,
+  "color": "brown",
+  "materials": [
+   "wood",
+   "leather"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "kit",
+  "mechanism": "degenerate"
+ },
+ {
+  "sid": "large_space_heater",
+  "name": "large space heater",
+  "vol": 7500,
+  "cat": null,
+  "color": "brown",
+  "materials": [
+   "steel"
+  ],
+  "ground": "large_space_heater",
+  "worn": false,
+  "family": "kit",
+  "mechanism": "template"
+ },
+ {
+  "sid": "large_space_heater_on",
+  "name": "large space heater (on)",
+  "vol": 7500,
+  "cat": null,
+  "color": "brown",
+  "materials": [
+   "steel"
+  ],
+  "ground": "large_space_heater_on",
+  "worn": false,
+  "family": "kit",
+  "mechanism": "template"
+ },
+ {
+  "sid": "large_surface_pseudo",
+  "name": "large surface pseudo item",
+  "vol": 1,
+  "cat": null,
+  "color": "dark_gray",
+  "materials": null,
+  "ground": null,
+  "worn": false,
+  "family": "small",
+  "mechanism": "template"
+ },
+ {
+  "sid": "large_tent_kit",
+  "name": "large tent",
+  "vol": 10000,
+  "cat": null,
+  "color": "green",
+  "materials": [
+   "plastic",
+   "aluminum"
+  ],
+  "ground": "large_tent_kit",
+  "worn": false,
+  "family": "kit",
+  "mechanism": "template"
+ },
+ {
+  "sid": "lc_link_sheet",
+  "name": "mild steel chainmail sheet",
+  "vol": 500,
+  "cat": "spare_parts",
+  "color": "light_gray",
+  "materials": [
+   "lc_steel"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "flat",
+  "mechanism": "template"
+ },
+ {
+  "sid": "leather_bellow",
+  "name": "leather bellow",
+  "vol": 2500,
+  "cat": null,
+  "color": "brown",
+  "materials": [
+   "leather",
+   "wood"
+  ],
+  "ground": "leather_bellow",
+  "worn": false,
+  "family": "kit",
+  "ground_bbox": [
+   20,
+   16
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "leather_filing",
+  "name": "sandleather",
+  "vol": 23,
+  "cat": null,
+  "color": "brown",
+  "materials": [
+   "leather"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "small",
+  "mechanism": "template"
+ },
+ {
+  "sid": "leather_funnel",
+  "name": "leather funnel",
+  "vol": 250,
+  "cat": null,
+  "color": "brown",
+  "materials": [
+   "leather"
+  ],
+  "ground": "leather_funnel",
+  "worn": false,
+  "family": "bucket",
+  "ground_bbox": [
+   8,
+   10
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "leather_journal",
+  "name": "leather journal",
+  "vol": 300,
+  "cat": "tools",
+  "color": "brown",
+  "materials": [
+   "leather"
+  ],
+  "ground": "generic_book",
+  "worn": false,
+  "family": "book",
+  "ground_bbox": [
+   15,
+   10
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "leather_tarp",
+  "name": "leather tarp",
+  "vol": 2500,
+  "cat": null,
+  "color": "brown",
+  "materials": [
+   "leather"
+  ],
+  "ground": "leather_tarp",
+  "worn": false,
+  "family": "flat",
+  "mechanism": "template"
+ },
+ {
+  "sid": "lifestraw",
+  "name": "lifestraw",
+  "vol": 592,
+  "cat": null,
+  "color": "light_cyan",
+  "materials": [
+   "cotton",
+   "plastic"
+  ],
+  "ground": "lifestraw",
+  "worn": false,
+  "family": "kit",
+  "ground_bbox": [
+   11,
+   3
+  ],
+  "mechanism": "template"
+ },
+ {
+  "sid": "light_snare_kit",
+  "name": "light snare kit",
+  "vol": 3150,
+  "cat": "traps",
+  "color": "brown",
+  "materials": [
+   "wood"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "trap",
+  "mechanism": "template"
+ },
+ {
+  "sid": "lighter",
+  "name": "lighter",
+  "vol": 14,
+  "cat": null,
+  "color": "blue",
+  "materials": [
+   "plastic",
+   "aluminum"
+  ],
+  "ground": "lightergreen",
+  "worn": false,
+  "family": "small",
+  "ground_bbox": [
+   6,
+   7
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "lightstrip",
+  "name": "LED strip",
+  "vol": 70,
+  "cat": null,
+  "color": "green",
+  "materials": null,
+  "ground": "lightstrip",
+  "worn": false,
+  "family": "small",
+  "ground_bbox": [
+   11,
+   9
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "lightstrip_inactive",
+  "name": "LED strip (inactive)",
+  "vol": 70,
+  "cat": null,
+  "color": "white",
+  "materials": null,
+  "ground": null,
+  "worn": false,
+  "family": "small",
+  "mechanism": "template"
+ },
+ {
+  "sid": "link_sheet",
+  "name": "chainmail sheet",
+  "vol": 500,
+  "cat": "spare_parts",
+  "color": "light_gray",
+  "materials": [
+   "iron"
+  ],
+  "ground": "link_sheet",
+  "worn": false,
+  "family": "flat",
+  "ground_bbox": [
+   19,
+   8
+  ],
+  "mechanism": "template"
+ },
+ {
+  "sid": "liq_bandage_spray",
+  "name": "spray bottle of liquid bandage",
+  "vol": 50,
+  "cat": "drugs",
+  "color": "white",
+  "materials": [
+   "plastic"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "medical",
+  "mechanism": "template"
+ },
+ {
+  "sid": "livestock_scale",
+  "name": "livestock scale",
+  "vol": 40000,
+  "cat": null,
+  "color": "light_gray",
+  "materials": [
+   "steel",
+   "rubber"
+  ],
+  "ground": "tr_rollmat",
+  "worn": false,
+  "family": "flat",
+  "mechanism": "degenerate"
+ },
+ {
+  "sid": "lixa_data",
+  "name": "secured USB drive",
+  "vol": 45,
+  "cat": null,
+  "color": "white",
+  "materials": [
+   "steel",
+   "plastic"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "small",
+  "mechanism": "template"
+ },
+ {
+  "sid": "long_extension_cable",
+  "name": "outdoor extension cord",
+  "vol": 3750,
+  "cat": "tools",
+  "color": "light_blue",
+  "materials": [
+   "copper",
+   "plastic"
+  ],
+  "ground": "long_extension_cable",
+  "worn": false,
+  "family": "kit",
+  "mechanism": "template"
+ },
+ {
+  "sid": "long_knit_scarf",
+  "name": "long knit scarf",
+  "vol": 1250,
+  "cat": "clothing",
+  "color": "dark_gray",
+  "materials": [
+   "cotton"
+  ],
+  "ground": "long_knit_scarf",
+  "worn": true,
+  "family": "garment",
+  "ground_bbox": [
+   18,
+   11
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "long_knit_scarf_headwrap",
+  "name": "long knit scarf (headwrap)",
+  "vol": 1250,
+  "cat": "clothing",
+  "color": "dark_gray",
+  "materials": [
+   "cotton"
+  ],
+  "ground": null,
+  "worn": true,
+  "family": "garment",
+  "mechanism": "garment_worn"
+ },
+ {
+  "sid": "long_knit_scarf_loose",
+  "name": "long knit scarf (loose)",
+  "vol": 1250,
+  "cat": "clothing",
+  "color": "dark_gray",
+  "materials": [
+   "cotton"
+  ],
+  "ground": "long_knit_scarf",
+  "worn": true,
+  "family": "garment",
+  "ground_bbox": [
+   18,
+   11
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "long_patchwork_scarf",
+  "name": "long patchwork scarf",
+  "vol": 1000,
+  "cat": "clothing",
+  "color": "light_gray",
+  "materials": [
+   "cotton"
+  ],
+  "ground": "long_patchwork_scarf",
+  "worn": true,
+  "family": "garment",
+  "ground_bbox": [
+   18,
+   11
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "long_patchwork_scarf_headwrap",
+  "name": "long patchwork scarf (headwrap)",
+  "vol": 1000,
+  "cat": "clothing",
+  "color": "light_gray",
+  "materials": [
+   "cotton"
+  ],
+  "ground": null,
+  "worn": true,
+  "family": "garment",
+  "mechanism": "garment_worn"
+ },
+ {
+  "sid": "long_patchwork_scarf_loose",
+  "name": "long patchwork scarf (loose)",
+  "vol": 1000,
+  "cat": "clothing",
+  "color": "light_gray",
+  "materials": [
+   "cotton"
+  ],
+  "ground": "long_patchwork_scarf",
+  "worn": true,
+  "family": "garment",
+  "ground_bbox": [
+   18,
+   11
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "luthier_toolset",
+  "name": "luthier toolset",
+  "vol": 1500,
+  "cat": null,
+  "color": "yellow",
+  "materials": [
+   "steel",
+   "plastic"
+  ],
+  "ground": "screwdriver_set",
+  "worn": false,
+  "family": "kit",
+  "ground_bbox": [
+   19,
+   19
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "lux_meter",
+  "name": "lux meter",
+  "vol": 300,
+  "cat": "tools",
+  "color": "light_gray",
+  "materials": [
+   "plastic"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "device",
+  "mechanism": "template"
+ },
+ {
+  "sid": "lycra_patch",
+  "name": "Lycra patch",
+  "vol": 15,
+  "cat": "spare_parts",
+  "color": "light_blue",
+  "materials": [
+   "lycra"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "small",
+  "mechanism": "template"
+ },
+ {
+  "sid": "machete_gimmick",
+  "name": "machete multitool",
+  "vol": 276,
+  "cat": null,
+  "color": "green",
+  "materials": [
+   "budget_steel"
+  ],
+  "ground": "machete_gimmick",
+  "worn": false,
+  "family": "small",
+  "ground_bbox": [
+   15,
+   12
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "magnifying_glass",
+  "name": "magnifying glass",
+  "vol": 250,
+  "cat": null,
+  "color": "green",
+  "materials": [
+   "glass",
+   "plastic"
+  ],
+  "ground": "magnifying_glass",
+  "worn": false,
+  "family": "flat",
+  "ground_bbox": [
+   14,
+   15
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "makeshift_brazier",
+  "name": "makeshift brazier",
+  "vol": 5500,
+  "cat": "container",
+  "color": "light_gray",
+  "materials": [
+   "steel"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "bucket",
+  "mechanism": "template"
+ },
+ {
+  "sid": "makeshift_funnel",
+  "name": "makeshift funnel",
+  "vol": 250,
+  "cat": null,
+  "color": "cyan",
+  "materials": [
+   "plastic"
+  ],
+  "ground": "funnel",
+  "worn": false,
+  "family": "bucket",
+  "ground_bbox": [
+   8,
+   10
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "makeshift_hand_drill",
+  "name": "makeshift hand drill",
+  "vol": 1000,
+  "cat": null,
+  "color": "light_gray",
+  "materials": [
+   "wood",
+   "steel"
+  ],
+  "ground": "hand_drill",
+  "worn": false,
+  "family": "saw_drill",
+  "ground_bbox": [
+   10,
+   11
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "makeshift_hose",
+  "name": "leather hose",
+  "vol": 500,
+  "cat": null,
+  "color": "green",
+  "materials": [
+   "leather"
+  ],
+  "ground": "makeshift_hose",
+  "worn": false,
+  "family": "kit",
+  "ground_bbox": [
+   18,
+   9
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "makeshift_pressure_cooker",
+  "name": "makeshift pressure cooker",
+  "vol": 12800,
+  "cat": "tools",
+  "color": "light_gray",
+  "materials": [
+   "steel",
+   "aluminum"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "machine",
+  "mechanism": "template"
+ },
+ {
+  "sid": "makeshift_sealer",
+  "name": "makeshift vacuum sealer",
+  "vol": 5000,
+  "cat": null,
+  "color": "white",
+  "materials": [
+   "aluminum",
+   "plastic"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "kit",
+  "mechanism": "template"
+ },
+ {
+  "sid": "makeshift_stethoscope",
+  "name": "makeshift stethoscope",
+  "vol": 500,
+  "cat": null,
+  "color": "dark_gray",
+  "materials": [
+   "plastic"
+  ],
+  "ground": "makeshift_stethoscope",
+  "worn": true,
+  "family": "device",
+  "ground_bbox": [
+   12,
+   10
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "makeshift_vacuum_mold",
+  "name": "makeshift vacuum mold",
+  "vol": 5000,
+  "cat": null,
+  "color": "white",
+  "materials": [
+   "plastic",
+   "wood"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "kit",
+  "mechanism": "template"
+ },
+ {
+  "sid": "makeshift_welding_blanket",
+  "name": "makeshift welding blanket",
+  "vol": 11500,
+  "cat": null,
+  "color": "light_gray",
+  "materials": [
+   "epoxy",
+   "kevlar"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "flat",
+  "mechanism": "template"
+ },
+ {
+  "sid": "mannequin_decoy",
+  "name": "mannequin decoy",
+  "vol": 62500,
+  "cat": "other",
+  "color": "light_gray",
+  "materials": [
+   "wood"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "machine",
+  "mechanism": "degenerate"
+ },
+ {
+  "sid": "manual_tire_changer",
+  "name": "manual tire changer",
+  "vol": 100000,
+  "cat": null,
+  "color": "yellow_red",
+  "materials": [
+   "steel"
+  ],
+  "ground": "manual_tire_changer",
+  "worn": false,
+  "family": "book",
+  "mechanism": "degenerate"
+ },
+ {
+  "sid": "mask_bunker",
+  "name": "firefighter PBA mask",
+  "vol": 1500,
+  "cat": "armor",
+  "color": "light_gray",
+  "materials": [
+   "plastic",
+   "nomex"
+  ],
+  "ground": null,
+  "worn": true,
+  "family": "mask",
+  "mechanism": "template"
+ },
+ {
+  "sid": "mask_filter",
+  "name": "filter mask",
+  "vol": 500,
+  "cat": "clothing",
+  "color": "light_gray",
+  "materials": [
+   "plastic"
+  ],
+  "ground": "mask_dust",
+  "worn": true,
+  "family": "mask",
+  "ground_bbox": [
+   11,
+   9
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "mask_fsurvivor",
+  "name": "survivor firemask",
+  "vol": 1250,
+  "cat": "armor",
+  "color": "brown",
+  "materials": [
+   "nomex",
+   "leather_treated",
+   "hard_plastic_transp"
+  ],
+  "ground": null,
+  "worn": true,
+  "family": "mask",
+  "mechanism": "template"
+ },
+ {
+  "sid": "mask_fsurvivorxl",
+  "name": "survivor firemask",
+  "vol": 1250,
+  "cat": "armor",
+  "color": "brown",
+  "materials": [
+   "nomex",
+   "leather_treated",
+   "hard_plastic_transp"
+  ],
+  "ground": null,
+  "worn": true,
+  "family": "mask",
+  "mechanism": "template"
+ },
+ {
+  "sid": "mask_fsurvivorxs",
+  "name": "survivor firemask",
+  "vol": 1250,
+  "cat": "armor",
+  "color": "brown",
+  "materials": [
+   "nomex",
+   "leather_treated",
+   "hard_plastic_transp"
+  ],
+  "ground": null,
+  "worn": true,
+  "family": "mask",
+  "mechanism": "template"
+ },
+ {
+  "sid": "mask_gas",
+  "name": "gas mask",
+  "vol": 1536,
+  "cat": "clothing",
+  "color": "dark_gray",
+  "materials": null,
+  "ground": "mask_gas",
+  "worn": true,
+  "family": "mask",
+  "ground_bbox": [
+   17,
+   20
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "mask_gas_half",
+  "name": "half-face gas mask",
+  "vol": 500,
+  "cat": "clothing",
+  "color": "light_gray",
+  "materials": [
+   "plastic"
+  ],
+  "ground": "mask_dust",
+  "worn": true,
+  "family": "mask",
+  "ground_bbox": [
+   11,
+   9
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "mask_gas_xl",
+  "name": "gas mask",
+  "vol": 1536,
+  "cat": "clothing",
+  "color": "dark_gray",
+  "materials": null,
+  "ground": "mask_gas",
+  "worn": true,
+  "family": "mask",
+  "ground_bbox": [
+   17,
+   20
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "mask_gas_xs",
+  "name": "gas mask",
+  "vol": 1536,
+  "cat": "clothing",
+  "color": "dark_gray",
+  "materials": null,
+  "ground": "mask_gas",
+  "worn": true,
+  "family": "mask",
+  "ground_bbox": [
+   17,
+   20
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "mask_h20survivor",
+  "name": "survivor divemask",
+  "vol": 1500,
+  "cat": "armor",
+  "color": "dark_gray",
+  "materials": [
+   "kevlar_layered",
+   "plastic"
+  ],
+  "ground": null,
+  "worn": true,
+  "family": "mask",
+  "mechanism": "template"
+ },
+ {
+  "sid": "mask_h20survivor_on",
+  "name": "survivor divemask (on)",
+  "vol": 1500,
+  "cat": "armor",
+  "color": "dark_gray",
+  "materials": [
+   "kevlar_layered",
+   "plastic"
+  ],
+  "ground": null,
+  "worn": true,
+  "family": "mask",
+  "mechanism": "template"
+ },
+ {
+  "sid": "mask_h20survivorxl",
+  "name": "survivor divemask",
+  "vol": 1500,
+  "cat": "armor",
+  "color": "dark_gray",
+  "materials": [
+   "kevlar_layered",
+   "plastic"
+  ],
+  "ground": null,
+  "worn": true,
+  "family": "mask",
+  "mechanism": "template"
+ },
+ {
+  "sid": "mask_h20survivorxl_on",
+  "name": "survivor divemask (on)",
+  "vol": 1500,
+  "cat": "armor",
+  "color": "dark_gray",
+  "materials": [
+   "kevlar_layered",
+   "plastic"
+  ],
+  "ground": null,
+  "worn": true,
+  "family": "mask",
+  "mechanism": "degenerate"
+ },
+ {
+  "sid": "mask_h20survivorxs",
+  "name": "survivor divemask",
+  "vol": 1500,
+  "cat": "armor",
+  "color": "dark_gray",
+  "materials": [
+   "kevlar_layered",
+   "plastic"
+  ],
+  "ground": null,
+  "worn": true,
+  "family": "mask",
+  "mechanism": "template"
+ },
+ {
+  "sid": "mask_h20survivorxs_on",
+  "name": "survivor divemask (on)",
+  "vol": 1500,
+  "cat": "armor",
+  "color": "dark_gray",
+  "materials": [
+   "kevlar_layered",
+   "plastic"
+  ],
+  "ground": null,
+  "worn": true,
+  "family": "mask",
+  "mechanism": "template"
+ },
+ {
+  "sid": "mask_hsurvivor",
+  "name": "heavy survivor mask",
+  "vol": 1350,
+  "cat": "armor",
+  "color": "brown",
+  "materials": [
+   "leather_treated",
+   "hard_plastic_transp",
+   "lc_steel"
+  ],
+  "ground": null,
+  "worn": true,
+  "family": "mask",
+  "mechanism": "template"
+ },
+ {
+  "sid": "mask_hsurvivorxl",
+  "name": "heavy survivor mask",
+  "vol": 1350,
+  "cat": "armor",
+  "color": "brown",
+  "materials": [
+   "leather_treated",
+   "hard_plastic_transp",
+   "lc_steel"
+  ],
+  "ground": null,
+  "worn": true,
+  "family": "mask",
+  "mechanism": "template"
+ },
+ {
+  "sid": "mask_hsurvivorxs",
+  "name": "heavy survivor mask",
+  "vol": 1350,
+  "cat": "armor",
+  "color": "brown",
+  "materials": [
+   "leather_treated",
+   "hard_plastic_transp",
+   "lc_steel"
+  ],
+  "ground": null,
+  "worn": true,
+  "family": "mask",
+  "mechanism": "template"
+ },
+ {
+  "sid": "mask_lsurvivor",
+  "name": "survivor half mask",
+  "vol": 625,
+  "cat": "armor",
+  "color": "brown",
+  "materials": [
+   "leather_treated"
+  ],
+  "ground": null,
+  "worn": true,
+  "family": "mask",
+  "mechanism": "template"
+ },
+ {
+  "sid": "mask_lsurvivorxl",
+  "name": "survivor half mask",
+  "vol": 625,
+  "cat": "armor",
+  "color": "brown",
+  "materials": [
+   "leather_treated"
+  ],
+  "ground": null,
+  "worn": true,
+  "family": "mask",
+  "mechanism": "template"
+ },
+ {
+  "sid": "mask_lsurvivorxs",
+  "name": "survivor half mask",
+  "vol": 625,
+  "cat": "armor",
+  "color": "brown",
+  "materials": [
+   "leather_treated"
+  ],
+  "ground": null,
+  "worn": true,
+  "family": "mask",
+  "mechanism": "template"
+ },
+ {
+  "sid": "mask_ski",
+  "name": "ski mask",
+  "vol": 250,
+  "cat": "clothing",
+  "color": "dark_gray",
+  "materials": [
+   "wool"
+  ],
+  "ground": null,
+  "worn": true,
+  "family": "mask",
+  "mechanism": "template"
+ },
+ {
+  "sid": "mask_ski_loose",
+  "name": "ski mask (collar)",
+  "vol": 250,
+  "cat": "clothing",
+  "color": "dark_gray",
+  "materials": [
+   "wool"
+  ],
+  "ground": null,
+  "worn": true,
+  "family": "mask",
+  "mechanism": "template"
+ },
+ {
+  "sid": "mask_survivor",
+  "name": "survivor mask",
+  "vol": 1250,
+  "cat": "armor",
+  "color": "brown",
+  "materials": [
+   "leather_treated",
+   "hard_plastic_transp"
+  ],
+  "ground": null,
+  "worn": true,
+  "family": "mask",
+  "mechanism": "template"
+ },
+ {
+  "sid": "mask_survivorxl",
+  "name": "survivor mask",
+  "vol": 1250,
+  "cat": "armor",
+  "color": "brown",
+  "materials": [
+   "leather_treated",
+   "hard_plastic_transp"
+  ],
+  "ground": null,
+  "worn": true,
+  "family": "mask",
+  "mechanism": "template"
+ },
+ {
+  "sid": "mask_survivorxs",
+  "name": "survivor mask",
+  "vol": 1250,
+  "cat": "armor",
+  "color": "brown",
+  "materials": [
+   "leather_treated",
+   "hard_plastic_transp"
+  ],
+  "ground": null,
+  "worn": true,
+  "family": "mask",
+  "mechanism": "template"
+ },
+ {
+  "sid": "masonrysaw_off",
+  "name": "masonry saw (off)",
+  "vol": 2500,
+  "cat": null,
+  "color": "blue",
+  "materials": [
+   "steel",
+   "plastic"
+  ],
+  "ground": "masonrysaw_off",
+  "worn": false,
+  "family": "saw_drill",
+  "ground_bbox": [
+   20,
+   13
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "masonrysaw_on",
+  "name": "masonry saw (on)",
+  "vol": 2500,
+  "cat": null,
+  "color": "blue",
+  "materials": [
+   "steel",
+   "plastic"
+  ],
+  "ground": "masonrysaw_on",
+  "worn": false,
+  "family": "saw_drill",
+  "ground_bbox": [
+   20,
+   13
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "matches",
+  "name": "matchbook",
+  "vol": 10,
+  "cat": "container",
+  "color": "blue",
+  "materials": [
+   "cardboard"
+  ],
+  "ground": "matches",
+  "worn": false,
+  "family": "flat",
+  "ground_bbox": [
+   10,
+   10
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "mc_link_sheet",
+  "name": "medium steel chainmail sheet",
+  "vol": 500,
+  "cat": "spare_parts",
+  "color": "light_gray",
+  "materials": [
+   "mc_steel"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "flat",
+  "mechanism": "template"
+ },
+ {
+  "sid": "medium_biogas_tank",
+  "name": "medium biogas tank",
+  "vol": 23250,
+  "cat": "container",
+  "color": "green",
+  "materials": [
+   "steel",
+   "plastic"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "canister",
+  "mechanism": "degenerate"
+ },
+ {
+  "sid": "medium_propane_tank",
+  "name": "medium propane tank",
+  "vol": 23250,
+  "cat": "tool_magazine",
+  "color": "green",
+  "materials": [
+   "steel",
+   "plastic"
+  ],
+  "ground": "medium_propane_tank",
+  "worn": false,
+  "family": "canister",
+  "mechanism": "degenerate"
+ },
+ {
+  "sid": "medium_surface_pseudo",
+  "name": "medium surface pseudo item",
+  "vol": 1,
+  "cat": null,
+  "color": "dark_gray",
+  "materials": null,
+  "ground": null,
+  "worn": false,
+  "family": "small",
+  "mechanism": "template"
+ },
+ {
+  "sid": "melting_point",
+  "name": "melting point apparatus",
+  "vol": 1500,
+  "cat": "tools",
+  "color": "light_gray",
+  "materials": [
+   "plastic",
+   "glass"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "kit",
+  "mechanism": "template"
+ },
+ {
+  "sid": "memory_card",
+  "name": "memory card",
+  "vol": 1,
+  "cat": null,
+  "color": "white",
+  "materials": [
+   "plastic"
+  ],
+  "ground": "mobile_memory_card",
+  "worn": false,
+  "family": "card",
+  "ground_bbox": [
+   5,
+   7
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "memory_card_older",
+  "name": "older memory card",
+  "vol": 1,
+  "cat": null,
+  "color": "white",
+  "materials": [
+   "plastic"
+  ],
+  "ground": "mobile_memory_card",
+  "worn": false,
+  "family": "card",
+  "ground_bbox": [
+   5,
+   7
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "memory_card_science",
+  "name": "memory card (XEDRA)",
+  "vol": 1,
+  "cat": null,
+  "color": "white",
+  "materials": [
+   "plastic"
+  ],
+  "ground": "mobile_memory_card",
+  "worn": false,
+  "family": "card",
+  "ground_bbox": [
+   5,
+   7
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "memory_card_unread",
+  "name": "memory card",
+  "vol": 1,
+  "cat": null,
+  "color": "white",
+  "materials": [
+   "plastic"
+  ],
+  "ground": "mobile_memory_card",
+  "worn": false,
+  "family": "card",
+  "ground_bbox": [
+   5,
+   7
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "menorah",
+  "name": "menorah",
+  "vol": 1931,
+  "cat": null,
+  "color": "light_gray",
+  "materials": [
+   "steel"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "kit",
+  "mechanism": "template"
+ },
+ {
+  "sid": "mess_kit",
+  "name": "mess kit",
+  "vol": 2100,
+  "cat": null,
+  "color": "green",
+  "materials": [
+   "aluminum"
+  ],
+  "ground": "mess_kit",
+  "worn": false,
+  "family": "kit",
+  "ground_bbox": [
+   20,
+   20
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "metal_butcher_rack",
+  "name": "metal butchering rack",
+  "vol": 10000,
+  "cat": null,
+  "color": "light_gray",
+  "materials": [
+   "steel"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "machine",
+  "mechanism": "template"
+ },
+ {
+  "sid": "metal_file",
+  "name": "metal fileset",
+  "vol": 250,
+  "cat": null,
+  "color": "light_gray",
+  "materials": [
+   "steel"
+  ],
+  "ground": "metal_file",
+  "worn": false,
+  "family": "handtool",
+  "ground_bbox": [
+   15,
+   2
+  ],
+  "mechanism": "template"
+ },
+ {
+  "sid": "metal_funnel",
+  "name": "metal funnel",
+  "vol": 4000,
+  "cat": null,
+  "color": "yellow",
+  "materials": [
+   "steel"
+  ],
+  "ground": "funnel",
+  "worn": false,
+  "family": "bucket",
+  "mechanism": "template"
+ },
+ {
+  "sid": "metal_smoking_rack",
+  "name": "metal smoking rack",
+  "vol": 25000,
+  "cat": null,
+  "color": "light_gray",
+  "materials": [
+   "steel"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "machine",
+  "mechanism": "degenerate"
+ },
+ {
+  "sid": "metal_smoother",
+  "name": "metallic smoother",
+  "vol": 400,
+  "cat": null,
+  "color": "light_gray",
+  "materials": [
+   "iron"
+  ],
+  "ground": "metal_smoother",
+  "worn": false,
+  "family": "kit",
+  "ground_bbox": [
+   13,
+   4
+  ],
+  "mechanism": "template"
+ },
+ {
+  "sid": "metalworking_tongs",
+  "name": "pair of flatjaw tongs",
+  "vol": 662,
+  "cat": null,
+  "color": "light_gray",
+  "materials": [
+   "steel"
+  ],
+  "ground": "metalworking_tongs",
+  "worn": false,
+  "family": "handtool",
+  "ground_bbox": [
+   17,
+   6
+  ],
+  "mechanism": "template"
+ },
+ {
+  "sid": "metalworking_tongs_bronze",
+  "name": "pair of flatjaw bronze tongs",
+  "vol": 662,
+  "cat": null,
+  "color": "light_gray",
+  "materials": [
+   "bronze"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "handtool",
+  "mechanism": "template"
+ },
+ {
+  "sid": "methanol_fuel_cell",
+  "name": "methanol fuel cell UPS",
+  "vol": 24390,
+  "cat": null,
+  "color": "light_gray",
+  "materials": [
+   "aluminum",
+   "plastic"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "machine",
+  "mechanism": "degenerate"
+ },
+ {
+  "sid": "microcentrifuge",
+  "name": "microcentrifuge",
+  "vol": 1500,
+  "cat": "tools",
+  "color": "white",
+  "materials": [
+   "aluminum",
+   "steel",
+   "plastic"
+  ],
+  "ground": "f_centrifuge",
+  "worn": false,
+  "family": "machine",
+  "ground_bbox": [
+   27,
+   32
+  ],
+  "mechanism": "template"
+ },
+ {
+  "sid": "microscope",
+  "name": "microscope",
+  "vol": 3800,
+  "cat": "tools",
+  "color": "white",
+  "materials": [
+   "steel",
+   "glass"
+  ],
+  "ground": "microscope",
+  "worn": false,
+  "family": "device",
+  "mechanism": "template"
+ },
+ {
+  "sid": "microscope_dissecting",
+  "name": "dissecting microscope",
+  "vol": 4000,
+  "cat": "tools",
+  "color": "white",
+  "materials": [
+   "steel",
+   "glass"
+  ],
+  "ground": "microscope",
+  "worn": false,
+  "family": "device",
+  "mechanism": "template"
+ },
+ {
+  "sid": "microwave",
+  "name": "microwave",
+  "vol": 9000,
+  "cat": null,
+  "color": "light_gray",
+  "materials": [
+   "steel",
+   "plastic"
+  ],
+  "ground": "microwave",
+  "worn": false,
+  "family": "machine",
+  "mechanism": "template"
+ },
+ {
+  "sid": "migo_bio_tech",
+  "name": "Mi-go Biotech",
+  "vol": 250,
+  "cat": null,
+  "color": "light_red",
+  "materials": [
+   "alien_resin"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "small",
+  "mechanism": "template"
+ },
+ {
+  "sid": "military_nvg",
+  "name": "night vision goggles",
+  "vol": 1200,
+  "cat": "armor",
+  "color": "dark_gray",
+  "materials": [
+   "plastic",
+   "steel",
+   "glass"
+  ],
+  "ground": null,
+  "worn": true,
+  "family": "glasses",
+  "mechanism": "template"
+ },
+ {
+  "sid": "military_nvg_on",
+  "name": "night vision goggles (on)",
+  "vol": 1200,
+  "cat": "armor",
+  "color": "dark_gray",
+  "materials": [
+   "plastic",
+   "steel",
+   "glass"
+  ],
+  "ground": null,
+  "worn": true,
+  "family": "glasses",
+  "mechanism": "template"
+ },
+ {
+  "sid": "mitresaw_tool",
+  "name": "mitre saw",
+  "vol": 1,
+  "cat": null,
+  "color": "red",
+  "materials": null,
+  "ground": null,
+  "worn": false,
+  "family": "saw_drill",
+  "mechanism": "template"
+ },
+ {
+  "sid": "mortar_pestle",
+  "name": "mortar and pestle",
+  "vol": 1000,
+  "cat": null,
+  "color": "light_gray",
+  "materials": [
+   "stone"
+  ],
+  "ground": "mortar_pestle",
+  "worn": false,
+  "family": "kit",
+  "ground_bbox": [
+   8,
+   9
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "mp3",
+  "name": "mp3 player (off)",
+  "vol": 36,
+  "cat": null,
+  "color": "dark_gray",
+  "materials": null,
+  "ground": "mp3",
+  "worn": false,
+  "family": "small",
+  "ground_bbox": [
+   19,
+   17
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "mp3_on",
+  "name": "mp3 player (on)",
+  "vol": 36,
+  "cat": null,
+  "color": "dark_gray",
+  "materials": null,
+  "ground": null,
+  "worn": false,
+  "family": "small",
+  "mechanism": "template"
+ },
+ {
+  "sid": "multi_cooker",
+  "name": "multi-cooker",
+  "vol": 3750,
+  "cat": null,
+  "color": "red",
+  "materials": [
+   "steel",
+   "plastic"
+  ],
+  "ground": "multi_cooker",
+  "worn": false,
+  "family": "machine",
+  "mechanism": "template"
+ },
+ {
+  "sid": "multi_cooker_filled",
+  "name": "multi-cooker - cooking",
+  "vol": 3750,
+  "cat": null,
+  "color": "red",
+  "materials": [
+   "steel",
+   "plastic"
+  ],
+  "ground": "multi_cooker_filled",
+  "worn": false,
+  "family": "machine",
+  "mechanism": "template"
+ },
+ {
+  "sid": "multimeter",
+  "name": "multimeter",
+  "vol": 650,
+  "cat": "tools",
+  "color": "light_gray",
+  "materials": [
+   "plastic"
+  ],
+  "ground": "multimeter",
+  "worn": false,
+  "family": "device",
+  "ground_bbox": [
+   11,
+   11
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "multitool",
+  "name": "multitool",
+  "vol": 70,
+  "cat": null,
+  "color": "light_gray",
+  "materials": [
+   "steel"
+  ],
+  "ground": "multitool",
+  "worn": false,
+  "family": "small",
+  "ground_bbox": [
+   10,
+   9
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "nail_puller_bronze",
+  "name": "bronze nail puller",
+  "vol": 340,
+  "cat": null,
+  "color": null,
+  "materials": [
+   "bronze"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "kit",
+  "mechanism": "template"
+ },
+ {
+  "sid": "needle_bone",
+  "name": "bone needle",
+  "vol": 10,
+  "cat": null,
+  "color": "white",
+  "materials": [
+   "bone"
+  ],
+  "ground": "needle_bone",
+  "worn": false,
+  "family": "small",
+  "ground_bbox": [
+   7,
+   9
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "needle_curved",
+  "name": "curved needle",
+  "vol": 3,
+  "cat": null,
+  "color": "light_gray",
+  "materials": [
+   "steel"
+  ],
+  "ground": "needle_curved",
+  "worn": false,
+  "family": "small",
+  "ground_bbox": [
+   7,
+   9
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "needle_steel",
+  "name": "needle",
+  "vol": 1,
+  "cat": null,
+  "color": "light_gray",
+  "materials": [
+   "steel"
+  ],
+  "ground": "needle_steel",
+  "worn": false,
+  "family": "small",
+  "ground_bbox": [
+   7,
+   9
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "needle_wood",
+  "name": "wooden needle",
+  "vol": 5,
+  "cat": null,
+  "color": "brown",
+  "materials": [
+   "wood"
+  ],
+  "ground": "needle_wood",
+  "worn": false,
+  "family": "small",
+  "ground_bbox": [
+   7,
+   9
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "nitrogen_generator",
+  "name": "makeshift nitrogen generator",
+  "vol": 70000,
+  "cat": "tool",
+  "color": "light_gray",
+  "materials": [
+   "steel"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "machine",
+  "mechanism": "degenerate"
+ },
+ {
+  "sid": "nitrogen_tank",
+  "name": "nitrogen tank",
+  "vol": 1500,
+  "cat": "other",
+  "color": "light_gray",
+  "materials": [
+   "steel",
+   "plastic"
+  ],
+  "ground": "oxygen_tank",
+  "worn": false,
+  "family": "canister",
+  "ground_bbox": [
+   8,
+   15
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "nm_teeth",
+  "name": "monster teeth",
+  "vol": 30,
+  "cat": "other",
+  "color": "light_cyan",
+  "materials": [
+   "bone"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "small",
+  "mechanism": "template"
+ },
+ {
+  "sid": "noise_emitter",
+  "name": "noise emitter (off)",
+  "vol": 1000,
+  "cat": null,
+  "color": "yellow",
+  "materials": [
+   "plastic",
+   "aluminum"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "kit",
+  "mechanism": "template"
+ },
+ {
+  "sid": "noise_emitter_on",
+  "name": "noise emitter (on)",
+  "vol": 1000,
+  "cat": null,
+  "color": "yellow",
+  "materials": [
+   "plastic",
+   "aluminum"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "kit",
+  "mechanism": "template"
+ },
+ {
+  "sid": "noise_emitter_super",
+  "name": "super noise emitter (off)",
+  "vol": 4000,
+  "cat": null,
+  "color": "yellow",
+  "materials": [
+   "plastic",
+   "aluminum",
+   "steel"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "kit",
+  "mechanism": "template"
+ },
+ {
+  "sid": "noise_emitter_super_on",
+  "name": "super noise emitter (on)",
+  "vol": 4000,
+  "cat": null,
+  "color": "yellow",
+  "materials": [
+   "plastic",
+   "aluminum",
+   "steel"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "kit",
+  "mechanism": "template"
+ },
+ {
+  "sid": "nomad_rig",
+  "name": "nomad harness",
+  "vol": 3000,
+  "cat": null,
+  "color": "brown",
+  "materials": [
+   "denim",
+   "leather"
+  ],
+  "ground": null,
+  "worn": true,
+  "family": "kit",
+  "mechanism": "template"
+ },
+ {
+  "sid": "nomad_rig_on",
+  "name": "nomad harness (on)",
+  "vol": 3000,
+  "cat": null,
+  "color": "brown",
+  "materials": [
+   "denim",
+   "leather"
+  ],
+  "ground": null,
+  "worn": true,
+  "family": "kit",
+  "mechanism": "template"
+ },
+ {
+  "sid": "nre_recorder",
+  "name": "NRE recorder",
+  "vol": 2735,
+  "cat": null,
+  "color": "red",
+  "materials": [
+   "plastic",
+   "aluminum"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "kit",
+  "mechanism": "template"
+ },
+ {
+  "sid": "nylon",
+  "name": "synthetic fabric patch",
+  "vol": 5,
+  "cat": "spare_parts",
+  "color": "white",
+  "materials": [
+   "nylon"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "small",
+  "mechanism": "template"
+ },
+ {
+  "sid": "oil_cooker",
+  "name": "kerosene cooker",
+  "vol": 1250,
+  "cat": null,
+  "color": "green",
+  "materials": [
+   "steel"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "machine",
+  "mechanism": "template"
+ },
+ {
+  "sid": "oil_extractor_crude",
+  "name": "makeshift essential oil extractor",
+  "vol": 210000,
+  "cat": null,
+  "color": "dark_gray",
+  "materials": [
+   "steel"
+  ],
+  "ground": "55gal_drum",
+  "worn": false,
+  "family": "machine",
+  "mechanism": "degenerate"
+ },
+ {
+  "sid": "oil_lamp",
+  "name": "kerosene lamp (off)",
+  "vol": 1000,
+  "cat": null,
+  "color": "yellow",
+  "materials": [
+   "glass",
+   "iron"
+  ],
+  "ground": "oil_lamp",
+  "worn": false,
+  "family": "lamp",
+  "ground_bbox": [
+   10,
+   18
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "oil_lamp_clay",
+  "name": "clay oil lamp (off)",
+  "vol": 300,
+  "cat": null,
+  "color": "brown",
+  "materials": [
+   "clay"
+  ],
+  "ground": "oil_lamp_clay",
+  "worn": false,
+  "family": "lamp",
+  "ground_bbox": [
+   12,
+   8
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "oil_lamp_clay_on",
+  "name": "clay oil lamp",
+  "vol": 300,
+  "cat": null,
+  "color": "brown",
+  "materials": [
+   "clay"
+  ],
+  "ground": "oil_lamp_clay_on",
+  "worn": false,
+  "family": "lamp",
+  "ground_bbox": [
+   12,
+   8
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "oil_lamp_on",
+  "name": "kerosene lamp",
+  "vol": 1000,
+  "cat": null,
+  "color": "yellow",
+  "materials": [
+   "glass",
+   "iron"
+  ],
+  "ground": "oil_lamp_on",
+  "worn": false,
+  "family": "lamp",
+  "ground_bbox": [
+   18,
+   18
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "oil_press_electric",
+  "name": "electric oil press",
+  "vol": 370000,
+  "cat": "veh_parts",
+  "color": "green",
+  "materials": [
+   "lc_steel",
+   "hc_steel"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "machine",
+  "mechanism": "degenerate"
+ },
+ {
+  "sid": "oil_press_manual",
+  "name": "manual oil press",
+  "vol": 1560,
+  "cat": null,
+  "color": "green",
+  "materials": [
+   "steel"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "book",
+  "mechanism": "template"
+ },
+ {
+  "sid": "oil_press_primitive",
+  "name": "oil-powered manual oil press",
+  "vol": 20000,
+  "cat": null,
+  "color": "green",
+  "materials": [
+   "wood"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "machine",
+  "mechanism": "template"
+ },
+ {
+  "sid": "optical_cloak",
+  "name": "FB51 optical cloak",
+  "vol": 3500,
+  "cat": null,
+  "color": "light_gray",
+  "materials": [
+   "plastic"
+  ],
+  "ground": "optical_cloak",
+  "worn": true,
+  "family": "garment",
+  "mechanism": "garment_worn"
+ },
+ {
+  "sid": "optical_cloak_on",
+  "name": "FB51 optical cloak (on)",
+  "vol": 3500,
+  "cat": null,
+  "color": "light_gray",
+  "materials": [
+   "plastic"
+  ],
+  "ground": "optical_cloak",
+  "worn": true,
+  "family": "garment",
+  "mechanism": "garment_worn"
+ },
+ {
+  "sid": "oven",
+  "name": "disconnected oven",
+  "vol": 290000,
+  "cat": null,
+  "color": "dark_gray_white",
+  "materials": [
+   "budget_steel"
+  ],
+  "ground": "oven_faceS",
+  "worn": false,
+  "family": "machine",
+  "mechanism": "degenerate"
+ },
+ {
+  "sid": "oxy_torch",
+  "name": "acetylene torch",
+  "vol": 1000,
+  "cat": null,
+  "color": "red",
+  "materials": [
+   "steel",
+   "plastic"
+  ],
+  "ground": "oxy_torch",
+  "worn": false,
+  "family": "lamp",
+  "ground_bbox": [
+   15,
+   12
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "oxygen_tank",
+  "name": "oxygen delivery kit",
+  "vol": 3750,
+  "cat": null,
+  "color": "light_gray",
+  "materials": [
+   "steel",
+   "plastic"
+  ],
+  "ground": "oxygen_tank",
+  "worn": false,
+  "family": "canister",
+  "mechanism": "template"
+ },
+ {
+  "sid": "oxylamp",
+  "name": "acetylene lamp (off)",
+  "vol": 500,
+  "cat": null,
+  "color": "red",
+  "materials": [
+   "copper",
+   "glass"
+  ],
+  "ground": "oxylamp",
+  "worn": false,
+  "family": "lamp",
+  "ground_bbox": [
+   7,
+   16
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "oxylamp_on",
+  "name": "acetylene lamp (on)",
+  "vol": 500,
+  "cat": null,
+  "color": "red",
+  "materials": [
+   "copper",
+   "glass"
+  ],
+  "ground": "oxylamp_on",
+  "worn": false,
+  "family": "lamp",
+  "ground_bbox": [
+   12,
+   16
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "paint_brush",
+  "name": "paint brush",
+  "vol": 350,
+  "cat": null,
+  "color": "brown",
+  "materials": [
+   "wood"
+  ],
+  "ground": "paint_brush",
+  "worn": false,
+  "family": "handtool",
+  "ground_bbox": [
+   4,
+   8
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "parkour_practice",
+  "name": "basecamp parkour gym",
+  "vol": 1,
+  "cat": null,
+  "color": "red",
+  "materials": null,
+  "ground": null,
+  "worn": false,
+  "family": "small",
+  "mechanism": "template"
+ },
+ {
+  "sid": "patchwork_scarf",
+  "name": "simple patchwork scarf",
+  "vol": 500,
+  "cat": "clothing",
+  "color": "light_gray",
+  "materials": [
+   "cotton"
+  ],
+  "ground": "patchwork_scarf",
+  "worn": true,
+  "family": "garment",
+  "ground_bbox": [
+   10,
+   11
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "patchwork_scarf_headwrap",
+  "name": "simple patchwork scarf (headwrap)",
+  "vol": 500,
+  "cat": "clothing",
+  "color": "light_gray",
+  "materials": [
+   "cotton"
+  ],
+  "ground": null,
+  "worn": true,
+  "family": "garment",
+  "mechanism": "garment_worn"
+ },
+ {
+  "sid": "patchwork_scarf_loose",
+  "name": "simple patchwork scarf (loose)",
+  "vol": 500,
+  "cat": "clothing",
+  "color": "light_gray",
+  "materials": [
+   "cotton"
+  ],
+  "ground": "patchwork_scarf",
+  "worn": true,
+  "family": "garment",
+  "ground_bbox": [
+   10,
+   11
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "pedal_grindstone",
+  "name": "pedal powered grindstone",
+  "vol": 4000,
+  "cat": null,
+  "color": "dark_gray",
+  "materials": [
+   "stone",
+   "wood",
+   "steel"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "kit",
+  "mechanism": "template"
+ },
+ {
+  "sid": "pen",
+  "name": "pen",
+  "vol": 40,
+  "cat": "tools",
+  "color": "light_gray",
+  "materials": [
+   "steel"
+  ],
+  "ground": "pen",
+  "worn": false,
+  "family": "small",
+  "ground_bbox": [
+   7,
+   9
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "pencil",
+  "name": "pencil",
+  "vol": 40,
+  "cat": null,
+  "color": "yellow",
+  "materials": [
+   "wood"
+  ],
+  "ground": "pencil",
+  "worn": false,
+  "family": "small",
+  "ground_bbox": [
+   1,
+   10
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "permanent_marker",
+  "name": "permanent marker",
+  "vol": 50,
+  "cat": null,
+  "color": "dark_gray",
+  "materials": [
+   "plastic"
+  ],
+  "ground": "permanent_marker",
+  "worn": false,
+  "family": "small",
+  "ground_bbox": [
+   11,
+   7
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "pet_carrier",
+  "name": "pet carrier",
+  "vol": 5000,
+  "cat": null,
+  "color": "light_gray",
+  "materials": [
+   "steel",
+   "plastic"
+  ],
+  "ground": "pet_carrier",
+  "worn": false,
+  "family": "kit",
+  "mechanism": "template"
+ },
+ {
+  "sid": "pet_carrier_wooden",
+  "name": "wooden pet carrier",
+  "vol": 6250,
+  "cat": null,
+  "color": "brown",
+  "materials": [
+   "wood"
+  ],
+  "ground": "pet_carrier",
+  "worn": false,
+  "family": "kit",
+  "mechanism": "template"
+ },
+ {
+  "sid": "ph_meter",
+  "name": "pH meter",
+  "vol": 1500,
+  "cat": "tools",
+  "color": "light_gray",
+  "materials": [
+   "plastic",
+   "glass"
+  ],
+  "ground": "ph_meter",
+  "worn": false,
+  "family": "device",
+  "ground_bbox": [
+   12,
+   12
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "phase_immersion_suit",
+  "name": "phase immersion suit",
+  "vol": 4500,
+  "cat": "clothing",
+  "color": "light_gray",
+  "materials": [
+   "carbide",
+   "qt_steel",
+   "lvl4ballisticglass",
+   "superalloy"
+  ],
+  "ground": "rm13_armor",
+  "worn": true,
+  "family": "garment",
+  "mechanism": "garment_worn"
+ },
+ {
+  "sid": "phase_immersion_suit_on",
+  "name": "phase immersion suit (on)",
+  "vol": 4500,
+  "cat": "clothing",
+  "color": "light_gray",
+  "materials": [
+   "carbide",
+   "qt_steel",
+   "lvl4ballisticglass",
+   "superalloy"
+  ],
+  "ground": "rm13_armor",
+  "worn": true,
+  "family": "garment",
+  "mechanism": "garment_worn"
+ },
+ {
+  "sid": "picklocks",
+  "name": "locksmith kit",
+  "vol": 100,
+  "cat": null,
+  "color": "light_gray",
+  "materials": [
+   "steel"
+  ],
+  "ground": "picklocks",
+  "worn": false,
+  "family": "long",
+  "ground_bbox": [
+   18,
+   14
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "pin_reamer",
+  "name": "pin reamer",
+  "vol": 20,
+  "cat": null,
+  "color": "light_gray",
+  "materials": [
+   "steel"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "small",
+  "mechanism": "template"
+ },
+ {
+  "sid": "pipe_glass",
+  "name": "glass pipe",
+  "vol": 80,
+  "cat": null,
+  "color": "cyan",
+  "materials": [
+   "glass"
+  ],
+  "ground": "pipe_glass",
+  "worn": false,
+  "family": "flat",
+  "ground_bbox": [
+   8,
+   11
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "planer_tool",
+  "name": "planer",
+  "vol": 1,
+  "cat": null,
+  "color": "red",
+  "materials": null,
+  "ground": null,
+  "worn": false,
+  "family": "small",
+  "mechanism": "template"
+ },
+ {
+  "sid": "plastic_chunk",
+  "name": "plastic chunk",
+  "vol": 95,
+  "cat": "spare_parts",
+  "color": "light_blue",
+  "materials": [
+   "plastic"
+  ],
+  "ground": "plastic_chunk",
+  "worn": false,
+  "family": "small",
+  "ground_bbox": [
+   9,
+   10
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "plastic_jack_o_lantern",
+  "name": "plastic jack o'lantern",
+  "vol": 3964,
+  "cat": null,
+  "color": "yellow",
+  "materials": [
+   "plastic"
+  ],
+  "ground": "pumpkin",
+  "worn": false,
+  "family": "lamp",
+  "mechanism": "template"
+ },
+ {
+  "sid": "plastic_jack_o_lantern_lit",
+  "name": "spooky plastic jack o'lantern",
+  "vol": 3964,
+  "cat": null,
+  "color": "yellow",
+  "materials": [
+   "plastic"
+  ],
+  "ground": "pumpkin",
+  "worn": false,
+  "family": "lamp",
+  "mechanism": "template"
+ },
+ {
+  "sid": "platinum_grille",
+  "name": "platinum grille",
+  "vol": 250,
+  "cat": "spare_parts",
+  "color": "light_gray",
+  "materials": [
+   "platinum"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "small",
+  "mechanism": "template"
+ },
+ {
+  "sid": "pliers",
+  "name": "pliers",
+  "vol": 107,
+  "cat": null,
+  "color": "light_gray",
+  "materials": [
+   "steel"
+  ],
+  "ground": "pliers",
+  "worn": false,
+  "family": "handtool",
+  "ground_bbox": [
+   4,
+   9
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "pliers_locking",
+  "name": "locking pliers",
+  "vol": 222,
+  "cat": null,
+  "color": "light_gray",
+  "materials": [
+   "steel"
+  ],
+  "ground": "pliers",
+  "worn": false,
+  "family": "handtool",
+  "ground_bbox": [
+   4,
+   9
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "pocketwatch",
+  "name": "pocket watch",
+  "vol": 25,
+  "cat": null,
+  "color": "light_gray",
+  "materials": [
+   "gold",
+   "glass"
+  ],
+  "ground": "pocketwatch",
+  "worn": false,
+  "family": "small",
+  "ground_bbox": [
+   15,
+   21
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "polisher",
+  "name": "electric polisher",
+  "vol": 3500,
+  "cat": null,
+  "color": "light_gray",
+  "materials": [
+   "steel",
+   "plastic"
+  ],
+  "ground": "polisher",
+  "worn": false,
+  "family": "kit",
+  "mechanism": "template"
+ },
+ {
+  "sid": "polycarbonate_chunk",
+  "name": "polycarbonate chunk",
+  "vol": 100,
+  "cat": "spare_parts",
+  "color": "light_blue",
+  "materials": [
+   "hard_plastic_transp"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "small",
+  "mechanism": "template"
+ },
+ {
+  "sid": "pom_poms",
+  "name": "pair of pom poms",
+  "vol": 250,
+  "cat": "other",
+  "color": "red",
+  "materials": [
+   "plastic"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "small",
+  "mechanism": "template"
+ },
+ {
+  "sid": "popcan_stove",
+  "name": "soda can stove kit",
+  "vol": 750,
+  "cat": null,
+  "color": "light_gray",
+  "materials": [
+   "aluminum"
+  ],
+  "ground": "popcan_stove",
+  "worn": false,
+  "family": "machine",
+  "ground_bbox": [
+   5,
+   5
+  ],
+  "mechanism": "template"
+ },
+ {
+  "sid": "porcelain_urn",
+  "name": "porcelain urn",
+  "vol": 4280,
+  "cat": null,
+  "color": "white",
+  "materials": [
+   "porcelain"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "kit",
+  "mechanism": "template"
+ },
+ {
+  "sid": "portable_hard_drive",
+  "name": "portable hard drive",
+  "vol": 138,
+  "cat": null,
+  "color": "white",
+  "materials": [
+   "plastic",
+   "aluminum"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "flat",
+  "mechanism": "template"
+ },
+ {
+  "sid": "portable_stove",
+  "name": "portable stove",
+  "vol": 3000,
+  "cat": null,
+  "color": "light_gray",
+  "materials": null,
+  "ground": null,
+  "worn": false,
+  "family": "flat",
+  "mechanism": "template"
+ },
+ {
+  "sid": "portal",
+  "name": "portal generator",
+  "vol": 500,
+  "cat": null,
+  "color": "magenta",
+  "materials": [
+   "superalloy",
+   "plastic"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "kit",
+  "mechanism": "template"
+ },
+ {
+  "sid": "pot_canning_clay",
+  "name": "clay canning pot",
+  "vol": 30000,
+  "cat": null,
+  "color": "brown",
+  "materials": [
+   "clay"
+  ],
+  "ground": "pot_canning",
+  "worn": false,
+  "family": "bucket",
+  "mechanism": "degenerate"
+ },
+ {
+  "sid": "power_cord",
+  "name": "power cord",
+  "vol": 500,
+  "cat": "tools",
+  "color": "dark_gray",
+  "materials": [
+   "copper",
+   "plastic"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "kit",
+  "mechanism": "template"
+ },
+ {
+  "sid": "powered_earmuffs",
+  "name": "shooter's earmuffs",
+  "vol": 1000,
+  "cat": "armor",
+  "color": "blue",
+  "materials": [
+   "plastic"
+  ],
+  "ground": null,
+  "worn": true,
+  "family": "garment",
+  "mechanism": "garment_worn"
+ },
+ {
+  "sid": "powered_earmuffs_on",
+  "name": "shooter's earmuffs",
+  "vol": 1000,
+  "cat": "armor",
+  "color": "blue",
+  "materials": [
+   "plastic"
+  ],
+  "ground": null,
+  "worn": true,
+  "family": "garment",
+  "mechanism": "garment_worn"
+ },
+ {
+  "sid": "powered_earplugs",
+  "name": "shooter's ear plugs",
+  "vol": 200,
+  "cat": "armor",
+  "color": "blue",
+  "materials": [
+   "plastic"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "garment",
+  "mechanism": "template"
+ },
+ {
+  "sid": "powered_earplugs_on",
+  "name": "shooter's ear plugs (on)",
+  "vol": 200,
+  "cat": "armor",
+  "color": "blue",
+  "materials": [
+   "plastic"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "garment",
+  "mechanism": "template"
+ },
+ {
+  "sid": "press",
+  "name": "hand press",
+  "vol": 500,
+  "cat": null,
+  "color": "dark_gray",
+  "materials": [
+   "steel",
+   "plastic"
+  ],
+  "ground": "press",
+  "worn": false,
+  "family": "machine",
+  "ground_bbox": [
+   12,
+   18
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "press_dowel",
+  "name": "makeshift shotshell 'press'",
+  "vol": 250,
+  "cat": null,
+  "color": "dark_gray",
+  "materials": [
+   "wood",
+   "plastic",
+   "brass"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "machine",
+  "mechanism": "template"
+ },
+ {
+  "sid": "pressurized_canister",
+  "name": "pressurized canister",
+  "vol": 350,
+  "cat": "tool_magazine",
+  "color": "green",
+  "materials": [
+   "steel",
+   "plastic"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "canister",
+  "mechanism": "template"
+ },
+ {
+  "sid": "propane_cooker",
+  "name": "propane cooker",
+  "vol": 1250,
+  "cat": null,
+  "color": "green",
+  "materials": [
+   "steel"
+  ],
+  "ground": "propane_cooker",
+  "worn": false,
+  "family": "machine",
+  "ground_bbox": [
+   9,
+   14
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "propane_lantern",
+  "name": "propane lantern (off)",
+  "vol": 750,
+  "cat": null,
+  "color": "yellow",
+  "materials": [
+   "glass",
+   "steel"
+  ],
+  "ground": "propane_lantern",
+  "worn": false,
+  "family": "canister",
+  "ground_bbox": [
+   10,
+   18
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "propane_lantern_on",
+  "name": "propane lantern (on)",
+  "vol": 750,
+  "cat": null,
+  "color": "yellow",
+  "materials": [
+   "glass",
+   "steel"
+  ],
+  "ground": "propane_lantern_on",
+  "worn": false,
+  "family": "canister",
+  "ground_bbox": [
+   14,
+   18
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "propane_torch",
+  "name": "propane torch",
+  "vol": 1000,
+  "cat": null,
+  "color": "red",
+  "materials": [
+   "steel",
+   "plastic"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "canister",
+  "mechanism": "template"
+ },
+ {
+  "sid": "pseudo_app_hd_compressor_unit",
+  "name": "high pressure compressor unit",
+  "vol": 1,
+  "cat": null,
+  "color": "red",
+  "materials": null,
+  "ground": null,
+  "worn": false,
+  "family": "machine",
+  "mechanism": "template"
+ },
+ {
+  "sid": "pseudo_app_oxygen_concentrator",
+  "name": "oxygen concentrator",
+  "vol": 1,
+  "cat": null,
+  "color": "red",
+  "materials": null,
+  "ground": null,
+  "worn": false,
+  "family": "canister",
+  "mechanism": "template"
+ },
+ {
+  "sid": "pseudo_archery_target_bale",
+  "name": "bale archery target",
+  "vol": 1,
+  "cat": null,
+  "color": "yellow",
+  "materials": null,
+  "ground": null,
+  "worn": false,
+  "family": "small",
+  "mechanism": "degenerate"
+ },
+ {
+  "sid": "pseudo_archery_target_box",
+  "name": "box archery target",
+  "vol": 1,
+  "cat": null,
+  "color": "brown",
+  "materials": null,
+  "ground": null,
+  "worn": false,
+  "family": "small",
+  "mechanism": "degenerate"
+ },
+ {
+  "sid": "pseudo_bio_picklock",
+  "name": "bio lockpick",
+  "vol": 0,
+  "cat": null,
+  "color": "light_gray",
+  "materials": null,
+  "ground": null,
+  "worn": false,
+  "family": "long",
+  "mechanism": "template"
+ },
+ {
+  "sid": "pseudo_ergometer_mechanical",
+  "name": "mechanical ergometer",
+  "vol": 1,
+  "cat": null,
+  "color": "dark_gray",
+  "materials": null,
+  "ground": null,
+  "worn": false,
+  "family": "device",
+  "mechanism": "template"
+ },
+ {
+  "sid": "pseudo_exercise_machine",
+  "name": "exercise machine",
+  "vol": 1,
+  "cat": null,
+  "color": "dark_gray",
+  "materials": [
+   "steel"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "machine",
+  "mechanism": "degenerate"
+ },
+ {
+  "sid": "pseudo_punching_bag",
+  "name": "heavy punching bag",
+  "vol": 1,
+  "cat": null,
+  "color": "dark_gray",
+  "materials": null,
+  "ground": null,
+  "worn": false,
+  "family": "bag",
+  "mechanism": "template"
+ },
+ {
+  "sid": "pseudo_training_dummy_heavy",
+  "name": "armored training dummy",
+  "vol": 1,
+  "cat": null,
+  "color": "brown",
+  "materials": null,
+  "ground": null,
+  "worn": false,
+  "family": "small",
+  "mechanism": "template"
+ },
+ {
+  "sid": "pseudo_training_dummy_light",
+  "name": "training dummy",
+  "vol": 1,
+  "cat": null,
+  "color": "brown",
+  "materials": null,
+  "ground": null,
+  "worn": false,
+  "family": "lamp",
+  "mechanism": "template"
+ },
+ {
+  "sid": "pseudo_treadmill_mechanical",
+  "name": "gravity treadmill",
+  "vol": 1,
+  "cat": null,
+  "color": "dark_gray",
+  "materials": null,
+  "ground": null,
+  "worn": false,
+  "family": "machine",
+  "mechanism": "degenerate"
+ },
+ {
+  "sid": "puller",
+  "name": "kinetic bullet puller",
+  "vol": 250,
+  "cat": null,
+  "color": "green",
+  "materials": [
+   "plastic"
+  ],
+  "ground": "puller",
+  "worn": false,
+  "family": "small",
+  "ground_bbox": [
+   6,
+   12
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "pulverizer",
+  "name": "the Disorder",
+  "vol": 1250,
+  "cat": null,
+  "color": "brown",
+  "materials": [
+   "wood",
+   "steel"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "kit",
+  "mechanism": "template"
+ },
+ {
+  "sid": "qt_link_sheet",
+  "name": "tempered steel chainmail sheet",
+  "vol": 500,
+  "cat": "spare_parts",
+  "color": "light_gray",
+  "materials": [
+   "qt_steel"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "flat",
+  "mechanism": "template"
+ },
+ {
+  "sid": "rad_monitor",
+  "name": "radiation biomonitor",
+  "vol": 150,
+  "cat": "clothing",
+  "color": "dark_gray",
+  "materials": [
+   "plastic",
+   "aluminum"
+  ],
+  "ground": null,
+  "worn": true,
+  "family": "garment",
+  "mechanism": "garment_worn"
+ },
+ {
+  "sid": "radio",
+  "name": "radio (off)",
+  "vol": 1000,
+  "cat": null,
+  "color": "light_gray",
+  "materials": [
+   "plastic",
+   "aluminum"
+  ],
+  "ground": "radio",
+  "worn": false,
+  "family": "device",
+  "ground_bbox": [
+   8,
+   16
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "radio_mod",
+  "name": "radio activation mod",
+  "vol": 250,
+  "cat": "spare_parts",
+  "color": "dark_gray",
+  "materials": [
+   "steel"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "device",
+  "mechanism": "template"
+ },
+ {
+  "sid": "radio_on",
+  "name": "radio (on)",
+  "vol": 1000,
+  "cat": null,
+  "color": "light_gray",
+  "materials": [
+   "plastic",
+   "aluminum"
+  ],
+  "ground": null,
+  "worn": false,
+  "family": "device",
+  "mechanism": "template"
+ },
+ {
+  "sid": "rake",
+  "name": "metal rake",
+  "vol": 3500,
+  "cat": null,
+  "color": "brown",
+  "materials": [
+   "lc_steel",
+   "wood"
+  ],
+  "ground": "rake",
+  "worn": false,
+  "family": "long",
+  "mechanism": "template"
+ },
+ {
+  "sid": "rake_plastic",
+  "name": "plastic rake",
+  "vol": 3500,
+  "cat": null,
+  "color": "brown",
+  "materials": [
+   "plastic",
+   "wood"
+  ],
+  "ground": "rake_plastic",
+  "worn": false,
+  "family": "long",
+  "mechanism": "template"
+ },
+ {
+  "sid": "reading_light",
+  "name": "reading light",
+  "vol": 150,
+  "cat": null,
+  "color": "white",
+  "materials": [
+   "plastic",
+   "aluminum"
+  ],
+  "ground": "reading_light",
+  "worn": false,
+  "family": "lamp",
+  "ground_bbox": [
+   11,
+   15
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "reading_light_on",
+  "name": "reading light (active)",
+  "vol": 150,
+  "cat": null,
+  "color": "white",
+  "materials": [
+   "plastic",
+   "aluminum"
+  ],
+  "ground": "reading_light_on",
+  "worn": false,
+  "family": "lamp",
+  "ground_bbox": [
+   17,
+   18
+  ],
+  "mechanism": "filtered"
+ },
+ {
+  "sid": "rebreather",
+  "name": "rebreather mask",
+  "vol": 500,
+  "cat": "clothing",
+  "color": "dark_gray",
+  "materials": [
+   "plastic",
+   "aluminum"
+  ],
+  "ground": null,
+  "worn": true,
+  "family": "garment",
+  "mechanism": "garment_worn"
+ }
+]
