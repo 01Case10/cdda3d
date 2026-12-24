@@ -53,8 +53,21 @@ fn main() -> ExitCode {
         return headless_main(&args);
     }
     if let Some(socket) = value_after(&args, "--connect") {
-        return match engine::client::run_connect(std::path::Path::new(&socket)) {
-            Ok(()) => ExitCode::SUCCESS,
+        // Live-capture flags (Dec 24 lab-start capture):
+        // --capture-first/--capture-end PNG paths, --textures
+        // voxelizer dir (also seats models + billboards, as
+        // --connect-window does), --size WxH, --distance,
+        // --yaw, --pitch. Without capture flags this is the
+        // old plain session, byte-for-byte.
+        let config = match connect_config(&args) {
+            Ok(config) => config,
+            Err(e) => {
+                eprintln!("voxel-engine --connect: {e}");
+                return ExitCode::from(2);
+            }
+        };
+        return match engine::client::run_connect_with(std::path::Path::new(&socket), config) {
+            Ok(_) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("voxel-engine --connect: {e}");
                 ExitCode::FAILURE
@@ -182,7 +195,9 @@ fn main() -> ExitCode {
              [--renderer raster|rt] [--textures dir] [--effects effects.json] \
              [--billboards fixture|sample:<atlas-dir>|<atlas-dir>] [--light-hour H] [--ui-stub] \
              [--fine-props] [--window-mode windowed|borderless|fullscreen] \
-             [--resolution WxH] [--connect <unix-socket>] [--connect-window <unix-socket>]"
+             [--resolution WxH] [--connect <unix-socket> [--capture-first f.png] [--capture-end f.png] \
+             [--textures dir] [--size WxH] [--distance d] [--yaw deg] [--pitch deg]] \
+             [--connect-window <unix-socket>]"
         );
         return ExitCode::SUCCESS;
     }
@@ -373,6 +388,58 @@ fn apply_scene_flags(
         cap.fine_props = true;
     }
     Ok(())
+}
+
+/// `--connect` session config from CLI flags: capture paths,
+/// the texture pack dir (textures + furniture models +
+/// entity billboards all live there), capture size and camera
+/// overrides. Pure parsing, unit-tested below.
+fn connect_config(args: &[String]) -> Result<engine::client::ConnectConfig, String> {
+    let textures = value_after(args, "--textures").map(std::path::PathBuf::from);
+    let first = value_after(args, "--capture-first").map(std::path::PathBuf::from);
+    let end = value_after(args, "--capture-end").map(std::path::PathBuf::from);
+    let captures = if first.is_some() || end.is_some() {
+        let size = match value_after(args, "--size") {
+            Some(s) => {
+                let mut it = s.split(['x', 'X']);
+                let parsed = (
+                    it.next().and_then(|v| v.parse().ok()),
+                    it.next().and_then(|v| v.parse().ok()),
+                );
+                match parsed {
+                    (Some(w), Some(h)) => (w, h),
+                    _ => return Err(format!("--size must be WxH (got '{s}')")),
+                }
+            }
+            None => (1280, 720),
+        };
+        let float_flag = |flag: &str| -> Result<Option<f32>, String> {
+            match value_after(args, flag) {
+                Some(v) => v
+                    .parse()
+                    .map(Some)
+                    .map_err(|_| format!("bad {flag} '{v}'")),
+                None => Ok(None),
+            }
+        };
+        Some(engine::client::ConnectCaptures {
+            first,
+            end,
+            size,
+            textures: textures.clone(),
+            distance: float_flag("--distance")?,
+            yaw_deg: float_flag("--yaw")?,
+            pitch_deg: float_flag("--pitch")?,
+        })
+    } else {
+        None
+    };
+    Ok(engine::client::ConnectConfig {
+        captures,
+        models_dir: textures.clone(),
+        billboards_dir: textures,
+        ..Default::default()
+    })
 }
 
 fn value_after(args: &[String], flag: &str) -> Option<String> {
@@ -3639,6 +3706,49 @@ mod app_wiring_tests {
     //! entry here would restore the 0 fps bug with every
     //! frame-level gate still green.
     use super::*;
+
+    #[test]
+    fn connect_config_parses_capture_flags() {
+        let args: Vec<String> = [
+            "--connect",
+            "/tmp/s.sock",
+            "--capture-first",
+            "first.png",
+            "--capture-end",
+            "end.png",
+            "--textures",
+            "pack",
+            "--size",
+            "1600x900",
+            "--distance",
+            "18",
+            "--yaw",
+            "30",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let cfg = connect_config(&args).expect("valid flags");
+        let caps = cfg.captures.expect("captures seated");
+        assert_eq!(caps.first.as_deref(), Some(std::path::Path::new("first.png")));
+        assert_eq!(caps.end.as_deref(), Some(std::path::Path::new("end.png")));
+        assert_eq!(caps.size, (1600, 900));
+        assert_eq!(caps.textures.as_deref(), Some(std::path::Path::new("pack")));
+        assert_eq!(caps.distance, Some(18.0));
+        assert_eq!(caps.yaw_deg, Some(30.0));
+        assert_eq!(caps.pitch_deg, None);
+        assert_eq!(cfg.models_dir.as_deref(), Some(std::path::Path::new("pack")));
+        assert_eq!(cfg.billboards_dir.as_deref(), Some(std::path::Path::new("pack")));
+        // No capture flags: plain session, no captures.
+        let plain: Vec<String> = vec!["--connect".into(), "/tmp/s.sock".into()];
+        assert!(connect_config(&plain).expect("plain").captures.is_none());
+        // Bad size is a named error, not a silent default.
+        let bad: Vec<String> = ["--capture-first", "f.png", "--size", "wide"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert!(connect_config(&bad).is_err());
+    }
 
     #[test]
     fn windowed_render_path_builds_the_rt_scene_once() {

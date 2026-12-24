@@ -598,6 +598,20 @@ impl WireScene {
         scene.roof_cuts = cuts;
         scene.roof_cut_player_z = cut_pz;
         scene.material_ids = Some(material_ids_for(defs, snapshot));
+        // With the pack table seated, a presented terrain def
+        // whose own id has no material entry textures with its
+        // looks_like donor's entry (resolve_material_sid) —
+        // without this the lab doors/nanofab panel render as
+        // flat hash-colour blocks. Table-less scenes keep the
+        // own ids (coarse-only, as before).
+        if let (Some(table), Some(ids)) = (table, scene.material_ids.as_mut()) {
+            let looks = looks_like_map(defs);
+            for sid in ids.values_mut() {
+                if let Some(resolved) = resolve_material_sid(table, sid, &looks) {
+                    *sid = resolved;
+                }
+            }
+        }
         scene.tree_roof_ids = tree_roof_ids_for(defs);
         scene.vehicles = vehicle_scene_for_wire(defs, snapshot);
         // Seated-player lift (Lane V, Joey's call 2026-11-30):
@@ -850,7 +864,39 @@ fn resolve_modelled_sid(
     start: &str,
     looks: &std::collections::HashMap<String, String>,
 ) -> Option<String> {
-    if table.get(start).is_some_and(|m| m.model.is_some()) {
+    resolve_chain_sid(start, looks, &|sid| {
+        table.get(sid).is_some_and(|m| m.model.is_some())
+    })
+}
+
+/// The string id whose MATERIAL entry `start` textures with:
+/// its own entry when the pack carries one, else the first
+/// entry along its `looks_like` chain the pack carries — the
+/// coarse-block counterpart of [`resolve_modelled_sid`]
+/// (2026-12-24 lab capture: `t_reinforced_door_glass_lab_c`
+/// and `t_nanofab` have no pack entry, their donors do, and
+/// the material map carried the own id so both rendered as
+/// flat hash-colour blocks). `None` when no chain entry is in
+/// the pack: the caller keeps the own id, so the flat
+/// fallback stays named instead of silently borrowing art
+/// the game does not assign.
+fn resolve_material_sid(
+    table: &crate::materials::MaterialTable,
+    start: &str,
+    looks: &std::collections::HashMap<String, String>,
+) -> Option<String> {
+    resolve_chain_sid(start, looks, &|sid| table.get(sid).is_some())
+}
+
+/// Shared `looks_like` chain walk: `start` itself when it
+/// satisfies `accept`, else the first chain entry that does;
+/// `None` on chain end, cycle, or depth cap.
+fn resolve_chain_sid(
+    start: &str,
+    looks: &std::collections::HashMap<String, String>,
+    accept: &dyn Fn(&str) -> bool,
+) -> Option<String> {
+    if accept(start) {
         return Some(start.to_string());
     }
     let mut visited: std::collections::HashSet<&str> = std::collections::HashSet::new();
@@ -861,7 +907,7 @@ fn resolve_modelled_sid(
         if !visited.insert(next.as_str()) {
             return None; // cycle (incl. the self-looks_like shape)
         }
-        if table.get(next).is_some_and(|m| m.model.is_some()) {
+        if accept(next) {
             return Some(next.clone());
         }
         cur = next;
@@ -1724,7 +1770,84 @@ pub fn apply_delta_to_snapshot(snapshot: &mut proto::SnapshotT, delta: &proto::D
 
 #[cfg(test)]
 mod tests {
-    use super::semantic_color;
+    use super::{palette_resolver, semantic_color, WireScene};
+
+    /// Lab-capture regression (2026-12-24): a presented terrain
+    /// def with NO pack material of its own but a `looks_like`
+    /// donor WITH one (the lab finale's
+    /// `t_reinforced_door_glass_lab_c` -> `t_reinforced_door_glass_c`,
+    /// `t_nanofab` -> `f_console`) must resolve its material id
+    /// through the chain — the game's own display rule, which
+    /// the furniture seaters already follow. Before the fix the
+    /// material map carried the own id, the spec builder found
+    /// no entry, and the tile rendered as a flat hash-colour
+    /// block (the magenta/salmon blocks in the lab capture).
+    /// A def WITH its own material is never overridden by its
+    /// chain (`t_wall_p` -> `t_wall` keeps its own), and a def
+    /// with neither (`t_nanofab_body`, no donor) keeps its own
+    /// id so the flat fallback stays honest and named.
+    #[test]
+    fn wire_material_ids_follow_looks_like_when_own_material_absent() {
+        fn def(id: u32, sid: &str, looks: Option<&str>) -> proto::TileDefT {
+            let mut d = proto::TileDefT::default();
+            d.id = id;
+            d.string_id = Some(sid.to_string());
+            d.kind = proto::TileKind::Terrain;
+            d.looks_like = looks.map(str::to_string);
+            d
+        }
+        let mut defs = proto::TileDefsT::default();
+        defs.defs = Some(vec![
+            def(1, "t_reinforced_door_glass_lab_c", Some("t_reinforced_door_glass_c")),
+            def(2, "t_reinforced_door_glass_c", None),
+            def(3, "t_wall_p", Some("t_wall")),
+            def(4, "t_wall", None),
+            def(5, "t_nanofab_body", None),
+            def(6, "t_nanofab", Some("f_console")),
+        ]);
+        let mut terrain = vec![0u32; 144];
+        terrain[0] = 1;
+        terrain[1] = 3;
+        terrain[2] = 5;
+        terrain[3] = 6;
+        let mut block = proto::SubmapBlockT::default();
+        let mut origin = proto::Vec3iT::default();
+        origin.z = -4;
+        block.origin = Some(origin);
+        block.terrain = Some(terrain);
+        let mut snap = proto::SnapshotT::default();
+        snap.blocks = Some(vec![block]);
+        // Pack membership as in ultica_run1: donors + t_wall_p
+        // present, the lab aliases + nanofab body absent.
+        let table = crate::materials::MaterialTable::test_table(&[
+            "t_reinforced_door_glass_c",
+            "t_wall_p",
+            "t_wall",
+            "f_console",
+        ]);
+        let scene = WireScene::from_wire(&defs, &snap, &palette_resolver(&defs), Some(&table));
+        let ids = scene.material_ids.expect("material id map derived");
+        assert_eq!(
+            ids.get(&1).map(String::as_str),
+            Some("t_reinforced_door_glass_c"),
+            "lab door resolves through looks_like to its donor material"
+        );
+        assert_eq!(
+            ids.get(&6).map(String::as_str),
+            Some("f_console"),
+            "nanofab panel resolves cross-kind through looks_like"
+        );
+        assert_eq!(
+            ids.get(&3).map(String::as_str),
+            Some("t_wall_p"),
+            "own material is never overridden by the chain"
+        );
+        assert_eq!(
+            ids.get(&5).map(String::as_str),
+            Some("t_nanofab_body"),
+            "no donor: own id stays, flat fallback remains named"
+        );
+    }
 
     fn rgb(r: u8, g: u8, b: u8) -> [f32; 4] {
         [

@@ -18,6 +18,7 @@
 #include "avatar.h"            // avatar::get_memorized_tile (avatar.h:165)
 #include "calendar.h"          // calendar::turn, sun_azimuth_altitude, get_moon_phase (Phase 10)
 #include "character.h"         // Character::get_overlay_ids (character.h:2553)
+#include "color.h"             // get_all_colors().get_name (color.h:471)
 #include "creature_tracker.h"  // creature_tracker::get_monsters_list
 #include "field.h"             // field / field_entry iteration
 #include "field_type.h"        // get_all_field_types (field_type.h:58)
@@ -82,6 +83,15 @@ void fill_common( DefVal &out, const map_data_common_t &d )
     out.connects_to_groups = bits_to_indices( d.connect_to_groups );
     out.rotate_to_groups = bits_to_indices( d.rotate_to_groups );
     if( !d.looks_like.empty() ) { out.looks_like = d.looks_like; }
+    // Lane J colour name: schema TileDef.color existed and the
+    // sim published it, but the fork never filled it, so every
+    // flat (material-less) tile on the real-fork path took the
+    // engine's hash-palette fallback instead of the game's own
+    // colour (t_nanofab_body dark_gray rendered magenta).
+    // get_name returns the "c_..." form; the engine's
+    // semantic_color resolves prefixed names as-is.
+    const std::string color_name = get_all_colors().get_name( d.color() );
+    if( !color_name.empty() && color_name != "c_unset" ) { out.color = color_name; }
     out.name = d.name();
 }
 
@@ -310,7 +320,7 @@ std::vector<EntVal> RealAdapter::entities()
     // Player (avatar) first, then NPCs, then tracked monsters — all from
     // creature tracking / the active lists, never from submaps.
     auto push_creature = [&]( const Creature &c, uint64_t stable_id, uint32_t type_def,
-                              const std::string &sprite,
+                              const std::string &sprite, bool male,
                               const std::vector<std::pair<std::string, std::string>> &overlays ) {
         EntVal e;
         e.id = stable_id;
@@ -320,8 +330,9 @@ std::vector<EntVal> RealAdapter::entities()
         e.x = pos.x(); e.y = pos.y(); e.z = pos.z();
         e.facing = static_cast<Facing>( static_cast<uint8_t>( c.facing ) ); // NONE/LEFT/RIGHT only
         e.overlays.reserve( overlays.size() );
-        for( const auto &[id, looks] : overlays ) {
-            e.overlays.push_back( looks.empty() ? id : looks ); // game's resolved pair, in order
+        for( const auto &[id, variant] : overlays ) {
+            // (id, variant) -> tileset entry id, game order kept.
+            e.overlays.push_back( resolve_overlay_id( male, id, variant ) );
         }
         e.hp_frac = hp_frac_of( c );
         out.push_back( std::move( e ) );
@@ -333,12 +344,12 @@ std::vector<EntVal> RealAdapter::entities()
     // the engine resolves it through the tileset's entry table
     // to the entry's fg sprite, then composites these overlays
     // on top in game order, exactly as the game does.
-    push_creature( u, 1, 0, u.male ? "player_male" : "player_female",
+    push_creature( u, 1, 0, u.male ? "player_male" : "player_female", u.male,
                    u.get_overlay_ids() );
     uint64_t npc_id = 1000000;
     for( npc &n : g->all_npcs() ) {
         push_creature( n, npc_id + static_cast<uint64_t>( n.getID().get_value() ),
-                       0, n.male ? "npc_male" : "npc_female",
+                       0, n.male ? "npc_male" : "npc_female", n.male,
                        n.get_overlay_ids() );
     }
     for( const shared_ptr_fast<monster> &mp : get_creature_tracker().get_monsters_list() ) {
@@ -350,8 +361,11 @@ std::vector<EntVal> RealAdapter::entities()
         const tripoint_bub_ms pos = m.pos_bub( here_ );
         e.x = pos.x(); e.y = pos.y(); e.z = pos.z();
         e.facing = static_cast<Facing>( static_cast<uint8_t>( m.facing ) );
-        for( const auto &[id, looks] : m.get_overlay_ids() ) {
-            e.overlays.push_back( looks.empty() ? id : looks );
+        for( const auto &[id, variant] : m.get_overlay_ids() ) {
+            // The game resolves monster overlays as male
+            // (find_overlay_looks_like(true, ...) in
+            // draw_entity_with_overlays(monster)).
+            e.overlays.push_back( resolve_overlay_id( true, id, variant ) );
         }
         e.hp_frac = hp_frac_of( m );
         out.push_back( std::move( e ) );
