@@ -187,7 +187,7 @@ fn main() -> ExitCode {
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!(
             "usage: voxel-engine [--headless-capture --snapshot stub-house \
-             --camera x,y,yaw,pitch [--distance d] [--cutaway z] [--renderer raster|rt] [--ao base|gtao|rt] [--aa off|taa] [--aa-frames N] \
+             --camera x,y,yaw,pitch [--distance d] [--cutaway z] [--renderer raster|rt] [--ao base|gtao|rt] [--aa off|taa] [--aa-frames N] [--background auto|sky|black] \
              [--textures voxelizer-output-dir] [--render-scale N] [--effects effects.json] \
              [--fx-fields-off] [--fx-post-off] [--billboards fixture|sample:<atlas-dir>|<atlas-dir>] \
              [--light-hour H] [--ui-stub] [--fine-props] \
@@ -348,6 +348,15 @@ fn apply_scene_flags(
     // matrix uses (slice 10.6), so the CLI and the gates cannot
     // drift. (The live windowed path takes its environment from
     // the client state; these names are the fake-data scripts.)
+    // Black-unseen (Joey, 2026-12-24): capture background
+    // override. Fixtures default ForceSky (D5); `auto`
+    // judges from the wire player tile, or the camera-target
+    // tile on a fixture. Live play ignores this (always
+    // Auto, D7) — the live seating overwrites the policy.
+    if let Some(b) = value_after(args, "--background") {
+        cap.background.mode = lighting::BackgroundMode::parse(&b)
+            .ok_or_else(|| format!("bad --background '{b}' (auto|sky|black)"))?;
+    }
     if let Some(s) = value_after(args, "--sky") {
         cap.sky = Some(engine::frame::SkyScene::named(&s).ok_or_else(|| {
             format!(
@@ -422,6 +431,13 @@ fn connect_config(args: &[String]) -> Result<engine::client::ConnectConfig, Stri
                 None => Ok(None),
             }
         };
+        let background = match value_after(args, "--background") {
+            Some(b) => Some(
+                lighting::BackgroundMode::parse(&b)
+                    .ok_or_else(|| format!("bad --background '{b}' (auto|sky|black)"))?,
+            ),
+            None => None,
+        };
         Some(engine::client::ConnectCaptures {
             first,
             end,
@@ -430,6 +446,7 @@ fn connect_config(args: &[String]) -> Result<engine::client::ConnectConfig, Stri
             distance: float_flag("--distance")?,
             yaw_deg: float_flag("--yaw")?,
             pitch_deg: float_flag("--pitch")?,
+            background,
         })
     } else {
         None
@@ -1944,6 +1961,11 @@ impl App {
                     if let Some(lit) = &w.lighting {
                         self.frame_args.lighting = Some(lit.clone());
                     }
+                    // Black-unseen (D7, always on live): seat
+                    // the Auto policy from the ACTUAL player
+                    // tile + outside verdict on every publish
+                    // — never the camera target, which pans.
+                    self.frame_args.background = w.background_policy();
                     if let Some(env) = &w.environment {
                         match &mut self.frame_args.sky {
                             Some(sky) => {
@@ -1998,8 +2020,18 @@ impl App {
         // Phase 10 (10.6, §4): reseat the sky's cave factor
         // from the camera target tile — x/y from the camera,
         // z from the cutaway's player level, exposure from the
-        // lighting scene's wire-derived set.
-        if let (Some(sky), Some(lit)) = (&mut a.sky, &a.lighting) {
+        // lighting scene's wire-derived set. Black-unseen
+        // (2026-12-24) supersedes the cave gradient on the
+        // live path: a sheltered player gets a black
+        // background, an outside player the real sky — the
+        // camera-target cave mix would darken sky the player
+        // can legitimately see when panned indoors. Live
+        // wire present => cave factor 0; fixtures keep it.
+        if a.wire.is_some() {
+            if let Some(sky) = &mut a.sky {
+                sky.cave_factor = 0.0;
+            }
+        } else if let (Some(sky), Some(lit)) = (&mut a.sky, &a.lighting) {
             if let Some(exposure) = &lit.sky_exposure {
                 let target = [
                     a.camera_target.0.floor() as i32,

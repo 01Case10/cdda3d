@@ -568,6 +568,14 @@ pub struct WireScene {
     /// vehicle keeps its roof, and stepping out re-seats
     /// the full car on the next publish.
     pub vehicles: Option<crate::frame::VehicleScene>,
+    /// Whether any live block carried `outside[]` data (the
+    /// game's `is_outside && !is_roofed` verdicts). The
+    /// black-unseen background policy fails closed to black
+    /// without it: `TileLight.outside` defaults false, so
+    /// data absence is indistinguishable from sheltered
+    /// through the light grid alone — the presence fact has
+    /// to travel with the scene.
+    pub outside_present: bool,
 }
 
 impl WireScene {
@@ -693,6 +701,11 @@ impl WireScene {
             })
             .unwrap_or(0);
         let entities = billboard_entities(snapshot);
+        let outside_present = snapshot
+            .blocks
+            .as_ref()
+            .map(|bs| bs.iter().any(|b| b.outside.is_some()))
+            .unwrap_or(false);
         let (roof_cuts, roof_cut_player_z) =
             derive_roof_cuts(&map, min_game_z, snapshot, &entities, None);
         Self {
@@ -710,7 +723,52 @@ impl WireScene {
             shrubs: None,
             stairs: None,
             vehicles: None,
+            outside_present,
         }
+    }
+
+    /// The black-unseen background policy for this scene
+    /// (Joey, 2026-12-24): `Auto` from the ACTUAL player
+    /// tile — never the camera target, which pans — and the
+    /// game's outside verdict at that tile. No player
+    /// entity, no lighting scene, or no `outside[]` data
+    /// fails closed to black (logged once for the data
+    /// case: the sim always emits it, so its absence is a
+    /// peer/fixture gap worth one line, not a flood).
+    pub fn background_policy(&self) -> lighting::BackgroundPolicy {
+        let player = self
+            .entities
+            .iter()
+            .find(|e| e.sprite_id == "player_male" || e.sprite_id == "player_female")
+            .map(|e| e.pos);
+        let Some(player_tile) = player else {
+            return lighting::BackgroundPolicy {
+                mode: lighting::BackgroundMode::Auto,
+                player_tile: None,
+                player_outside: false,
+            };
+        };
+        if !self.outside_present {
+            static LOGGED: std::sync::atomic::AtomicBool =
+                std::sync::atomic::AtomicBool::new(false);
+            if !LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                eprintln!(
+                    "[background] live snapshot carries no outside[] data; \
+                     background fails closed to black"
+                );
+            }
+            return lighting::BackgroundPolicy::auto(player_tile, false);
+        }
+        let outside = self
+            .lighting
+            .as_ref()
+            .map(|lit| {
+                lit.grid
+                    .get(player_tile[0], player_tile[1], player_tile[2])
+                    .outside
+            })
+            .unwrap_or(false);
+        lighting::BackgroundPolicy::auto(player_tile, outside)
     }
 
     /// This scene's world under a cutaway level selection:
