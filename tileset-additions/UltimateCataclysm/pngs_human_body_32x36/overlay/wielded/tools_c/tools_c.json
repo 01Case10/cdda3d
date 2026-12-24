@@ -1,0 +1,1738 @@
+[
+ {
+  "id": "overlay_female_wielded_knit_scarf",
+  "fg": "knit_scarf_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_knit_scarf_headwrap",
+  "fg": "knit_scarf_headwrap_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_knit_scarf_loose",
+  "fg": "knit_scarf_loose_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_landmine",
+  "fg": "landmine_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_lanyard",
+  "fg": "lanyard_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_laptop_boris",
+  "fg": "laptop_boris_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_laptop_screen_lit",
+  "fg": "laptop_screen_lit_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_large_biogas_tank",
+  "fg": "large_biogas_tank_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_large_propane_tank",
+  "fg": "large_propane_tank_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_large_repairkit",
+  "fg": "large_repairkit_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_large_shelter_kit",
+  "fg": "large_shelter_kit_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_large_space_heater",
+  "fg": "large_space_heater_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_large_space_heater_on",
+  "fg": "large_space_heater_on_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_large_surface_pseudo",
+  "fg": "large_surface_pseudo_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_large_tent_kit",
+  "fg": "large_tent_kit_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_lc_link_sheet",
+  "fg": "lc_link_sheet_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_leather_bellow",
+  "fg": "leather_bellow_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_leather_filing",
+  "fg": "leather_filing_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_leather_funnel",
+  "fg": "leather_funnel_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_leather_journal",
+  "fg": "leather_journal_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_leather_tarp",
+  "fg": "leather_tarp_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_lifestraw",
+  "fg": "lifestraw_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_light_snare_kit",
+  "fg": "light_snare_kit_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_lighter",
+  "fg": "lighter_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_lightstrip",
+  "fg": "lightstrip_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_lightstrip_inactive",
+  "fg": "lightstrip_inactive_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_link_sheet",
+  "fg": "link_sheet_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_liq_bandage_spray",
+  "fg": "liq_bandage_spray_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_livestock_scale",
+  "fg": "livestock_scale_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_lixa_data",
+  "fg": "lixa_data_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_long_extension_cable",
+  "fg": "long_extension_cable_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_long_knit_scarf",
+  "fg": "long_knit_scarf_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_long_knit_scarf_headwrap",
+  "fg": "long_knit_scarf_headwrap_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_long_knit_scarf_loose",
+  "fg": "long_knit_scarf_loose_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_long_patchwork_scarf",
+  "fg": "long_patchwork_scarf_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_long_patchwork_scarf_headwrap",
+  "fg": "long_patchwork_scarf_headwrap_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_long_patchwork_scarf_loose",
+  "fg": "long_patchwork_scarf_loose_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_luthier_toolset",
+  "fg": "luthier_toolset_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_lux_meter",
+  "fg": "lux_meter_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_lycra_patch",
+  "fg": "lycra_patch_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_machete_gimmick",
+  "fg": "machete_gimmick_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_magnifying_glass",
+  "fg": "magnifying_glass_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_makeshift_brazier",
+  "fg": "makeshift_brazier_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_makeshift_funnel",
+  "fg": "makeshift_funnel_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_makeshift_hand_drill",
+  "fg": "makeshift_hand_drill_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_makeshift_hose",
+  "fg": "makeshift_hose_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_makeshift_pressure_cooker",
+  "fg": "makeshift_pressure_cooker_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_makeshift_sealer",
+  "fg": "makeshift_sealer_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_makeshift_stethoscope",
+  "fg": "makeshift_stethoscope_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_makeshift_vacuum_mold",
+  "fg": "makeshift_vacuum_mold_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_makeshift_welding_blanket",
+  "fg": "makeshift_welding_blanket_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_mannequin_decoy",
+  "fg": "mannequin_decoy_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_manual_tire_changer",
+  "fg": "manual_tire_changer_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_mask_bunker",
+  "fg": "mask_bunker_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_mask_filter",
+  "fg": "mask_filter_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_mask_fsurvivor",
+  "fg": "mask_fsurvivor_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_mask_fsurvivorxl",
+  "fg": "mask_fsurvivorxl_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_mask_fsurvivorxs",
+  "fg": "mask_fsurvivorxs_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_mask_gas",
+  "fg": "mask_gas_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_mask_gas_half",
+  "fg": "mask_gas_half_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_mask_gas_xl",
+  "fg": "mask_gas_xl_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_mask_gas_xs",
+  "fg": "mask_gas_xs_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_mask_h20survivor",
+  "fg": "mask_h20survivor_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_mask_h20survivor_on",
+  "fg": "mask_h20survivor_on_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_mask_h20survivorxl",
+  "fg": "mask_h20survivorxl_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_mask_h20survivorxl_on",
+  "fg": "mask_h20survivorxl_on_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_mask_h20survivorxs",
+  "fg": "mask_h20survivorxs_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_mask_h20survivorxs_on",
+  "fg": "mask_h20survivorxs_on_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_mask_hsurvivor",
+  "fg": "mask_hsurvivor_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_mask_hsurvivorxl",
+  "fg": "mask_hsurvivorxl_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_mask_hsurvivorxs",
+  "fg": "mask_hsurvivorxs_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_mask_lsurvivor",
+  "fg": "mask_lsurvivor_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_mask_lsurvivorxl",
+  "fg": "mask_lsurvivorxl_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_mask_lsurvivorxs",
+  "fg": "mask_lsurvivorxs_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_mask_ski",
+  "fg": "mask_ski_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_mask_ski_loose",
+  "fg": "mask_ski_loose_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_mask_survivor",
+  "fg": "mask_survivor_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_mask_survivorxl",
+  "fg": "mask_survivorxl_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_mask_survivorxs",
+  "fg": "mask_survivorxs_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_masonrysaw_off",
+  "fg": "masonrysaw_off_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_masonrysaw_on",
+  "fg": "masonrysaw_on_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_matches",
+  "fg": "matches_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_mc_link_sheet",
+  "fg": "mc_link_sheet_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_medium_biogas_tank",
+  "fg": "medium_biogas_tank_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_medium_propane_tank",
+  "fg": "medium_propane_tank_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_medium_surface_pseudo",
+  "fg": "medium_surface_pseudo_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_melting_point",
+  "fg": "melting_point_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_memory_card",
+  "fg": "memory_card_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_memory_card_older",
+  "fg": "memory_card_older_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_memory_card_science",
+  "fg": "memory_card_science_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_memory_card_unread",
+  "fg": "memory_card_unread_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_menorah",
+  "fg": "menorah_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_mess_kit",
+  "fg": "mess_kit_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_metal_butcher_rack",
+  "fg": "metal_butcher_rack_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_metal_file",
+  "fg": "metal_file_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_metal_funnel",
+  "fg": "metal_funnel_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_metal_smoking_rack",
+  "fg": "metal_smoking_rack_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_metal_smoother",
+  "fg": "metal_smoother_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_metalworking_tongs",
+  "fg": "metalworking_tongs_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_metalworking_tongs_bronze",
+  "fg": "metalworking_tongs_bronze_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_methanol_fuel_cell",
+  "fg": "methanol_fuel_cell_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_microcentrifuge",
+  "fg": "microcentrifuge_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_microscope",
+  "fg": "microscope_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_microscope_dissecting",
+  "fg": "microscope_dissecting_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_microwave",
+  "fg": "microwave_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_migo_bio_tech",
+  "fg": "migo_bio_tech_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_military_nvg",
+  "fg": "military_nvg_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_military_nvg_on",
+  "fg": "military_nvg_on_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_mitresaw_tool",
+  "fg": "mitresaw_tool_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_mortar_pestle",
+  "fg": "mortar_pestle_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_mp3",
+  "fg": "mp3_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_mp3_on",
+  "fg": "mp3_on_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_multi_cooker",
+  "fg": "multi_cooker_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_multi_cooker_filled",
+  "fg": "multi_cooker_filled_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_multimeter",
+  "fg": "multimeter_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_multitool",
+  "fg": "multitool_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_nail_puller_bronze",
+  "fg": "nail_puller_bronze_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_needle_bone",
+  "fg": "needle_bone_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_needle_curved",
+  "fg": "needle_curved_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_needle_steel",
+  "fg": "needle_steel_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_needle_wood",
+  "fg": "needle_wood_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_nitrogen_generator",
+  "fg": "nitrogen_generator_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_nitrogen_tank",
+  "fg": "nitrogen_tank_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_nm_teeth",
+  "fg": "nm_teeth_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_noise_emitter",
+  "fg": "noise_emitter_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_noise_emitter_on",
+  "fg": "noise_emitter_on_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_noise_emitter_super",
+  "fg": "noise_emitter_super_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_noise_emitter_super_on",
+  "fg": "noise_emitter_super_on_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_nomad_rig",
+  "fg": "nomad_rig_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_nomad_rig_on",
+  "fg": "nomad_rig_on_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_nre_recorder",
+  "fg": "nre_recorder_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_nylon",
+  "fg": "nylon_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_oil_cooker",
+  "fg": "oil_cooker_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_oil_extractor_crude",
+  "fg": "oil_extractor_crude_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_oil_lamp",
+  "fg": "oil_lamp_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_oil_lamp_clay",
+  "fg": "oil_lamp_clay_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_oil_lamp_clay_on",
+  "fg": "oil_lamp_clay_on_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_oil_lamp_on",
+  "fg": "oil_lamp_on_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_oil_press_electric",
+  "fg": "oil_press_electric_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_oil_press_manual",
+  "fg": "oil_press_manual_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_oil_press_primitive",
+  "fg": "oil_press_primitive_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_optical_cloak",
+  "fg": "optical_cloak_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_optical_cloak_on",
+  "fg": "optical_cloak_on_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_oven",
+  "fg": "oven_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_oxy_torch",
+  "fg": "oxy_torch_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_oxygen_tank",
+  "fg": "oxygen_tank_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_oxylamp",
+  "fg": "oxylamp_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_oxylamp_on",
+  "fg": "oxylamp_on_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_paint_brush",
+  "fg": "paint_brush_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_parkour_practice",
+  "fg": "parkour_practice_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_patchwork_scarf",
+  "fg": "patchwork_scarf_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_patchwork_scarf_headwrap",
+  "fg": "patchwork_scarf_headwrap_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_patchwork_scarf_loose",
+  "fg": "patchwork_scarf_loose_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_pedal_grindstone",
+  "fg": "pedal_grindstone_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_pen",
+  "fg": "pen_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_pencil",
+  "fg": "pencil_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_permanent_marker",
+  "fg": "permanent_marker_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_pet_carrier",
+  "fg": "pet_carrier_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_pet_carrier_wooden",
+  "fg": "pet_carrier_wooden_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_ph_meter",
+  "fg": "ph_meter_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_phase_immersion_suit",
+  "fg": "phase_immersion_suit_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_phase_immersion_suit_on",
+  "fg": "phase_immersion_suit_on_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_picklocks",
+  "fg": "picklocks_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_pin_reamer",
+  "fg": "pin_reamer_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_pipe_glass",
+  "fg": "pipe_glass_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_planer_tool",
+  "fg": "planer_tool_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_plastic_chunk",
+  "fg": "plastic_chunk_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_plastic_jack_o_lantern",
+  "fg": "plastic_jack_o_lantern_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_plastic_jack_o_lantern_lit",
+  "fg": "plastic_jack_o_lantern_lit_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_platinum_grille",
+  "fg": "platinum_grille_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_pliers",
+  "fg": "pliers_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_pliers_locking",
+  "fg": "pliers_locking_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_pocketwatch",
+  "fg": "pocketwatch_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_polisher",
+  "fg": "polisher_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_polycarbonate_chunk",
+  "fg": "polycarbonate_chunk_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_pom_poms",
+  "fg": "pom_poms_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_popcan_stove",
+  "fg": "popcan_stove_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_porcelain_urn",
+  "fg": "porcelain_urn_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_portable_hard_drive",
+  "fg": "portable_hard_drive_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_portable_stove",
+  "fg": "portable_stove_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_portal",
+  "fg": "portal_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_pot_canning_clay",
+  "fg": "pot_canning_clay_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_power_cord",
+  "fg": "power_cord_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_powered_earmuffs",
+  "fg": "powered_earmuffs_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_powered_earmuffs_on",
+  "fg": "powered_earmuffs_on_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_powered_earplugs",
+  "fg": "powered_earplugs_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_powered_earplugs_on",
+  "fg": "powered_earplugs_on_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_press",
+  "fg": "press_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_press_dowel",
+  "fg": "press_dowel_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_pressurized_canister",
+  "fg": "pressurized_canister_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_propane_cooker",
+  "fg": "propane_cooker_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_propane_lantern",
+  "fg": "propane_lantern_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_propane_lantern_on",
+  "fg": "propane_lantern_on_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_propane_torch",
+  "fg": "propane_torch_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_pseudo_app_hd_compressor_unit",
+  "fg": "pseudo_app_hd_compressor_unit_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_pseudo_app_oxygen_concentrator",
+  "fg": "pseudo_app_oxygen_concentrator_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_pseudo_archery_target_bale",
+  "fg": "pseudo_archery_target_bale_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_pseudo_archery_target_box",
+  "fg": "pseudo_archery_target_box_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_pseudo_bio_picklock",
+  "fg": "pseudo_bio_picklock_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_pseudo_ergometer_mechanical",
+  "fg": "pseudo_ergometer_mechanical_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_pseudo_exercise_machine",
+  "fg": "pseudo_exercise_machine_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_pseudo_punching_bag",
+  "fg": "pseudo_punching_bag_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_pseudo_training_dummy_heavy",
+  "fg": "pseudo_training_dummy_heavy_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_pseudo_training_dummy_light",
+  "fg": "pseudo_training_dummy_light_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_pseudo_treadmill_mechanical",
+  "fg": "pseudo_treadmill_mechanical_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_puller",
+  "fg": "puller_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_pulverizer",
+  "fg": "pulverizer_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_qt_link_sheet",
+  "fg": "qt_link_sheet_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_rad_monitor",
+  "fg": "rad_monitor_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_radio",
+  "fg": "radio_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_radio_mod",
+  "fg": "radio_mod_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_radio_on",
+  "fg": "radio_on_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_rake",
+  "fg": "rake_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_rake_plastic",
+  "fg": "rake_plastic_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_reading_light",
+  "fg": "reading_light_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_reading_light_on",
+  "fg": "reading_light_on_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_rebreather",
+  "fg": "rebreather_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_knit_scarf",
+  "fg": "knit_scarf_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_knit_scarf_headwrap",
+  "fg": "knit_scarf_headwrap_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_knit_scarf_loose",
+  "fg": "knit_scarf_loose_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_landmine",
+  "fg": "landmine_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_lanyard",
+  "fg": "lanyard_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_laptop_boris",
+  "fg": "laptop_boris_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_laptop_screen_lit",
+  "fg": "laptop_screen_lit_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_large_biogas_tank",
+  "fg": "large_biogas_tank_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_large_propane_tank",
+  "fg": "large_propane_tank_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_large_repairkit",
+  "fg": "large_repairkit_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_large_shelter_kit",
+  "fg": "large_shelter_kit_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_large_space_heater",
+  "fg": "large_space_heater_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_large_space_heater_on",
+  "fg": "large_space_heater_on_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_large_surface_pseudo",
+  "fg": "large_surface_pseudo_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_large_tent_kit",
+  "fg": "large_tent_kit_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_lc_link_sheet",
+  "fg": "lc_link_sheet_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_leather_bellow",
+  "fg": "leather_bellow_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_leather_filing",
+  "fg": "leather_filing_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_leather_funnel",
+  "fg": "leather_funnel_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_leather_journal",
+  "fg": "leather_journal_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_leather_tarp",
+  "fg": "leather_tarp_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_lifestraw",
+  "fg": "lifestraw_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_light_snare_kit",
+  "fg": "light_snare_kit_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_lighter",
+  "fg": "lighter_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_lightstrip",
+  "fg": "lightstrip_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_lightstrip_inactive",
+  "fg": "lightstrip_inactive_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_link_sheet",
+  "fg": "link_sheet_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_liq_bandage_spray",
+  "fg": "liq_bandage_spray_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_livestock_scale",
+  "fg": "livestock_scale_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_lixa_data",
+  "fg": "lixa_data_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_long_extension_cable",
+  "fg": "long_extension_cable_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_long_knit_scarf",
+  "fg": "long_knit_scarf_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_long_knit_scarf_headwrap",
+  "fg": "long_knit_scarf_headwrap_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_long_knit_scarf_loose",
+  "fg": "long_knit_scarf_loose_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_long_patchwork_scarf",
+  "fg": "long_patchwork_scarf_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_long_patchwork_scarf_headwrap",
+  "fg": "long_patchwork_scarf_headwrap_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_long_patchwork_scarf_loose",
+  "fg": "long_patchwork_scarf_loose_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_luthier_toolset",
+  "fg": "luthier_toolset_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_lux_meter",
+  "fg": "lux_meter_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_lycra_patch",
+  "fg": "lycra_patch_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_machete_gimmick",
+  "fg": "machete_gimmick_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_magnifying_glass",
+  "fg": "magnifying_glass_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_makeshift_brazier",
+  "fg": "makeshift_brazier_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_makeshift_funnel",
+  "fg": "makeshift_funnel_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_makeshift_hand_drill",
+  "fg": "makeshift_hand_drill_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_makeshift_hose",
+  "fg": "makeshift_hose_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_makeshift_pressure_cooker",
+  "fg": "makeshift_pressure_cooker_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_makeshift_sealer",
+  "fg": "makeshift_sealer_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_makeshift_stethoscope",
+  "fg": "makeshift_stethoscope_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_makeshift_vacuum_mold",
+  "fg": "makeshift_vacuum_mold_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_makeshift_welding_blanket",
+  "fg": "makeshift_welding_blanket_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_mannequin_decoy",
+  "fg": "mannequin_decoy_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_manual_tire_changer",
+  "fg": "manual_tire_changer_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_mask_bunker",
+  "fg": "mask_bunker_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_mask_filter",
+  "fg": "mask_filter_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_mask_fsurvivor",
+  "fg": "mask_fsurvivor_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_mask_fsurvivorxl",
+  "fg": "mask_fsurvivorxl_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_mask_fsurvivorxs",
+  "fg": "mask_fsurvivorxs_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_mask_gas",
+  "fg": "mask_gas_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_mask_gas_half",
+  "fg": "mask_gas_half_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_mask_gas_xl",
+  "fg": "mask_gas_xl_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_mask_gas_xs",
+  "fg": "mask_gas_xs_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_mask_h20survivor",
+  "fg": "mask_h20survivor_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_mask_h20survivor_on",
+  "fg": "mask_h20survivor_on_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_mask_h20survivorxl",
+  "fg": "mask_h20survivorxl_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_mask_h20survivorxl_on",
+  "fg": "mask_h20survivorxl_on_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_mask_h20survivorxs",
+  "fg": "mask_h20survivorxs_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_mask_h20survivorxs_on",
+  "fg": "mask_h20survivorxs_on_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_mask_hsurvivor",
+  "fg": "mask_hsurvivor_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_mask_hsurvivorxl",
+  "fg": "mask_hsurvivorxl_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_mask_hsurvivorxs",
+  "fg": "mask_hsurvivorxs_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_mask_lsurvivor",
+  "fg": "mask_lsurvivor_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_mask_lsurvivorxl",
+  "fg": "mask_lsurvivorxl_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_mask_lsurvivorxs",
+  "fg": "mask_lsurvivorxs_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_mask_ski",
+  "fg": "mask_ski_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_mask_ski_loose",
+  "fg": "mask_ski_loose_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_mask_survivor",
+  "fg": "mask_survivor_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_mask_survivorxl",
+  "fg": "mask_survivorxl_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_mask_survivorxs",
+  "fg": "mask_survivorxs_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_masonrysaw_off",
+  "fg": "masonrysaw_off_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_masonrysaw_on",
+  "fg": "masonrysaw_on_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_matches",
+  "fg": "matches_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_mc_link_sheet",
+  "fg": "mc_link_sheet_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_medium_biogas_tank",
+  "fg": "medium_biogas_tank_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_medium_propane_tank",
+  "fg": "medium_propane_tank_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_medium_surface_pseudo",
+  "fg": "medium_surface_pseudo_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_melting_point",
+  "fg": "melting_point_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_memory_card",
+  "fg": "memory_card_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_memory_card_older",
+  "fg": "memory_card_older_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_memory_card_science",
+  "fg": "memory_card_science_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_memory_card_unread",
+  "fg": "memory_card_unread_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_menorah",
+  "fg": "menorah_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_mess_kit",
+  "fg": "mess_kit_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_metal_butcher_rack",
+  "fg": "metal_butcher_rack_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_metal_file",
+  "fg": "metal_file_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_metal_funnel",
+  "fg": "metal_funnel_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_metal_smoking_rack",
+  "fg": "metal_smoking_rack_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_metal_smoother",
+  "fg": "metal_smoother_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_metalworking_tongs",
+  "fg": "metalworking_tongs_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_metalworking_tongs_bronze",
+  "fg": "metalworking_tongs_bronze_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_methanol_fuel_cell",
+  "fg": "methanol_fuel_cell_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_microcentrifuge",
+  "fg": "microcentrifuge_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_microscope",
+  "fg": "microscope_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_microscope_dissecting",
+  "fg": "microscope_dissecting_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_microwave",
+  "fg": "microwave_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_migo_bio_tech",
+  "fg": "migo_bio_tech_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_military_nvg",
+  "fg": "military_nvg_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_military_nvg_on",
+  "fg": "military_nvg_on_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_mitresaw_tool",
+  "fg": "mitresaw_tool_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_mortar_pestle",
+  "fg": "mortar_pestle_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_mp3",
+  "fg": "mp3_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_mp3_on",
+  "fg": "mp3_on_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_multi_cooker",
+  "fg": "multi_cooker_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_multi_cooker_filled",
+  "fg": "multi_cooker_filled_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_multimeter",
+  "fg": "multimeter_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_multitool",
+  "fg": "multitool_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_nail_puller_bronze",
+  "fg": "nail_puller_bronze_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_needle_bone",
+  "fg": "needle_bone_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_needle_curved",
+  "fg": "needle_curved_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_needle_steel",
+  "fg": "needle_steel_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_needle_wood",
+  "fg": "needle_wood_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_nitrogen_generator",
+  "fg": "nitrogen_generator_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_nitrogen_tank",
+  "fg": "nitrogen_tank_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_nm_teeth",
+  "fg": "nm_teeth_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_noise_emitter",
+  "fg": "noise_emitter_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_noise_emitter_on",
+  "fg": "noise_emitter_on_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_noise_emitter_super",
+  "fg": "noise_emitter_super_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_noise_emitter_super_on",
+  "fg": "noise_emitter_super_on_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_nomad_rig",
+  "fg": "nomad_rig_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_nomad_rig_on",
+  "fg": "nomad_rig_on_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_nre_recorder",
+  "fg": "nre_recorder_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_nylon",
+  "fg": "nylon_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_oil_cooker",
+  "fg": "oil_cooker_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_oil_extractor_crude",
+  "fg": "oil_extractor_crude_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_oil_lamp",
+  "fg": "oil_lamp_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_oil_lamp_clay",
+  "fg": "oil_lamp_clay_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_oil_lamp_clay_on",
+  "fg": "oil_lamp_clay_on_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_oil_lamp_on",
+  "fg": "oil_lamp_on_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_oil_press_electric",
+  "fg": "oil_press_electric_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_oil_press_manual",
+  "fg": "oil_press_manual_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_oil_press_primitive",
+  "fg": "oil_press_primitive_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_optical_cloak",
+  "fg": "optical_cloak_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_optical_cloak_on",
+  "fg": "optical_cloak_on_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_oven",
+  "fg": "oven_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_oxy_torch",
+  "fg": "oxy_torch_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_oxygen_tank",
+  "fg": "oxygen_tank_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_oxylamp",
+  "fg": "oxylamp_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_oxylamp_on",
+  "fg": "oxylamp_on_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_paint_brush",
+  "fg": "paint_brush_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_parkour_practice",
+  "fg": "parkour_practice_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_patchwork_scarf",
+  "fg": "patchwork_scarf_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_patchwork_scarf_headwrap",
+  "fg": "patchwork_scarf_headwrap_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_patchwork_scarf_loose",
+  "fg": "patchwork_scarf_loose_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_pedal_grindstone",
+  "fg": "pedal_grindstone_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_pen",
+  "fg": "pen_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_pencil",
+  "fg": "pencil_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_permanent_marker",
+  "fg": "permanent_marker_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_pet_carrier",
+  "fg": "pet_carrier_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_pet_carrier_wooden",
+  "fg": "pet_carrier_wooden_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_ph_meter",
+  "fg": "ph_meter_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_phase_immersion_suit",
+  "fg": "phase_immersion_suit_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_phase_immersion_suit_on",
+  "fg": "phase_immersion_suit_on_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_picklocks",
+  "fg": "picklocks_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_pin_reamer",
+  "fg": "pin_reamer_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_pipe_glass",
+  "fg": "pipe_glass_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_planer_tool",
+  "fg": "planer_tool_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_plastic_chunk",
+  "fg": "plastic_chunk_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_plastic_jack_o_lantern",
+  "fg": "plastic_jack_o_lantern_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_plastic_jack_o_lantern_lit",
+  "fg": "plastic_jack_o_lantern_lit_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_platinum_grille",
+  "fg": "platinum_grille_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_pliers",
+  "fg": "pliers_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_pliers_locking",
+  "fg": "pliers_locking_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_pocketwatch",
+  "fg": "pocketwatch_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_polisher",
+  "fg": "polisher_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_polycarbonate_chunk",
+  "fg": "polycarbonate_chunk_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_pom_poms",
+  "fg": "pom_poms_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_popcan_stove",
+  "fg": "popcan_stove_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_porcelain_urn",
+  "fg": "porcelain_urn_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_portable_hard_drive",
+  "fg": "portable_hard_drive_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_portable_stove",
+  "fg": "portable_stove_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_portal",
+  "fg": "portal_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_pot_canning_clay",
+  "fg": "pot_canning_clay_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_power_cord",
+  "fg": "power_cord_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_powered_earmuffs",
+  "fg": "powered_earmuffs_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_powered_earmuffs_on",
+  "fg": "powered_earmuffs_on_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_powered_earplugs",
+  "fg": "powered_earplugs_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_powered_earplugs_on",
+  "fg": "powered_earplugs_on_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_press",
+  "fg": "press_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_press_dowel",
+  "fg": "press_dowel_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_pressurized_canister",
+  "fg": "pressurized_canister_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_propane_cooker",
+  "fg": "propane_cooker_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_propane_lantern",
+  "fg": "propane_lantern_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_propane_lantern_on",
+  "fg": "propane_lantern_on_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_propane_torch",
+  "fg": "propane_torch_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_pseudo_app_hd_compressor_unit",
+  "fg": "pseudo_app_hd_compressor_unit_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_pseudo_app_oxygen_concentrator",
+  "fg": "pseudo_app_oxygen_concentrator_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_pseudo_archery_target_bale",
+  "fg": "pseudo_archery_target_bale_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_pseudo_archery_target_box",
+  "fg": "pseudo_archery_target_box_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_pseudo_bio_picklock",
+  "fg": "pseudo_bio_picklock_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_pseudo_ergometer_mechanical",
+  "fg": "pseudo_ergometer_mechanical_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_pseudo_exercise_machine",
+  "fg": "pseudo_exercise_machine_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_pseudo_punching_bag",
+  "fg": "pseudo_punching_bag_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_pseudo_training_dummy_heavy",
+  "fg": "pseudo_training_dummy_heavy_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_pseudo_training_dummy_light",
+  "fg": "pseudo_training_dummy_light_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_pseudo_treadmill_mechanical",
+  "fg": "pseudo_treadmill_mechanical_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_puller",
+  "fg": "puller_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_pulverizer",
+  "fg": "pulverizer_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_qt_link_sheet",
+  "fg": "qt_link_sheet_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_rad_monitor",
+  "fg": "rad_monitor_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_radio",
+  "fg": "radio_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_radio_mod",
+  "fg": "radio_mod_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_radio_on",
+  "fg": "radio_on_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_rake",
+  "fg": "rake_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_rake_plastic",
+  "fg": "rake_plastic_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_reading_light",
+  "fg": "reading_light_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_reading_light_on",
+  "fg": "reading_light_on_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_rebreather",
+  "fg": "rebreather_wielded"
+ }
+]
