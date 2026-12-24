@@ -1,0 +1,1472 @@
+[
+  {
+    "id": "overlay_female_worn_advanced_gpnvg",
+    "fg": "advanced_gpnvg_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_advanced_gpnvg_on",
+    "fg": "advanced_gpnvg_on_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_alexandrite_dental_grill",
+    "fg": "alexandrite_dental_grill_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_amethyst_dental_grill",
+    "fg": "amethyst_dental_grill_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_aquamarine_dental_grill",
+    "fg": "aquamarine_dental_grill_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_armor_bio_eyes",
+    "fg": "armor_bio_eyes_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_armor_star_samurai_mask",
+    "fg": "armor_star_samurai_mask_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_art_mask",
+    "fg": "art_mask_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_attachable_ear_muffs",
+    "fg": "attachable_ear_muffs_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_attachable_ear_muffs_on",
+    "fg": "attachable_ear_muffs_on_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_ballistic_mandible_guard",
+    "fg": "ballistic_mandible_guard_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_blue_topaz_dental_grill",
+    "fg": "blue_topaz_dental_grill_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_bostonchan_wig",
+    "fg": "bostonchan_wig_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_ch_chainmail_face",
+    "fg": "ch_chainmail_face_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_ch_steel_facemask",
+    "fg": "ch_steel_facemask_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_citrine_dental_grill",
+    "fg": "citrine_dental_grill_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_combat_exoskeleton_armor_head_heavy",
+    "fg": "combat_exoskeleton_armor_head_heavy_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_combat_exoskeleton_armor_head_heavy_reinforced",
+    "fg": "combat_exoskeleton_armor_head_heavy_reinforced_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_combat_exoskeleton_armor_head_light",
+    "fg": "combat_exoskeleton_armor_head_light_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_combat_exoskeleton_armor_head_light_reinforced",
+    "fg": "combat_exoskeleton_armor_head_light_reinforced_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_combat_exoskeleton_armor_head_medium",
+    "fg": "combat_exoskeleton_armor_head_medium_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_combat_exoskeleton_armor_head_medium_reinforced",
+    "fg": "combat_exoskeleton_armor_head_medium_reinforced_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_combo_cover",
+    "fg": "combo_cover_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_counterweight_pouch",
+    "fg": "counterweight_pouch_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_diamond_dental_grill",
+    "fg": "diamond_dental_grill_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_divemask_full_modular",
+    "fg": "divemask_full_modular_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_divemask_full_scuba_notready",
+    "fg": "divemask_full_scuba_notready_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_drinking_hat",
+    "fg": "drinking_hat_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_emerald_dental_grill",
+    "fg": "emerald_dental_grill_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_enhanced_nvg",
+    "fg": "enhanced_nvg_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_enhanced_nvg_on",
+    "fg": "enhanced_nvg_on_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_face_shield",
+    "fg": "face_shield_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_face_shield_eod",
+    "fg": "face_shield_eod_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_face_shield_plastic",
+    "fg": "face_shield_plastic_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_garnet_dental_grill",
+    "fg": "garnet_dental_grill_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_goggles_ir",
+    "fg": "goggles_ir_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_goggles_ir_on",
+    "fg": "goggles_ir_on_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_goggles_nv",
+    "fg": "goggles_nv_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_goggles_nv_on",
+    "fg": "goggles_nv_on_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_gold_dental_grill",
+    "fg": "gold_dental_grill_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_hc_chainmail_face",
+    "fg": "hc_chainmail_face_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_hc_steel_facemask",
+    "fg": "hc_steel_facemask_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_helmet_skull",
+    "fg": "helmet_skull_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_insert_vision_correction",
+    "fg": "insert_vision_correction_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_integrated_fangs",
+    "fg": "integrated_fangs_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_integrated_fangs_spider",
+    "fg": "integrated_fangs_spider_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_integrated_lynx_fur",
+    "fg": "integrated_lynx_fur_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_integrated_mandibles",
+    "fg": "integrated_mandibles_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_integrated_vampire_fangs",
+    "fg": "integrated_vampire_fangs_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_iotv_neck_plate",
+    "fg": "iotv_neck_plate_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_kevlar_nape_protector",
+    "fg": "kevlar_nape_protector_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_knit_scarf_headwrap",
+    "fg": "knit_scarf_headwrap_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_knit_scarf_loose",
+    "fg": "knit_scarf_loose_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_lc_chainmail_face",
+    "fg": "lc_chainmail_face_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_lc_steel_facemask",
+    "fg": "lc_steel_facemask_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_long_knit_scarf_headwrap",
+    "fg": "long_knit_scarf_headwrap_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_long_knit_scarf_loose",
+    "fg": "long_knit_scarf_loose_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_long_patchwork_scarf_headwrap",
+    "fg": "long_patchwork_scarf_headwrap_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_long_patchwork_scarf_loose",
+    "fg": "long_patchwork_scarf_loose_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_mask_h20survivor",
+    "fg": "mask_h20survivor_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_mask_h20survivor_on",
+    "fg": "mask_h20survivor_on_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_mask_h20survivorxl",
+    "fg": "mask_h20survivorxl_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_mask_h20survivorxl_on",
+    "fg": "mask_h20survivorxl_on_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_mask_h20survivorxs",
+    "fg": "mask_h20survivorxs_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_mask_h20survivorxs_on",
+    "fg": "mask_h20survivorxs_on_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_mask_plague",
+    "fg": "mask_plague_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_mc_chainmail_face",
+    "fg": "mc_chainmail_face_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_mc_steel_facemask",
+    "fg": "mc_steel_facemask_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_mesh_nape_protector",
+    "fg": "mesh_nape_protector_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_military_nvg",
+    "fg": "military_nvg_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_military_nvg_on",
+    "fg": "military_nvg_on_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_mouthpiece",
+    "fg": "mouthpiece_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_nape_protector",
+    "fg": "nape_protector_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_nun_wimple",
+    "fg": "nun_wimple_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_outsert_breach",
+    "fg": "outsert_breach_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_outsert_clear",
+    "fg": "outsert_clear_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_outsert_sunlight",
+    "fg": "outsert_sunlight_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_patchwork_scarf_headwrap",
+    "fg": "patchwork_scarf_headwrap_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_patchwork_scarf_loose",
+    "fg": "patchwork_scarf_loose_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_peridot_dental_grill",
+    "fg": "peridot_dental_grill_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_plastic_chin_guard",
+    "fg": "plastic_chin_guard_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_plastic_mandible_guard",
+    "fg": "plastic_mandible_guard_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_platinum_dental_grill",
+    "fg": "platinum_dental_grill_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_pointed_hat",
+    "fg": "pointed_hat_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_powered_earmuffs",
+    "fg": "powered_earmuffs_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_powered_earmuffs_on",
+    "fg": "powered_earmuffs_on_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_pumpkin_mask",
+    "fg": "pumpkin_mask_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_qt_chainmail_face",
+    "fg": "qt_chainmail_face_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_qt_steel_facemask",
+    "fg": "qt_steel_facemask_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_rebreather",
+    "fg": "rebreather_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_rebreather_on",
+    "fg": "rebreather_on_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_rebreather_xl",
+    "fg": "rebreather_xl_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_rebreather_xl_on",
+    "fg": "rebreather_xl_on_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_rebreather_xs",
+    "fg": "rebreather_xs_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_rebreather_xs_on",
+    "fg": "rebreather_xs_on_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_robofac_basic_helmet",
+    "fg": "robofac_basic_helmet_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_robofac_kevlar_helmet",
+    "fg": "robofac_kevlar_helmet_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_robofac_military_helmet",
+    "fg": "robofac_military_helmet_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_robofac_nomex_helmet",
+    "fg": "robofac_nomex_helmet_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_robofac_rubber_helmet",
+    "fg": "robofac_rubber_helmet_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_ruby_dental_grill",
+    "fg": "ruby_dental_grill_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_sapphire_dental_grill",
+    "fg": "sapphire_dental_grill_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_scarf_faux_fur",
+    "fg": "scarf_faux_fur_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_scarf_faux_fur_headwrap",
+    "fg": "scarf_faux_fur_headwrap_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_scarf_faux_fur_long",
+    "fg": "scarf_faux_fur_long_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_scarf_faux_fur_long_headwrap",
+    "fg": "scarf_faux_fur_long_headwrap_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_scarf_faux_fur_long_loose",
+    "fg": "scarf_faux_fur_long_loose_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_scarf_faux_fur_loose",
+    "fg": "scarf_faux_fur_loose_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_scarf_fur_headwrap",
+    "fg": "scarf_fur_headwrap_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_scarf_fur_long_headwrap",
+    "fg": "scarf_fur_long_headwrap_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_scarf_fur_long_loose",
+    "fg": "scarf_fur_long_loose_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_scarf_fur_loose",
+    "fg": "scarf_fur_loose_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_scarf_headwrap",
+    "fg": "scarf_headwrap_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_scarf_long_headwrap",
+    "fg": "scarf_long_headwrap_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_scarf_long_loose",
+    "fg": "scarf_long_loose_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_shield_visor",
+    "fg": "shield_visor_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_tefillin_head",
+    "fg": "tefillin_head_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_thermal_mask",
+    "fg": "thermal_mask_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_thermal_mask_on",
+    "fg": "thermal_mask_on_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_throat_guard_canvas",
+    "fg": "throat_guard_canvas_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_throat_guard_cut_resistant",
+    "fg": "throat_guard_cut_resistant_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_throat_guard_mercenary",
+    "fg": "throat_guard_mercenary_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_throat_guard_nylon",
+    "fg": "throat_guard_nylon_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_throat_guard_plastic",
+    "fg": "throat_guard_plastic_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_tourmaline_dental_grill",
+    "fg": "tourmaline_dental_grill_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_vampire_fangs",
+    "fg": "vampire_fangs_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_xl_ch_chainmail_face",
+    "fg": "xl_ch_chainmail_face_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_xl_ch_steel_facemask",
+    "fg": "xl_ch_steel_facemask_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_xl_hc_chainmail_face",
+    "fg": "xl_hc_chainmail_face_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_xl_hc_steel_facemask",
+    "fg": "xl_hc_steel_facemask_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_xl_lc_chainmail_face",
+    "fg": "xl_lc_chainmail_face_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_xl_lc_steel_facemask",
+    "fg": "xl_lc_steel_facemask_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_xl_mc_chainmail_face",
+    "fg": "xl_mc_chainmail_face_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_xl_mc_steel_facemask",
+    "fg": "xl_mc_steel_facemask_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_xl_qt_chainmail_face",
+    "fg": "xl_qt_chainmail_face_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_xl_qt_steel_facemask",
+    "fg": "xl_qt_steel_facemask_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_xs_ch_chainmail_face",
+    "fg": "xs_ch_chainmail_face_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_xs_ch_steel_facemask",
+    "fg": "xs_ch_steel_facemask_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_xs_hc_chainmail_face",
+    "fg": "xs_hc_chainmail_face_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_xs_hc_steel_facemask",
+    "fg": "xs_hc_steel_facemask_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_xs_lc_chainmail_face",
+    "fg": "xs_lc_chainmail_face_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_xs_lc_steel_facemask",
+    "fg": "xs_lc_steel_facemask_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_xs_mc_chainmail_face",
+    "fg": "xs_mc_chainmail_face_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_xs_mc_steel_facemask",
+    "fg": "xs_mc_steel_facemask_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_xs_qt_chainmail_face",
+    "fg": "xs_qt_chainmail_face_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_xs_qt_steel_facemask",
+    "fg": "xs_qt_steel_facemask_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_female_worn_zombie_mask",
+    "fg": "zombie_mask_worn_f",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_advanced_gpnvg",
+    "fg": "advanced_gpnvg_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_advanced_gpnvg_on",
+    "fg": "advanced_gpnvg_on_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_alexandrite_dental_grill",
+    "fg": "alexandrite_dental_grill_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_amethyst_dental_grill",
+    "fg": "amethyst_dental_grill_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_aquamarine_dental_grill",
+    "fg": "aquamarine_dental_grill_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_armor_bio_eyes",
+    "fg": "armor_bio_eyes_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_armor_star_samurai_mask",
+    "fg": "armor_star_samurai_mask_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_art_mask",
+    "fg": "art_mask_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_attachable_ear_muffs",
+    "fg": "attachable_ear_muffs_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_attachable_ear_muffs_on",
+    "fg": "attachable_ear_muffs_on_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_ballistic_mandible_guard",
+    "fg": "ballistic_mandible_guard_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_blue_topaz_dental_grill",
+    "fg": "blue_topaz_dental_grill_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_bostonchan_wig",
+    "fg": "bostonchan_wig_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_ch_chainmail_face",
+    "fg": "ch_chainmail_face_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_ch_steel_facemask",
+    "fg": "ch_steel_facemask_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_citrine_dental_grill",
+    "fg": "citrine_dental_grill_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_combat_exoskeleton_armor_head_heavy",
+    "fg": "combat_exoskeleton_armor_head_heavy_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_combat_exoskeleton_armor_head_heavy_reinforced",
+    "fg": "combat_exoskeleton_armor_head_heavy_reinforced_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_combat_exoskeleton_armor_head_light",
+    "fg": "combat_exoskeleton_armor_head_light_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_combat_exoskeleton_armor_head_light_reinforced",
+    "fg": "combat_exoskeleton_armor_head_light_reinforced_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_combat_exoskeleton_armor_head_medium",
+    "fg": "combat_exoskeleton_armor_head_medium_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_combat_exoskeleton_armor_head_medium_reinforced",
+    "fg": "combat_exoskeleton_armor_head_medium_reinforced_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_combo_cover",
+    "fg": "combo_cover_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_counterweight_pouch",
+    "fg": "counterweight_pouch_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_diamond_dental_grill",
+    "fg": "diamond_dental_grill_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_divemask_full_modular",
+    "fg": "divemask_full_modular_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_divemask_full_scuba_notready",
+    "fg": "divemask_full_scuba_notready_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_drinking_hat",
+    "fg": "drinking_hat_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_emerald_dental_grill",
+    "fg": "emerald_dental_grill_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_enhanced_nvg",
+    "fg": "enhanced_nvg_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_enhanced_nvg_on",
+    "fg": "enhanced_nvg_on_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_face_shield",
+    "fg": "face_shield_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_face_shield_eod",
+    "fg": "face_shield_eod_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_face_shield_plastic",
+    "fg": "face_shield_plastic_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_garnet_dental_grill",
+    "fg": "garnet_dental_grill_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_goggles_ir",
+    "fg": "goggles_ir_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_goggles_ir_on",
+    "fg": "goggles_ir_on_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_goggles_nv",
+    "fg": "goggles_nv_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_goggles_nv_on",
+    "fg": "goggles_nv_on_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_gold_dental_grill",
+    "fg": "gold_dental_grill_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_hc_chainmail_face",
+    "fg": "hc_chainmail_face_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_hc_steel_facemask",
+    "fg": "hc_steel_facemask_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_helmet_skull",
+    "fg": "helmet_skull_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_insert_vision_correction",
+    "fg": "insert_vision_correction_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_integrated_fangs",
+    "fg": "integrated_fangs_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_integrated_fangs_spider",
+    "fg": "integrated_fangs_spider_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_integrated_lynx_fur",
+    "fg": "integrated_lynx_fur_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_integrated_mandibles",
+    "fg": "integrated_mandibles_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_integrated_vampire_fangs",
+    "fg": "integrated_vampire_fangs_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_iotv_neck_plate",
+    "fg": "iotv_neck_plate_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_kevlar_nape_protector",
+    "fg": "kevlar_nape_protector_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_knit_scarf_headwrap",
+    "fg": "knit_scarf_headwrap_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_knit_scarf_loose",
+    "fg": "knit_scarf_loose_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_lc_chainmail_face",
+    "fg": "lc_chainmail_face_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_lc_steel_facemask",
+    "fg": "lc_steel_facemask_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_long_knit_scarf_headwrap",
+    "fg": "long_knit_scarf_headwrap_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_long_knit_scarf_loose",
+    "fg": "long_knit_scarf_loose_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_long_patchwork_scarf_headwrap",
+    "fg": "long_patchwork_scarf_headwrap_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_long_patchwork_scarf_loose",
+    "fg": "long_patchwork_scarf_loose_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_mask_h20survivor",
+    "fg": "mask_h20survivor_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_mask_h20survivor_on",
+    "fg": "mask_h20survivor_on_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_mask_h20survivorxl",
+    "fg": "mask_h20survivorxl_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_mask_h20survivorxl_on",
+    "fg": "mask_h20survivorxl_on_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_mask_h20survivorxs",
+    "fg": "mask_h20survivorxs_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_mask_h20survivorxs_on",
+    "fg": "mask_h20survivorxs_on_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_mask_plague",
+    "fg": "mask_plague_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_mc_chainmail_face",
+    "fg": "mc_chainmail_face_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_mc_steel_facemask",
+    "fg": "mc_steel_facemask_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_mesh_nape_protector",
+    "fg": "mesh_nape_protector_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_military_nvg",
+    "fg": "military_nvg_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_military_nvg_on",
+    "fg": "military_nvg_on_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_mouthpiece",
+    "fg": "mouthpiece_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_nape_protector",
+    "fg": "nape_protector_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_nun_wimple",
+    "fg": "nun_wimple_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_outsert_breach",
+    "fg": "outsert_breach_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_outsert_clear",
+    "fg": "outsert_clear_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_outsert_sunlight",
+    "fg": "outsert_sunlight_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_patchwork_scarf_headwrap",
+    "fg": "patchwork_scarf_headwrap_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_patchwork_scarf_loose",
+    "fg": "patchwork_scarf_loose_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_peridot_dental_grill",
+    "fg": "peridot_dental_grill_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_plastic_chin_guard",
+    "fg": "plastic_chin_guard_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_plastic_mandible_guard",
+    "fg": "plastic_mandible_guard_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_platinum_dental_grill",
+    "fg": "platinum_dental_grill_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_pointed_hat",
+    "fg": "pointed_hat_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_powered_earmuffs",
+    "fg": "powered_earmuffs_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_powered_earmuffs_on",
+    "fg": "powered_earmuffs_on_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_pumpkin_mask",
+    "fg": "pumpkin_mask_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_qt_chainmail_face",
+    "fg": "qt_chainmail_face_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_qt_steel_facemask",
+    "fg": "qt_steel_facemask_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_rebreather",
+    "fg": "rebreather_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_rebreather_on",
+    "fg": "rebreather_on_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_rebreather_xl",
+    "fg": "rebreather_xl_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_rebreather_xl_on",
+    "fg": "rebreather_xl_on_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_rebreather_xs",
+    "fg": "rebreather_xs_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_rebreather_xs_on",
+    "fg": "rebreather_xs_on_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_robofac_basic_helmet",
+    "fg": "robofac_basic_helmet_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_robofac_kevlar_helmet",
+    "fg": "robofac_kevlar_helmet_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_robofac_military_helmet",
+    "fg": "robofac_military_helmet_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_robofac_nomex_helmet",
+    "fg": "robofac_nomex_helmet_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_robofac_rubber_helmet",
+    "fg": "robofac_rubber_helmet_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_ruby_dental_grill",
+    "fg": "ruby_dental_grill_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_sapphire_dental_grill",
+    "fg": "sapphire_dental_grill_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_scarf_faux_fur",
+    "fg": "scarf_faux_fur_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_scarf_faux_fur_headwrap",
+    "fg": "scarf_faux_fur_headwrap_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_scarf_faux_fur_long",
+    "fg": "scarf_faux_fur_long_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_scarf_faux_fur_long_headwrap",
+    "fg": "scarf_faux_fur_long_headwrap_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_scarf_faux_fur_long_loose",
+    "fg": "scarf_faux_fur_long_loose_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_scarf_faux_fur_loose",
+    "fg": "scarf_faux_fur_loose_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_scarf_fur_headwrap",
+    "fg": "scarf_fur_headwrap_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_scarf_fur_long_headwrap",
+    "fg": "scarf_fur_long_headwrap_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_scarf_fur_long_loose",
+    "fg": "scarf_fur_long_loose_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_scarf_fur_loose",
+    "fg": "scarf_fur_loose_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_scarf_headwrap",
+    "fg": "scarf_headwrap_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_scarf_long_headwrap",
+    "fg": "scarf_long_headwrap_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_scarf_long_loose",
+    "fg": "scarf_long_loose_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_shield_visor",
+    "fg": "shield_visor_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_tefillin_head",
+    "fg": "tefillin_head_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_thermal_mask",
+    "fg": "thermal_mask_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_thermal_mask_on",
+    "fg": "thermal_mask_on_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_throat_guard_canvas",
+    "fg": "throat_guard_canvas_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_throat_guard_cut_resistant",
+    "fg": "throat_guard_cut_resistant_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_throat_guard_mercenary",
+    "fg": "throat_guard_mercenary_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_throat_guard_nylon",
+    "fg": "throat_guard_nylon_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_throat_guard_plastic",
+    "fg": "throat_guard_plastic_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_tourmaline_dental_grill",
+    "fg": "tourmaline_dental_grill_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_vampire_fangs",
+    "fg": "vampire_fangs_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_xl_ch_chainmail_face",
+    "fg": "xl_ch_chainmail_face_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_xl_ch_steel_facemask",
+    "fg": "xl_ch_steel_facemask_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_xl_hc_chainmail_face",
+    "fg": "xl_hc_chainmail_face_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_xl_hc_steel_facemask",
+    "fg": "xl_hc_steel_facemask_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_xl_lc_chainmail_face",
+    "fg": "xl_lc_chainmail_face_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_xl_lc_steel_facemask",
+    "fg": "xl_lc_steel_facemask_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_xl_mc_chainmail_face",
+    "fg": "xl_mc_chainmail_face_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_xl_mc_steel_facemask",
+    "fg": "xl_mc_steel_facemask_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_xl_qt_chainmail_face",
+    "fg": "xl_qt_chainmail_face_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_xl_qt_steel_facemask",
+    "fg": "xl_qt_steel_facemask_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_xs_ch_chainmail_face",
+    "fg": "xs_ch_chainmail_face_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_xs_ch_steel_facemask",
+    "fg": "xs_ch_steel_facemask_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_xs_hc_chainmail_face",
+    "fg": "xs_hc_chainmail_face_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_xs_hc_steel_facemask",
+    "fg": "xs_hc_steel_facemask_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_xs_lc_chainmail_face",
+    "fg": "xs_lc_chainmail_face_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_xs_lc_steel_facemask",
+    "fg": "xs_lc_steel_facemask_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_xs_mc_chainmail_face",
+    "fg": "xs_mc_chainmail_face_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_xs_mc_steel_facemask",
+    "fg": "xs_mc_steel_facemask_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_xs_qt_chainmail_face",
+    "fg": "xs_qt_chainmail_face_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_xs_qt_steel_facemask",
+    "fg": "xs_qt_steel_facemask_worn_m",
+    "bg": ""
+  },
+  {
+    "id": "overlay_male_worn_zombie_mask",
+    "fg": "zombie_mask_worn_m",
+    "bg": ""
+  }
+]

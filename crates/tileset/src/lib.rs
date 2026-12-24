@@ -23,7 +23,7 @@
 //! 2026-11-15).
 
 use serde::Deserialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 pub mod resolve;
@@ -266,6 +266,15 @@ pub struct Tileset {
     /// Composed sheet images are loaded lazily by the voxelizer.
     pub root: PathBuf,
     pub composed: bool,
+    /// Entry ids contributed by overlay tileset dirs
+    /// (`merge_decomposed_overlay`): tracked additions layered over
+    /// a pristine base tileset. They exist for billboard/atlas
+    /// resolution (tile_sprites / tile_layers / sprites atlas) and
+    /// must NOT enter the voxelizer's material universe — an
+    /// overlay alias is not a voxel material, and thousands of
+    /// aliases would otherwise inflate materials.json and re-seed
+    /// every later material's generated side faces.
+    pub billboard_only: BTreeSet<String>,
 }
 
 #[derive(Debug)]
@@ -420,6 +429,69 @@ pub fn load_decomposed(root: &Path) -> Result<Tileset, LoadError> {
         ts.base_width = 32;
         ts.base_height = 32;
     }
+    scan_decomposed_into(&mut ts, root);
+    synthesize_use_all_entries(&mut ts);
+    Ok(ts)
+}
+
+/// Load a decomposed base tileset plus tracked overlay dirs
+/// layered over it (see `Tileset::merge_decomposed_overlay`).
+pub fn load_decomposed_with_overlays(
+    root: &Path,
+    overlays: &[PathBuf],
+) -> Result<Tileset, LoadError> {
+    let mut ts = load_decomposed(root)?;
+    for dir in overlays {
+        ts.merge_decomposed_overlay(dir)?;
+    }
+    Ok(ts)
+}
+
+impl Tileset {
+    /// Merge a decomposed overlay dir over this tileset: the
+    /// tracked-additions mechanism (2026-12-23 overlay
+    /// completion). The base tileset checkout is pristine and
+    /// untracked, so additions live in the repo as their own
+    /// decomposed tree (`pngs_*/**` PNGs + entry JSONs, same
+    /// layout) and are layered on at load time:
+    ///
+    /// * sheet geometry from the overlay's `tile_info.json` is
+    ///   added only for sheets the base does not define;
+    /// * sprites and entries are insert-if-absent — the base
+    ///   tileset always wins an id or sprite-name collision, so
+    ///   an overlay can never silently replace shipped art;
+    /// * every entry id the overlay contributes (explicit JSON
+    ///   or use-all synthesis) is marked `billboard_only`.
+    pub fn merge_decomposed_overlay(&mut self, root: &Path) -> Result<(), LoadError> {
+        if !root.is_dir() {
+            return Err(LoadError::Msg(format!(
+                "overlay tileset dir {} does not exist",
+                root.display()
+            )));
+        }
+        let info_path = root.join("tile_info.json");
+        if info_path.exists() {
+            let (_, _, sheets) = parse_tile_info(&std::fs::read_to_string(&info_path)?)?;
+            for (file, info) in sheets {
+                self.sheets.entry(file).or_insert(info);
+            }
+        }
+        let before: BTreeSet<String> = self.entries.keys().cloned().collect();
+        scan_decomposed_into(self, root);
+        synthesize_use_all_entries(self);
+        for id in self.entries.keys() {
+            if !before.contains(id) {
+                self.billboard_only.insert(id.clone());
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Index every PNG (by stem, with its sheet geometry) and parse
+/// every tile-entry JSON under a decomposed tree into `ts`.
+/// Insert-if-absent throughout: earlier trees win collisions.
+fn scan_decomposed_into(ts: &mut Tileset, root: &Path) {
     // Index PNGs by stem, remembering their sheet geometry.
     let mut pngs = Vec::new();
     collect_files(root, "png", &mut pngs);
@@ -495,8 +567,6 @@ pub fn load_decomposed(root: &Path) -> Result<Tileset, LoadError> {
             }
         }
     }
-    synthesize_use_all_entries(&mut ts);
-    Ok(ts)
 }
 
 /// `compose.py --use-all` parity: every sprite not referenced by any

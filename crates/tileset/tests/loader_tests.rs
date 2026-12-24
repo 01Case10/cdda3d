@@ -154,3 +154,71 @@ fn resolution_jump_limit() {
     assert_eq!(r.stage, Stage::Missing);
     assert!(r.jumps <= tileset::resolve::LOOKS_LIKE_JUMP_LIMIT);
 }
+
+#[test]
+fn overlay_dir_merge() {
+    // Tracked overlay additions (2026-12-23): an overlay dir
+    // layers new entries/sprites over a pristine base; the base
+    // wins every collision; contributed ids are billboard_only.
+    let root = std::env::temp_dir().join(format!("tileset_overlay_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let base = root.join("base");
+    let over = root.join("over");
+    for d in [
+        base.join("pngs_human_body_32x36/overlay/wielded"),
+        over.join("pngs_human_body_32x36/overlay/wielded"),
+    ] {
+        std::fs::create_dir_all(&d).unwrap();
+    }
+    std::fs::write(
+        base.join("tile_info.json"),
+        r#"[{"pixelscale":1,"width":32,"height":32},{"human_body.png":{"sprite_width":32,"sprite_height":36,"sprite_offset_y":-8}}]"#,
+    )
+    .unwrap();
+    let bw = base.join("pngs_human_body_32x36/overlay/wielded");
+    std::fs::write(bw.join("overlay_wielded_glock.png"), b"png").unwrap();
+    std::fs::write(
+        bw.join("glock.json"),
+        r#"[{"id":"overlay_wielded_glock","fg":"overlay_wielded_glock","bg":""}]"#,
+    )
+    .unwrap();
+    let ow = over.join("pngs_human_body_32x36/overlay/wielded");
+    // New sprite + gendered alias entry + a collision attempt on
+    // the base entry id and on the base sprite name.
+    std::fs::write(ow.join("new_gun_wielded.png"), b"png").unwrap();
+    std::fs::write(ow.join("overlay_wielded_glock.png"), b"other").unwrap();
+    std::fs::write(
+        ow.join("aliases.json"),
+        r#"[
+          {"id":"overlay_male_wielded_glock","fg":"overlay_wielded_glock","bg":""},
+          {"id":"overlay_wielded_glock","fg":"new_gun_wielded","bg":""},
+          {"id":"overlay_male_wielded_new_gun","fg":"new_gun_wielded","bg":""}
+        ]"#,
+    )
+    .unwrap();
+
+    let ts = load_decomposed_with_overlays(&base, &[over.clone()]).unwrap();
+    // Alias resolves to the base sprite, marked billboard-only.
+    let alias = ts.entries.get("overlay_male_wielded_glock").unwrap();
+    assert_eq!(
+        alias.fg,
+        Some(SpriteRef::Name("overlay_wielded_glock".to_string()))
+    );
+    assert!(ts.billboard_only.contains("overlay_male_wielded_glock"));
+    assert!(ts.billboard_only.contains("overlay_male_wielded_new_gun"));
+    // Base entry and sprite win collisions; base ids unmarked.
+    let base_entry = ts.entries.get("overlay_wielded_glock").unwrap();
+    assert_eq!(
+        base_entry.fg,
+        Some(SpriteRef::Name("overlay_wielded_glock".to_string()))
+    );
+    assert!(!ts.billboard_only.contains("overlay_wielded_glock"));
+    let geom = ts.sprites_by_name.get("overlay_wielded_glock").unwrap();
+    assert!(geom.png_path.as_ref().unwrap().starts_with(&base));
+    // New sprite carries the base sheet geometry (32x36, -8).
+    let g = ts.sprites_by_name.get("new_gun_wielded").unwrap();
+    assert_eq!((g.width, g.height, g.offset_y), (32, 36, -8));
+    // Missing overlay dir is an error, never a silent skip.
+    assert!(load_decomposed_with_overlays(&base, &[root.join("nope")]).is_err());
+    let _ = std::fs::remove_dir_all(&root);
+}

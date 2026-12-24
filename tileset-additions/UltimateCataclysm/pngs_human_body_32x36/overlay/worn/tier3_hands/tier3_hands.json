@@ -1,0 +1,1192 @@
+[
+ {
+  "id": "overlay_female_worn_alexandrite_gold_bracelet",
+  "fg": "alexandrite_gold_bracelet_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_alexandrite_platinum_bracelet",
+  "fg": "alexandrite_platinum_bracelet_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_alexandrite_silver_bracelet",
+  "fg": "alexandrite_silver_bracelet_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_amethyst_gold_bracelet",
+  "fg": "amethyst_gold_bracelet_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_amethyst_platinum_bracelet",
+  "fg": "amethyst_platinum_bracelet_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_amethyst_silver_bracelet",
+  "fg": "amethyst_silver_bracelet_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_aquamarine_gold_bracelet",
+  "fg": "aquamarine_gold_bracelet_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_aquamarine_platinum_bracelet",
+  "fg": "aquamarine_platinum_bracelet_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_aquamarine_silver_bracelet",
+  "fg": "aquamarine_silver_bracelet_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_art_bomorrean",
+  "fg": "art_bomorrean_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_art_ring",
+  "fg": "art_ring_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_blue_topaz_gold_bracelet",
+  "fg": "blue_topaz_gold_bracelet_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_blue_topaz_platinum_bracelet",
+  "fg": "blue_topaz_platinum_bracelet_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_blue_topaz_silver_bracelet",
+  "fg": "blue_topaz_silver_bracelet_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_bracelet_friendship",
+  "fg": "bracelet_friendship_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_candy_bracelet",
+  "fg": "candy_bracelet_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_ch_brigandine_hands",
+  "fg": "ch_brigandine_hands_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_ch_brigandine_hands_xs",
+  "fg": "ch_brigandine_hands_xs_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_citrine_gold_bracelet",
+  "fg": "citrine_gold_bracelet_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_citrine_platinum_bracelet",
+  "fg": "citrine_platinum_bracelet_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_citrine_silver_bracelet",
+  "fg": "citrine_silver_bracelet_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_copper_bracelet",
+  "fg": "copper_bracelet_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_copper_ring",
+  "fg": "copper_ring_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_cowrie_bracelet",
+  "fg": "cowrie_bracelet_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_diamond_gold_bracelet",
+  "fg": "diamond_gold_bracelet_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_diamond_platinum_bracelet",
+  "fg": "diamond_platinum_bracelet_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_diamond_ring",
+  "fg": "diamond_ring_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_diamond_silver_bracelet",
+  "fg": "diamond_silver_bracelet_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_diving_watch",
+  "fg": "diving_watch_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_emerald_gold_bracelet",
+  "fg": "emerald_gold_bracelet_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_emerald_platinum_bracelet",
+  "fg": "emerald_platinum_bracelet_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_emerald_silver_bracelet",
+  "fg": "emerald_silver_bracelet_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_fitness_band",
+  "fg": "fitness_band_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_flashlight_mount_wrist",
+  "fg": "flashlight_mount_wrist_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_game_watch",
+  "fg": "game_watch_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_garnet_gold_bracelet",
+  "fg": "garnet_gold_bracelet_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_garnet_platinum_bracelet",
+  "fg": "garnet_platinum_bracelet_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_garnet_silver_bracelet",
+  "fg": "garnet_silver_bracelet_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_gauntlet_fencing",
+  "fg": "gauntlet_fencing_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_gauntlet_fencing_l",
+  "fg": "gauntlet_fencing_l_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_gloves_eod",
+  "fg": "gloves_eod_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_gold_bracelet",
+  "fg": "gold_bracelet_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_gold_watch",
+  "fg": "gold_watch_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_hc_brigandine_hands",
+  "fg": "hc_brigandine_hands_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_hc_brigandine_hands_xs",
+  "fg": "hc_brigandine_hands_xs_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_integrated_chitin3_claws",
+  "fg": "integrated_chitin3_claws_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_integrated_claws",
+  "fg": "integrated_claws_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_integrated_claws_rat",
+  "fg": "integrated_claws_rat_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_integrated_claws_st",
+  "fg": "integrated_claws_st_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_integrated_giant_pincer",
+  "fg": "integrated_giant_pincer_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_integrated_talons",
+  "fg": "integrated_talons_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_knuckle_brass",
+  "fg": "knuckle_brass_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_knuckle_impact",
+  "fg": "knuckle_impact_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_knuckle_nail",
+  "fg": "knuckle_nail_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_knuckle_skewer",
+  "fg": "knuckle_skewer_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_knuckle_steel",
+  "fg": "knuckle_steel_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_knuckle_steel_forged",
+  "fg": "knuckle_steel_forged_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_lc_brigandine_hands",
+  "fg": "lc_brigandine_hands_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_lc_brigandine_hands_xs",
+  "fg": "lc_brigandine_hands_xs_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_mc_brigandine_hands",
+  "fg": "mc_brigandine_hands_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_mc_brigandine_hands_xs",
+  "fg": "mc_brigandine_hands_xs_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_mininuke",
+  "fg": "mininuke_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_mininuke_act",
+  "fg": "mininuke_act_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_onyx_gold_bracelet",
+  "fg": "onyx_gold_bracelet_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_onyx_platinum_bracelet",
+  "fg": "onyx_platinum_bracelet_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_onyx_silver_bracelet",
+  "fg": "onyx_silver_bracelet_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_opal_gold_bracelet",
+  "fg": "opal_gold_bracelet_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_opal_platinum_bracelet",
+  "fg": "opal_platinum_bracelet_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_opal_silver_bracelet",
+  "fg": "opal_silver_bracelet_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_pearl_gold_bracelet",
+  "fg": "pearl_gold_bracelet_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_pearl_platinum_bracelet",
+  "fg": "pearl_platinum_bracelet_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_pearl_silver_bracelet",
+  "fg": "pearl_silver_bracelet_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_peridot_gold_bracelet",
+  "fg": "peridot_gold_bracelet_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_peridot_platinum_bracelet",
+  "fg": "peridot_platinum_bracelet_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_peridot_silver_bracelet",
+  "fg": "peridot_silver_bracelet_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_platinum_bracelet",
+  "fg": "platinum_bracelet_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_platinum_watch",
+  "fg": "platinum_watch_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_qt_brigandine_hands",
+  "fg": "qt_brigandine_hands_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_qt_brigandine_hands_xs",
+  "fg": "qt_brigandine_hands_xs_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_rad_monitor",
+  "fg": "rad_monitor_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_ring_engagement",
+  "fg": "ring_engagement_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_ring_purity",
+  "fg": "ring_purity_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_ring_signet",
+  "fg": "ring_signet_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_ring_wedding",
+  "fg": "ring_wedding_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_ruby_gold_bracelet",
+  "fg": "ruby_gold_bracelet_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_ruby_platinum_bracelet",
+  "fg": "ruby_platinum_bracelet_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_ruby_silver_bracelet",
+  "fg": "ruby_silver_bracelet_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_sapphire_gold_bracelet",
+  "fg": "sapphire_gold_bracelet_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_sapphire_platinum_bracelet",
+  "fg": "sapphire_platinum_bracelet_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_sapphire_silver_bracelet",
+  "fg": "sapphire_silver_bracelet_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_sf_watch",
+  "fg": "sf_watch_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_silver_bracelet",
+  "fg": "silver_bracelet_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_silver_watch",
+  "fg": "silver_watch_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_smart_watch",
+  "fg": "smart_watch_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_smart_watch_adv",
+  "fg": "smart_watch_adv_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_teleumbrella",
+  "fg": "teleumbrella_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_thermal_gloves",
+  "fg": "thermal_gloves_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_thermal_gloves_on",
+  "fg": "thermal_gloves_on_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_toolset",
+  "fg": "toolset_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_tourmaline_gold_bracelet",
+  "fg": "tourmaline_gold_bracelet_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_tourmaline_platinum_bracelet",
+  "fg": "tourmaline_platinum_bracelet_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_tourmaline_silver_bracelet",
+  "fg": "tourmaline_silver_bracelet_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_xl_ch_brigandine_hands",
+  "fg": "xl_ch_brigandine_hands_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_xl_hc_brigandine_hands",
+  "fg": "xl_hc_brigandine_hands_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_xl_knuckle_brass",
+  "fg": "xl_knuckle_brass_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_xl_knuckle_impact",
+  "fg": "xl_knuckle_impact_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_xl_knuckle_nail",
+  "fg": "xl_knuckle_nail_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_xl_knuckle_skewer",
+  "fg": "xl_knuckle_skewer_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_xl_knuckle_steel",
+  "fg": "xl_knuckle_steel_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_xl_knuckle_steel_forged",
+  "fg": "xl_knuckle_steel_forged_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_xl_lc_brigandine_hands",
+  "fg": "xl_lc_brigandine_hands_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_xl_mc_brigandine_hands",
+  "fg": "xl_mc_brigandine_hands_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_xl_qt_brigandine_hands",
+  "fg": "xl_qt_brigandine_hands_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_xs_knuckle_brass",
+  "fg": "xs_knuckle_brass_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_xs_knuckle_impact",
+  "fg": "xs_knuckle_impact_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_xs_knuckle_nail",
+  "fg": "xs_knuckle_nail_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_xs_knuckle_skewer",
+  "fg": "xs_knuckle_skewer_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_xs_knuckle_steel",
+  "fg": "xs_knuckle_steel_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_worn_xs_knuckle_steel_forged",
+  "fg": "xs_knuckle_steel_forged_worn_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_alexandrite_gold_bracelet",
+  "fg": "alexandrite_gold_bracelet_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_alexandrite_platinum_bracelet",
+  "fg": "alexandrite_platinum_bracelet_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_alexandrite_silver_bracelet",
+  "fg": "alexandrite_silver_bracelet_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_amethyst_gold_bracelet",
+  "fg": "amethyst_gold_bracelet_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_amethyst_platinum_bracelet",
+  "fg": "amethyst_platinum_bracelet_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_amethyst_silver_bracelet",
+  "fg": "amethyst_silver_bracelet_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_aquamarine_gold_bracelet",
+  "fg": "aquamarine_gold_bracelet_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_aquamarine_platinum_bracelet",
+  "fg": "aquamarine_platinum_bracelet_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_aquamarine_silver_bracelet",
+  "fg": "aquamarine_silver_bracelet_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_art_bomorrean",
+  "fg": "art_bomorrean_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_art_ring",
+  "fg": "art_ring_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_blue_topaz_gold_bracelet",
+  "fg": "blue_topaz_gold_bracelet_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_blue_topaz_platinum_bracelet",
+  "fg": "blue_topaz_platinum_bracelet_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_blue_topaz_silver_bracelet",
+  "fg": "blue_topaz_silver_bracelet_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_bracelet_friendship",
+  "fg": "bracelet_friendship_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_candy_bracelet",
+  "fg": "candy_bracelet_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_ch_brigandine_hands",
+  "fg": "ch_brigandine_hands_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_ch_brigandine_hands_xs",
+  "fg": "ch_brigandine_hands_xs_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_citrine_gold_bracelet",
+  "fg": "citrine_gold_bracelet_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_citrine_platinum_bracelet",
+  "fg": "citrine_platinum_bracelet_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_citrine_silver_bracelet",
+  "fg": "citrine_silver_bracelet_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_copper_bracelet",
+  "fg": "copper_bracelet_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_copper_ring",
+  "fg": "copper_ring_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_cowrie_bracelet",
+  "fg": "cowrie_bracelet_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_diamond_gold_bracelet",
+  "fg": "diamond_gold_bracelet_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_diamond_platinum_bracelet",
+  "fg": "diamond_platinum_bracelet_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_diamond_ring",
+  "fg": "diamond_ring_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_diamond_silver_bracelet",
+  "fg": "diamond_silver_bracelet_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_diving_watch",
+  "fg": "diving_watch_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_emerald_gold_bracelet",
+  "fg": "emerald_gold_bracelet_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_emerald_platinum_bracelet",
+  "fg": "emerald_platinum_bracelet_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_emerald_silver_bracelet",
+  "fg": "emerald_silver_bracelet_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_fitness_band",
+  "fg": "fitness_band_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_flashlight_mount_wrist",
+  "fg": "flashlight_mount_wrist_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_game_watch",
+  "fg": "game_watch_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_garnet_gold_bracelet",
+  "fg": "garnet_gold_bracelet_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_garnet_platinum_bracelet",
+  "fg": "garnet_platinum_bracelet_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_garnet_silver_bracelet",
+  "fg": "garnet_silver_bracelet_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_gauntlet_fencing",
+  "fg": "gauntlet_fencing_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_gauntlet_fencing_l",
+  "fg": "gauntlet_fencing_l_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_gloves_eod",
+  "fg": "gloves_eod_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_gold_bracelet",
+  "fg": "gold_bracelet_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_gold_watch",
+  "fg": "gold_watch_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_hc_brigandine_hands",
+  "fg": "hc_brigandine_hands_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_hc_brigandine_hands_xs",
+  "fg": "hc_brigandine_hands_xs_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_integrated_chitin3_claws",
+  "fg": "integrated_chitin3_claws_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_integrated_claws",
+  "fg": "integrated_claws_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_integrated_claws_rat",
+  "fg": "integrated_claws_rat_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_integrated_claws_st",
+  "fg": "integrated_claws_st_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_integrated_giant_pincer",
+  "fg": "integrated_giant_pincer_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_integrated_talons",
+  "fg": "integrated_talons_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_knuckle_brass",
+  "fg": "knuckle_brass_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_knuckle_impact",
+  "fg": "knuckle_impact_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_knuckle_nail",
+  "fg": "knuckle_nail_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_knuckle_skewer",
+  "fg": "knuckle_skewer_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_knuckle_steel",
+  "fg": "knuckle_steel_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_knuckle_steel_forged",
+  "fg": "knuckle_steel_forged_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_lc_brigandine_hands",
+  "fg": "lc_brigandine_hands_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_lc_brigandine_hands_xs",
+  "fg": "lc_brigandine_hands_xs_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_mc_brigandine_hands",
+  "fg": "mc_brigandine_hands_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_mc_brigandine_hands_xs",
+  "fg": "mc_brigandine_hands_xs_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_mininuke",
+  "fg": "mininuke_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_mininuke_act",
+  "fg": "mininuke_act_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_onyx_gold_bracelet",
+  "fg": "onyx_gold_bracelet_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_onyx_platinum_bracelet",
+  "fg": "onyx_platinum_bracelet_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_onyx_silver_bracelet",
+  "fg": "onyx_silver_bracelet_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_opal_gold_bracelet",
+  "fg": "opal_gold_bracelet_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_opal_platinum_bracelet",
+  "fg": "opal_platinum_bracelet_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_opal_silver_bracelet",
+  "fg": "opal_silver_bracelet_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_pearl_gold_bracelet",
+  "fg": "pearl_gold_bracelet_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_pearl_platinum_bracelet",
+  "fg": "pearl_platinum_bracelet_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_pearl_silver_bracelet",
+  "fg": "pearl_silver_bracelet_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_peridot_gold_bracelet",
+  "fg": "peridot_gold_bracelet_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_peridot_platinum_bracelet",
+  "fg": "peridot_platinum_bracelet_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_peridot_silver_bracelet",
+  "fg": "peridot_silver_bracelet_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_platinum_bracelet",
+  "fg": "platinum_bracelet_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_platinum_watch",
+  "fg": "platinum_watch_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_qt_brigandine_hands",
+  "fg": "qt_brigandine_hands_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_qt_brigandine_hands_xs",
+  "fg": "qt_brigandine_hands_xs_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_rad_monitor",
+  "fg": "rad_monitor_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_ring_engagement",
+  "fg": "ring_engagement_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_ring_purity",
+  "fg": "ring_purity_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_ring_signet",
+  "fg": "ring_signet_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_ring_wedding",
+  "fg": "ring_wedding_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_ruby_gold_bracelet",
+  "fg": "ruby_gold_bracelet_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_ruby_platinum_bracelet",
+  "fg": "ruby_platinum_bracelet_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_ruby_silver_bracelet",
+  "fg": "ruby_silver_bracelet_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_sapphire_gold_bracelet",
+  "fg": "sapphire_gold_bracelet_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_sapphire_platinum_bracelet",
+  "fg": "sapphire_platinum_bracelet_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_sapphire_silver_bracelet",
+  "fg": "sapphire_silver_bracelet_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_sf_watch",
+  "fg": "sf_watch_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_silver_bracelet",
+  "fg": "silver_bracelet_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_silver_watch",
+  "fg": "silver_watch_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_smart_watch",
+  "fg": "smart_watch_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_smart_watch_adv",
+  "fg": "smart_watch_adv_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_teleumbrella",
+  "fg": "teleumbrella_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_thermal_gloves",
+  "fg": "thermal_gloves_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_thermal_gloves_on",
+  "fg": "thermal_gloves_on_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_toolset",
+  "fg": "toolset_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_tourmaline_gold_bracelet",
+  "fg": "tourmaline_gold_bracelet_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_tourmaline_platinum_bracelet",
+  "fg": "tourmaline_platinum_bracelet_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_tourmaline_silver_bracelet",
+  "fg": "tourmaline_silver_bracelet_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_xl_ch_brigandine_hands",
+  "fg": "xl_ch_brigandine_hands_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_xl_hc_brigandine_hands",
+  "fg": "xl_hc_brigandine_hands_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_xl_knuckle_brass",
+  "fg": "xl_knuckle_brass_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_xl_knuckle_impact",
+  "fg": "xl_knuckle_impact_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_xl_knuckle_nail",
+  "fg": "xl_knuckle_nail_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_xl_knuckle_skewer",
+  "fg": "xl_knuckle_skewer_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_xl_knuckle_steel",
+  "fg": "xl_knuckle_steel_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_xl_knuckle_steel_forged",
+  "fg": "xl_knuckle_steel_forged_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_xl_lc_brigandine_hands",
+  "fg": "xl_lc_brigandine_hands_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_xl_mc_brigandine_hands",
+  "fg": "xl_mc_brigandine_hands_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_xl_qt_brigandine_hands",
+  "fg": "xl_qt_brigandine_hands_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_xs_knuckle_brass",
+  "fg": "xs_knuckle_brass_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_xs_knuckle_impact",
+  "fg": "xs_knuckle_impact_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_xs_knuckle_nail",
+  "fg": "xs_knuckle_nail_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_xs_knuckle_skewer",
+  "fg": "xs_knuckle_skewer_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_xs_knuckle_steel",
+  "fg": "xs_knuckle_steel_worn_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_worn_xs_knuckle_steel_forged",
+  "fg": "xs_knuckle_steel_forged_worn_m",
+  "bg": ""
+ }
+]

@@ -1,0 +1,5812 @@
+[
+ {
+  "id": "overlay_female_wielded_10mm_ammo_box_20",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_10mm_ammo_box_50",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_10mm_ammo_box_500",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_12_ammo_box_10",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_12_ammo_box_100",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_12_ammo_box_25",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_12_ammo_box_5",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_223_ammo_box_20",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_223_ammo_box_200",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_223_ammo_box_50",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_22lr_ammo_box_100",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_22lr_ammo_box_1000",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_22lr_ammo_box_500",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_22lr_ammo_tray",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_2h_club_kanabo_spiked",
+  "fg": "nailbat_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_2h_club_kanabo_studded",
+  "fg": "bat_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_2lcanteen",
+  "fg": "bottle_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_3006_ammo_box_100",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_3006_ammo_box_20",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_3006_ammo_box_200",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_300_ammo_box_20",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_303_ammo_box_20",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_308_ammo_box_100",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_308_ammo_box_20",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_30carbine_ammo_box_50",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_32_ammo_box_50",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_338_ammo_box_20",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_357_ammo_box_20",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_357_ammo_box_200",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_357_ammo_box_50",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_357sig_ammo_box_50",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_380_ammo_box_20",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_380_ammo_box_500",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_38_ammo_box_20",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_38_ammo_box_200",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_38_ammo_box_50",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_38_ammo_box_500",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_38super_ammo_box_50",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_40_ammo_box_20",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_40_ammo_box_50",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_40_ammo_box_500",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_410_ammo_box_25",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_410_ammo_box_5",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_44_ammo_box_100",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_44_ammo_box_20",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_44_ammo_box_200",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_450_ammo_box_20",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_454_ammo_box_20",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_4570_ammo_box_20",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_45_ammo_box_20",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_45_ammo_box_200",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_45_ammo_box_50",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_45_ammo_box_500",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_45colt_ammo_box_20",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_45colt_ammo_box_50",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_460_ammo_box_20",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_460_xvr",
+  "fg": "overlay_wielded_sw_619",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_57_ammo_box_50",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_762_ammo_box_20",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_762_ammo_box_50",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_762_ammo_box_500",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_9mm_ammo_box_100",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_9mm_ammo_box_20",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_9mm_ammo_box_250",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_9mm_ammo_box_50",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_EOD_hotstick",
+  "fg": "spear_pipe_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_TDI_10",
+  "fg": "overlay_wielded_TDI",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_adobe_brick",
+  "fg": "brick_wielded",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_air_launcher",
+  "fg": "overlay_wielded_m79",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_ak308",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_ak556",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_alien_fern",
+  "fg": "stick_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_ammunition_box_carlgustav",
+  "fg": "overlay_wielded_box_medium_metal",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_ammunition_can_pa120",
+  "fg": "overlay_wielded_box_small_metal",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_ammunition_can_pa124",
+  "fg": "overlay_wielded_box_small_metal",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_ammunition_crate_40x46_72",
+  "fg": "overlay_wielded_box_medium_wood",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_ar12_shotgun",
+  "fg": "overlay_wielded_remington_870",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_armor_ch_light_chestplate",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_armor_cuirass",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_armor_hc_light_chestplate",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_armor_larmor_chest",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_armor_larmor_chest_xs",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_armor_lc_light_chestplate",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_armor_mc_light_chestplate",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_armor_qt_light_chestplate",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_armor_riot_torso",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_art_club",
+  "fg": "cudgel_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_art_staff",
+  "fg": "overlay_female_wielded_q_staff",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_art_sword",
+  "fg": "longsword_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_art_trident",
+  "fg": "pitchfork_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_atomic_coffeepot",
+  "fg": "coffeemaker_wielded",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_ax_sheets_bolted",
+  "fg": "wood_ax_wielded",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_ax_sheets_welded",
+  "fg": "wood_ax_wielded",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_axmc",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_bag_body_bag",
+  "fg": "overlay_wielded_bag_canvas",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_bag_canvas_small",
+  "fg": "overlay_wielded_bag_canvas",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_bag_durasack",
+  "fg": "bag_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_bag_durasack_cement",
+  "fg": "bag_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_bag_garbage_reinforced",
+  "fg": "overlay_wielded_bag_canvas",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_bag_iv",
+  "fg": "bag_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_bag_paper_charcoal",
+  "fg": "bag_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_bag_paper_powder",
+  "fg": "bag_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_bag_paper_powder_bulk",
+  "fg": "bag_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_bag_plastic_small",
+  "fg": "bag_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_bag_zipper",
+  "fg": "bag_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_bag_zipper_gallon",
+  "fg": "bag_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_beaker",
+  "fg": "bottle_glass_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_benelli_sa",
+  "fg": "overlay_wielded_remington_870",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_benelli_tsa",
+  "fg": "overlay_wielded_remington_870",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_bigframe_pack",
+  "fg": "overlay_female_wielded_golf_bag",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_bigtrapper_pack",
+  "fg": "overlay_female_wielded_golf_bag",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_bio_laser_gun",
+  "fg": "overlay_wielded_v29",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_bio_lightning",
+  "fg": "overlay_wielded_laser_rifle",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_bio_shotgun_gun",
+  "fg": "overlay_wielded_remington_870",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_blister_pack",
+  "fg": "bag_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_bo",
+  "fg": "overlay_female_wielded_q_staff",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_bokken_fake",
+  "fg": "overlay_wielded_bokken",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_bokken_inferior",
+  "fg": "overlay_wielded_bokken",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_bonemeal_tablet",
+  "fg": "calcium_tablet_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_bottle_bathroom",
+  "fg": "bottle_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_bottle_glass_seasoning",
+  "fg": "bottle_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_bottle_glass_seasoning_small",
+  "fg": "bottle_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_bottle_plastic_pill_prescription",
+  "fg": "antibiotics_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_bottle_plastic_pill_supplement",
+  "fg": "vitamins_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_bottle_plastic_seasoning",
+  "fg": "bottle_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_bottle_plastic_seasoning_small",
+  "fg": "bottle_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_bottle_plastic_tiny",
+  "fg": "bottle_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_bottle_plastic_tiny_glue",
+  "fg": "bottle_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_bottle_twoliter",
+  "fg": "bottle_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_box_cigarette",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_box_large_reinforced",
+  "fg": "box_large_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_box_longarm",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_box_oversize",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_box_oversize_reinforced",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_box_paper_small",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_box_pistol",
+  "fg": "briefcase_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_box_retool",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_box_retool_huge",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_box_retool_large",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_box_retool_sbr",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_box_retool_sbr_micro",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_box_tea",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_breadboard",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_bren2_556",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_bren2_762",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_brogyeki",
+  "fg": "overlay_wielded_m79",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_broken_dimensional_anchor",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_broken_kord",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_bronze_knife",
+  "fg": "copper_knife_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_calico",
+  "fg": "overlay_wielded_hk_mp5",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_cannon_3in_ordnance",
+  "fg": "overlay_wielded_remington_870",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_canteen",
+  "fg": "bottle_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_canteen_wood",
+  "fg": "bottle_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_carton_egg",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_carton_milk",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_carton_sealed",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_case_cigar",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_case_violin",
+  "fg": "briefcase_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_ch_arming_sword",
+  "fg": "arming_sword_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_ch_battleaxe",
+  "fg": "battle_axe_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_ch_broadsword",
+  "fg": "broadsword_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_ch_cavalry_sabre",
+  "fg": "overlay_wielded_cavalry_sabre",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_ch_chestguard_metal_sheets",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_ch_chestguard_metal_sheets_heavy",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_ch_cutlass",
+  "fg": "cutlass_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_ch_estoc",
+  "fg": "estoc_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_ch_falx",
+  "fg": "katana_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_ch_jian",
+  "fg": "jian_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_ch_katana",
+  "fg": "katana_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_ch_kilij",
+  "fg": "scimitar_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_ch_knife_rambo",
+  "fg": "survival_knife_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_ch_knife_trench",
+  "fg": "trench_knife_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_ch_kriegsmesser",
+  "fg": "scimitar_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_ch_kukri",
+  "fg": "kukri_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_ch_longsword",
+  "fg": "longsword_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_ch_mace",
+  "fg": "mace_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_ch_mirror_armor",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_ch_nodachi",
+  "fg": "nodachi_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_ch_rapier",
+  "fg": "rapier_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_ch_scimitar",
+  "fg": "scimitar_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_ch_steel_staff",
+  "fg": "overlay_female_wielded_q_staff",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_ch_talwar",
+  "fg": "scimitar_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_ch_wakizashi",
+  "fg": "wakizashi_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_ch_zweihander",
+  "fg": "zweihander_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_chemistry_set",
+  "fg": "box_medium_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_chemistry_set_basic",
+  "fg": "box_medium_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_chestguard_metal_sheets",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_chestguard_metal_sheets_heavy",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_chiappa_rhino",
+  "fg": "overlay_wielded_sw_619",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_civilian_AR-15",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_civilian_cop_glock22",
+  "fg": "overlay_wielded_glock_22",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_civilian_glock19",
+  "fg": "overlay_wielded_glock_19",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_club_wooden",
+  "fg": "cudgel_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_club_wooden_large",
+  "fg": "2x4_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_colt_anaconda_4",
+  "fg": "overlay_wielded_sw_619",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_colt_anaconda_6",
+  "fg": "overlay_wielded_sw_619",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_colt_anaconda_8",
+  "fg": "overlay_wielded_sw_619",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_colt_python",
+  "fg": "overlay_wielded_sw_619",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_condiment_bottle_sealed",
+  "fg": "bottle_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_corpse_bloody",
+  "fg": "corpse_generic_human_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_corpse_child_calm",
+  "fg": "corpse_generic_human_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_corpse_child_gunned",
+  "fg": "corpse_generic_human_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_corpse_generic_boy",
+  "fg": "corpse_generic_human_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_corpse_generic_female",
+  "fg": "corpse_generic_human_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_corpse_generic_girl",
+  "fg": "corpse_generic_human_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_corpse_generic_gunned",
+  "fg": "corpse_generic_human_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_corpse_generic_infected",
+  "fg": "corpse_generic_human_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_corpse_generic_male",
+  "fg": "corpse_generic_human_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_corpse_gunned",
+  "fg": "corpse_generic_human_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_corpse_half_beheaded",
+  "fg": "corpse_generic_human_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_corpse_halved_upper",
+  "fg": "corpse_generic_human_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_corpse_oldwoman_jewelry",
+  "fg": "corpse_generic_human_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_corpse_painful",
+  "fg": "corpse_generic_human_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_corpse_scorched",
+  "fg": "corpse_generic_human_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_corpse_stabbed",
+  "fg": "corpse_generic_human_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_corpse_void_mummified",
+  "fg": "corpse_generic_human_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_cp33",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_crash_axe",
+  "fg": "hatchet_wielded",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_cuirass_bronze",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_cuirass_lightplate",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_cuirass_scrap",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_cuirass_tire",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_cz600",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_dimensional_anchor",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_dimensional_anchor_on",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_diving_flashlight_small",
+  "fg": "flashlight_wielded",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_diving_flashlight_small_hipower",
+  "fg": "flashlight_wielded",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_diving_flashlight_variable",
+  "fg": "flashlight_wielded",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_dry_bag_large",
+  "fg": "overlay_wielded_bag_canvas",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_electric_spinwheel",
+  "fg": "box_medium_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_exodii_plasma_fan",
+  "fg": "overlay_wielded_plasma_gun",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_exodii_plasma_projectile",
+  "fg": "overlay_wielded_plasma_gun",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_exodii_prybar",
+  "fg": "halligan_bar",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_falx",
+  "fg": "katana_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_fishing_rod_2pc",
+  "fg": "overlay_wielded_fishing_rod_professional",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_fishing_rod_2pc_packed",
+  "fg": "overlay_wielded_PR24-extended",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_fishing_rod_tele",
+  "fg": "overlay_wielded_fishing_rod_professional",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_fishing_rod_tele_packed",
+  "fg": "overlay_wielded_PR24-retracted",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_flask_glass",
+  "fg": "bottle_glass_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_flavored_bonemeal_tablet",
+  "fg": "calcium_tablet_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_fluid_preserved_brain",
+  "fg": "jar_3l_glass_sealed_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_fn_ps90",
+  "fg": "overlay_wielded_hk_mp5",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_football_armor",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_fungicidalbomb",
+  "fg": "overlay_wielded_smokebomb",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_fungicidalbomb_act",
+  "fg": "overlay_wielded_smokebomb_act",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_fungicidalbomb_makeshift",
+  "fg": "overlay_wielded_smokebomb",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_fungicidalbomb_makeshift_act",
+  "fg": "overlay_wielded_smokebomb_act",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_funnel_separation",
+  "fg": "bottle_glass_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_gasbomb",
+  "fg": "overlay_wielded_smokebomb",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_gasbomb_act",
+  "fg": "overlay_wielded_smokebomb_act",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_gasbomb_makeshift",
+  "fg": "overlay_wielded_smokebomb",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_gatling_mech_laser_single",
+  "fg": "overlay_wielded_m134",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_gfy_1",
+  "fg": "overlay_wielded_remington_870",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_glock_23",
+  "fg": "overlay_wielded_glock_19",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_glock_26",
+  "fg": "overlay_wielded_glock_19",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_glock_27",
+  "fg": "overlay_wielded_glock_19",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_glock_30",
+  "fg": "overlay_wielded_glock_17",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_glock_36",
+  "fg": "overlay_wielded_glock_17",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_glock_42",
+  "fg": "overlay_wielded_glock_19",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_glock_43",
+  "fg": "overlay_wielded_glock_19",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_glock_43x",
+  "fg": "overlay_wielded_glock_19",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_glock_48",
+  "fg": "overlay_wielded_glock_19",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_gradcylinder",
+  "fg": "bottle_glass_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_greasegun",
+  "fg": "overlay_wielded_hk_mp5",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_hc_arming_sword",
+  "fg": "arming_sword_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_hc_battleaxe",
+  "fg": "battle_axe_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_hc_broadsword",
+  "fg": "broadsword_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_hc_cavalry_sabre",
+  "fg": "overlay_wielded_cavalry_sabre",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_hc_cutlass",
+  "fg": "cutlass_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_hc_estoc",
+  "fg": "estoc_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_hc_falx",
+  "fg": "katana_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_hc_jian",
+  "fg": "jian_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_hc_katana",
+  "fg": "katana_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_hc_kilij",
+  "fg": "scimitar_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_hc_knife_rambo",
+  "fg": "survival_knife_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_hc_knife_trench",
+  "fg": "trench_knife_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_hc_kriegsmesser",
+  "fg": "scimitar_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_hc_kukri",
+  "fg": "kukri_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_hc_longsword",
+  "fg": "longsword_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_hc_mace",
+  "fg": "mace_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_hc_mirror_armor",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_hc_nodachi",
+  "fg": "nodachi_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_hc_rapier",
+  "fg": "rapier_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_hc_scimitar",
+  "fg": "scimitar_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_hc_steel_staff",
+  "fg": "overlay_female_wielded_q_staff",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_hc_talwar",
+  "fg": "scimitar_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_hc_wakizashi",
+  "fg": "wakizashi_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_hc_zweihander",
+  "fg": "zweihander_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_heavy_crowbar",
+  "fg": "crowbar_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_heavy_punching_bag_sack",
+  "fg": "overlay_wielded_bag_canvas",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_henry_golden_boy",
+  "fg": "overlay_wielded_marlin_9a",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_hk_usc45",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_hm12",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_homemade_polehammer",
+  "fg": "lucern_hammer_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_homemade_polehammer_makeshift",
+  "fg": "lucern_hammer_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_hpt3895",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_ifak_pouch",
+  "fg": "overlay_female_wielded_1st_aid_box",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_insecticidalbomb",
+  "fg": "overlay_wielded_smokebomb",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_insecticidalbomb_act",
+  "fg": "overlay_wielded_smokebomb_act",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_insecticidalbomb_makeshift",
+  "fg": "overlay_wielded_smokebomb",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_insecticidalbomb_makeshift_act",
+  "fg": "overlay_wielded_smokebomb_act",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_ipok",
+  "fg": "overlay_female_wielded_mre_beef_box",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_jade_nagamaki",
+  "fg": "katana_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_kantele",
+  "fg": "overlay_wielded_acoustic_guitar",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_karambit",
+  "fg": "kirpan_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_khuunaofaai",
+  "fg": "overlay_wielded_m202_flash",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_kirpan_cheap",
+  "fg": "kukri_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_knife_KABAR",
+  "fg": "combat_knife_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_knife_combat_army",
+  "fg": "combat_knife_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_knife_combat_marine",
+  "fg": "combat_knife_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_kord",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_krar",
+  "fg": "overlay_wielded_acoustic_guitar",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_krar_golden",
+  "fg": "overlay_wielded_acoustic_guitar",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_kriegsmesser",
+  "fg": "scimitar_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_landough_calrisean",
+  "fg": "jar_glass_sealed_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_large_survival_kit_box",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_lc_arming_sword",
+  "fg": "arming_sword_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_lc_battleaxe",
+  "fg": "battle_axe_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_lc_broadsword",
+  "fg": "broadsword_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_lc_cavalry_sabre",
+  "fg": "overlay_wielded_cavalry_sabre",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_lc_cutlass",
+  "fg": "cutlass_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_lc_estoc",
+  "fg": "estoc_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_lc_falx",
+  "fg": "katana_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_lc_jian",
+  "fg": "jian_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_lc_katana",
+  "fg": "katana_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_lc_kilij",
+  "fg": "scimitar_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_lc_knife_rambo",
+  "fg": "survival_knife_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_lc_knife_trench",
+  "fg": "trench_knife_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_lc_kriegsmesser",
+  "fg": "scimitar_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_lc_kukri",
+  "fg": "kukri_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_lc_longsword",
+  "fg": "longsword_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_lc_mace",
+  "fg": "mace_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_lc_mirror_armor",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_lc_nodachi",
+  "fg": "nodachi_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_lc_rapier",
+  "fg": "rapier_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_lc_scimitar",
+  "fg": "scimitar_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_lc_steel_staff",
+  "fg": "overlay_female_wielded_q_staff",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_lc_talwar",
+  "fg": "scimitar_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_lc_wakizashi",
+  "fg": "wakizashi_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_lc_zweihander",
+  "fg": "zweihander_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_long_speargun",
+  "fg": "overlay_wielded_glock_17",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_lws32",
+  "fg": "overlay_wielded_glock_17",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_m1014",
+  "fg": "overlay_wielded_remington_870",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_m1carbine",
+  "fg": "overlay_wielded_garand",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_m2carbine",
+  "fg": "overlay_wielded_garand",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_mace_pipe",
+  "fg": "pipe_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_mace_pipe_large",
+  "fg": "pipe_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_mc_arming_sword",
+  "fg": "arming_sword_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_mc_battleaxe",
+  "fg": "battle_axe_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_mc_broadsword",
+  "fg": "broadsword_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_mc_cavalry_sabre",
+  "fg": "overlay_wielded_cavalry_sabre",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_mc_cutlass",
+  "fg": "cutlass_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_mc_estoc",
+  "fg": "estoc_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_mc_falx",
+  "fg": "katana_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_mc_jian",
+  "fg": "jian_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_mc_katana",
+  "fg": "katana_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_mc_kilij",
+  "fg": "scimitar_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_mc_knife_rambo",
+  "fg": "survival_knife_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_mc_knife_trench",
+  "fg": "trench_knife_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_mc_kriegsmesser",
+  "fg": "scimitar_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_mc_kukri",
+  "fg": "kukri_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_mc_longsword",
+  "fg": "longsword_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_mc_mace",
+  "fg": "mace_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_mc_mirror_armor",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_mc_nodachi",
+  "fg": "nodachi_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_mc_rapier",
+  "fg": "rapier_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_mc_scimitar",
+  "fg": "scimitar_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_mc_steel_staff",
+  "fg": "overlay_female_wielded_q_staff",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_mc_talwar",
+  "fg": "scimitar_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_mc_wakizashi",
+  "fg": "wakizashi_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_mc_zweihander",
+  "fg": "zweihander_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_mdrx",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_menstrual_cup",
+  "fg": "bottle_plastic_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_military_explosive_grenade",
+  "fg": "overlay_wielded_grenade",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_military_explosive_grenade_act",
+  "fg": "overlay_wielded_grenade",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_military_explosive_pipebomb",
+  "fg": "overlay_wielded_pipebomb",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_military_explosive_pipebomb_act",
+  "fg": "overlay_wielded_pipebomb_act",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_military_explosive_small_grenade",
+  "fg": "overlay_wielded_grenade",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_military_explosive_small_grenade_act",
+  "fg": "overlay_wielded_grenade",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_milk_cream_jar",
+  "fg": "jar_glass_sealed_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_milk_cream_rising",
+  "fg": "jar_glass_sealed_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_mk47",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_modular_ar_pistol",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_modular_m16_auto_rifle",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_modular_m27_assault_rifle",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_modular_m4_carbine",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_mop_folded",
+  "fg": "mop_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_mossberg_590m",
+  "fg": "overlay_wielded_mossberg_590",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_mp_15",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_mp_15_22",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_mrad_smr",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_mre_bag",
+  "fg": "overlay_female_wielded_mre_beef_box",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_mre_bag_dessert",
+  "fg": "overlay_female_wielded_mre_beef_box",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_mre_bag_jam",
+  "fg": "overlay_female_wielded_mre_beef_box",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_mre_bag_small",
+  "fg": "overlay_female_wielded_mre_beef_box",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_mre_bag_spread",
+  "fg": "overlay_female_wielded_mre_beef_box",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_mre_package",
+  "fg": "overlay_female_wielded_mre_beef_box",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_nic_pouch_can",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_notched_plank",
+  "fg": "2x4_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_notched_stick",
+  "fg": "stick_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_number4_mki",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_nutboltbat",
+  "fg": "nailbat_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_nylon_bag",
+  "fg": "overlay_wielded_bag_canvas",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_obrez",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_p365",
+  "fg": "overlay_wielded_glock_17",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_p50",
+  "fg": "overlay_wielded_glock_17",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_pamd68mountable",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_pamd68rubik",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_pike_bronze",
+  "fg": "copper_pike_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_pike_pole",
+  "fg": "spear_pipe_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_pillowcase",
+  "fg": "pillow_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_pipe_water",
+  "fg": "bottle_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_plastic_bag_vac",
+  "fg": "bag_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_plastichoboreel",
+  "fg": "overlay_wielded_baton",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_pointy_stick_long",
+  "fg": "spear_wood_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_polesaw_off",
+  "fg": "chainsaw_off_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_polesaw_on",
+  "fg": "chainsaw_off_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_pressin",
+  "fg": "overlay_wielded_glock_17",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_psl",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_qt_arming_sword",
+  "fg": "arming_sword_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_qt_battleaxe",
+  "fg": "battle_axe_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_qt_broadsword",
+  "fg": "broadsword_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_qt_cavalry_sabre",
+  "fg": "overlay_wielded_cavalry_sabre",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_qt_cutlass",
+  "fg": "cutlass_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_qt_estoc",
+  "fg": "estoc_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_qt_falx",
+  "fg": "katana_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_qt_jian",
+  "fg": "jian_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_qt_katana",
+  "fg": "katana_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_qt_kilij",
+  "fg": "scimitar_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_qt_knife_rambo",
+  "fg": "survival_knife_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_qt_knife_trench",
+  "fg": "trench_knife_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_qt_kriegsmesser",
+  "fg": "scimitar_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_qt_kukri",
+  "fg": "kukri_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_qt_longsword",
+  "fg": "longsword_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_qt_mace",
+  "fg": "mace_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_qt_mirror_armor",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_qt_nodachi",
+  "fg": "nodachi_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_qt_rapier",
+  "fg": "rapier_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_qt_scimitar",
+  "fg": "scimitar_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_qt_steel_staff",
+  "fg": "overlay_female_wielded_q_staff",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_qt_talwar",
+  "fg": "scimitar_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_qt_wakizashi",
+  "fg": "wakizashi_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_qt_zweihander",
+  "fg": "zweihander_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_rdb_223",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_recon_mech_laser_single",
+  "fg": "overlay_wielded_m107a1",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_ree_33",
+  "fg": "overlay_wielded_m2browning",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_remington_700_308",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_rfb_308",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_rio_bravo",
+  "fg": "overlay_wielded_marlin_9a",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_rm11b_sniper_rifle",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_robofac_gun_40mm",
+  "fg": "overlay_wielded_mark19",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_robofac_hardcase",
+  "fg": "briefcase_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_rossi_gallery",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_rossi_r92_357_16",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_rossi_r92_357_20",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_rossi_r92_44_16",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_rossi_r92_44_20",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_rp63",
+  "fg": "overlay_wielded_sw_619",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_ruger_1022_auto",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_ruger_57",
+  "fg": "overlay_wielded_glock_17",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_ruger_arr",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_ruger_m77",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_ruger_mk4",
+  "fg": "overlay_wielded_glock_17",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_ruger_pr",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_rugerpcc",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_saline_bag_1000",
+  "fg": "bag_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_saline_bag_1000_empty",
+  "fg": "bag_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_saline_bag_2000",
+  "fg": "bag_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_saline_bag_2000_empty",
+  "fg": "bag_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_saline_bag_250",
+  "fg": "bag_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_saline_bag_250_empty",
+  "fg": "bag_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_saline_bag_500",
+  "fg": "bag_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_saline_bag_500_empty",
+  "fg": "bag_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_salt_lick",
+  "fg": "brick_wielded",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_sapra",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_savage112",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_savage_rascal",
+  "fg": "overlay_wielded_marlin_9a",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_scar_17s",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_scar_h_mk20",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_scimitar_fake",
+  "fg": "scimitar_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_scimitar_inferior",
+  "fg": "scimitar_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_shillelagh_fake",
+  "fg": "shillelagh_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_shotgun_triple",
+  "fg": "overlay_wielded_remington_870",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_shovel_snow",
+  "fg": "shovel_wielded",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_shovel_snow_plastic",
+  "fg": "shovel_wielded",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_shrink_wrap",
+  "fg": "bag_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_sig_assault_rifle",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_simple_spear_pipe",
+  "fg": "spear_pipe_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_sl8",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_sling-ready_small_homemade_grenade",
+  "fg": "homemade_grenade_wielded",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_smart_phone",
+  "fg": "overlay_wielded_cell_phone",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_smart_phone_flashlight",
+  "fg": "overlay_wielded_cell_phone",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_smart_phone_locked",
+  "fg": "overlay_wielded_cell_phone",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_smart_phone_locked_flashlight",
+  "fg": "overlay_wielded_cell_phone",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_smartphone_music",
+  "fg": "overlay_wielded_cell_phone",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_smle_mk3",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_soaking_spear_shaft",
+  "fg": "overlay_female_wielded_q_staff",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_spear_bronze",
+  "fg": "dory_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_spear_knife_proper",
+  "fg": "spear_steel_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_spear_shaft",
+  "fg": "overlay_female_wielded_q_staff",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_spear_shaft_sharpened",
+  "fg": "spear_wood_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_spear_steel_crude",
+  "fg": "spear_steel_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_spear_stone_simple",
+  "fg": "stone_spear_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_srm_1216",
+  "fg": "overlay_wielded_remington_870",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_staff_pipe",
+  "fg": "overlay_female_wielded_q_staff",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_stand_ring",
+  "fg": "rebar_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_steyr_scout",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_suitcase_l",
+  "fg": "briefcase_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_suitcase_m",
+  "fg": "briefcase_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_survival_kit_box",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_survivor_machete_qt",
+  "fg": "survivor_machete_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_sw642",
+  "fg": "overlay_wielded_sw_619",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_swbodyguard",
+  "fg": "overlay_wielded_glock_17",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_sword_bronze",
+  "fg": "xiphos_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_sword_metal",
+  "fg": "broadsword_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_sword_metal_fencing",
+  "fg": "rapier_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_sword_metal_large",
+  "fg": "zweihander_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_sword_sheets_welded",
+  "fg": "machete_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_sword_sheets_welded_large",
+  "fg": "nodachi_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_tac338",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_takedown_recurbow",
+  "fg": "longbow_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_takedown_recurbow_folded",
+  "fg": "longbow_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_taurus_judge",
+  "fg": "overlay_wielded_sw_619",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_teleumbrella-extended",
+  "fg": "umbrella_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_tent_pole",
+  "fg": "long_pole_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_test_tube",
+  "fg": "bottle_glass_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_test_tube_micro",
+  "fg": "bottle_glass_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_tourniquet_lower_XS",
+  "fg": "overlay_wielded_tourniquet",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_tourniquet_upper_XS",
+  "fg": "overlay_wielded_tourniquet",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_twig",
+  "fg": "stick_f",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_type99",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_type99_sniper",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_uberti_1873",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_ukulele",
+  "fg": "overlay_wielded_acoustic_guitar",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_v29_turret",
+  "fg": "overlay_wielded_glock_17",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_varmint_airgun",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_violin",
+  "fg": "overlay_wielded_acoustic_guitar",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_violin_golden",
+  "fg": "overlay_wielded_acoustic_guitar",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_wallet",
+  "fg": "bag_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_wallet_duct_tape",
+  "fg": "bag_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_wallet_large",
+  "fg": "bag_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_wallet_leather",
+  "fg": "bag_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_wallet_stylish",
+  "fg": "bag_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_walther_ppk",
+  "fg": "overlay_wielded_glock_17",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_watercannon",
+  "fg": "overlay_wielded_m79",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_waterproof_smart_phone_case",
+  "fg": "overlay_wielded_cell_phone",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_win70_458",
+  "fg": "overlay_wielded_win70",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_wrapping_vacuumed",
+  "fg": "bag_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_wrench_48",
+  "fg": "wrench_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_wristrocket",
+  "fg": "sling_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_xedra_gun",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_xedra_seismograph",
+  "fg": "briefcase_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_xl_armor_ch_light_chestplate",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_xl_armor_cuirass",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_xl_armor_hc_light_chestplate",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_xl_armor_larmor_chest",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_xl_armor_lc_light_chestplate",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_xl_armor_mc_light_chestplate",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_xl_armor_qt_light_chestplate",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_xl_ch_mirror_armor",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_xl_cuirass_bronze",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_xl_cuirass_lightplate",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_xl_cuirass_scrap",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_xl_cuirass_tire",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_xl_hc_mirror_armor",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_xl_lc_mirror_armor",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_xl_mc_mirror_armor",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_xl_qt_mirror_armor",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_xs_armor_cuirass",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_xs_ch_mirror_armor",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_xs_cuirass_bronze",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_xs_cuirass_lightplate",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_xs_cuirass_scrap",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_xs_cuirass_tire",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_xs_hc_mirror_armor",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_xs_lc_mirror_armor",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_xs_mc_mirror_armor",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_xs_qt_mirror_armor",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_yrax_delta_laser_gun",
+  "fg": "overlay_wielded_v29",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_yrax_deterrent_laser",
+  "fg": "overlay_wielded_glock_17",
+  "bg": ""
+ },
+ {
+  "id": "overlay_female_wielded_yrax_metaljet_cannon",
+  "fg": "overlay_wielded_glock_17",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_10mm_ammo_box_20",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_10mm_ammo_box_50",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_10mm_ammo_box_500",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_12_ammo_box_10",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_12_ammo_box_100",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_12_ammo_box_25",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_12_ammo_box_5",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_223_ammo_box_20",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_223_ammo_box_200",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_223_ammo_box_50",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_22lr_ammo_box_100",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_22lr_ammo_box_1000",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_22lr_ammo_box_500",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_22lr_ammo_tray",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_2h_club_kanabo_spiked",
+  "fg": "nailbat_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_2h_club_kanabo_studded",
+  "fg": "bat_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_2lcanteen",
+  "fg": "bottle_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_3006_ammo_box_100",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_3006_ammo_box_20",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_3006_ammo_box_200",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_300_ammo_box_20",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_303_ammo_box_20",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_308_ammo_box_100",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_308_ammo_box_20",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_30carbine_ammo_box_50",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_32_ammo_box_50",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_338_ammo_box_20",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_357_ammo_box_20",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_357_ammo_box_200",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_357_ammo_box_50",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_357sig_ammo_box_50",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_380_ammo_box_20",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_380_ammo_box_500",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_38_ammo_box_20",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_38_ammo_box_200",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_38_ammo_box_50",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_38_ammo_box_500",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_38super_ammo_box_50",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_40_ammo_box_20",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_40_ammo_box_50",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_40_ammo_box_500",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_410_ammo_box_25",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_410_ammo_box_5",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_44_ammo_box_100",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_44_ammo_box_20",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_44_ammo_box_200",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_450_ammo_box_20",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_454_ammo_box_20",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_4570_ammo_box_20",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_45_ammo_box_20",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_45_ammo_box_200",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_45_ammo_box_50",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_45_ammo_box_500",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_45colt_ammo_box_20",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_45colt_ammo_box_50",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_460_ammo_box_20",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_460_xvr",
+  "fg": "overlay_wielded_sw_619",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_57_ammo_box_50",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_762_ammo_box_20",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_762_ammo_box_50",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_762_ammo_box_500",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_9mm_ammo_box_100",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_9mm_ammo_box_20",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_9mm_ammo_box_250",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_9mm_ammo_box_50",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_EOD_hotstick",
+  "fg": "spear_pipe_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_TDI_10",
+  "fg": "overlay_wielded_TDI",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_adobe_brick",
+  "fg": "brick_wielded",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_air_launcher",
+  "fg": "overlay_wielded_m79",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_ak308",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_ak556",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_alien_fern",
+  "fg": "stick_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_ammunition_box_carlgustav",
+  "fg": "overlay_wielded_box_medium_metal",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_ammunition_can_pa120",
+  "fg": "overlay_wielded_box_small_metal",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_ammunition_can_pa124",
+  "fg": "overlay_wielded_box_small_metal",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_ammunition_crate_40x46_72",
+  "fg": "overlay_wielded_box_medium_wood",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_ar12_shotgun",
+  "fg": "overlay_wielded_remington_870",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_armor_ch_light_chestplate",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_armor_cuirass",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_armor_hc_light_chestplate",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_armor_larmor_chest",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_armor_larmor_chest_xs",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_armor_lc_light_chestplate",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_armor_mc_light_chestplate",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_armor_qt_light_chestplate",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_armor_riot_torso",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_art_club",
+  "fg": "cudgel_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_art_staff",
+  "fg": "overlay_male_wielded_q_staff",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_art_sword",
+  "fg": "longsword_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_art_trident",
+  "fg": "pitchfork_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_atomic_coffeepot",
+  "fg": "coffeemaker_wielded",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_ax_sheets_bolted",
+  "fg": "wood_ax_wielded",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_ax_sheets_welded",
+  "fg": "wood_ax_wielded",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_axmc",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_bag_body_bag",
+  "fg": "overlay_wielded_bag_canvas",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_bag_canvas_small",
+  "fg": "overlay_wielded_bag_canvas",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_bag_durasack",
+  "fg": "bag_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_bag_durasack_cement",
+  "fg": "bag_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_bag_garbage_reinforced",
+  "fg": "overlay_wielded_bag_canvas",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_bag_iv",
+  "fg": "bag_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_bag_paper_charcoal",
+  "fg": "bag_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_bag_paper_powder",
+  "fg": "bag_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_bag_paper_powder_bulk",
+  "fg": "bag_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_bag_plastic_small",
+  "fg": "bag_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_bag_zipper",
+  "fg": "bag_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_bag_zipper_gallon",
+  "fg": "bag_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_beaker",
+  "fg": "bottle_glass_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_benelli_sa",
+  "fg": "overlay_wielded_remington_870",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_benelli_tsa",
+  "fg": "overlay_wielded_remington_870",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_bigframe_pack",
+  "fg": "overlay_male_wielded_golf_bag",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_bigtrapper_pack",
+  "fg": "overlay_male_wielded_golf_bag",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_bio_laser_gun",
+  "fg": "overlay_wielded_v29",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_bio_lightning",
+  "fg": "overlay_wielded_laser_rifle",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_bio_shotgun_gun",
+  "fg": "overlay_wielded_remington_870",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_blister_pack",
+  "fg": "bag_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_bo",
+  "fg": "overlay_male_wielded_q_staff",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_bokken_fake",
+  "fg": "overlay_wielded_bokken",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_bokken_inferior",
+  "fg": "overlay_wielded_bokken",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_bonemeal_tablet",
+  "fg": "calcium_tablet_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_bottle_bathroom",
+  "fg": "bottle_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_bottle_glass_seasoning",
+  "fg": "bottle_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_bottle_glass_seasoning_small",
+  "fg": "bottle_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_bottle_plastic_pill_prescription",
+  "fg": "antibiotics_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_bottle_plastic_pill_supplement",
+  "fg": "vitamins_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_bottle_plastic_seasoning",
+  "fg": "bottle_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_bottle_plastic_seasoning_small",
+  "fg": "bottle_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_bottle_plastic_tiny",
+  "fg": "bottle_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_bottle_plastic_tiny_glue",
+  "fg": "bottle_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_bottle_twoliter",
+  "fg": "bottle_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_box_cigarette",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_box_large_reinforced",
+  "fg": "box_large_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_box_longarm",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_box_oversize",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_box_oversize_reinforced",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_box_paper_small",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_box_pistol",
+  "fg": "briefcase_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_box_retool",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_box_retool_huge",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_box_retool_large",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_box_retool_sbr",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_box_retool_sbr_micro",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_box_tea",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_breadboard",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_bren2_556",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_bren2_762",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_brogyeki",
+  "fg": "overlay_wielded_m79",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_broken_dimensional_anchor",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_broken_kord",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_bronze_knife",
+  "fg": "copper_knife_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_calico",
+  "fg": "overlay_wielded_hk_mp5",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_cannon_3in_ordnance",
+  "fg": "overlay_wielded_remington_870",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_canteen",
+  "fg": "bottle_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_canteen_wood",
+  "fg": "bottle_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_carton_egg",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_carton_milk",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_carton_sealed",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_case_cigar",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_case_violin",
+  "fg": "briefcase_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_ch_arming_sword",
+  "fg": "arming_sword_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_ch_battleaxe",
+  "fg": "battle_axe_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_ch_broadsword",
+  "fg": "broadsword_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_ch_cavalry_sabre",
+  "fg": "overlay_wielded_cavalry_sabre",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_ch_chestguard_metal_sheets",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_ch_chestguard_metal_sheets_heavy",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_ch_cutlass",
+  "fg": "cutlass_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_ch_estoc",
+  "fg": "estoc_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_ch_falx",
+  "fg": "katana_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_ch_jian",
+  "fg": "jian_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_ch_katana",
+  "fg": "katana_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_ch_kilij",
+  "fg": "scimitar_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_ch_knife_rambo",
+  "fg": "survival_knife_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_ch_knife_trench",
+  "fg": "trench_knife_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_ch_kriegsmesser",
+  "fg": "scimitar_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_ch_kukri",
+  "fg": "kukri_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_ch_longsword",
+  "fg": "longsword_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_ch_mace",
+  "fg": "mace_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_ch_mirror_armor",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_ch_nodachi",
+  "fg": "nodachi_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_ch_rapier",
+  "fg": "rapier_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_ch_scimitar",
+  "fg": "scimitar_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_ch_steel_staff",
+  "fg": "overlay_male_wielded_q_staff",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_ch_talwar",
+  "fg": "scimitar_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_ch_wakizashi",
+  "fg": "wakizashi_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_ch_zweihander",
+  "fg": "zweihander_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_chemistry_set",
+  "fg": "box_medium_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_chemistry_set_basic",
+  "fg": "box_medium_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_chestguard_metal_sheets",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_chestguard_metal_sheets_heavy",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_chiappa_rhino",
+  "fg": "overlay_wielded_sw_619",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_civilian_AR-15",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_civilian_cop_glock22",
+  "fg": "overlay_wielded_glock_22",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_civilian_glock19",
+  "fg": "overlay_wielded_glock_19",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_club_wooden",
+  "fg": "cudgel_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_club_wooden_large",
+  "fg": "2x4_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_colt_anaconda_4",
+  "fg": "overlay_wielded_sw_619",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_colt_anaconda_6",
+  "fg": "overlay_wielded_sw_619",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_colt_anaconda_8",
+  "fg": "overlay_wielded_sw_619",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_colt_python",
+  "fg": "overlay_wielded_sw_619",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_condiment_bottle_sealed",
+  "fg": "bottle_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_corpse_bloody",
+  "fg": "corpse_generic_human_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_corpse_child_calm",
+  "fg": "corpse_generic_human_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_corpse_child_gunned",
+  "fg": "corpse_generic_human_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_corpse_generic_boy",
+  "fg": "corpse_generic_human_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_corpse_generic_female",
+  "fg": "corpse_generic_human_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_corpse_generic_girl",
+  "fg": "corpse_generic_human_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_corpse_generic_gunned",
+  "fg": "corpse_generic_human_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_corpse_generic_infected",
+  "fg": "corpse_generic_human_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_corpse_generic_male",
+  "fg": "corpse_generic_human_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_corpse_gunned",
+  "fg": "corpse_generic_human_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_corpse_half_beheaded",
+  "fg": "corpse_generic_human_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_corpse_halved_upper",
+  "fg": "corpse_generic_human_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_corpse_oldwoman_jewelry",
+  "fg": "corpse_generic_human_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_corpse_painful",
+  "fg": "corpse_generic_human_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_corpse_scorched",
+  "fg": "corpse_generic_human_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_corpse_stabbed",
+  "fg": "corpse_generic_human_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_corpse_void_mummified",
+  "fg": "corpse_generic_human_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_cp33",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_crash_axe",
+  "fg": "hatchet_wielded",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_cuirass_bronze",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_cuirass_lightplate",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_cuirass_scrap",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_cuirass_tire",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_cz600",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_dimensional_anchor",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_dimensional_anchor_on",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_diving_flashlight_small",
+  "fg": "flashlight_wielded",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_diving_flashlight_small_hipower",
+  "fg": "flashlight_wielded",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_diving_flashlight_variable",
+  "fg": "flashlight_wielded",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_dry_bag_large",
+  "fg": "overlay_wielded_bag_canvas",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_electric_spinwheel",
+  "fg": "box_medium_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_exodii_plasma_fan",
+  "fg": "overlay_wielded_plasma_gun",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_exodii_plasma_projectile",
+  "fg": "overlay_wielded_plasma_gun",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_exodii_prybar",
+  "fg": "halligan_bar",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_falx",
+  "fg": "katana_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_fishing_rod_2pc",
+  "fg": "overlay_wielded_fishing_rod_professional",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_fishing_rod_2pc_packed",
+  "fg": "overlay_wielded_PR24-extended",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_fishing_rod_tele",
+  "fg": "overlay_wielded_fishing_rod_professional",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_fishing_rod_tele_packed",
+  "fg": "overlay_wielded_PR24-retracted",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_flask_glass",
+  "fg": "bottle_glass_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_flavored_bonemeal_tablet",
+  "fg": "calcium_tablet_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_fluid_preserved_brain",
+  "fg": "jar_3l_glass_sealed_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_fn_ps90",
+  "fg": "overlay_wielded_hk_mp5",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_football_armor",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_fungicidalbomb",
+  "fg": "overlay_wielded_smokebomb",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_fungicidalbomb_act",
+  "fg": "overlay_wielded_smokebomb_act",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_fungicidalbomb_makeshift",
+  "fg": "overlay_wielded_smokebomb",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_fungicidalbomb_makeshift_act",
+  "fg": "overlay_wielded_smokebomb_act",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_funnel_separation",
+  "fg": "bottle_glass_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_gasbomb",
+  "fg": "overlay_wielded_smokebomb",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_gasbomb_act",
+  "fg": "overlay_wielded_smokebomb_act",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_gasbomb_makeshift",
+  "fg": "overlay_wielded_smokebomb",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_gatling_mech_laser_single",
+  "fg": "overlay_wielded_m134",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_gfy_1",
+  "fg": "overlay_wielded_remington_870",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_glock_23",
+  "fg": "overlay_wielded_glock_19",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_glock_26",
+  "fg": "overlay_wielded_glock_19",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_glock_27",
+  "fg": "overlay_wielded_glock_19",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_glock_30",
+  "fg": "overlay_wielded_glock_17",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_glock_36",
+  "fg": "overlay_wielded_glock_17",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_glock_42",
+  "fg": "overlay_wielded_glock_19",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_glock_43",
+  "fg": "overlay_wielded_glock_19",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_glock_43x",
+  "fg": "overlay_wielded_glock_19",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_glock_48",
+  "fg": "overlay_wielded_glock_19",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_gradcylinder",
+  "fg": "bottle_glass_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_greasegun",
+  "fg": "overlay_wielded_hk_mp5",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_hc_arming_sword",
+  "fg": "arming_sword_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_hc_battleaxe",
+  "fg": "battle_axe_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_hc_broadsword",
+  "fg": "broadsword_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_hc_cavalry_sabre",
+  "fg": "overlay_wielded_cavalry_sabre",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_hc_cutlass",
+  "fg": "cutlass_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_hc_estoc",
+  "fg": "estoc_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_hc_falx",
+  "fg": "katana_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_hc_jian",
+  "fg": "jian_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_hc_katana",
+  "fg": "katana_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_hc_kilij",
+  "fg": "scimitar_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_hc_knife_rambo",
+  "fg": "survival_knife_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_hc_knife_trench",
+  "fg": "trench_knife_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_hc_kriegsmesser",
+  "fg": "scimitar_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_hc_kukri",
+  "fg": "kukri_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_hc_longsword",
+  "fg": "longsword_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_hc_mace",
+  "fg": "mace_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_hc_mirror_armor",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_hc_nodachi",
+  "fg": "nodachi_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_hc_rapier",
+  "fg": "rapier_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_hc_scimitar",
+  "fg": "scimitar_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_hc_steel_staff",
+  "fg": "overlay_male_wielded_q_staff",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_hc_talwar",
+  "fg": "scimitar_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_hc_wakizashi",
+  "fg": "wakizashi_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_hc_zweihander",
+  "fg": "zweihander_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_heavy_crowbar",
+  "fg": "crowbar_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_heavy_punching_bag_sack",
+  "fg": "overlay_wielded_bag_canvas",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_henry_golden_boy",
+  "fg": "overlay_wielded_marlin_9a",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_hk_usc45",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_hm12",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_homemade_polehammer",
+  "fg": "lucern_hammer_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_homemade_polehammer_makeshift",
+  "fg": "lucern_hammer_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_hpt3895",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_ifak_pouch",
+  "fg": "overlay_male_wielded_1st_aid_box",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_insecticidalbomb",
+  "fg": "overlay_wielded_smokebomb",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_insecticidalbomb_act",
+  "fg": "overlay_wielded_smokebomb_act",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_insecticidalbomb_makeshift",
+  "fg": "overlay_wielded_smokebomb",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_insecticidalbomb_makeshift_act",
+  "fg": "overlay_wielded_smokebomb_act",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_ipok",
+  "fg": "overlay_male_wielded_mre_beef_box",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_jade_nagamaki",
+  "fg": "katana_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_kantele",
+  "fg": "overlay_wielded_acoustic_guitar",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_karambit",
+  "fg": "kirpan_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_khuunaofaai",
+  "fg": "overlay_wielded_m202_flash",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_kirpan_cheap",
+  "fg": "kukri_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_knife_KABAR",
+  "fg": "combat_knife_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_knife_combat_army",
+  "fg": "combat_knife_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_knife_combat_marine",
+  "fg": "combat_knife_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_kord",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_krar",
+  "fg": "overlay_wielded_acoustic_guitar",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_krar_golden",
+  "fg": "overlay_wielded_acoustic_guitar",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_kriegsmesser",
+  "fg": "scimitar_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_landough_calrisean",
+  "fg": "jar_glass_sealed_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_large_survival_kit_box",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_lc_arming_sword",
+  "fg": "arming_sword_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_lc_battleaxe",
+  "fg": "battle_axe_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_lc_broadsword",
+  "fg": "broadsword_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_lc_cavalry_sabre",
+  "fg": "overlay_wielded_cavalry_sabre",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_lc_cutlass",
+  "fg": "cutlass_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_lc_estoc",
+  "fg": "estoc_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_lc_falx",
+  "fg": "katana_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_lc_jian",
+  "fg": "jian_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_lc_katana",
+  "fg": "katana_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_lc_kilij",
+  "fg": "scimitar_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_lc_knife_rambo",
+  "fg": "survival_knife_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_lc_knife_trench",
+  "fg": "trench_knife_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_lc_kriegsmesser",
+  "fg": "scimitar_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_lc_kukri",
+  "fg": "kukri_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_lc_longsword",
+  "fg": "longsword_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_lc_mace",
+  "fg": "mace_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_lc_mirror_armor",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_lc_nodachi",
+  "fg": "nodachi_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_lc_rapier",
+  "fg": "rapier_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_lc_scimitar",
+  "fg": "scimitar_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_lc_steel_staff",
+  "fg": "overlay_male_wielded_q_staff",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_lc_talwar",
+  "fg": "scimitar_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_lc_wakizashi",
+  "fg": "wakizashi_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_lc_zweihander",
+  "fg": "zweihander_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_long_speargun",
+  "fg": "overlay_wielded_glock_17",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_lws32",
+  "fg": "overlay_wielded_glock_17",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_m1014",
+  "fg": "overlay_wielded_remington_870",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_m1carbine",
+  "fg": "overlay_wielded_garand",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_m2carbine",
+  "fg": "overlay_wielded_garand",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_mace_pipe",
+  "fg": "pipe_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_mace_pipe_large",
+  "fg": "pipe_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_mc_arming_sword",
+  "fg": "arming_sword_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_mc_battleaxe",
+  "fg": "battle_axe_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_mc_broadsword",
+  "fg": "broadsword_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_mc_cavalry_sabre",
+  "fg": "overlay_wielded_cavalry_sabre",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_mc_cutlass",
+  "fg": "cutlass_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_mc_estoc",
+  "fg": "estoc_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_mc_falx",
+  "fg": "katana_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_mc_jian",
+  "fg": "jian_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_mc_katana",
+  "fg": "katana_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_mc_kilij",
+  "fg": "scimitar_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_mc_knife_rambo",
+  "fg": "survival_knife_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_mc_knife_trench",
+  "fg": "trench_knife_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_mc_kriegsmesser",
+  "fg": "scimitar_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_mc_kukri",
+  "fg": "kukri_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_mc_longsword",
+  "fg": "longsword_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_mc_mace",
+  "fg": "mace_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_mc_mirror_armor",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_mc_nodachi",
+  "fg": "nodachi_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_mc_rapier",
+  "fg": "rapier_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_mc_scimitar",
+  "fg": "scimitar_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_mc_steel_staff",
+  "fg": "overlay_male_wielded_q_staff",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_mc_talwar",
+  "fg": "scimitar_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_mc_wakizashi",
+  "fg": "wakizashi_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_mc_zweihander",
+  "fg": "zweihander_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_mdrx",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_menstrual_cup",
+  "fg": "bottle_plastic_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_military_explosive_grenade",
+  "fg": "overlay_wielded_grenade",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_military_explosive_grenade_act",
+  "fg": "overlay_wielded_grenade",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_military_explosive_pipebomb",
+  "fg": "overlay_wielded_pipebomb",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_military_explosive_pipebomb_act",
+  "fg": "overlay_wielded_pipebomb_act",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_military_explosive_small_grenade",
+  "fg": "overlay_wielded_grenade",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_military_explosive_small_grenade_act",
+  "fg": "overlay_wielded_grenade",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_milk_cream_jar",
+  "fg": "jar_glass_sealed_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_milk_cream_rising",
+  "fg": "jar_glass_sealed_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_mk47",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_modular_ar_pistol",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_modular_m16_auto_rifle",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_modular_m27_assault_rifle",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_modular_m4_carbine",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_mop_folded",
+  "fg": "mop_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_mossberg_590m",
+  "fg": "overlay_wielded_mossberg_590",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_mp_15",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_mp_15_22",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_mrad_smr",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_mre_bag",
+  "fg": "overlay_male_wielded_mre_beef_box",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_mre_bag_dessert",
+  "fg": "overlay_male_wielded_mre_beef_box",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_mre_bag_jam",
+  "fg": "overlay_male_wielded_mre_beef_box",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_mre_bag_small",
+  "fg": "overlay_male_wielded_mre_beef_box",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_mre_bag_spread",
+  "fg": "overlay_male_wielded_mre_beef_box",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_mre_package",
+  "fg": "overlay_male_wielded_mre_beef_box",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_nic_pouch_can",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_notched_plank",
+  "fg": "2x4_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_notched_stick",
+  "fg": "stick_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_number4_mki",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_nutboltbat",
+  "fg": "nailbat_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_nylon_bag",
+  "fg": "overlay_wielded_bag_canvas",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_obrez",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_p365",
+  "fg": "overlay_wielded_glock_17",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_p50",
+  "fg": "overlay_wielded_glock_17",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_pamd68mountable",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_pamd68rubik",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_pike_bronze",
+  "fg": "copper_pike_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_pike_pole",
+  "fg": "spear_pipe_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_pillowcase",
+  "fg": "pillow_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_pipe_water",
+  "fg": "bottle_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_plastic_bag_vac",
+  "fg": "bag_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_plastichoboreel",
+  "fg": "overlay_wielded_baton",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_pointy_stick_long",
+  "fg": "spear_wood_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_polesaw_off",
+  "fg": "chainsaw_off_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_polesaw_on",
+  "fg": "chainsaw_off_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_pressin",
+  "fg": "overlay_wielded_glock_17",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_psl",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_qt_arming_sword",
+  "fg": "arming_sword_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_qt_battleaxe",
+  "fg": "battle_axe_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_qt_broadsword",
+  "fg": "broadsword_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_qt_cavalry_sabre",
+  "fg": "overlay_wielded_cavalry_sabre",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_qt_cutlass",
+  "fg": "cutlass_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_qt_estoc",
+  "fg": "estoc_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_qt_falx",
+  "fg": "katana_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_qt_jian",
+  "fg": "jian_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_qt_katana",
+  "fg": "katana_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_qt_kilij",
+  "fg": "scimitar_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_qt_knife_rambo",
+  "fg": "survival_knife_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_qt_knife_trench",
+  "fg": "trench_knife_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_qt_kriegsmesser",
+  "fg": "scimitar_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_qt_kukri",
+  "fg": "kukri_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_qt_longsword",
+  "fg": "longsword_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_qt_mace",
+  "fg": "mace_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_qt_mirror_armor",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_qt_nodachi",
+  "fg": "nodachi_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_qt_rapier",
+  "fg": "rapier_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_qt_scimitar",
+  "fg": "scimitar_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_qt_steel_staff",
+  "fg": "overlay_male_wielded_q_staff",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_qt_talwar",
+  "fg": "scimitar_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_qt_wakizashi",
+  "fg": "wakizashi_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_qt_zweihander",
+  "fg": "zweihander_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_rdb_223",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_recon_mech_laser_single",
+  "fg": "overlay_wielded_m107a1",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_ree_33",
+  "fg": "overlay_wielded_m2browning",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_remington_700_308",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_rfb_308",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_rio_bravo",
+  "fg": "overlay_wielded_marlin_9a",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_rm11b_sniper_rifle",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_robofac_gun_40mm",
+  "fg": "overlay_wielded_mark19",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_robofac_hardcase",
+  "fg": "briefcase_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_rossi_gallery",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_rossi_r92_357_16",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_rossi_r92_357_20",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_rossi_r92_44_16",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_rossi_r92_44_20",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_rp63",
+  "fg": "overlay_wielded_sw_619",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_ruger_1022_auto",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_ruger_57",
+  "fg": "overlay_wielded_glock_17",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_ruger_arr",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_ruger_m77",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_ruger_mk4",
+  "fg": "overlay_wielded_glock_17",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_ruger_pr",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_rugerpcc",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_saline_bag_1000",
+  "fg": "bag_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_saline_bag_1000_empty",
+  "fg": "bag_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_saline_bag_2000",
+  "fg": "bag_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_saline_bag_2000_empty",
+  "fg": "bag_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_saline_bag_250",
+  "fg": "bag_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_saline_bag_250_empty",
+  "fg": "bag_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_saline_bag_500",
+  "fg": "bag_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_saline_bag_500_empty",
+  "fg": "bag_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_salt_lick",
+  "fg": "brick_wielded",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_sapra",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_savage112",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_savage_rascal",
+  "fg": "overlay_wielded_marlin_9a",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_scar_17s",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_scar_h_mk20",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_scimitar_fake",
+  "fg": "scimitar_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_scimitar_inferior",
+  "fg": "scimitar_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_shillelagh_fake",
+  "fg": "shillelagh_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_shotgun_triple",
+  "fg": "overlay_wielded_remington_870",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_shovel_snow",
+  "fg": "shovel_wielded",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_shovel_snow_plastic",
+  "fg": "shovel_wielded",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_shrink_wrap",
+  "fg": "bag_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_sig_assault_rifle",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_simple_spear_pipe",
+  "fg": "spear_pipe_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_sl8",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_sling-ready_small_homemade_grenade",
+  "fg": "homemade_grenade_wielded",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_smart_phone",
+  "fg": "overlay_wielded_cell_phone",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_smart_phone_flashlight",
+  "fg": "overlay_wielded_cell_phone",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_smart_phone_locked",
+  "fg": "overlay_wielded_cell_phone",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_smart_phone_locked_flashlight",
+  "fg": "overlay_wielded_cell_phone",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_smartphone_music",
+  "fg": "overlay_wielded_cell_phone",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_smle_mk3",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_soaking_spear_shaft",
+  "fg": "overlay_male_wielded_q_staff",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_spear_bronze",
+  "fg": "dory_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_spear_knife_proper",
+  "fg": "spear_steel_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_spear_shaft",
+  "fg": "overlay_male_wielded_q_staff",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_spear_shaft_sharpened",
+  "fg": "spear_wood_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_spear_steel_crude",
+  "fg": "spear_steel_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_spear_stone_simple",
+  "fg": "stone_spear_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_srm_1216",
+  "fg": "overlay_wielded_remington_870",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_staff_pipe",
+  "fg": "overlay_male_wielded_q_staff",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_stand_ring",
+  "fg": "rebar_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_steyr_scout",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_suitcase_l",
+  "fg": "briefcase_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_suitcase_m",
+  "fg": "briefcase_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_survival_kit_box",
+  "fg": "box_small_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_survivor_machete_qt",
+  "fg": "survivor_machete_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_sw642",
+  "fg": "overlay_wielded_sw_619",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_swbodyguard",
+  "fg": "overlay_wielded_glock_17",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_sword_bronze",
+  "fg": "xiphos_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_sword_metal",
+  "fg": "broadsword_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_sword_metal_fencing",
+  "fg": "rapier_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_sword_metal_large",
+  "fg": "zweihander_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_sword_sheets_welded",
+  "fg": "machete_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_sword_sheets_welded_large",
+  "fg": "nodachi_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_tac338",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_takedown_recurbow",
+  "fg": "longbow_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_takedown_recurbow_folded",
+  "fg": "longbow_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_taurus_judge",
+  "fg": "overlay_wielded_sw_619",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_teleumbrella-extended",
+  "fg": "umbrella_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_tent_pole",
+  "fg": "long_pole_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_test_tube",
+  "fg": "bottle_glass_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_test_tube_micro",
+  "fg": "bottle_glass_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_tourniquet_lower_XS",
+  "fg": "overlay_wielded_tourniquet",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_tourniquet_upper_XS",
+  "fg": "overlay_wielded_tourniquet",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_twig",
+  "fg": "stick_m",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_type99",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_type99_sniper",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_uberti_1873",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_ukulele",
+  "fg": "overlay_wielded_acoustic_guitar",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_v29_turret",
+  "fg": "overlay_wielded_glock_17",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_varmint_airgun",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_violin",
+  "fg": "overlay_wielded_acoustic_guitar",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_violin_golden",
+  "fg": "overlay_wielded_acoustic_guitar",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_wallet",
+  "fg": "bag_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_wallet_duct_tape",
+  "fg": "bag_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_wallet_large",
+  "fg": "bag_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_wallet_leather",
+  "fg": "bag_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_wallet_stylish",
+  "fg": "bag_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_walther_ppk",
+  "fg": "overlay_wielded_glock_17",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_watercannon",
+  "fg": "overlay_wielded_m79",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_waterproof_smart_phone_case",
+  "fg": "overlay_wielded_cell_phone",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_win70_458",
+  "fg": "overlay_wielded_win70",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_wrapping_vacuumed",
+  "fg": "bag_plastic_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_wrench_48",
+  "fg": "wrench_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_wristrocket",
+  "fg": "sling_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_xedra_gun",
+  "fg": "overlay_wielded_modular_ar15",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_xedra_seismograph",
+  "fg": "briefcase_mf",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_xl_armor_ch_light_chestplate",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_xl_armor_cuirass",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_xl_armor_hc_light_chestplate",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_xl_armor_larmor_chest",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_xl_armor_lc_light_chestplate",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_xl_armor_mc_light_chestplate",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_xl_armor_qt_light_chestplate",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_xl_ch_mirror_armor",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_xl_cuirass_bronze",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_xl_cuirass_lightplate",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_xl_cuirass_scrap",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_xl_cuirass_tire",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_xl_hc_mirror_armor",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_xl_lc_mirror_armor",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_xl_mc_mirror_armor",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_xl_qt_mirror_armor",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_xs_armor_cuirass",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_xs_ch_mirror_armor",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_xs_cuirass_bronze",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_xs_cuirass_lightplate",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_xs_cuirass_scrap",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_xs_cuirass_tire",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_xs_hc_mirror_armor",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_xs_lc_mirror_armor",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_xs_mc_mirror_armor",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_xs_qt_mirror_armor",
+  "fg": "overlay_wielded_chestguard_hard",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_yrax_delta_laser_gun",
+  "fg": "overlay_wielded_v29",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_yrax_deterrent_laser",
+  "fg": "overlay_wielded_glock_17",
+  "bg": ""
+ },
+ {
+  "id": "overlay_male_wielded_yrax_metaljet_cannon",
+  "fg": "overlay_wielded_glock_17",
+  "bg": ""
+ }
+]
