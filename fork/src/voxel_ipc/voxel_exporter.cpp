@@ -70,6 +70,7 @@ TileDefsT Exporter::build_tiledefs()
         if( d.bash_result ) { w->bash_result = *d.bash_result; }
         if( d.roof_result ) { w->roof_result = *d.roof_result; }
         if( d.looks_like ) { w->looks_like = *d.looks_like; }
+        if( d.color ) { w->color = *d.color; }
         w->fg_ref = d.fg_ref;
         w->bg_ref = d.bg_ref;
         out.defs.push_back( std::move( w ) );

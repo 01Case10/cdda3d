@@ -132,9 +132,48 @@ impl SpriteAtlas {
     /// The sprite name a game id draws as: the id itself when
     /// it names a sprite, else its tile entry's fg sprite via
     /// `tile_sprites` (when that sprite is in this atlas).
+    ///
+    /// Overlay ids (`overlay_male_…` / `overlay_female_…`,
+    /// optionally `…_var_<variant>`) fall back in the game's
+    /// own `cata_tiles::find_overlay_looks_like` order —
+    /// gendered variant, genderless variant, gendered base,
+    /// genderless base — because senders publish the first
+    /// candidate form and the pack may carry only a later one
+    /// (2026-12-24 lab capture: worn layers dropped whole).
     pub fn resolve<'a>(&'a self, id: &'a str) -> Option<&'a str> {
-        if self.uvs.contains_key(id) {
-            return Some(id);
+        if let Some(found) = self.resolve_exact(id) {
+            return Some(found);
+        }
+        // Candidate entry ids in game fallback order.
+        let mut candidates: Vec<String> = Vec::new();
+        let genderless = id
+            .strip_prefix("overlay_male_")
+            .or_else(|| id.strip_prefix("overlay_female_"))
+            .map(|rest| format!("overlay_{rest}"));
+        if let Some(g) = &genderless {
+            candidates.push(g.clone());
+        }
+        if let Some((base, _variant)) = id.rsplit_once("_var_") {
+            candidates.push(base.to_string());
+            if let Some(g) = &genderless {
+                if let Some((gbase, _)) = g.rsplit_once("_var_") {
+                    candidates.push(gbase.to_string());
+                }
+            }
+        }
+        for cand in &candidates {
+            if let Some(found) = self.resolve_exact(cand) {
+                // The returned name borrows the atlas (uv key or
+                // tile_sprites value), never the candidate.
+                return Some(found);
+            }
+        }
+        None
+    }
+
+    fn resolve_exact<'a>(&'a self, id: &str) -> Option<&'a str> {
+        if let Some((name, _)) = self.uvs.get_key_value(id) {
+            return Some(name.as_str());
         }
         let target = self.tile_sprites.get(id)?;
         if self.uvs.contains_key(target) {
@@ -400,4 +439,70 @@ pub fn fixture_atlas() -> SpriteAtlas {
     fill_rect(&mut img, 20, 32, 24, 16, [120, 80, 160, 255]);
     add(SpriteUv { name: "mon_hulk".into(), x: 0, y: 32, width: 64, height: 64, offset_x: -16, offset_y: -32, sheet: "large.png".into() });
     SpriteAtlas::from_parts(img, uvs)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn atlas_with(entries: &[(&str, &str)]) -> SpriteAtlas {
+        // entries: tile-entry id -> sprite name; sprites are
+        // 1x1 uvs named by the sprite name.
+        let mut uvs = Vec::new();
+        let mut tile_sprites = BTreeMap::new();
+        for (i, (entry, sprite)) in entries.iter().enumerate() {
+            tile_sprites.insert(entry.to_string(), sprite.to_string());
+            if !uvs.iter().any(|u: &SpriteUv| u.name == *sprite) {
+                uvs.push(SpriteUv {
+                    name: sprite.to_string(),
+                    x: i as u32,
+                    y: 0,
+                    width: 1,
+                    height: 1,
+                    offset_x: 0,
+                    offset_y: 0,
+                    sheet: "test.png".into(),
+                });
+            }
+        }
+        let mut atlas = SpriteAtlas::from_parts(RgbaImage::new(16, 16), uvs);
+        atlas.tile_sprites = tile_sprites;
+        atlas
+    }
+
+    /// Lab-capture regression (2026-12-24): overlay ids arrive
+    /// in the game's first-candidate form
+    /// (`overlay_male_worn_<item>_var_<variant>`, as
+    /// `cata_tiles::find_overlay_looks_like` constructs them).
+    /// When the pack carries only the genderless entry, or
+    /// only the base (no variant) entry, resolution must fall
+    /// back in the game's order — gendered variant, genderless
+    /// variant, gendered base, genderless base — instead of
+    /// dropping the layer (the pink/naked player).
+    #[test]
+    fn resolve_overlay_gender_and_variant_fallback() {
+        let atlas = atlas_with(&[
+            ("overlay_worn_socks", "socks_sprite"),
+            ("overlay_male_worn_pants", "pants_m_sprite"),
+            ("overlay_worn_pants_var_black", "pants_black_sprite"),
+        ]);
+        // Genderless-only entry serves a gendered request.
+        assert_eq!(
+            atlas.resolve("overlay_male_worn_socks"),
+            Some("socks_sprite")
+        );
+        // Variant present only genderless: beats gendered base
+        // (the game tries both variant forms before base).
+        assert_eq!(
+            atlas.resolve("overlay_male_worn_pants_var_black"),
+            Some("pants_black_sprite")
+        );
+        // Variant absent everywhere: gendered base.
+        assert_eq!(
+            atlas.resolve("overlay_male_worn_pants_var_blue"),
+            Some("pants_m_sprite")
+        );
+        // Nothing anywhere: still missing, never invented.
+        assert_eq!(atlas.resolve("overlay_male_worn_nope"), None);
+    }
 }

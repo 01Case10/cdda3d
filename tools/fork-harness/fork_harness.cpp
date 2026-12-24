@@ -355,6 +355,23 @@ int main( int argc, char **argv )
         }
         report( "3.6", facing_ok, "facing only NONE/LEFT/RIGHT across exported entities" );
         report( "3.7", order_ok, "overlay lists equal adapter (game) order exactly, incl. player armor+wield" );
+        // 3.7b (2026-12-24 lab capture): get_overlay_ids pairs
+        // resolve to tileset entry ids, and TileDef.color packs.
+        bool overlay_ok =
+            resolve_overlay_id( true, "worn_socks", "" ) == "overlay_male_worn_socks" &&
+            resolve_overlay_id( true, "worn_pants", "black" ) ==
+                "overlay_male_worn_pants_var_black" &&
+            resolve_overlay_id( false, "wielded_baton", "" ) ==
+                "overlay_female_wielded_baton" &&
+            resolve_overlay_id( true, "effect_hunger_blank", "" ) ==
+                "overlay_male_effect_hunger_blank";
+        ipc::TileDefsT td = exp.build_tiledefs();
+        bool color_ok = false;
+        for( const auto &d : td.defs ) {
+            if( d->string_id == "t_door_c" ) { color_ok = d->color == "c_brown"; }
+        }
+        report( "3.7b", overlay_ok && color_ok,
+                "overlay pairs resolve to tileset ids (variant kept); TileDef.color packs" );
     }
 
     // ---------- 3.8 vehicles ----------

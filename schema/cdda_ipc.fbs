@@ -237,7 +237,13 @@ table Entity {
   sprite_id: string;
   pos: Vec3i;
   facing: Facing;
-  /// Overlay ids in the game's own order (get_overlay_ids). Do NOT re-sort.
+  /// Overlay TILESET ENTRY ids in the game's own order:
+  /// get_overlay_ids() pairs resolved as
+  /// cata_tiles::find_overlay_looks_like constructs them
+  /// (overlay_male_worn_<item>, _var_<variant> appended when
+  /// present). Do NOT re-sort. Raw pair ids (worn_<item>) and
+  /// bare variant strings are NOT valid here: no tileset entry
+  /// carries them (2026-12-24 lab capture).
   overlays: [string];
   /// Hit points as 0-255 fraction of max.
   hp_frac: ubyte;

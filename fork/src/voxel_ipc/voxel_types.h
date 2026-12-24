@@ -172,9 +172,37 @@ struct DefVal {
     std::optional<std::string> bash_result; // ter bash->ter_set / furn bash->furn_set
     std::optional<std::string> roof_result; // ter_t::roof (terrain only; Phase 8, gate 8.4b)
     std::optional<std::string> looks_like;
+    std::optional<std::string> color; // def colour NAME (schema TileDef.color, Lane J)
     int32_t fg_ref = -1;
     int32_t bg_ref = -1;
 };
+
+// Resolve one get_overlay_ids() pair to the tileset entry id the
+// game draws, mirroring cata_tiles::find_overlay_looks_like's
+// FIRST candidate (cata_tiles.cpp): the pair is (overlay id,
+// variant) -- NOT (id, looks_like) -- where the id is
+// "worn_<item>", "wielded_<item>", "mutation_<id>", "effect_<id>"
+// etc. The drawn entry is "overlay_<male|female>_<id>", with
+// "_var_<variant>" appended when a variant is present. The
+// genderless / base fallbacks the game tries next are existence
+// checks against the loaded tileset, which this frontend does
+// not have; the engine's atlas resolve applies them against the
+// pack it loaded. Publishing the raw pair instead (the pre-
+// 2026-12-24 behaviour: the id verbatim, or the bare variant
+// string when one was set) produced ids no tileset entry
+// carries, so every worn layer dropped and the avatar rendered
+// as the naked base sprite.
+inline std::string resolve_overlay_id( bool male, const std::string &overlay,
+                                       const std::string &variant )
+{
+    std::string out = male ? "overlay_male_" : "overlay_female_";
+    out += overlay;
+    if( !variant.empty() ) {
+        out += "_var_";
+        out += variant;
+    }
+    return out;
+}
 
 // A remembered tile (avatar map memory): terrain/furniture ONLY by contract.
 struct MemVal {

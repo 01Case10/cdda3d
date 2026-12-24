@@ -604,6 +604,80 @@ pub fn snapshot_density(snap: &SnapshotT) -> String {
     )
 }
 
+/// Env-gated snapshot diagnostic (`CDDA_VOXEL_DEBUG_SNAPSHOT=1`):
+/// the avatar's published sprite + overlay ids verbatim, and every
+/// seen, non-BLANK tile's terrain/furniture string id with its
+/// position — the evidence needed to name which defs render flat
+/// or untextured in a live capture instead of guessing from pixels.
+/// Off unless the env var is set; never on the capture hot path
+/// beyond one env lookup per Snapshot ingest.
+pub fn debug_snapshot_dump(defs: &TileDefsT, snap: &SnapshotT) -> Option<String> {
+    if std::env::var_os("CDDA_VOXEL_DEBUG_SNAPSHOT").is_none() {
+        return None;
+    }
+    let mut name: std::collections::HashMap<(u8, u32), String> = Default::default();
+    for d in defs.defs.as_deref().unwrap_or(&[]) {
+        if let Some(s) = &d.string_id {
+            name.insert((d.kind.0, d.id), s.clone());
+        }
+    }
+    let lookup = |kind: proto::TileKind, id: u32| -> String {
+        name.get(&(kind.0, id))
+            .cloned()
+            .unwrap_or_else(|| format!("#{id}"))
+    };
+    let mut out = String::new();
+    for e in snap.entities.as_deref().unwrap_or(&[]) {
+        let sprite = e.sprite_id.as_deref().unwrap_or("?");
+        if matches!(sprite, "player_male" | "player_female") {
+            out.push_str(&format!(
+                "debug-snapshot: avatar sprite={sprite} overlays={:?}\n",
+                e.overlays.as_deref().unwrap_or(&[])
+            ));
+        }
+    }
+    // Seen + lit tiles only: those are the tiles a capture can show.
+    let mut tiles: std::collections::BTreeMap<String, Vec<[i32; 3]>> = Default::default();
+    for b in snap.blocks.as_deref().unwrap_or(&[]) {
+        let o = b.origin.as_ref().map(|v| [v.x, v.y, v.z]).unwrap_or([0; 3]);
+        for i in 0..144usize {
+            let seen = b.seen.as_ref().and_then(|a| a.get(i)).copied().unwrap_or(0);
+            let lit = b.lit.as_ref().and_then(|a| a.get(i)).map(|l| l.0).unwrap_or(6);
+            if seen == 0 || lit == 6 {
+                continue;
+            }
+            let pos = [o[0] + (i % 12) as i32, o[1] + (i / 12) as i32, o[2]];
+            if let Some(&ter) = b.terrain.as_ref().and_then(|a| a.get(i)) {
+                if ter != 0 {
+                    tiles
+                        .entry(format!("terrain {}", lookup(proto::TileKind::Terrain, ter)))
+                        .or_default()
+                        .push(pos);
+                }
+            }
+            if let Some(&furn) = b.furniture.as_ref().and_then(|a| a.get(i)) {
+                if furn != 0 {
+                    tiles
+                        .entry(format!(
+                            "furniture {}",
+                            lookup(proto::TileKind::Furniture, furn)
+                        ))
+                        .or_default()
+                        .push(pos);
+                }
+            }
+        }
+    }
+    for (id, positions) in &tiles {
+        out.push_str(&format!(
+            "debug-snapshot: {id} x{} at {:?}\n",
+            positions.len(),
+            positions
+        ));
+    }
+    Some(out)
+}
+
 /// Session configuration for [`run_connect_with`].
 pub struct ConnectConfig {
     pub input: ConnectInput,
@@ -985,6 +1059,11 @@ impl Session {
                     );
                 }
                 println!("connect: snapshot density: {}", snapshot_density(s));
+                if let Some(defs) = &self.defs {
+                    if let Some(dump) = debug_snapshot_dump(defs, s) {
+                        print!("{dump}");
+                    }
+                }
                 self.live.note_snapshot(s);
                 self.publish();
                 if !self.first_capture_done {

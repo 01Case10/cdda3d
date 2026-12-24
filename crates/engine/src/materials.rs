@@ -723,6 +723,46 @@ impl MaterialTable {
     pub fn get(&self, id: &str) -> Option<&Material> {
         self.by_id.get(id)
     }
+    /// Synthetic table carrying exactly `ids` as material
+    /// entries (no models, layer 0): unit tests for id
+    /// resolution against a known pack membership, without
+    /// parsing the real 246 MB table.
+    #[cfg(test)]
+    pub(crate) fn test_table(ids: &[&str]) -> Self {
+        let mut by_id = BTreeMap::new();
+        for id in ids {
+            by_id.insert(
+                id.to_string(),
+                Material {
+                    id: id.to_string(),
+                    resolved_id: id.to_string(),
+                    resolution: "exact".to_string(),
+                    top_layer: 0,
+                    side_layer: 0,
+                    bottom_layer: 0,
+                    sprite_layer: 0,
+                    height_voxels: 1,
+                    transparency: "opaque".to_string(),
+                    cutout: false,
+                    transparent: false,
+                    multitile: false,
+                    subtile_layers: BTreeMap::new(),
+                    macro_: None,
+                    model: None,
+                    model_kind: ModelKind::default(),
+                    model_surface: ModelSurface::default(),
+                    shore_layers: BTreeMap::new(),
+                },
+            );
+        }
+        MaterialTable {
+            tile_size: 32,
+            layer_count: 1,
+            macro_size: 0,
+            shore_size: 0,
+            by_id,
+        }
+    }
     pub fn len(&self) -> usize {
         self.by_id.len()
     }

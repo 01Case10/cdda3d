@@ -221,6 +221,7 @@ std::vector<DefVal> MockAdapter::tile_defs()
     out[door].open_result = "t_door_o";
     out[door].bash_result = "t_door_bashed";
     out[door].looks_like = "t_door_c";
+    out[door].color = "c_brown";
     def( T_WINDOW, "t_window", "window", 0 );
     size_t open = def( T_DOOR_O, "t_door_o", "open door", 0 );
     out[open].close_result = "t_door_c";

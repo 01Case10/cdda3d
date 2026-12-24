@@ -223,6 +223,20 @@ fn wire_textured_spec(
     String,
 > {
     let table = materials::MaterialTable::load_cached(dir).map_err(|e| format!("materials: {e}"))?;
+    // Env-gated diagnostic (same flag as the client's snapshot
+    // dump): which presented terrain ids have NO material entry
+    // and therefore render as flat semantic/hash colour blocks.
+    if std::env::var_os("CDDA_VOXEL_DEBUG_SNAPSHOT").is_some() {
+        let mut missing: Vec<&String> = id_map
+            .values()
+            .filter(|game_id| table.get(game_id).is_none())
+            .collect();
+        missing.sort();
+        missing.dedup();
+        eprintln!(
+            "debug-snapshot: wire materials missing from pack: {missing:?}"
+        );
+    }
     let veh_mats = vehicles.map(|v| vehicle_materials(v, &table));
     let mut merged_map = id_map.clone();
     if let Some(vm) = &veh_mats {
