@@ -224,11 +224,10 @@ pub struct Mesh {
     /// Per-vertex occlusion factor for TEXTURED vertices
     /// (fine-slope-normals §14): the fine mesher's Stage H
     /// occlusion factor, carried separately from `colors`
-    /// because a textured vertex's RGB never reaches the
-    /// raster shader's diffuse term — the light bake
-    /// replaces it with the pure light multiplier, and the
-    /// shader reads that only as the emitter ceiling. The
-    /// factor therefore rides to the GPU as its own vertex
+    /// because a textured vertex's RGB is the light bake's
+    /// pure light multiplier, which the raster shader
+    /// multiplies its whole textured term by. The factor
+    /// therefore rides to the GPU as its own vertex
     /// attribute, and the textured fragment multiplies its
     /// diffuse term by it. Empty means "no factors recorded"
     /// (every factor 1.0); when non-empty it is exactly

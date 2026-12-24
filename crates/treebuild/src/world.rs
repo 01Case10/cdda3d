@@ -50,6 +50,17 @@ pub const FLAG_SKY_EXPOSED: u32 = 1 << 5;
 /// term keeps the tile verdict. The WGSL tests bit 6 (64u) --
 /// keep in sync.
 pub const FLAG_TOP_OPEN: u32 = 1 << 6;
+/// Sheltered shell (2026-12-24, Joey's call): the cell's tile is
+/// sheltered (`outside == false` — a roof covers it, explicit or
+/// implicit roof_result, cut away visually only) and occluding
+/// (a wall shell tile, whose game lit value is its sunlit
+/// exterior face's BRIGHT). The RT shade clamps an up-facing
+/// face of such a cell to the enclosed LOW band for its
+/// interior floor and cap, so the cutaway wall-top rim follows
+/// the room's tile light instead of glowing. Side faces keep
+/// the tile verdict (the exterior face really is sunlit). The
+/// WGSL tests bit 7 (128u) -- keep in sync.
+pub const FLAG_SHELTERED_SHELL: u32 = 1 << 7;
 
 /// One occupied voxel.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -85,6 +96,11 @@ pub struct VoxelCell {
     /// below "open" — and when the roof is in the world, the
     /// shader's sun shadow ray still gates the light.
     pub top_open: bool,
+    /// Sheltered shell stamp (see FLAG_SHELTERED_SHELL).
+    /// Defaults to `false`: fake/unlit data has no game truth
+    /// about roofed-ness; the lit engine path stamps it from
+    /// the grid's outside/occluding verdicts.
+    pub sheltered_shell: bool,
 }
 
 impl VoxelCell {
@@ -97,6 +113,7 @@ impl VoxelCell {
             flags: 0,
             sky_exposed: true,
             top_open: true,
+            sheltered_shell: false,
         }
     }
 
@@ -194,6 +211,7 @@ impl VoxelWorld {
                                 flags,
                                 sky_exposed: true,
                                 top_open: true,
+            sheltered_shell: false,
                             },
                         );
                     }
@@ -250,6 +268,7 @@ impl VoxelWorld {
                                     flags,
                                     sky_exposed: true,
                                     top_open: true,
+            sheltered_shell: false,
                                 },
                             );
                         }

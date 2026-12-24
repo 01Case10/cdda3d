@@ -20,7 +20,8 @@ use bytemuck::{Pod, Zeroable};
 use Sparse_Voxel_64Tree::{GpuNode64, Sparse64Tree};
 
 use crate::world::{
-    VoxelCell, VoxelWorld, FLAG_MEMORIZED, FLAG_SKY_EXPOSED, FLAG_TOP_OPEN, LIT_BLANK,
+    VoxelCell, VoxelWorld, FLAG_MEMORIZED, FLAG_SHELTERED_SHELL, FLAG_SKY_EXPOSED, FLAG_TOP_OPEN,
+    LIT_BLANK,
     LIT_MEMORIZED,
 };
 
@@ -54,6 +55,9 @@ impl SideEntry {
         }
         if cell.top_open {
             flags |= FLAG_TOP_OPEN;
+        }
+        if cell.sheltered_shell {
+            flags |= FLAG_SHELTERED_SHELL;
         }
         SideEntry {
             material_id: cell.material_id,

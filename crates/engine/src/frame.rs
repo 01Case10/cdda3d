@@ -226,7 +226,57 @@ impl LightingScene {
     /// neutral bake environment: the grid is the game's light
     /// truth either way, the environment only tempers it.
     pub fn from_snapshot(snap: &proto::SnapshotT, min_game_z: i32) -> Self {
-        let grid = lighting::proto_adapter::grid_from_snapshot(snap);
+        Self::from_snapshot_grid(
+            snap,
+            min_game_z,
+            lighting::proto_adapter::grid_from_snapshot(snap),
+        )
+    }
+
+    /// [`Self::from_snapshot`] with the real TileDefs: the
+    /// grid's occlusion flag comes from the game's own
+    /// transparency rule (opaque iff neither the terrain nor
+    /// the furniture def carries TRANSPARENT/TRANSLUCENT; id 0
+    /// is no layer; unknown defs fail closed opaque) instead
+    /// of the proto adapter's fake-id default, which reads
+    /// all-occluding on real def ids. Smoothing needs the real
+    /// shell/floor distinction for the enclosed-ambient
+    /// top-face rule (2026-12-24: a sheltered wall top follows
+    /// the room's tile light, not its shell BRIGHT).
+    pub fn from_snapshot_with_defs(
+        snap: &proto::SnapshotT,
+        min_game_z: i32,
+        defs: &proto::TileDefsT,
+    ) -> Self {
+        let transparent = |id: u32| -> bool {
+            if id == 0 {
+                return true;
+            }
+            match defs
+                .defs
+                .as_ref()
+                .and_then(|v| v.iter().find(|d| d.id == id))
+            {
+                Some(d) => d
+                    .flags
+                    .as_ref()
+                    .map(|f| f.iter().any(|x| x == "TRANSPARENT" || x == "TRANSLUCENT"))
+                    .unwrap_or(false),
+                None => false,
+            }
+        };
+        let grid = lighting::proto_adapter::grid_from_snapshot_with_occlusion(
+            snap,
+            &|terrain, furniture| !(transparent(terrain) && transparent(furniture)),
+        );
+        Self::from_snapshot_grid(snap, min_game_z, grid)
+    }
+
+    fn from_snapshot_grid(
+        snap: &proto::SnapshotT,
+        min_game_z: i32,
+        grid: lighting::LightGrid,
+    ) -> Self {
         let env = lighting::proto_adapter::game_environment_from_snapshot(snap)
             .map(|ge| {
                 lighting::Environment::new(

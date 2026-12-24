@@ -33,6 +33,22 @@
 //! blue in the scene is the window glass (fresnel toward sky
 //! colour), a different family, present before and after.
 //!
+//! Update 2026-12-24 (Joey's clarification): the walls even
+//! without stories above them have a roof (implicit roof_result
+//! over the whole footprint); cutaway removes it visually only,
+//! so an enclosed room gets no sun on rim or interior and faces
+//! follow the game's tile light values. The lit contract now
+//! clears top_open for every sheltered (outside=false) cell and
+//! stamps sheltered shell cells so the shade clamps their up
+//! face to the enclosed LOW band (rim_enclosed_top_gate pins
+//! the raster multiplier; the zenith test below still pins
+//! not-blue). The stamp_top_open column judgment itself is
+//! unchanged — it still governs fake scenes with no outside
+//! data, and genuinely open tops (outside=true) already take
+//! full sky factor without the override. The world test below
+//! therefore still asserts the stamp layer's column judgment;
+//! end behaviour is the lit contract's clearing on top of it.
+//!
 //! Failing-first: the GPU test uses only pre-existing APIs
 //! and was run against the pre-fix tree (src changes stashed)
 //! — it failed with the pre-fix count above. The world-level

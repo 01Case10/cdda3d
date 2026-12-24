@@ -224,12 +224,31 @@ pub fn top_face_vertex_light<S: LightSampler + ?Sized>(
     if vis != Visibility::Visible {
         return (air_side_sample(s, tile), vis);
     }
+    // Enclosed shell top (2026-12-24, Joey's call): a sheltered
+    // occluding tile (a wall under its roof — explicit level
+    // above or the implicit roof_result roof the cutaway removes
+    // visually only) must not take its own lit value on its top
+    // face. The game stamps shell tiles lit=BRIGHT (the opaque
+    // tile takes its best lit face's light, the sunlit exterior
+    // face), so own-tile sampling made the cutaway wall-top rim
+    // glow at multiplier 1.0 against the room's LOW 0.28. The
+    // top face under a roof follows the room: the enclosed
+    // ambient of the sheltered non-occluding tiles around it.
+    if !centre.outside && centre.occluding {
+        return (enclosed_ambient_sample(s, tile, Some(grid_corner_xy)), vis);
+    }
     let mut samples = Vec::with_capacity(4);
     for &ox in &[0, -1] {
         for &oy in &[0, -1] {
             let p = [grid_corner_xy[0] + ox, grid_corner_xy[1] + oy, tile[2]];
             let t = s.tile_light(p[0], p[1], p[2]);
             if t.occluding || t.visibility() != Visibility::Visible {
+                continue;
+            }
+            // A sheltered top face never averages exterior
+            // (outside) neighbours: sunlight does not leak across
+            // the shell into the room's edge vertices.
+            if !centre.outside && t.outside {
                 continue;
             }
             samples.push(t.raw_sample());
@@ -239,6 +258,68 @@ pub fn top_face_vertex_light<S: LightSampler + ?Sized>(
         return (centre.raw_sample(), vis);
     }
     (LightSample::average(&samples), vis)
+}
+
+/// The enclosed ambient around a sheltered occluding tile: the
+/// average raw sample of the visible, sheltered
+/// (`outside == false`), non-occluding tiles touching the
+/// vertex corner (or, with no corner, the tile's 4 neighbours).
+/// The outer corner of a wall tile touches no room tile, so the
+/// search widens to Chebyshev distance 2 from the tile before
+/// giving up; the final fallback is the centre sample capped at
+/// the LOW band top (0.28) — an enclosed top face with no room
+/// tile in reach still must not read as sunlit. A lamp-lit room
+/// keeps its level: the room tiles carry LIT and the average
+/// follows them.
+pub fn enclosed_ambient_sample<S: LightSampler + ?Sized>(
+    s: &S,
+    tile: [i32; 3],
+    grid_corner_xy: Option<[i32; 2]>,
+) -> LightSample {
+    let collect = |positions: &[[i32; 3]]| -> Vec<LightSample> {
+        positions
+            .iter()
+            .filter_map(|p| {
+                let t = s.tile_light(p[0], p[1], p[2]);
+                if t.occluding || t.outside || t.visibility() != Visibility::Visible {
+                    None
+                } else {
+                    Some(t.raw_sample())
+                }
+            })
+            .collect()
+    };
+    if let Some(corner) = grid_corner_xy {
+        let touching: Vec<[i32; 3]> = [0, -1]
+            .iter()
+            .flat_map(|&ox| {
+                [0, -1]
+                    .iter()
+                    .map(move |&oy| [corner[0] + ox, corner[1] + oy, tile[2]])
+            })
+            .collect();
+        let samples = collect(&touching);
+        if !samples.is_empty() {
+            return LightSample::average(&samples);
+        }
+    }
+    // Widen: every tile within Chebyshev 2 of the shell tile at
+    // its own level (the room is at most a wall thickness away).
+    let mut ring = Vec::with_capacity(24);
+    for dy in -2..=2 {
+        for dx in -2..=2 {
+            if dx == 0 && dy == 0 {
+                continue;
+            }
+            ring.push([tile[0] + dx, tile[1] + dy, tile[2]]);
+        }
+    }
+    let samples = collect(&ring);
+    if !samples.is_empty() {
+        return LightSample::average(&samples);
+    }
+    let centre = s.tile_light(tile[0], tile[1], tile[2]).raw_sample();
+    LightSample::new(centre.intensity.min(0.28), centre.tint)
 }
 
 /// Smoothed *tile-centre* light used by the per-block baker: the
@@ -259,11 +340,21 @@ pub fn smoothed_tile_sample<S: LightSampler + ?Sized>(
     if vis != Visibility::Visible {
         return (air_side_sample(s, tile), vis);
     }
+    // Enclosed shell (see top_face_vertex_light): a sheltered
+    // occluding tile's per-block colour follows the room, not
+    // its own shell BRIGHT — otherwise the per-block bake keeps
+    // the glowing rim the per-vertex bake fixed.
+    if !centre.outside && centre.occluding {
+        return (enclosed_ambient_sample(s, tile, None), vis);
+    }
     let mut samples = vec![centre.raw_sample()];
     for d in [[1, 0], [-1, 0], [0, 1], [0, -1]] {
         let p = [tile[0] + d[0], tile[1] + d[1], tile[2]];
         let t = s.tile_light(p[0], p[1], p[2]);
         if t.occluding || t.visibility() != Visibility::Visible {
+            continue;
+        }
+        if !centre.outside && t.outside {
             continue;
         }
         samples.push(t.raw_sample());

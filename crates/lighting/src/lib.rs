@@ -64,7 +64,8 @@ pub use sky_uniforms::{
     LEGACY_HORIZON, LEGACY_SUN_DIR_GRID, LEGACY_ZENITH, SKY_WGSL,
 };
 pub use smoothing::{
-    air_side_sample, face_light, smoothed_tile_sample, top_face_vertex_light, vertex_light,
+    air_side_sample, enclosed_ambient_sample, face_light, smoothed_tile_sample,
+    top_face_vertex_light, vertex_light,
     vertex_light_at_grid_corner, vertex_light_from_air, FACE_DIRS,
 };
 pub use updates::{

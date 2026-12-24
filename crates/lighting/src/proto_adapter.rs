@@ -43,6 +43,22 @@ pub fn default_occludes(terrain: u32, furniture: u32) -> bool {
 /// snapshot. The grid origin is the minimum block origin; each block
 /// occupies 12x12 tiles at its origin's z.
 pub fn grid_from_snapshot(snap: &SnapshotT) -> LightGrid {
+    grid_from_snapshot_with_occlusion(snap, &default_occludes)
+}
+
+/// [`grid_from_snapshot`] with a caller-supplied occlusion
+/// predicate over (terrain, furniture) def ids. The default
+/// predicate reads ids through the mesher's fake-tile mapping,
+/// which reads all-occluding on real def ids; callers holding
+/// the real TileDefs pass the game's own transparency rule
+/// (opaque iff neither layer carries TRANSPARENT/TRANSLUCENT)
+/// so smoothing can tell a wall shell from the room's floor —
+/// the distinction the enclosed-ambient top-face rule
+/// (2026-12-24) keys on.
+pub fn grid_from_snapshot_with_occlusion(
+    snap: &SnapshotT,
+    occludes: &dyn Fn(u32, u32) -> bool,
+) -> LightGrid {
     let empty: Vec<SubmapBlockT> = Vec::new();
     let live = snap.blocks.as_ref().unwrap_or(&empty);
     let mem = snap.memory_blocks.as_ref().unwrap_or(&empty);
@@ -78,15 +94,20 @@ pub fn grid_from_snapshot(snap: &SnapshotT) -> LightGrid {
     // exactly one of the two in a well-formed snapshot; ordering is
     // belt-and-braces).
     for b in live {
-        apply_block(&mut grid, b, false);
+        apply_block(&mut grid, b, false, occludes);
     }
     for b in mem {
-        apply_block(&mut grid, b, true);
+        apply_block(&mut grid, b, true, occludes);
     }
     grid
 }
 
-fn apply_block(grid: &mut LightGrid, b: &SubmapBlockT, is_memory: bool) {
+fn apply_block(
+    grid: &mut LightGrid,
+    b: &SubmapBlockT,
+    is_memory: bool,
+    occludes: &dyn Fn(u32, u32) -> bool,
+) {
     let o = b
         .origin
         .as_ref()
@@ -124,7 +145,7 @@ fn apply_block(grid: &mut LightGrid, b: &SubmapBlockT, is_memory: bool) {
             let occ = if is_memory {
                 false
             } else {
-                default_occludes(ter, furn)
+                occludes(ter, furn)
             };
             // Sky exposure (Phase 10 §3.4): the schema's own
             // convention is that absent data reads as not exposed,
