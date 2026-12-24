@@ -519,6 +519,19 @@ pub struct WireScene {
     /// trees, on their tiles' floor slab through
     /// `snapshot_world::stamp_slab_top_standing`.
     pub shrubs: Option<crate::frame::PropScene>,
+    /// Voxel stair models for this world, derived from the
+    /// same snapshot by [`stairs_scene_for_wire`] when the
+    /// caller has the voxelizer model table: one placement
+    /// per GOES_UP / GOES_DOWN terrain tile. `None` = no
+    /// stair models (the full-level coarse column remains —
+    /// which renders as a solid monolith swallowing the
+    /// creature standing on the flight, the 2026-12-23
+    /// multistorey spawn symptom). Stamped through
+    /// `snapshot_world::stamp_level_standing`: the stepped
+    /// model spans its whole level, so it seats at the
+    /// level base with the coarse fill above the slab
+    /// aired, unlike the slab-top tree/shrub seating.
+    pub stairs: Option<crate::frame::PropScene>,
     /// Vehicle models for this world (Lane V), derived
     /// from the snapshot's vehicle list by
     /// [`vehicle_scene_for_wire`]: one model per wire
@@ -609,10 +622,29 @@ impl WireScene {
                 }
             }
         }
+        // Stairs stand lift (2026-12-23): an entity whose
+        // tile is a stair flight stands mid-flight, not on
+        // the floor slab — raise its billboard to the
+        // mid-step height (STAIRS_STAND_LIFT) so the sprite
+        // is not swallowed by the flight's solid steps.
+        // Not gated on the model table: the lift is where
+        // the creature physically is, and even the
+        // coarse-only column then shows head and torso
+        // above it instead of nothing. The lift rides the
+        // entity, like the seated-player lift above.
+        let stair_tiles = terrain_tiles_with_flags(defs, snapshot, &["GOES_UP", "GOES_DOWN"]);
+        if !stair_tiles.is_empty() {
+            for e in &mut scene.entities {
+                if stair_tiles.contains(&e.pos) && e.lift == 0.0 {
+                    e.lift = STAIRS_STAND_LIFT;
+                }
+            }
+        }
         if let Some(table) = table {
             scene.props = prop_scene_for_wire(defs, snapshot, table);
             scene.trees = tree_scene_for_wire(defs, snapshot, table);
             scene.shrubs = shrub_scene_for_wire(defs, snapshot, table);
+            scene.stairs = stairs_scene_for_wire(defs, snapshot, table);
         }
         scene
     }
@@ -648,6 +680,7 @@ impl WireScene {
             trees: None,
             tree_roof_ids: std::collections::HashSet::new(),
             shrubs: None,
+            stairs: None,
             vehicles: None,
         }
     }
@@ -691,8 +724,10 @@ impl WireScene {
     /// a full-height standing tile (a creature spawned on a
     /// wall/tree tile — not a standable tile in the game)
     /// would sink into that column by the same two blocks.
-    /// Entities stand on ground/floor tiles in every scene
-    /// the sim authors, so the scalar follows the ground.
+    /// The one standable exception, a stair flight, carries
+    /// its own per-entity lift (STAIRS_STAND_LIFT, seated in
+    /// [`WireScene::from_wire`]); every other standable tile
+    /// is ground/floor, so the scalar follows the ground.
     pub fn billboard_base_lift(&self) -> f32 {
         let scale = mesher::scale::WorldScale::default();
         (-self.min_game_z) as f32 * scale.blocks_per_z_level as f32 * scale.block_size
@@ -739,6 +774,13 @@ impl WireScene {
     /// own snapshot (see [`shrub_scene_for_wire`]).
     pub fn with_shrubs(mut self, shrubs: Option<crate::frame::PropScene>) -> Self {
         self.shrubs = shrubs;
+        self
+    }
+
+    /// Attach the stairs model scene derived from this
+    /// scene's own snapshot (see [`stairs_scene_for_wire`]).
+    pub fn with_stairs(mut self, stairs: Option<crate::frame::PropScene>) -> Self {
+        self.stairs = stairs;
         self
     }
 
@@ -948,27 +990,89 @@ pub fn prop_scene_for_wire(
 /// Derive the tree model scene for a wire world from its
 /// snapshot: every terrain cell whose def carries the game's
 /// `TREE` flag and whose voxelizer material records a
-/// `Standing` model becomes a placement at its world tile
-/// (same coordinate derivation as [`prop_scene_for_wire`]).
-/// A def whose own entry carries no model resolves through
-/// its `looks_like` chain ([`resolve_modelled_sid`], shared
-/// with the furniture seater); the `Standing`-kind check
-/// applies to the RESOLVED entry, and a def whose own entry
-/// carries a model — of any kind — is never overridden by
-/// its chain. Model ids are scene-local (sorted string ids
-/// numbered from 1), exactly as in the furniture derivation,
-/// and keyed by the resolved id. A tree def with no Standing
-/// model in the table — directly or through its chain — is
-/// NOT placed — its coarse column stays; nothing is
-/// fabricated. Returns `None` when no placement resolves to
-/// a model.
+/// `Standing` model becomes a placement at its world tile.
+/// See [`flag_terrain_scene_for_wire`] for the shared
+/// derivation contract.
 pub fn tree_scene_for_wire(
     defs: &proto::TileDefsT,
     snapshot: &proto::SnapshotT,
     table: &crate::materials::MaterialTable,
 ) -> Option<crate::frame::PropScene> {
+    flag_terrain_scene_for_wire(defs, snapshot, table, &["TREE"])
+}
+
+/// Derive the shrub model scene for a wire world from its
+/// snapshot: every terrain cell whose def carries the game's
+/// `SHRUB` flag and whose voxelizer material records a
+/// `Standing` model becomes a placement at its world tile.
+/// The filter is the flag, not the name: `t_grass_tall`
+/// looks_like `t_shrub` but carries no `SHRUB` flag, so it
+/// is never seated here. See [`flag_terrain_scene_for_wire`]
+/// for the shared derivation contract.
+pub fn shrub_scene_for_wire(
+    defs: &proto::TileDefsT,
+    snapshot: &proto::SnapshotT,
+    table: &crate::materials::MaterialTable,
+) -> Option<crate::frame::PropScene> {
+    flag_terrain_scene_for_wire(defs, snapshot, table, &["SHRUB"])
+}
+
+/// Derive the stairs model scene for a wire world from its
+/// snapshot (2026-12-23): every terrain cell whose def
+/// carries the game's `GOES_UP` or `GOES_DOWN` flag — the
+/// same flags the sim's z-move rule keys on — and whose
+/// voxelizer material records a `Standing` model (the
+/// stepped `terrain_stairs` model) becomes a placement at
+/// its world tile. Before this derivation the wire path
+/// seated no stair model: stair defs carry no FLAT flag,
+/// so the fill rule gave them the full-level coarse fill
+/// and the flight rendered as a solid column that
+/// swallowed the creature standing on it (the multistorey
+/// spawn). The frame paths seat this scene through
+/// `snapshot_world::stamp_level_standing` (level-base
+/// seating for the full-storey model, coarse fill above
+/// the slab aired), NOT the slab-top tree/shrub stamper.
+/// See [`flag_terrain_scene_for_wire`] for the shared
+/// derivation contract.
+pub fn stairs_scene_for_wire(
+    defs: &proto::TileDefsT,
+    snapshot: &proto::SnapshotT,
+    table: &crate::materials::MaterialTable,
+) -> Option<crate::frame::PropScene> {
+    flag_terrain_scene_for_wire(defs, snapshot, table, &["GOES_UP", "GOES_DOWN"])
+}
+
+/// The shared flag-terrain derivation behind
+/// [`tree_scene_for_wire`], [`shrub_scene_for_wire`] and
+/// [`stairs_scene_for_wire`]: every terrain cell whose def
+/// carries one of `flags` and whose voxelizer material
+/// records a `Standing` model becomes a placement at its
+/// world tile (same coordinate derivation as
+/// [`prop_scene_for_wire`]). Furniture defs carrying the
+/// flag (e.g. `f_dogbane`'s SHRUB) are excluded by the
+/// Terrain-kind filter — they belong to the furniture
+/// seater, and seating them here too would stamp the same
+/// tile twice. A def whose own entry carries no model
+/// resolves through its `looks_like` chain
+/// ([`resolve_modelled_sid`], shared with the furniture
+/// seater); the `Standing`-kind check applies to the
+/// RESOLVED entry, and a def whose own entry carries a
+/// model — of any kind — is never overridden by its chain.
+/// Model ids are scene-local (sorted string ids numbered
+/// from 1), exactly as in the furniture derivation, and
+/// keyed by the resolved id. A def with no Standing model
+/// in the table — directly or through its chain — is NOT
+/// placed — its coarse column stays; nothing is
+/// fabricated. Returns `None` when no placement resolves
+/// to a model.
+fn flag_terrain_scene_for_wire(
+    defs: &proto::TileDefsT,
+    snapshot: &proto::SnapshotT,
+    table: &crate::materials::MaterialTable,
+    flags: &[&str],
+) -> Option<crate::frame::PropScene> {
     use std::collections::BTreeMap;
-    let tree_strings: std::collections::HashMap<u32, String> = defs
+    let flag_strings: std::collections::HashMap<u32, String> = defs
         .defs
         .as_ref()
         .map(Vec::as_slice)
@@ -978,11 +1082,11 @@ pub fn tree_scene_for_wire(
         .filter(|d| {
             d.flags
                 .as_ref()
-                .is_some_and(|fs| fs.iter().any(|f| f == "TREE"))
+                .is_some_and(|fs| fs.iter().any(|f| flags.contains(&f.as_str())))
         })
         .filter_map(|d| d.string_id.clone().map(|s| (d.id, s)))
         .collect();
-    if tree_strings.is_empty() {
+    if flag_strings.is_empty() {
         return None;
     }
     let blocks = snapshot.blocks.as_ref().map(Vec::as_slice).unwrap_or(&[]);
@@ -1014,7 +1118,7 @@ pub fn tree_scene_for_wire(
             if t == 0 {
                 continue;
             }
-            let Some(sid) = tree_strings.get(&t) else {
+            let Some(sid) = flag_strings.get(&t) else {
                 continue;
             };
             let resolved = resolved_cache
@@ -1065,37 +1169,33 @@ pub fn tree_scene_for_wire(
     Some(crate::frame::PropScene { models, placements })
 }
 
-/// Derive the shrub model scene for a wire world from its
-/// snapshot: every terrain cell whose def carries the game's
-/// `SHRUB` flag and whose voxelizer material records a
-/// `Standing` model becomes a placement at its world tile
-/// (same coordinate derivation as [`prop_scene_for_wire`]).
-/// The filter is the flag, not the name: `t_grass_tall`
-/// looks_like `t_shrub` but carries no `SHRUB` flag, so it
-/// is never seated here. Furniture defs that carry `SHRUB`
-/// (e.g. `f_dogbane`) are excluded by the Terrain-kind
-/// filter, exactly as in [`tree_scene_for_wire`] — they
-/// belong to the furniture seater, and seating them here
-/// too would stamp the same tile twice. A def whose own
-/// entry carries no model resolves through its `looks_like`
-/// chain ([`resolve_modelled_sid`], shared with the
-/// furniture seater); the `Standing`-kind check applies to
-/// the RESOLVED entry, and a def whose own entry carries a
-/// model — of any kind — is never overridden by its chain.
-/// Model ids are scene-local (sorted string ids numbered
-/// from 1), exactly as in the furniture derivation, and
-/// keyed by the resolved id. A shrub def with no Standing
-/// model in the table — directly or through its chain — is
-/// NOT placed — its coarse block stays; nothing is
-/// fabricated. Returns `None` when no placement resolves to
-/// a model.
-pub fn shrub_scene_for_wire(
+/// World-space height an entity standing on a stair tile is
+/// raised by (2026-12-23): one block above the
+/// floor-slab-top anchor, putting its feet on the
+/// upper-mid step of the stepped model (steps span the
+/// level base to the level top). The tile-centre step
+/// tops out only half a block above the slab, but the
+/// creature sprite is ~1.3 blocks tall against a 3-block
+/// storey, so a centre-step stance leaves its head below
+/// the top step and the flight's back still swallows it
+/// from the high side (verified in capture at yaw 45);
+/// at one block the head clears the top step from both
+/// sides. Without any lift the feet anchor sits inside
+/// the flight's solid lower steps. Applied in
+/// [`WireScene::from_wire`] to every entity whose tile
+/// terrain carries `GOES_UP` / `GOES_DOWN` — creatures
+/// stand on stairs too, unlike the seated-player vehicle
+/// lift. Assistant-chosen default, Joey's to tune.
+pub const STAIRS_STAND_LIFT: f32 = 1.0;
+
+/// The game tiles whose terrain def carries one of
+/// `flags`, as `(x, y, z)` in snapshot coordinates.
+fn terrain_tiles_with_flags(
     defs: &proto::TileDefsT,
     snapshot: &proto::SnapshotT,
-    table: &crate::materials::MaterialTable,
-) -> Option<crate::frame::PropScene> {
-    use std::collections::BTreeMap;
-    let shrub_strings: std::collections::HashMap<u32, String> = defs
+    flags: &[&str],
+) -> std::collections::HashSet<[i32; 3]> {
+    let flag_ids: std::collections::HashSet<u32> = defs
         .defs
         .as_ref()
         .map(Vec::as_slice)
@@ -1105,26 +1205,15 @@ pub fn shrub_scene_for_wire(
         .filter(|d| {
             d.flags
                 .as_ref()
-                .is_some_and(|fs| fs.iter().any(|f| f == "SHRUB"))
+                .is_some_and(|fs| fs.iter().any(|f| flags.contains(&f.as_str())))
         })
-        .filter_map(|d| d.string_id.clone().map(|s| (d.id, s)))
+        .map(|d| d.id)
         .collect();
-    if shrub_strings.is_empty() {
-        return None;
+    let mut tiles = std::collections::HashSet::new();
+    if flag_ids.is_empty() {
+        return tiles;
     }
-    let blocks = snapshot.blocks.as_ref().map(Vec::as_slice).unwrap_or(&[]);
-    let min_z = blocks
-        .iter()
-        .map(|b| b.origin.as_ref().map(|o| o.z).unwrap_or(0))
-        .min()
-        .unwrap_or(0);
-    let looks = looks_like_map(defs);
-    // Per-def resolution cache: own sid -> resolved sid.
-    let mut resolved_cache: std::collections::HashMap<String, Option<String>> =
-        std::collections::HashMap::new();
-    let mut modelled: BTreeMap<String, crate::materials::PropModelData> = BTreeMap::new();
-    let mut cells: Vec<(i32, i32, u32, String)> = Vec::new();
-    for block in blocks {
+    for block in snapshot.blocks.as_ref().map(Vec::as_slice).unwrap_or(&[]) {
         let (ox, oy, oz) = block
             .origin
             .as_ref()
@@ -1138,58 +1227,12 @@ pub fn shrub_scene_for_wire(
             .iter()
             .enumerate()
         {
-            if t == 0 {
-                continue;
+            if flag_ids.contains(&t) {
+                tiles.insert([ox + (i % 12) as i32, oy + (i / 12) as i32, oz]);
             }
-            let Some(sid) = shrub_strings.get(&t) else {
-                continue;
-            };
-            let resolved = resolved_cache
-                .entry(sid.clone())
-                .or_insert_with(|| resolve_modelled_sid(table, sid, &looks));
-            let Some(resolved) = resolved else {
-                continue;
-            };
-            let Some(mat) = table.get(resolved) else { continue };
-            if mat.model_kind != crate::materials::ModelKind::Standing {
-                continue;
-            }
-            let Some(model) = &mat.model else { continue };
-            modelled
-                .entry(resolved.clone())
-                .or_insert_with(|| model.clone());
-            cells.push((
-                ox + (i % 12) as i32,
-                oy + (i / 12) as i32,
-                (oz - min_z) as u32,
-                resolved.clone(),
-            ));
         }
     }
-    if cells.is_empty() {
-        return None;
-    }
-    let ids: std::collections::HashMap<String, u32> = modelled
-        .keys()
-        .enumerate()
-        .map(|(i, s)| (s.clone(), (i + 1) as u32))
-        .collect();
-    let models: Vec<(u32, crate::materials::PropModelData)> = modelled
-        .into_iter()
-        .enumerate()
-        .map(|(i, (_s, m))| ((i + 1) as u32, m))
-        .collect();
-    let placements = cells
-        .into_iter()
-        .map(|(x, y, level, sid)| crate::snapshot_world::FurniturePlacement {
-            x,
-            y,
-            level,
-            furn_id: ids[&sid],
-            quarter_turns: 0,
-        })
-        .collect();
-    Some(crate::frame::PropScene { models, placements })
+    tiles
 }
 
 /// World-space height the seated player's billboard is

@@ -528,6 +528,48 @@ pub fn stamp_slab_top_standing<'m>(
     resolve: &dyn Fn(u32) -> Option<&'m dyn ModelCells>,
     ground: Option<Block>,
 ) -> Result<StampReport, StampError> {
+    stamp_standing_impl(map, layer, placements, scale, resolve, ground, false)
+}
+
+/// Stamp Standing models that span their whole z-level
+/// (the wire stairs seating, 2026-12-23): like
+/// [`stamp_slab_top_standing`] — coarse fill above the
+/// floor slab aired, slab block kept or replaced per
+/// `ground` — except a model taller than the band above
+/// the slab seats at the LEVEL BASE instead of the slab
+/// top (fix 5a's tall-Standing rule, the same seating
+/// [`stamp_terrain`] gives a 96-cell wall). The stepped
+/// stair model is a full storey (96 cells): slab-top
+/// seating would poke its top step 32 cells into the
+/// level above, where the stairwell's own tile lives.
+/// Shorter models keep the slab-top origin, exactly as
+/// the tree/shrub stamper seats them. The stairs caller
+/// passes `ground: None` so the slab keeps the stair
+/// material — the model's low steps are solid below the
+/// slab top, and the kept slab fills only the gaps above
+/// them, never the air over the flight (that air is the
+/// point: with the coarse fill left standing, the steps
+/// and the creature on them were inside a solid column).
+pub fn stamp_level_standing<'m>(
+    map: &mut ChunkMap,
+    layer: &mut FineLayer,
+    placements: &[FurniturePlacement],
+    scale: WorldScale,
+    resolve: &dyn Fn(u32) -> Option<&'m dyn ModelCells>,
+    ground: Option<Block>,
+) -> Result<StampReport, StampError> {
+    stamp_standing_impl(map, layer, placements, scale, resolve, ground, true)
+}
+
+fn stamp_standing_impl<'m>(
+    map: &mut ChunkMap,
+    layer: &mut FineLayer,
+    placements: &[FurniturePlacement],
+    scale: WorldScale,
+    resolve: &dyn Fn(u32) -> Option<&'m dyn ModelCells>,
+    ground: Option<Block>,
+    tall_at_base: bool,
+) -> Result<StampReport, StampError> {
     use mesher::VoxelSampler as _;
     for p in placements {
         if let Some(model) = resolve(p.furn_id) {
@@ -565,7 +607,19 @@ pub fn stamp_slab_top_standing<'m>(
         for bz in base + slab..base + per {
             map.set_global_block(p.x, p.y, bz, Block::AIR);
         }
-        let z0 = fine_z_origin(scale, p.level);
+        // Fix 5a seating for the level-spanning caller: a
+        // model taller than the band above the slab seats
+        // at the level base so it fills its own level
+        // exactly instead of extending into the level
+        // above. The slab-top caller (trees/shrubs) never
+        // takes this branch — a tree's canopy overhanging
+        // the level above is intended.
+        let band_above_slab = layer.depth_z - slab * FINE;
+        let z0 = if tall_at_base && model.size()[1] as i32 > band_above_slab {
+            base * FINE
+        } else {
+            fine_z_origin(scale, p.level)
+        };
         let r = mesher::fine::stamp_model_rotated(layer, (p.x, p.y), z0, model, p.quarter_turns)?;
         report.stamped_cells += r.stamped_cells;
         report.volumes += r.volumes;
