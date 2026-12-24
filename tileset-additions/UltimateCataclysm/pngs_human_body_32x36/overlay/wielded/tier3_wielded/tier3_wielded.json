@@ -1,0 +1,794 @@
+[
+ {
+  "id": "overlay_female_wielded_1911_22",
+  "fg": "1911_22_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_EMPbomb",
+  "fg": "EMPbomb_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_EMPbomb_act",
+  "fg": "EMPbomb_act_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_LIXA_spit_light",
+  "fg": "LIXA_spit_light_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_LIXA_vector_volley",
+  "fg": "LIXA_vector_volley_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_M6_shotgun",
+  "fg": "M6_shotgun_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_acid_sniper",
+  "fg": "acid_sniper_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_acid_spit",
+  "fg": "acid_spit_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_acid_spray",
+  "fg": "acid_spray_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_arisaka_bayonet",
+  "fg": "arisaka_bayonet_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_atlatl",
+  "fg": "atlatl_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_ballista",
+  "fg": "ballista_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_barb_launcher",
+  "fg": "barb_launcher_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_bio_emp_gun",
+  "fg": "bio_emp_gun_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_brogyaga",
+  "fg": "brogyaga_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_browning_a5",
+  "fg": "browning_a5_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_c4",
+  "fg": "c4_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_c4_payload",
+  "fg": "c4_payload_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_c4armed",
+  "fg": "c4armed_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_combination_gun_shotgun",
+  "fg": "combination_gun_shotgun_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_crater_bomb",
+  "fg": "crater_bomb_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_crutches",
+  "fg": "crutches_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_dp_12",
+  "fg": "dp_12_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_dynamite",
+  "fg": "dynamite_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_dynamite_act",
+  "fg": "dynamite_act_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_dynamite_bomb",
+  "fg": "dynamite_bomb_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_dynamite_bomb_act",
+  "fg": "dynamite_bomb_act_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_emp_frond",
+  "fg": "emp_frond_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_enfield_bayonet",
+  "fg": "enfield_bayonet_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_fake_dynamite_50lbs",
+  "fg": "fake_dynamite_50lbs_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_feral_human_thrown_rock",
+  "fg": "feral_human_thrown_rock_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_firework_cannon",
+  "fg": "firework_cannon_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_flashbang",
+  "fg": "flashbang_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_flashbang_act",
+  "fg": "flashbang_act_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_full_barrel_bomb",
+  "fg": "full_barrel_bomb_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_full_barrel_bomb_act",
+  "fg": "full_barrel_bomb_act_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_gasbomb_makeshift_act",
+  "fg": "gasbomb_makeshift_act_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_gatling_mech_laser",
+  "fg": "gatling_mech_laser_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_gene_sting_gun",
+  "fg": "gene_sting_gun_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_glock_34",
+  "fg": "glock_34_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_glock_44",
+  "fg": "glock_44_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_greatbow_meteor",
+  "fg": "greatbow_meteor_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_gun_crossbow",
+  "fg": "gun_crossbow_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_half_barrel_bomb",
+  "fg": "half_barrel_bomb_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_half_barrel_bomb_act",
+  "fg": "half_barrel_bomb_act_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_homemade_bomb",
+  "fg": "homemade_bomb_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_homemade_bomb_act",
+  "fg": "homemade_bomb_act_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_homemade_demolition_charge",
+  "fg": "homemade_demolition_charge_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_homemade_demolition_charge_act",
+  "fg": "homemade_demolition_charge_act_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_homemade_grenade",
+  "fg": "homemade_grenade_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_homemade_grenade_act",
+  "fg": "homemade_grenade_act_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_ithaca37",
+  "fg": "ithaca37_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_knife_cleaver",
+  "fg": "knife_cleaver_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_knife_huge",
+  "fg": "knife_huge_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_knife_hunting",
+  "fg": "knife_hunting_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_knife_large",
+  "fg": "knife_large_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_knife_small",
+  "fg": "knife_small_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_ksg25_aux_shotgun",
+  "fg": "ksg25_aux_shotgun_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_louverture",
+  "fg": "louverture_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_m203",
+  "fg": "m203_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_m26_mass",
+  "fg": "m26_mass_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_m26_mass_standalone",
+  "fg": "m26_mass_standalone_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_m320_mod",
+  "fg": "m320_mod_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_makeshift_crutches",
+  "fg": "makeshift_crutches_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_marlin60",
+  "fg": "marlin60_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_masterkey",
+  "fg": "masterkey_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_migo_bio_gun",
+  "fg": "migo_bio_gun_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_military_explosive_bomb",
+  "fg": "military_explosive_bomb_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_military_explosive_bomb_act",
+  "fg": "military_explosive_bomb_act_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_military_explosive_full_barrel_bomb",
+  "fg": "military_explosive_full_barrel_bomb_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_military_explosive_full_barrel_bomb_act",
+  "fg": "military_explosive_full_barrel_bomb_act_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_military_explosive_half_barrel_bomb",
+  "fg": "military_explosive_half_barrel_bomb_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_military_explosive_half_barrel_bomb_act",
+  "fg": "military_explosive_half_barrel_bomb_act_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_mininuke",
+  "fg": "mininuke_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_mininuke_act",
+  "fg": "mininuke_act_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_molotov",
+  "fg": "molotov_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_molotov_lit",
+  "fg": "molotov_lit_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_mut_longpull",
+  "fg": "mut_longpull_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_mut_quills",
+  "fg": "mut_quills_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_nether_huntsman_arm",
+  "fg": "nether_huntsman_arm_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_office_letter_opener",
+  "fg": "office_letter_opener_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_pseudo_m203",
+  "fg": "pseudo_m203_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_recon_mech_laser",
+  "fg": "recon_mech_laser_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_remington_1100",
+  "fg": "remington_1100_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_rm121aux",
+  "fg": "rm121aux_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_rough_rider_pistol",
+  "fg": "rough_rider_pistol_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_rough_rider_pistol_9",
+  "fg": "rough_rider_pistol_9_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_scar_16s",
+  "fg": "scar_16s_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_slingshot",
+  "fg": "slingshot_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_small_homemade_grenade",
+  "fg": "small_homemade_grenade_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_small_homemade_grenade_act",
+  "fg": "small_homemade_grenade_act_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_sr22",
+  "fg": "sr22_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_sw617",
+  "fg": "sw617_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_tear_gas_payload",
+  "fg": "tear_gas_payload_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_tear_gas_payload_act",
+  "fg": "tear_gas_payload_act_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_tool_rocket_candy",
+  "fg": "tool_rocket_candy_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_tool_rocket_candy_act",
+  "fg": "tool_rocket_candy_act_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_u_shotgun",
+  "fg": "u_shotgun_wielded"
+ },
+ {
+  "id": "overlay_female_wielded_weighted_dart",
+  "fg": "weighted_dart_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_1911_22",
+  "fg": "1911_22_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_EMPbomb",
+  "fg": "EMPbomb_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_EMPbomb_act",
+  "fg": "EMPbomb_act_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_LIXA_spit_light",
+  "fg": "LIXA_spit_light_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_LIXA_vector_volley",
+  "fg": "LIXA_vector_volley_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_M6_shotgun",
+  "fg": "M6_shotgun_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_acid_sniper",
+  "fg": "acid_sniper_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_acid_spit",
+  "fg": "acid_spit_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_acid_spray",
+  "fg": "acid_spray_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_arisaka_bayonet",
+  "fg": "arisaka_bayonet_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_atlatl",
+  "fg": "atlatl_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_ballista",
+  "fg": "ballista_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_barb_launcher",
+  "fg": "barb_launcher_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_bio_emp_gun",
+  "fg": "bio_emp_gun_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_brogyaga",
+  "fg": "brogyaga_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_browning_a5",
+  "fg": "browning_a5_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_c4",
+  "fg": "c4_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_c4_payload",
+  "fg": "c4_payload_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_c4armed",
+  "fg": "c4armed_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_combination_gun_shotgun",
+  "fg": "combination_gun_shotgun_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_crater_bomb",
+  "fg": "crater_bomb_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_crutches",
+  "fg": "crutches_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_dp_12",
+  "fg": "dp_12_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_dynamite",
+  "fg": "dynamite_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_dynamite_act",
+  "fg": "dynamite_act_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_dynamite_bomb",
+  "fg": "dynamite_bomb_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_dynamite_bomb_act",
+  "fg": "dynamite_bomb_act_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_emp_frond",
+  "fg": "emp_frond_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_enfield_bayonet",
+  "fg": "enfield_bayonet_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_fake_dynamite_50lbs",
+  "fg": "fake_dynamite_50lbs_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_feral_human_thrown_rock",
+  "fg": "feral_human_thrown_rock_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_firework_cannon",
+  "fg": "firework_cannon_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_flashbang",
+  "fg": "flashbang_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_flashbang_act",
+  "fg": "flashbang_act_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_full_barrel_bomb",
+  "fg": "full_barrel_bomb_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_full_barrel_bomb_act",
+  "fg": "full_barrel_bomb_act_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_gasbomb_makeshift_act",
+  "fg": "gasbomb_makeshift_act_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_gatling_mech_laser",
+  "fg": "gatling_mech_laser_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_gene_sting_gun",
+  "fg": "gene_sting_gun_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_glock_34",
+  "fg": "glock_34_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_glock_44",
+  "fg": "glock_44_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_greatbow_meteor",
+  "fg": "greatbow_meteor_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_gun_crossbow",
+  "fg": "gun_crossbow_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_half_barrel_bomb",
+  "fg": "half_barrel_bomb_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_half_barrel_bomb_act",
+  "fg": "half_barrel_bomb_act_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_homemade_bomb",
+  "fg": "homemade_bomb_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_homemade_bomb_act",
+  "fg": "homemade_bomb_act_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_homemade_demolition_charge",
+  "fg": "homemade_demolition_charge_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_homemade_demolition_charge_act",
+  "fg": "homemade_demolition_charge_act_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_homemade_grenade",
+  "fg": "homemade_grenade_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_homemade_grenade_act",
+  "fg": "homemade_grenade_act_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_ithaca37",
+  "fg": "ithaca37_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_knife_cleaver",
+  "fg": "knife_cleaver_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_knife_huge",
+  "fg": "knife_huge_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_knife_hunting",
+  "fg": "knife_hunting_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_knife_large",
+  "fg": "knife_large_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_knife_small",
+  "fg": "knife_small_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_ksg25_aux_shotgun",
+  "fg": "ksg25_aux_shotgun_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_louverture",
+  "fg": "louverture_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_m203",
+  "fg": "m203_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_m26_mass",
+  "fg": "m26_mass_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_m26_mass_standalone",
+  "fg": "m26_mass_standalone_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_m320_mod",
+  "fg": "m320_mod_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_makeshift_crutches",
+  "fg": "makeshift_crutches_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_marlin60",
+  "fg": "marlin60_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_masterkey",
+  "fg": "masterkey_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_migo_bio_gun",
+  "fg": "migo_bio_gun_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_military_explosive_bomb",
+  "fg": "military_explosive_bomb_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_military_explosive_bomb_act",
+  "fg": "military_explosive_bomb_act_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_military_explosive_full_barrel_bomb",
+  "fg": "military_explosive_full_barrel_bomb_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_military_explosive_full_barrel_bomb_act",
+  "fg": "military_explosive_full_barrel_bomb_act_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_military_explosive_half_barrel_bomb",
+  "fg": "military_explosive_half_barrel_bomb_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_military_explosive_half_barrel_bomb_act",
+  "fg": "military_explosive_half_barrel_bomb_act_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_mininuke",
+  "fg": "mininuke_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_mininuke_act",
+  "fg": "mininuke_act_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_molotov",
+  "fg": "molotov_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_molotov_lit",
+  "fg": "molotov_lit_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_mut_longpull",
+  "fg": "mut_longpull_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_mut_quills",
+  "fg": "mut_quills_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_nether_huntsman_arm",
+  "fg": "nether_huntsman_arm_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_office_letter_opener",
+  "fg": "office_letter_opener_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_pseudo_m203",
+  "fg": "pseudo_m203_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_recon_mech_laser",
+  "fg": "recon_mech_laser_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_remington_1100",
+  "fg": "remington_1100_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_rm121aux",
+  "fg": "rm121aux_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_rough_rider_pistol",
+  "fg": "rough_rider_pistol_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_rough_rider_pistol_9",
+  "fg": "rough_rider_pistol_9_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_scar_16s",
+  "fg": "scar_16s_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_slingshot",
+  "fg": "slingshot_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_small_homemade_grenade",
+  "fg": "small_homemade_grenade_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_small_homemade_grenade_act",
+  "fg": "small_homemade_grenade_act_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_sr22",
+  "fg": "sr22_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_sw617",
+  "fg": "sw617_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_tear_gas_payload",
+  "fg": "tear_gas_payload_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_tear_gas_payload_act",
+  "fg": "tear_gas_payload_act_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_tool_rocket_candy",
+  "fg": "tool_rocket_candy_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_tool_rocket_candy_act",
+  "fg": "tool_rocket_candy_act_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_u_shotgun",
+  "fg": "u_shotgun_wielded"
+ },
+ {
+  "id": "overlay_male_wielded_weighted_dart",
+  "fg": "weighted_dart_wielded"
+ }
+]

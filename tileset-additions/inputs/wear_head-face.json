@@ -1,0 +1,5276 @@
+[
+ {
+  "sid": "advanced_gpnvg",
+  "name": "panoramic night vision goggles",
+  "color": "dark_gray",
+  "looks_like": null,
+  "description": "Advanced GPNVG with four image intensifier tubes, allowing for a large field of view at night, designed to be mounted on a compatible helmet.  Currently raised up and out of the way.",
+  "category": "armor",
+  "materials": [
+   "plastic",
+   "steel",
+   "glass"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "eyes"
+    ],
+    "coverage": 10,
+    "encumbrance_min": 0,
+    "encumbrance_max": 0,
+    "material_thickness": 1.0
+   },
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 80,
+    "encumbrance_min": 12,
+    "encumbrance_max": 12,
+    "material_thickness": 1.0
+   }
+  ],
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "advanced_gpnvg_on",
+  "name": "panoramic night vision goggles (on)",
+  "color": "dark_gray",
+  "looks_like": null,
+  "description": "Advanced GPNVG with four image intensifier tubes, allowing for a large field of view at night, designed to be mounted on a compatible helmet.  It is turned on, and continually draining batteries.  Use it to turn it off.",
+  "category": "armor",
+  "materials": [
+   "plastic",
+   "steel",
+   "glass"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "eyes"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 15,
+    "encumbrance_max": 15,
+    "material_thickness": 1.0
+   },
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 80,
+    "encumbrance_min": 3,
+    "encumbrance_max": 3,
+    "material_thickness": 1.0
+   }
+  ],
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "alexandrite_dental_grill",
+  "name": "alexandrite dental grill",
+  "color": "green",
+  "looks_like": "gold_dental_grill",
+  "description": "Fake teeth inlaid with alexandrites, worn over the teeth.  It looks very shiny.",
+  "category": null,
+  "materials": null,
+  "armor": [
+   {
+    "covers": [
+     "mouth"
+    ],
+    "encumbrance_min": 10,
+    "encumbrance_max": 10
+   }
+  ],
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "amethyst_dental_grill",
+  "name": "amethyst dental grill",
+  "color": "blue",
+  "looks_like": "gold_dental_grill",
+  "description": "Fake teeth inlaid with amethysts, worn over the teeth.  It looks very shiny.",
+  "category": null,
+  "materials": null,
+  "armor": [
+   {
+    "covers": [
+     "mouth"
+    ],
+    "encumbrance_min": 10,
+    "encumbrance_max": 10
+   }
+  ],
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "aquamarine_dental_grill",
+  "name": "aquamarine dental grill",
+  "color": "cyan",
+  "looks_like": "gold_dental_grill",
+  "description": "Fake teeth inlaid with aquamarines, worn over the teeth.  It looks very shiny.",
+  "category": null,
+  "materials": null,
+  "armor": [
+   {
+    "covers": [
+     "mouth"
+    ],
+    "encumbrance_min": 10,
+    "encumbrance_max": 10
+   }
+  ],
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "armor_bio_eyes",
+  "name": "protective lenses",
+  "color": "dark_gray",
+  "looks_like": null,
+  "description": "Highly protective lenses which seal off your eyes from danger, routing your tear ducts to your mouth.",
+  "category": "armor",
+  "materials": [
+   "plastic",
+   "lvl4ballisticglass"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "eyes"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 1,
+    "encumbrance_max": 1,
+    "material_thickness": 1.5,
+    "materials": [
+     [
+      "plastic",
+      100,
+      0.5
+     ],
+     [
+      "lvl4ballisticglass",
+      100,
+      1.0
+     ]
+    ]
+   }
+  ],
+  "warmth": 0,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "armor_star_samurai_mask",
+  "name": "filtering menpo",
+  "color": "dark_gray",
+  "looks_like": null,
+  "description": "A sealed mask with strange filtering components on the front turned up in the shape of horns.  Inscriptions mark the glass of the lenses creating spiral patterns that blur the vision.",
+  "category": "armor",
+  "materials": [
+   "monolith"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "eyes"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 10,
+    "encumbrance_max": 10,
+    "material_thickness": 2.0
+   },
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 30,
+    "encumbrance_max": 30,
+    "material_thickness": 2.0
+   }
+  ],
+  "warmth": 20,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "art_mask",
+  "name": "ancient stone mask",
+  "color": "green",
+  "looks_like": null,
+  "description": "A sinister mask made of a smooth green stone.  It is the only one of its kind.\nIt may have unknown powers; try activating them.",
+  "category": "armor",
+  "materials": [
+   "stone"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "eyes",
+     "mouth"
+    ],
+    "coverage": 95,
+    "encumbrance_min": 10,
+    "encumbrance_max": 10,
+    "material_thickness": 0.2
+   }
+  ],
+  "warmth": 5,
+  "flags": [],
+  "ground_fg": "art_mask"
+ },
+ {
+  "sid": "attachable_ear_muffs",
+  "name": "attachable ear muffs",
+  "color": "yellow",
+  "looks_like": null,
+  "description": "A pair of ear muffs attachable to a hard hat or helmet to reduce noise exposures to safe levels.  Activate to put ear muffs into a working position, blocking most sounds.",
+  "category": "armor",
+  "materials": [
+   "thermo_resin",
+   "cotton"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 100,
+    "material_thickness": 1.0
+   }
+  ],
+  "warmth": 8,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "attachable_ear_muffs_on",
+  "name": "attachable ear muffs (on)",
+  "color": "yellow",
+  "looks_like": null,
+  "description": "A pair of ear muffs attachable to a hard hat or helmet to reduce noise exposures to safe levels.  Activate to put ear muffs into a standby position, letting you clearly hear again.",
+  "category": "armor",
+  "materials": [
+   "thermo_resin",
+   "cotton"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 100,
+    "material_thickness": 1.0
+   }
+  ],
+  "warmth": 8,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "ballistic_mandible_guard",
+  "name": "ballistic mandible guard",
+  "color": "dark_gray",
+  "looks_like": null,
+  "description": "A ballistic jaw guard designed to be attached on a military helmet, but easily adjustable to helmets with any kind of rail system installed.",
+  "category": "armor",
+  "materials": [
+   "thermo_resin"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 12,
+    "encumbrance_max": 12,
+    "material_thickness": 1.0
+   }
+  ],
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "blue_topaz_dental_grill",
+  "name": "blue topaz dental grill",
+  "color": "light_blue",
+  "looks_like": "gold_dental_grill",
+  "description": "Fake teeth inlaid with blue topaz, worn over the teeth.  It looks very shiny.",
+  "category": null,
+  "materials": null,
+  "armor": [
+   {
+    "covers": [
+     "mouth"
+    ],
+    "encumbrance_min": 10,
+    "encumbrance_max": 10
+   }
+  ],
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "bostonchan_wig",
+  "name": "Boston-Chan wig",
+  "color": "blue",
+  "looks_like": null,
+  "description": "A long blue hair wig for the Boston-Chan costume.",
+  "category": null,
+  "materials": [
+   "cotton"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 60,
+    "encumbrance_min": 5,
+    "encumbrance_max": 5,
+    "material_thickness": 0.2
+   }
+  ],
+  "warmth": 10,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "ch_chainmail_face",
+  "name": "hardened steel chainmail partial aventail",
+  "color": "light_red",
+  "looks_like": null,
+  "description": "A wide chainmail ring designed to attach to a cap helmet, hanging down to extend protection to the face and neck.",
+  "category": "armor",
+  "materials": [
+   "ch_steel_chain"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 90,
+    "encumbrance_min": 5,
+    "encumbrance_max": 5,
+    "materials": [
+     [
+      "lc_steel_chain",
+      100,
+      1.2
+     ]
+    ]
+   },
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 5,
+    "encumbrance_max": 5,
+    "materials": [
+     [
+      "lc_steel_chain",
+      100,
+      1.2
+     ]
+    ]
+   }
+  ],
+  "warmth": 3,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "ch_steel_facemask",
+  "name": "hardened steel armored face mask",
+  "color": "light_red",
+  "looks_like": null,
+  "description": "A metal face mask designed to attach to a cap helmet to protect the lower half.  This one is made of hardened steel with fancy gold inlays, who says armor can't be stylish!",
+  "category": "armor",
+  "materials": [
+   "ch_steel",
+   "gold"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 7,
+    "encumbrance_max": 7,
+    "materials": [
+     [
+      "ch_steel",
+      100,
+      1.2
+     ],
+     [
+      "gold",
+      25,
+      0.1
+     ]
+    ]
+   },
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 7,
+    "encumbrance_max": 7,
+    "materials": [
+     [
+      "ch_steel",
+      100,
+      1.2
+     ],
+     [
+      "gold",
+      25,
+      0.1
+     ]
+    ]
+   }
+  ],
+  "warmth": 3,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "citrine_dental_grill",
+  "name": "citrine dental grill",
+  "color": "yellow",
+  "looks_like": "gold_dental_grill",
+  "description": "Fake teeth inlaid with citrines, worn over the teeth.  It looks very shiny.",
+  "category": null,
+  "materials": null,
+  "armor": [
+   {
+    "covers": [
+     "mouth"
+    ],
+    "encumbrance_min": 10,
+    "encumbrance_max": 10
+   }
+  ],
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "combat_exoskeleton_armor_head_heavy",
+  "name": "heavy combat exoskeleton head armor",
+  "color": null,
+  "looks_like": null,
+  "description": "Put the tank in tank suit with this 6mm thick exoskeleton armor, it even feels like wearing a real tank, you should stay wary of anti-material rounds though.",
+  "category": "armor",
+  "materials": null,
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 8,
+    "encumbrance_max": 8,
+    "layers": [
+     "OUTER"
+    ],
+    "materials": [
+     [
+      "nylon",
+      5,
+      1.0
+     ],
+     [
+      "plastic_pad",
+      100,
+      2.0
+     ],
+     [
+      "kevlar_layered",
+      100,
+      4.4
+     ],
+     [
+      "qt_steel",
+      95,
+      6.0
+     ]
+    ]
+   },
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 0,
+    "encumbrance_max": 0,
+    "layers": [
+     "OUTER"
+    ],
+    "materials": [
+     [
+      "plastic_pad",
+      100,
+      2.0
+     ],
+     [
+      "kevlar_layered",
+      100,
+      4.4
+     ],
+     [
+      "qt_steel",
+      100,
+      6.0
+     ]
+    ]
+   },
+   {
+    "covers": [
+     "eyes"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 0,
+    "encumbrance_max": 0,
+    "layers": [
+     "OUTER"
+    ],
+    "materials": [
+     [
+      "lvl4ballisticglass",
+      100,
+      2.0
+     ]
+    ]
+   }
+  ],
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "combat_exoskeleton_armor_head_heavy_reinforced",
+  "name": "reinforced heavy combat exoskeleton head armor",
+  "color": null,
+  "looks_like": null,
+  "description": "Put the tank in tank suit with this 6mm thick exoskeleton armor, it even feels like wearing a real tank, you should stay wary of anti-material rounds though.  This armor has been reinforced with chainmail to fill its gaps.",
+  "category": "armor",
+  "materials": null,
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 12,
+    "encumbrance_max": 12,
+    "layers": [
+     "OUTER"
+    ],
+    "materials": [
+     [
+      "nylon",
+      5,
+      1.0
+     ],
+     [
+      "plastic_pad",
+      100,
+      2.0
+     ],
+     [
+      "kevlar_layered",
+      100,
+      4.4
+     ],
+     [
+      "qt_steel_chain",
+      100,
+      1.2
+     ],
+     [
+      "qt_steel",
+      95,
+      4.8
+     ]
+    ]
+   },
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 0,
+    "encumbrance_max": 0,
+    "layers": [
+     "OUTER"
+    ],
+    "materials": [
+     [
+      "plastic_pad",
+      100,
+      2.0
+     ],
+     [
+      "kevlar_layered",
+      100,
+      4.4
+     ],
+     [
+      "qt_steel",
+      100,
+      6.0
+     ]
+    ]
+   },
+   {
+    "covers": [
+     "eyes"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 0,
+    "encumbrance_max": 0,
+    "layers": [
+     "OUTER"
+    ],
+    "materials": [
+     [
+      "lvl4ballisticglass",
+      100,
+      2.0
+     ]
+    ]
+   }
+  ],
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "combat_exoskeleton_armor_head_light",
+  "name": "light combat exoskeleton head armor",
+  "color": null,
+  "looks_like": null,
+  "description": "This 2mm thick exoskeleton armor was designed when the testing of heavier versions concluded that mobility is actually the most important attribute on the battlefield, especially when you can still brush off small caliber rounds.",
+  "category": "armor",
+  "materials": null,
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 4,
+    "encumbrance_max": 4,
+    "layers": [
+     "OUTER"
+    ],
+    "materials": [
+     [
+      "nylon",
+      5,
+      1.0
+     ],
+     [
+      "plastic_pad",
+      100,
+      2.0
+     ],
+     [
+      "kevlar_layered",
+      100,
+      4.4
+     ],
+     [
+      "qt_steel",
+      95,
+      2.0
+     ]
+    ]
+   },
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 0,
+    "encumbrance_max": 0,
+    "layers": [
+     "OUTER"
+    ],
+    "materials": [
+     [
+      "plastic_pad",
+      100,
+      2.0
+     ],
+     [
+      "kevlar_layered",
+      100,
+      4.4
+     ],
+     [
+      "qt_steel",
+      100,
+      2.0
+     ]
+    ]
+   },
+   {
+    "covers": [
+     "eyes"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 0,
+    "encumbrance_max": 0,
+    "layers": [
+     "OUTER"
+    ],
+    "materials": [
+     [
+      "lvl4ballisticglass",
+      100,
+      2.0
+     ]
+    ]
+   }
+  ],
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "combat_exoskeleton_armor_head_light_reinforced",
+  "name": "reinforced light combat exoskeleton head armor",
+  "color": null,
+  "looks_like": null,
+  "description": "This 2mm thick exoskeleton armor was designed when the testing of heavier versions concluded that mobility is actually the most important attribute on the battlefield, especially when you can still brush off small caliber rounds.  This armor has been reinforced with chainmail to fill its gaps.",
+  "category": "armor",
+  "materials": null,
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 8,
+    "encumbrance_max": 8,
+    "layers": [
+     "OUTER"
+    ],
+    "materials": [
+     [
+      "nylon",
+      5,
+      1.0
+     ],
+     [
+      "plastic_pad",
+      100,
+      2.0
+     ],
+     [
+      "kevlar_layered",
+      100,
+      4.4
+     ],
+     [
+      "qt_steel_chain",
+      100,
+      1.2
+     ],
+     [
+      "qt_steel",
+      95,
+      0.8
+     ]
+    ]
+   },
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 0,
+    "encumbrance_max": 0,
+    "layers": [
+     "OUTER"
+    ],
+    "materials": [
+     [
+      "plastic_pad",
+      100,
+      2.0
+     ],
+     [
+      "kevlar_layered",
+      100,
+      4.4
+     ],
+     [
+      "qt_steel",
+      100,
+      2.0
+     ]
+    ]
+   },
+   {
+    "covers": [
+     "eyes"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 0,
+    "encumbrance_max": 0,
+    "layers": [
+     "OUTER"
+    ],
+    "materials": [
+     [
+      "lvl4ballisticglass",
+      100,
+      2.0
+     ]
+    ]
+   }
+  ],
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "combat_exoskeleton_armor_head_medium",
+  "name": "medium combat exoskeleton head armor",
+  "color": null,
+  "looks_like": null,
+  "description": "This 4mm thick exoskeleton armor will allow you to withstand a lead storm while also giving you the mobility to escape it, if the hail ends up being made of heavier calibers than standard rifle rounds.",
+  "category": "armor",
+  "materials": null,
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 6,
+    "encumbrance_max": 6,
+    "layers": [
+     "OUTER"
+    ],
+    "materials": [
+     [
+      "nylon",
+      5,
+      1.0
+     ],
+     [
+      "plastic_pad",
+      100,
+      2.0
+     ],
+     [
+      "kevlar_layered",
+      100,
+      4.4
+     ],
+     [
+      "qt_steel",
+      95,
+      4.0
+     ]
+    ]
+   },
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 0,
+    "encumbrance_max": 0,
+    "layers": [
+     "OUTER"
+    ],
+    "materials": [
+     [
+      "plastic_pad",
+      100,
+      2.0
+     ],
+     [
+      "kevlar_layered",
+      100,
+      4.4
+     ],
+     [
+      "qt_steel",
+      100,
+      4.0
+     ]
+    ]
+   },
+   {
+    "covers": [
+     "eyes"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 0,
+    "encumbrance_max": 0,
+    "layers": [
+     "OUTER"
+    ],
+    "materials": [
+     [
+      "lvl4ballisticglass",
+      100,
+      2.0
+     ]
+    ]
+   }
+  ],
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "combat_exoskeleton_armor_head_medium_reinforced",
+  "name": "reinforced medium combat exoskeleton head armor",
+  "color": null,
+  "looks_like": null,
+  "description": "This 4mm thick exoskeleton armor will allow you to withstand a lead storm while also giving you the mobility to escape it, if the hail ends up being made of heavier calibers than standard rifle rounds.  This armor has been reinforced with chainmail to fill its gaps.",
+  "category": "armor",
+  "materials": null,
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 10,
+    "encumbrance_max": 10,
+    "layers": [
+     "OUTER"
+    ],
+    "materials": [
+     [
+      "nylon",
+      5,
+      1.0
+     ],
+     [
+      "plastic_pad",
+      100,
+      2.0
+     ],
+     [
+      "kevlar_layered",
+      100,
+      4.4
+     ],
+     [
+      "qt_steel_chain",
+      100,
+      1.2
+     ],
+     [
+      "qt_steel",
+      95,
+      2.8
+     ]
+    ]
+   },
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 0,
+    "encumbrance_max": 0,
+    "layers": [
+     "OUTER"
+    ],
+    "materials": [
+     [
+      "plastic_pad",
+      100,
+      2.0
+     ],
+     [
+      "kevlar_layered",
+      100,
+      4.4
+     ],
+     [
+      "qt_steel",
+      100,
+      4.0
+     ]
+    ]
+   },
+   {
+    "covers": [
+     "eyes"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 0,
+    "encumbrance_max": 0,
+    "layers": [
+     "OUTER"
+    ],
+    "materials": [
+     [
+      "lvl4ballisticglass",
+      100,
+      2.0
+     ]
+    ]
+   }
+  ],
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "combo_cover",
+  "name": "combo cover",
+  "color": "white",
+  "looks_like": null,
+  "description": "A military officer's combo cover, or peaked cap.  It conveys an air of authority, while keeping the sun out of your eyes.",
+  "category": "clothing",
+  "materials": [
+   "cotton"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 80,
+    "encumbrance_min": 10,
+    "encumbrance_max": 10,
+    "material_thickness": 0.5
+   }
+  ],
+  "warmth": 7,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "counterweight_pouch",
+  "name": "counterweight pouch",
+  "color": "green",
+  "looks_like": null,
+  "description": "A counterweight pouch attachable to the back of a hard hat or helmet to balance the weight on your head.  You can store batteries or some other very small items in it.",
+  "category": "armor",
+  "materials": [
+   "nylon"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 10,
+    "material_thickness": 0.1
+   }
+  ],
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "diamond_dental_grill",
+  "name": "diamond dental grill",
+  "color": "yellow",
+  "looks_like": "gold_dental_grill",
+  "description": "Fake teeth inlaid with diamonds, worn over the teeth.  Fits horribly, but looks very shiny.  For that high-class gangsta rap look.",
+  "category": null,
+  "materials": [
+   "gold"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "mouth"
+    ],
+    "encumbrance_min": 10,
+    "encumbrance_max": 10
+   }
+  ],
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "divemask_full_modular",
+  "name": "modular full-face diving mask",
+  "color": "dark_gray",
+  "looks_like": "mask_h20survivor",
+  "description": "A high-end modular full-face diving mask that covers the face and eyes.  Can be equipped with proprietary adapters for scuba tanks or rebreather cartridges to protect from drowning and other dangers.",
+  "category": null,
+  "materials": [
+   "plastic",
+   "rubber",
+   "thermo_resin"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "eyes"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 10,
+    "encumbrance_max": 10,
+    "materials": [
+     [
+      "rubber",
+      20,
+      1.0
+     ],
+     [
+      "plastic",
+      100,
+      3.0
+     ],
+     [
+      "thermo_resin",
+      25,
+      3.0
+     ]
+    ]
+   },
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 100,
+    "materials": [
+     [
+      "rubber",
+      100,
+      3.0
+     ],
+     [
+      "thermo_resin",
+      40,
+      3.0
+     ]
+    ]
+   },
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 10,
+    "encumbrance_max": 10,
+    "materials": [
+     [
+      "rubber",
+      100,
+      2.0
+     ],
+     [
+      "thermo_resin",
+      50,
+      3.0
+     ]
+    ]
+   }
+  ],
+  "warmth": 10,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "divemask_full_scuba_notready",
+  "name": "full-face diving mask",
+  "color": "blue",
+  "looks_like": "mask_h20survivor",
+  "description": "A full-face diving mask that covers the face and eyes.  Can be equipped with any common scuba regulator to protect from drowning and other dangers, though the process needs some time and knowledge.",
+  "category": null,
+  "materials": [
+   "plastic",
+   "rubber",
+   "thermo_resin"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "eyes"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 10,
+    "encumbrance_max": 10,
+    "materials": [
+     [
+      "rubber",
+      20,
+      1.0
+     ],
+     [
+      "plastic",
+      100,
+      3.0
+     ],
+     [
+      "thermo_resin",
+      20,
+      2.0
+     ]
+    ]
+   },
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 10,
+    "encumbrance_max": 10,
+    "materials": [
+     [
+      "rubber",
+      100,
+      3.0
+     ],
+     [
+      "plastic",
+      20,
+      2.0
+     ]
+    ]
+   }
+  ],
+  "warmth": 10,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "drinking_hat",
+  "name": "drinking hat",
+  "color": "blue",
+  "looks_like": null,
+  "description": "An improvised harness that can be worn over other headgear or by itself, made from two small liquid containers, a rubber hose, a bundle of steel wire, and some cordage.  A convenient and simple device for hands-free drinking, though it's not watertight and would spill if you put it into your backpack.",
+  "category": "clothing",
+  "materials": [
+   "cotton",
+   "plastic"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 60,
+    "material_thickness": 0.2
+   }
+  ],
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "emerald_dental_grill",
+  "name": "emerald dental grill",
+  "color": "green",
+  "looks_like": "gold_dental_grill",
+  "description": "Fake teeth inlaid with emeralds, worn over the teeth.  It looks very shiny.",
+  "category": null,
+  "materials": null,
+  "armor": [
+   {
+    "covers": [
+     "mouth"
+    ],
+    "encumbrance_min": 10,
+    "encumbrance_max": 10
+   }
+  ],
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "enhanced_nvg",
+  "name": "enhanced night vision goggles",
+  "color": "dark_gray",
+  "looks_like": null,
+  "description": "New and rare high-resolution thermal NVG device, designed to be mounted on a compatible helmet.  Lets you see in the dark, and detects heat signatures emitted by (un)living organisms.  Currently raised up and out of the way.",
+  "category": "armor",
+  "materials": [
+   "plastic",
+   "steel",
+   "glass"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "eyes"
+    ],
+    "coverage": 10,
+    "encumbrance_min": 0,
+    "encumbrance_max": 0,
+    "material_thickness": 1.0
+   },
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 70,
+    "encumbrance_min": 10,
+    "encumbrance_max": 10,
+    "material_thickness": 1.0
+   }
+  ],
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "enhanced_nvg_on",
+  "name": "enhanced night vision goggles (on)",
+  "color": "dark_gray",
+  "looks_like": null,
+  "description": "New and rare high-resolution thermal NVG device, designed to be mounted on a compatible helmet.  Lets you see in the dark, and detects heat signatures emitted by (un)living organisms.  It is turned on, and continually draining batteries.  Use it to turn it off.",
+  "category": "armor",
+  "materials": [
+   "plastic",
+   "steel",
+   "glass"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "eyes"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 10,
+    "encumbrance_max": 10,
+    "material_thickness": 1.0
+   },
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 80,
+    "encumbrance_min": 3,
+    "encumbrance_max": 3,
+    "material_thickness": 1.0
+   }
+  ],
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "face_shield",
+  "name": "face shield",
+  "color": "light_blue",
+  "looks_like": null,
+  "description": "A thermoplastic face shield with a mounting bracket intended to be attached over a hard hat or helmet.",
+  "category": "armor",
+  "materials": [
+   "thermo_resin"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "eyes",
+     "mouth"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 4,
+    "encumbrance_max": 4,
+    "material_thickness": 1.5
+   }
+  ],
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "face_shield_eod",
+  "name": "EOD face shield",
+  "color": "light_gray",
+  "looks_like": null,
+  "description": "A thick polycarbonate and plexiglass face shield with a mounting bracket intended to be attached to a ballistic helmet for protection from blast and fragmentation in 'non-permissive environments'.",
+  "category": "armor",
+  "materials": [
+   "thermo_resin"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "eyes",
+     "mouth"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 14,
+    "encumbrance_max": 14,
+    "material_thickness": 4.5
+   }
+  ],
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "face_shield_plastic",
+  "name": "plastic face shield",
+  "color": "light_blue",
+  "looks_like": null,
+  "description": "A plastic face shield with a mounting bracket intended to be attached over a hard hat or helmet.  It doesn't protects you as much as one made from thermoplastic, but it's cheaper and more common.",
+  "category": "armor",
+  "materials": [
+   "plastic"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "eyes",
+     "mouth"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 4,
+    "encumbrance_max": 4,
+    "material_thickness": 1.0
+   }
+  ],
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "garnet_dental_grill",
+  "name": "garnet dental grill",
+  "color": "red",
+  "looks_like": "gold_dental_grill",
+  "description": "Fake teeth inlaid with garnets, worn over the teeth.  It looks very shiny.",
+  "category": null,
+  "materials": null,
+  "armor": [
+   {
+    "covers": [
+     "mouth"
+    ],
+    "encumbrance_min": 10,
+    "encumbrance_max": 10
+   }
+  ],
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "goggles_ir",
+  "name": "pair of infrared goggles",
+  "color": "dark_gray",
+  "looks_like": null,
+  "description": "A pair of battery-powered goggles that grant infrared vision, allowing you to see warm-blooded creatures in the dark.  Use it to turn them on.",
+  "category": "clothing",
+  "materials": [
+   "plastic",
+   "steel"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "eyes"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 40,
+    "encumbrance_max": 40,
+    "material_thickness": 2.0
+   }
+  ],
+  "warmth": 10,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "goggles_ir_on",
+  "name": "pair of infrared goggles (on)",
+  "color": "dark_gray",
+  "looks_like": null,
+  "description": "A pair of battery-powered goggles that grant infrared vision, allowing you to see warm-blooded creatures in the dark.  Use it to turn them off.",
+  "category": "clothing",
+  "materials": [
+   "plastic",
+   "steel"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "eyes"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 20,
+    "encumbrance_max": 20,
+    "material_thickness": 2.0
+   }
+  ],
+  "warmth": 15,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "goggles_nv",
+  "name": "pair of light amp goggles",
+  "color": "dark_gray",
+  "looks_like": null,
+  "description": "A pair of battery-powered goggles that use a infrared LED in conjunction with a IR camera, allowing you to see in the dark.  Use it to turn them on.",
+  "category": "clothing",
+  "materials": [
+   "plastic",
+   "steel"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "eyes"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 40,
+    "encumbrance_max": 40,
+    "material_thickness": 2.0
+   }
+  ],
+  "warmth": 10,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "goggles_nv_on",
+  "name": "pair of light amp goggles (on)",
+  "color": "dark_gray",
+  "looks_like": null,
+  "description": "A pair of battery-powered goggles that use a infrared LED in conjunction with a IR camera, allowing you to see in the dark.  It is turned on, and continually draining batteries.  Use it to turn them off.",
+  "category": "clothing",
+  "materials": [
+   "plastic",
+   "steel"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "eyes"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 20,
+    "encumbrance_max": 20,
+    "material_thickness": 2.0
+   }
+  ],
+  "warmth": 15,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "gold_dental_grill",
+  "name": "gold dental grill",
+  "color": "yellow",
+  "looks_like": null,
+  "description": "Fake golden teeth, worn over the teeth.  Fits horribly, but looks very shiny.",
+  "category": null,
+  "materials": [
+   "gold"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "mouth"
+    ]
+   }
+  ],
+  "warmth": null,
+  "flags": [],
+  "ground_fg": "gold_dental_grill"
+ },
+ {
+  "sid": "hc_chainmail_face",
+  "name": "high steel chainmail partial aventail",
+  "color": "light_red",
+  "looks_like": null,
+  "description": "A wide chainmail ring designed to attach to a cap helmet, hanging down to extend protection to the face and neck.",
+  "category": "armor",
+  "materials": [
+   "lc_steel_chain"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 90,
+    "encumbrance_min": 5,
+    "encumbrance_max": 5,
+    "materials": [
+     [
+      "lc_steel_chain",
+      100,
+      1.2
+     ]
+    ]
+   },
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 5,
+    "encumbrance_max": 5,
+    "materials": [
+     [
+      "lc_steel_chain",
+      100,
+      1.2
+     ]
+    ]
+   }
+  ],
+  "warmth": 3,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "hc_steel_facemask",
+  "name": "high steel armored face mask",
+  "color": "light_red",
+  "looks_like": null,
+  "description": "A metal face mask designed to attach to a cap helmet to protect the lower half.  This one is made of high steel, and you've got it with a fancy mustache and everything.",
+  "category": "armor",
+  "materials": [
+   "lc_steel"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 7,
+    "encumbrance_max": 7,
+    "materials": [
+     [
+      "lc_steel",
+      100,
+      1.2
+     ]
+    ]
+   },
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 7,
+    "encumbrance_max": 7,
+    "materials": [
+     [
+      "lc_steel",
+      100,
+      1.2
+     ]
+    ]
+   }
+  ],
+  "warmth": 3,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "helmet_skull",
+  "name": "wolf skull helmet",
+  "color": "dark_gray",
+  "looks_like": null,
+  "description": "The top part of a large wolf skull, equipped with leather straps to secure it on your head.  Every inch of the skull has been carved with a maze of fine, intertwined symbols that make your eyes water.",
+  "category": null,
+  "materials": [
+   "leather",
+   "bone"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 100,
+    "material_thickness": 3.0
+   },
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 60,
+    "material_thickness": 3.0
+   }
+  ],
+  "warmth": null,
+  "flags": [],
+  "ground_fg": "helmet_skull"
+ },
+ {
+  "sid": "insert_vision_correction",
+  "name": "vision correction assembly",
+  "color": "light_gray",
+  "looks_like": null,
+  "description": "A detachable frame of prescription lenses intended for installation behind a panoramic gas mask's visor, providing an alternative vision-correcting solution to users with inherent eye issues rather than contact lenses.",
+  "category": "armor",
+  "materials": null,
+  "armor": [
+   {
+    "covers": [
+     "eyes"
+    ],
+    "coverage": 75,
+    "encumbrance_min": 0,
+    "encumbrance_max": 0,
+    "material_thickness": 3.0,
+    "materials": [
+     [
+      "glass",
+      100,
+      3.0
+     ]
+    ]
+   }
+  ],
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "integrated_fangs",
+  "name": "fangs",
+  "color": "white",
+  "looks_like": null,
+  "description": "A pair of fangs sharp and sturdy enough to use in combat.",
+  "category": "armor",
+  "materials": [
+   "bone"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 0,
+    "encumbrance_max": 0,
+    "materials": [
+     [
+      "bone",
+      100,
+      3.2
+     ]
+    ]
+   }
+  ],
+  "warmth": 5,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "integrated_fangs_spider",
+  "name": "folding fangs",
+  "color": "brown",
+  "looks_like": null,
+  "description": "Your fangs have properly developed, and are prepared for the kill.",
+  "category": "armor",
+  "materials": [
+   "sclerotin"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 40,
+    "encumbrance_min": 5,
+    "encumbrance_max": 5,
+    "materials": [
+     [
+      "sclerotin",
+      100,
+      3.0
+     ]
+    ]
+   }
+  ],
+  "warmth": 2,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "integrated_lynx_fur",
+  "name": "lynx fur",
+  "color": "brown",
+  "looks_like": null,
+  "description": "A pile of fur around the neck, protecting from foes that go for the throat.",
+  "category": "armor",
+  "materials": [
+   "mut_fur"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 1,
+    "encumbrance_max": 1,
+    "materials": [
+     [
+      "mut_fur",
+      100,
+      4.0
+     ]
+    ]
+   }
+  ],
+  "warmth": 7,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "integrated_mandibles",
+  "name": "mandibles",
+  "color": "dark_gray",
+  "looks_like": null,
+  "description": "These are much better than puny human mouthparts.",
+  "category": "armor",
+  "materials": [
+   "chitin"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 40,
+    "encumbrance_min": 3,
+    "encumbrance_max": 3,
+    "materials": [
+     [
+      "chitin",
+      100,
+      3.0
+     ]
+    ]
+   }
+  ],
+  "warmth": 2,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "integrated_vampire_fangs",
+  "name": "vampire fangs",
+  "color": "white",
+  "looks_like": null,
+  "description": "A wicked pair of fangs, pointed and surgically sharp.",
+  "category": "armor",
+  "materials": [
+   "bone"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 0,
+    "encumbrance_max": 0,
+    "materials": [
+     [
+      "bone",
+      100,
+      3.2
+     ]
+    ]
+   }
+  ],
+  "warmth": 5,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "iotv_neck_plate",
+  "name": "ballistic collar",
+  "color": "dark_gray",
+  "looks_like": null,
+  "description": "Front and back nylon collar assemblies with soft armor inserts for neck protection.  Designed to be attached to heavy military body armor.",
+  "category": "armor",
+  "materials": [
+   "kevlar_layered",
+   "nylon"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 90,
+    "encumbrance_min": 0,
+    "encumbrance_max": 0,
+    "materials": [
+     [
+      "nylon",
+      100,
+      1.0
+     ],
+     [
+      "kevlar_layered",
+      100,
+      4.4
+     ]
+    ]
+   }
+  ],
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "kevlar_nape_protector",
+  "name": "Kevlar nape protector",
+  "color": "dark_gray",
+  "looks_like": null,
+  "description": "A custom-made Kevlar strengthened nape protector intended to be attached on a hard hat or helmet to protect your nape against cuts and slashing attacks.",
+  "category": "armor",
+  "materials": [
+   "cotton",
+   "kevlar"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 100,
+    "materials": [
+     [
+      "cotton",
+      100,
+      0.4
+     ],
+     [
+      "kevlar",
+      80,
+      1.5
+     ]
+    ]
+   }
+  ],
+  "warmth": 8,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "knit_scarf_headwrap",
+  "name": "knit scarf (headwrap)",
+  "color": "dark_gray",
+  "looks_like": null,
+  "description": "A long knitted cotton scarf, worn over the head and mouth for warmth.  Use it to wear it around your mouth.",
+  "category": "clothing",
+  "materials": [
+   "cotton"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "mouth",
+     "head"
+    ],
+    "coverage": 85,
+    "encumbrance_min": 3,
+    "encumbrance_max": 3,
+    "material_thickness": 1.0
+   }
+  ],
+  "warmth": 20,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "knit_scarf_loose",
+  "name": "knit scarf (loose)",
+  "color": "dark_gray",
+  "looks_like": null,
+  "description": "A long knitted cotton scarf, worn over the mouth for warmth.  Use it to wear it around your head if you get too cold.",
+  "category": "clothing",
+  "materials": [
+   "cotton"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 45,
+    "encumbrance_min": 2,
+    "encumbrance_max": 2,
+    "material_thickness": 1.0
+   }
+  ],
+  "warmth": 10,
+  "flags": [],
+  "ground_fg": "knit_scarf"
+ },
+ {
+  "sid": "lc_chainmail_face",
+  "name": "mild steel chainmail partial aventail",
+  "color": "light_red",
+  "looks_like": null,
+  "description": "A wide chainmail ring designed to attach to a cap helmet, hanging down to extend protection to the face and neck.",
+  "category": "armor",
+  "materials": [
+   "lc_steel_chain"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 90,
+    "encumbrance_min": 5,
+    "encumbrance_max": 5,
+    "materials": [
+     [
+      "lc_steel_chain",
+      100,
+      1.2
+     ]
+    ]
+   },
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 5,
+    "encumbrance_max": 5,
+    "materials": [
+     [
+      "lc_steel_chain",
+      100,
+      1.2
+     ]
+    ]
+   }
+  ],
+  "warmth": 3,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "lc_steel_facemask",
+  "name": "mild steel armored face mask",
+  "color": "light_red",
+  "looks_like": null,
+  "description": "A metal face mask designed to attach to a cap helmet to protect the lower half.  This is a crude, dull facsimile of the original masterpieces made of mild steel.",
+  "category": "armor",
+  "materials": [
+   "lc_steel"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 7,
+    "encumbrance_max": 7,
+    "materials": [
+     [
+      "lc_steel",
+      100,
+      1.2
+     ]
+    ]
+   },
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 7,
+    "encumbrance_max": 7,
+    "materials": [
+     [
+      "lc_steel",
+      100,
+      1.2
+     ]
+    ]
+   }
+  ],
+  "warmth": 3,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "long_knit_scarf_headwrap",
+  "name": "long knit scarf (headwrap)",
+  "color": "dark_gray",
+  "looks_like": null,
+  "description": "A really long knitted cotton scarf, worn over the head and mouth for warmth.  Use it to wear it around your mouth.",
+  "category": "clothing",
+  "materials": [
+   "cotton"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "mouth",
+     "head"
+    ],
+    "coverage": 85,
+    "encumbrance_min": 3,
+    "encumbrance_max": 3,
+    "material_thickness": 2.0
+   }
+  ],
+  "warmth": 20,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "long_knit_scarf_loose",
+  "name": "long knit scarf (loose)",
+  "color": "dark_gray",
+  "looks_like": null,
+  "description": "A really long knitted cotton scarf, worn over the mouth for warmth.  With the extra length, it's enough to handle nonstandard facial features and accommodate your hands too.  Use it to wear it tighter if you get too cold.",
+  "category": "clothing",
+  "materials": [
+   "cotton"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 45,
+    "encumbrance_min": 2,
+    "encumbrance_max": 2,
+    "material_thickness": 2.0
+   }
+  ],
+  "warmth": 10,
+  "flags": [],
+  "ground_fg": "long_knit_scarf"
+ },
+ {
+  "sid": "long_patchwork_scarf_headwrap",
+  "name": "long patchwork scarf (headwrap)",
+  "color": "light_gray",
+  "looks_like": null,
+  "description": "A very long light cloth scarf, worn over the head and mouth for warmth.  Use it to wear it around your mouth.",
+  "category": "clothing",
+  "materials": [
+   "cotton"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "mouth",
+     "head"
+    ],
+    "coverage": 85,
+    "encumbrance_min": 3,
+    "encumbrance_max": 3,
+    "material_thickness": 0.3
+   }
+  ],
+  "warmth": 20,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "long_patchwork_scarf_loose",
+  "name": "long patchwork scarf (loose)",
+  "color": "light_gray",
+  "looks_like": null,
+  "description": "A very long light cloth scarf, worn over the mouth for warmth.  With the extra length, it's enough to handle nonstandard facial features and accommodate your hands too.  Use it to wear it around your head if you get too cold.",
+  "category": "clothing",
+  "materials": [
+   "cotton"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 45,
+    "encumbrance_min": 2,
+    "encumbrance_max": 2,
+    "material_thickness": 0.3
+   }
+  ],
+  "warmth": 10,
+  "flags": [],
+  "ground_fg": "long_patchwork_scarf"
+ },
+ {
+  "sid": "mask_h20survivor",
+  "name": "survivor divemask",
+  "color": "dark_gray",
+  "looks_like": null,
+  "description": "A custom-built, armored rebreather mask that covers the face and eyes.  Provides excellent protection from harm as well providing breathing gas while underwater.  Use it to turn it on.",
+  "category": "armor",
+  "materials": [
+   "kevlar_layered",
+   "plastic"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "eyes"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 5,
+    "encumbrance_max": 5,
+    "materials": [
+     [
+      "plastic",
+      100,
+      3.0
+     ],
+     [
+      "neoprene",
+      25,
+      1.0
+     ]
+    ]
+   },
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 30,
+    "encumbrance_max": 30,
+    "materials": [
+     [
+      "kevlar_layered",
+      100,
+      1.1
+     ],
+     [
+      "plastic",
+      100,
+      1.0
+     ],
+     [
+      "aluminum",
+      75,
+      0.5
+     ],
+     [
+      "neoprene",
+      50,
+      1.0
+     ]
+    ]
+   }
+  ],
+  "warmth": 15,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "mask_h20survivor_on",
+  "name": "survivor divemask (on)",
+  "color": "dark_gray",
+  "looks_like": null,
+  "description": "A custom-built, armored rebreather mask that covers the face and eyes.  Provides excellent protection from harm as well providing breathing gas while underwater.  It is turned on, and continually consuming its filter.  Use it to turn it off.",
+  "category": "armor",
+  "materials": [
+   "kevlar_layered",
+   "plastic"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "eyes"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 5,
+    "encumbrance_max": 5,
+    "materials": [
+     [
+      "plastic",
+      100,
+      3.0
+     ],
+     [
+      "neoprene",
+      25,
+      1.0
+     ]
+    ]
+   },
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 30,
+    "encumbrance_max": 30,
+    "materials": [
+     [
+      "kevlar_layered",
+      100,
+      1.1
+     ],
+     [
+      "plastic",
+      100,
+      1.0
+     ],
+     [
+      "aluminum",
+      75,
+      0.5
+     ],
+     [
+      "neoprene",
+      50,
+      1.0
+     ]
+    ]
+   }
+  ],
+  "warmth": 15,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "mask_h20survivorxl",
+  "name": "survivor divemask",
+  "color": "dark_gray",
+  "looks_like": "mask_h20survivor",
+  "description": "A custom-built, armored rebreather mask that covers the face and eyes.  Provides excellent protection from harm as well providing breathing gas while underwater.  Use it to turn it on.",
+  "category": "armor",
+  "materials": [
+   "kevlar_layered",
+   "plastic"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "eyes"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 5,
+    "encumbrance_max": 5,
+    "materials": [
+     [
+      "plastic",
+      100,
+      3.0
+     ],
+     [
+      "neoprene",
+      25,
+      1.0
+     ]
+    ]
+   },
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 30,
+    "encumbrance_max": 30,
+    "materials": [
+     [
+      "kevlar_layered",
+      100,
+      1.1
+     ],
+     [
+      "plastic",
+      100,
+      1.0
+     ],
+     [
+      "aluminum",
+      75,
+      0.5
+     ],
+     [
+      "neoprene",
+      50,
+      1.0
+     ]
+    ]
+   }
+  ],
+  "warmth": 15,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "mask_h20survivorxl_on",
+  "name": "survivor divemask (on)",
+  "color": "dark_gray",
+  "looks_like": "mask_h20survivor",
+  "description": "A custom-built, armored rebreather mask that covers the face and eyes regardless of your state of mutation.  Provides excellent protection from harm as well providing breathing gas while underwater.  It is turned on, and continually consuming its filter.  Use it to turn it off.",
+  "category": "armor",
+  "materials": [
+   "kevlar_layered",
+   "plastic"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "eyes"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 5,
+    "encumbrance_max": 5,
+    "materials": [
+     [
+      "plastic",
+      100,
+      3.0
+     ],
+     [
+      "neoprene",
+      25,
+      1.0
+     ]
+    ]
+   },
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 30,
+    "encumbrance_max": 30,
+    "materials": [
+     [
+      "kevlar_layered",
+      100,
+      1.1
+     ],
+     [
+      "plastic",
+      100,
+      1.0
+     ],
+     [
+      "aluminum",
+      75,
+      0.5
+     ],
+     [
+      "neoprene",
+      50,
+      1.0
+     ]
+    ]
+   }
+  ],
+  "warmth": 15,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "mask_h20survivorxs",
+  "name": "survivor divemask",
+  "color": "dark_gray",
+  "looks_like": "mask_h20survivor",
+  "description": "A custom-built, armored rebreather mask that covers the face and eyes.  Provides excellent protection from harm as well providing breathing gas while underwater.  Use it to turn it on.",
+  "category": "armor",
+  "materials": [
+   "kevlar_layered",
+   "plastic"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "eyes"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 5,
+    "encumbrance_max": 5,
+    "materials": [
+     [
+      "plastic",
+      100,
+      3.0
+     ],
+     [
+      "neoprene",
+      25,
+      1.0
+     ]
+    ]
+   },
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 30,
+    "encumbrance_max": 30,
+    "materials": [
+     [
+      "kevlar_layered",
+      100,
+      1.1
+     ],
+     [
+      "plastic",
+      100,
+      1.0
+     ],
+     [
+      "aluminum",
+      75,
+      0.5
+     ],
+     [
+      "neoprene",
+      50,
+      1.0
+     ]
+    ]
+   }
+  ],
+  "warmth": 15,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "mask_h20survivorxs_on",
+  "name": "survivor divemask (on)",
+  "color": "dark_gray",
+  "looks_like": "mask_h20survivor",
+  "description": "A custom-built, armored rebreather mask that covers the face and eyes.  Provides excellent protection from harm as well providing breathing gas while underwater.  Use it to turn it on.",
+  "category": "armor",
+  "materials": [
+   "kevlar_layered",
+   "plastic"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "eyes"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 5,
+    "encumbrance_max": 5,
+    "materials": [
+     [
+      "plastic",
+      100,
+      3.0
+     ],
+     [
+      "neoprene",
+      25,
+      1.0
+     ]
+    ]
+   },
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 30,
+    "encumbrance_max": 30,
+    "materials": [
+     [
+      "kevlar_layered",
+      100,
+      1.1
+     ],
+     [
+      "plastic",
+      100,
+      1.0
+     ],
+     [
+      "aluminum",
+      75,
+      0.5
+     ],
+     [
+      "neoprene",
+      50,
+      1.0
+     ]
+    ]
+   }
+  ],
+  "warmth": 15,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "mask_plague",
+  "name": "plague mask",
+  "color": "brown",
+  "looks_like": null,
+  "description": "A beaked leather mask used by plague doctors.",
+  "category": "armor",
+  "materials": [
+   "leather"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "eyes",
+     "mouth"
+    ],
+    "coverage": 95,
+    "encumbrance_min": 10,
+    "encumbrance_max": 10,
+    "material_thickness": 0.6
+   }
+  ],
+  "warmth": 10,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "mc_chainmail_face",
+  "name": "medium steel chainmail partial aventail",
+  "color": "light_red",
+  "looks_like": null,
+  "description": "A wide chainmail ring designed to attach to a cap helmet, hanging down to extend protection to the face and neck.",
+  "category": "armor",
+  "materials": [
+   "lc_steel_chain"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 90,
+    "encumbrance_min": 5,
+    "encumbrance_max": 5,
+    "materials": [
+     [
+      "lc_steel_chain",
+      100,
+      1.2
+     ]
+    ]
+   },
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 5,
+    "encumbrance_max": 5,
+    "materials": [
+     [
+      "lc_steel_chain",
+      100,
+      1.2
+     ]
+    ]
+   }
+  ],
+  "warmth": 3,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "mc_steel_facemask",
+  "name": "medium steel armored face mask",
+  "color": "light_red",
+  "looks_like": null,
+  "description": "A metal face mask designed to attach to a cap helmet to protect the lower half.  This one is made of medium steel, and at least has some ornamentation, but not much.",
+  "category": "armor",
+  "materials": [
+   "lc_steel"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 7,
+    "encumbrance_max": 7,
+    "materials": [
+     [
+      "lc_steel",
+      100,
+      1.2
+     ]
+    ]
+   },
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 7,
+    "encumbrance_max": 7,
+    "materials": [
+     [
+      "lc_steel",
+      100,
+      1.2
+     ]
+    ]
+   }
+  ],
+  "warmth": 3,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "mesh_nape_protector",
+  "name": "mesh nape protector",
+  "color": "yellow",
+  "looks_like": null,
+  "description": "A common mesh nape protector intended to be attached on a hard hat or helmet to protect against the sun while letting the cold wind refresh your nape.",
+  "category": "armor",
+  "materials": [
+   "cotton"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 95,
+    "material_thickness": 0.1
+   }
+  ],
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "military_nvg",
+  "name": "night vision goggles",
+  "color": "dark_gray",
+  "looks_like": null,
+  "description": "Last generation double-tube night vision device, designed to be mounted on a compatible helmet.  Currently raised up and out of the way.",
+  "category": "armor",
+  "materials": [
+   "plastic",
+   "steel",
+   "glass"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "eyes"
+    ],
+    "coverage": 10,
+    "encumbrance_min": 0,
+    "encumbrance_max": 0,
+    "material_thickness": 1.0
+   },
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 70,
+    "encumbrance_min": 8,
+    "encumbrance_max": 8,
+    "material_thickness": 1.0
+   }
+  ],
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "military_nvg_on",
+  "name": "night vision goggles (on)",
+  "color": "dark_gray",
+  "looks_like": null,
+  "description": "Last generation single-tube night vision device, designed to be mounted on a compatible helmet.  Limited field of view while activated.  It is turned on, and continually draining batteries.  Use it to turn it off.",
+  "category": "armor",
+  "materials": [
+   "plastic",
+   "steel",
+   "glass"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "eyes"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 20,
+    "encumbrance_max": 20,
+    "material_thickness": 1.0
+   }
+  ],
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "mouthpiece",
+  "name": "protective mouthpiece",
+  "color": "yellow",
+  "looks_like": null,
+  "description": "A protective piece of equipment commonly used by athletes, worn inside the mouth to protect your teeth.",
+  "category": "armor",
+  "materials": [
+   "plastic"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 50,
+    "material_thickness": 1.0
+   }
+  ],
+  "warmth": null,
+  "flags": [],
+  "ground_fg": "mouthpiece"
+ },
+ {
+  "sid": "nape_protector",
+  "name": "nape protector",
+  "color": "cyan",
+  "looks_like": null,
+  "description": "A common nape protector intended to be attached on a hard hat or helmet to protect against the sun and dust.",
+  "category": "armor",
+  "materials": [
+   "cotton"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 100,
+    "material_thickness": 0.4
+   }
+  ],
+  "warmth": 4,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "nun_wimple",
+  "name": "wimple",
+  "color": "white",
+  "looks_like": null,
+  "description": "A loose cloth headwrap and veil.  Typically worn by Christian nuns.",
+  "category": null,
+  "materials": [
+   "cotton"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 80,
+    "encumbrance_min": 4,
+    "encumbrance_max": 4,
+    "material_thickness": 0.1
+   }
+  ],
+  "warmth": 5,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "outsert_breach",
+  "name": "breach outsert lens",
+  "color": "light_gray",
+  "looks_like": null,
+  "description": "A specialized lens designed to clip into place over the solitary eyepiece of a panoramic gas mask, providing eye protection to users deploying a cutting torch while also improving impact resistance.",
+  "category": "armor",
+  "materials": [
+   "hard_plastic_transp"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "eyes"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 40,
+    "encumbrance_max": 40,
+    "material_thickness": 1.5,
+    "materials": [
+     [
+      "thermo_resin",
+      100,
+      1.5
+     ]
+    ]
+   }
+  ],
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "outsert_clear",
+  "name": "clear outsert lens",
+  "color": "light_gray",
+  "looks_like": null,
+  "description": "A simple and flexible transparent lens of plastic that clips into place over a panoramic gas mask's solitary eyepiece, providing extra protection from scratches, abrasions, and ballistic threats.",
+  "category": "armor",
+  "materials": [
+   "hard_plastic_transp"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "eyes"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 0,
+    "encumbrance_max": 0,
+    "material_thickness": 2.5,
+    "materials": [
+     [
+      "thermo_resin",
+      100,
+      2.5
+     ]
+    ]
+   }
+  ],
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "outsert_sunlight",
+  "name": "sunlight outsert lens",
+  "color": "light_gray",
+  "looks_like": null,
+  "description": "A tinted and flexible plastic outsert intended to be mounted over the eyepiece of a panoramic-view gas mask to protect the wearer from high-level UV light, sudden flashes, and overly bright flares.",
+  "category": "armor",
+  "materials": [
+   "hard_plastic_transp"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "eyes"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 2,
+    "encumbrance_max": 2,
+    "material_thickness": 1.0,
+    "materials": [
+     [
+      "thermo_resin",
+      100,
+      1.0
+     ]
+    ]
+   }
+  ],
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "patchwork_scarf_headwrap",
+  "name": "simple patchwork scarf (headwrap)",
+  "color": "light_gray",
+  "looks_like": null,
+  "description": "A simple and light cloth scarf, worn over the head and mouth for warmth.  Use it to wear it around your head.",
+  "category": "clothing",
+  "materials": [
+   "cotton"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "mouth",
+     "head"
+    ],
+    "coverage": 85,
+    "encumbrance_min": 3,
+    "encumbrance_max": 3,
+    "material_thickness": 0.3
+   }
+  ],
+  "warmth": 20,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "patchwork_scarf_loose",
+  "name": "simple patchwork scarf (loose)",
+  "color": "light_gray",
+  "looks_like": null,
+  "description": "A simple and light cloth scarf, worn over the mouth for warmth.  Use it to wear it around your head if you get too cold.",
+  "category": "clothing",
+  "materials": [
+   "cotton"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 45,
+    "encumbrance_min": 2,
+    "encumbrance_max": 2,
+    "material_thickness": 0.3
+   }
+  ],
+  "warmth": 10,
+  "flags": [],
+  "ground_fg": "patchwork_scarf"
+ },
+ {
+  "sid": "peridot_dental_grill",
+  "name": "peridot dental grill",
+  "color": "light_green",
+  "looks_like": "gold_dental_grill",
+  "description": "Fake teeth inlaid with peridots, worn over the teeth.  It looks very shiny.",
+  "category": null,
+  "materials": null,
+  "armor": [
+   {
+    "covers": [
+     "mouth"
+    ],
+    "encumbrance_min": 10,
+    "encumbrance_max": 10
+   }
+  ],
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "plastic_chin_guard",
+  "name": "plastic chin guard",
+  "color": "light_gray",
+  "looks_like": null,
+  "description": "A common plastic chin guard designed to be attached to the straps of any common hard hat or helmet.",
+  "category": "armor",
+  "materials": [
+   "plastic"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 60,
+    "material_thickness": 0.1
+   }
+  ],
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "plastic_mandible_guard",
+  "name": "plastic mandible guard",
+  "color": "light_blue",
+  "looks_like": null,
+  "description": "A plastic jaw guard designed to be strapped to any common hard hat or helmet, it was probably part of some costume before the world ended.",
+  "category": "armor",
+  "materials": [
+   "plastic"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 95,
+    "encumbrance_min": 10,
+    "encumbrance_max": 10,
+    "material_thickness": 1.0
+   }
+  ],
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "platinum_dental_grill",
+  "name": "platinum dental grill",
+  "color": "white",
+  "looks_like": null,
+  "description": "Fake platinum-and-silver teeth.  They may be cheaper than fake gold teeth, but they're much more rare.  Fits horribly, but looks very shiny.",
+  "category": null,
+  "materials": [
+   "platinum",
+   "silver"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "mouth"
+    ]
+   }
+  ],
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "pointed_hat",
+  "name": "pointed hat",
+  "color": "dark_gray",
+  "looks_like": null,
+  "description": "A pointed hat suitable for a witch.",
+  "category": null,
+  "materials": [
+   "cotton"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 80,
+    "material_thickness": 0.2
+   }
+  ],
+  "warmth": 5,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "powered_earmuffs",
+  "name": "shooter's earmuffs",
+  "color": "blue",
+  "looks_like": null,
+  "description": "A pair of earmuffs favored by shooters.  Without batteries or when turned off, they function like normal earmuffs and block all sound.  They will only block sounds over a certain decibel amount when turned on, to protect your ears from injury while otherwise allowing you to hear normally.  The earmuffs are currently off.",
+  "category": "armor",
+  "materials": [
+   "plastic"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 5,
+    "encumbrance_max": 5,
+    "material_thickness": 2.0
+   }
+  ],
+  "warmth": 5,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "powered_earmuffs_on",
+  "name": "shooter's earmuffs",
+  "color": "blue",
+  "looks_like": null,
+  "description": "A pair of earmuffs favored by shooters.  The earmuffs are turned on, and will block sounds over a certain decibel amount while otherwise allowing you to hear normally.",
+  "category": "armor",
+  "materials": [
+   "plastic"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 5,
+    "encumbrance_max": 5,
+    "material_thickness": 2.0
+   }
+  ],
+  "warmth": 5,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "pumpkin_mask",
+  "name": "pumpkin mask",
+  "color": "white",
+  "looks_like": null,
+  "description": "A flimsy plastic pumpkin mask to wear over your head.",
+  "category": null,
+  "materials": [
+   "plastic"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "head",
+     "mouth"
+    ],
+    "coverage": 95,
+    "encumbrance_min": 14,
+    "encumbrance_max": 14,
+    "material_thickness": 0.5
+   }
+  ],
+  "warmth": 5,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "qt_chainmail_face",
+  "name": "tempered steel chainmail partial aventail",
+  "color": "light_red",
+  "looks_like": null,
+  "description": "A wide chainmail ring designed to attach to a cap helmet, hanging down to extend protection to the face and neck.",
+  "category": "armor",
+  "materials": [
+   "lc_steel_chain"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 90,
+    "encumbrance_min": 5,
+    "encumbrance_max": 5,
+    "materials": [
+     [
+      "lc_steel_chain",
+      100,
+      1.2
+     ]
+    ]
+   },
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 5,
+    "encumbrance_max": 5,
+    "materials": [
+     [
+      "lc_steel_chain",
+      100,
+      1.2
+     ]
+    ]
+   }
+  ],
+  "warmth": 3,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "qt_steel_facemask",
+  "name": "tempered steel armored face mask",
+  "color": "light_red",
+  "looks_like": null,
+  "description": "A metal face mask designed to attach to a cap helmet to protect the lower half.  This one is made of tempered steel with gold inlays and a setting for a gemstone.  This isn't just surviving the apocalypse, this is about living truly apocalypse fancy.",
+  "category": "armor",
+  "materials": [
+   "ch_steel",
+   "gold"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 7,
+    "encumbrance_max": 7,
+    "materials": [
+     [
+      "ch_steel",
+      100,
+      1.2
+     ],
+     [
+      "gold",
+      25,
+      0.1
+     ]
+    ]
+   },
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 7,
+    "encumbrance_max": 7,
+    "materials": [
+     [
+      "ch_steel",
+      100,
+      1.2
+     ],
+     [
+      "gold",
+      25,
+      0.1
+     ]
+    ]
+   }
+  ],
+  "warmth": 3,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "rebreather",
+  "name": "rebreather mask",
+  "color": "dark_gray",
+  "looks_like": null,
+  "description": "A mask worn over your mouth which, when loaded with the proper filters, recycles your exhaled breath for rebreathing while underwater.  Use it to turn it on.",
+  "category": "clothing",
+  "materials": [
+   "plastic",
+   "aluminum"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 75,
+    "encumbrance_min": 30,
+    "encumbrance_max": 30,
+    "material_thickness": 1.0
+   }
+  ],
+  "warmth": 10,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "rebreather_on",
+  "name": "rebreather mask (on)",
+  "color": "dark_gray",
+  "looks_like": null,
+  "description": "A mask worn over your mouth which, when loaded with the proper filters, recycles your exhaled breath for rebreathing while underwater.  It is turned on, and continually consuming its filter.  Use it to turn it off.",
+  "category": "clothing",
+  "materials": [
+   "plastic",
+   "aluminum"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 75,
+    "encumbrance_min": 20,
+    "encumbrance_max": 20,
+    "material_thickness": 1.0
+   }
+  ],
+  "warmth": 10,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "rebreather_xl",
+  "name": "rebreather mask",
+  "color": "dark_gray",
+  "looks_like": null,
+  "description": "A mask worn over your mouth which, when loaded with the proper filters, recycles your exhaled breath for rebreathing while underwater.  This model has been expanded substantially and can accommodate exotic anatomy.  Use it to turn it on.",
+  "category": "clothing",
+  "materials": [
+   "plastic",
+   "aluminum"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 75,
+    "encumbrance_min": 30,
+    "encumbrance_max": 30,
+    "material_thickness": 1.0
+   }
+  ],
+  "warmth": 10,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "rebreather_xl_on",
+  "name": "rebreather mask (on)",
+  "color": "dark_gray",
+  "looks_like": null,
+  "description": "A mask worn over your mouth which, when loaded with the proper filters, recycles your exhaled breath for rebreathing while underwater.  This model has been expanded substantially and can accommodate exotic anatomy.  It is turned on, and continually consuming its filter.  Use it to turn it off.",
+  "category": "clothing",
+  "materials": [
+   "plastic",
+   "aluminum"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 75,
+    "encumbrance_min": 20,
+    "encumbrance_max": 20,
+    "material_thickness": 1.0
+   }
+  ],
+  "warmth": 10,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "rebreather_xs",
+  "name": "rebreather mask",
+  "color": "dark_gray",
+  "looks_like": null,
+  "description": "A mask worn over your mouth which, when loaded with the proper filters, recycles your exhaled breath for rebreathing while underwater.  This model has been shrunk dramatically to fit a smaller face.  Use it to turn it on.",
+  "category": "clothing",
+  "materials": [
+   "plastic",
+   "aluminum"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 75,
+    "encumbrance_min": 30,
+    "encumbrance_max": 30,
+    "material_thickness": 1.0
+   }
+  ],
+  "warmth": 10,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "rebreather_xs_on",
+  "name": "rebreather mask (on)",
+  "color": "dark_gray",
+  "looks_like": null,
+  "description": "A mask worn over your mouth which, when loaded with the proper filters, recycles your exhaled breath for rebreathing while underwater.  This model has been shrunk dramatically to fit a smaller face.  It is turned on, and continually consuming its filter.  Use it to turn it off.",
+  "category": "clothing",
+  "materials": [
+   "plastic",
+   "aluminum"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 75,
+    "encumbrance_min": 20,
+    "encumbrance_max": 20,
+    "material_thickness": 1.0
+   }
+  ],
+  "warmth": 10,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "robofac_basic_helmet",
+  "name": "Hub 01 prototype helmet",
+  "color": "dark_gray",
+  "looks_like": null,
+  "description": "3D printed armor for the head, made of thick polymer plates woven with metallic fibers.  Despite its rough finish, it's clear that a lot of thought has gone into the ergonomics and weight.  Designed to clip to some kind of attachment point, its interior reads \"ATTACH TO MODULAR HEADGEAR\".",
+  "category": "armor",
+  "materials": null,
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 85,
+    "material_thickness": 7.0
+   }
+  ],
+  "warmth": 15,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "robofac_kevlar_helmet",
+  "name": "Hub 01 ballistic helmet",
+  "color": "dark_gray",
+  "looks_like": null,
+  "description": "3D printed armor for the head, made of thick polymer plates woven with metallic fibers.  This one has extra Kevlar and steel layering, to provide superior protection against small arms.  Designed to clip to some kind of attachment point, its interior reads \"ATTACH TO MODULAR HEADGEAR\".",
+  "category": "armor",
+  "materials": null,
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 85,
+    "material_thickness": 7.0
+   }
+  ],
+  "warmth": 15,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "robofac_military_helmet",
+  "name": "Hub 01 soldier helmet",
+  "color": "dark_gray",
+  "looks_like": null,
+  "description": "3D printed armor for the head, sporting a professional finish and stellar ergonomics.  Composed of a dense metal shell sandwiched between layers of composite-grade aramid fabric, it provides excellent protection, ensuring you'll keep your head against whatever the Cataclysm throws at you.  Designed to clip to some kind of attachment point, its interior reads \"ATTACH TO MODULAR HEADGEAR\".",
+  "category": "armor",
+  "materials": null,
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 85,
+    "material_thickness": 7.0
+   }
+  ],
+  "warmth": 15,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "robofac_nomex_helmet",
+  "name": "Hub 01 turnout helmet",
+  "color": "dark_gray",
+  "looks_like": null,
+  "description": "3D printed armor for the head, made of thick polymer plates woven with metallic fibers.  This version incorporates a tight fitting Nomex layer for some protection against heat.  Designed to clip to some kind of attachment point, its interior reads \"ATTACH TO MODULAR HEADGEAR\".",
+  "category": "armor",
+  "materials": null,
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 85,
+    "material_thickness": 7.0
+   }
+  ],
+  "warmth": 15,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "robofac_rubber_helmet",
+  "name": "Hub 01 kinetic helmet",
+  "color": "dark_gray",
+  "looks_like": null,
+  "description": "3D printed armor for the head, made of thick polymer plates woven with metallic fibers.  This model is covered in countless rubber hexagons, and offers superior protection against blunt trauma.  Designed to clip to some kind of attachment point, its interior reads \"ATTACH TO MODULAR HEADGEAR\".",
+  "category": "armor",
+  "materials": null,
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 85,
+    "material_thickness": 7.0
+   }
+  ],
+  "warmth": 15,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "ruby_dental_grill",
+  "name": "ruby dental grill",
+  "color": "red",
+  "looks_like": "gold_dental_grill",
+  "description": "Fake teeth inlaid with rubies, worn over the teeth.  It looks very shiny.",
+  "category": null,
+  "materials": null,
+  "armor": [
+   {
+    "covers": [
+     "mouth"
+    ],
+    "encumbrance_min": 10,
+    "encumbrance_max": 10
+   }
+  ],
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "sapphire_dental_grill",
+  "name": "sapphire dental grill",
+  "color": "blue",
+  "looks_like": "gold_dental_grill",
+  "description": "Fake teeth inlaid with sapphires, worn over the teeth.  It looks very shiny.",
+  "category": null,
+  "materials": null,
+  "armor": [
+   {
+    "covers": [
+     "mouth"
+    ],
+    "encumbrance_min": 10,
+    "encumbrance_max": 10
+   }
+  ],
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "scarf_faux_fur",
+  "name": "faux fur scarf",
+  "color": "brown",
+  "looks_like": null,
+  "description": "A long faux fur scarf, worn over the mouth for warmth.  Use it to loosen it if you get too warm.",
+  "category": "clothing",
+  "materials": [
+   "faux_fur"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 85,
+    "encumbrance_min": 10,
+    "encumbrance_max": 10,
+    "material_thickness": 2.0
+   }
+  ],
+  "warmth": 50,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "scarf_faux_fur_headwrap",
+  "name": "faux fur scarf (headwrap)",
+  "color": "brown",
+  "looks_like": null,
+  "description": "A long faux fur scarf, worn over the head and mouth for warmth.  Use it to wear it around your mouth.",
+  "category": "clothing",
+  "materials": [
+   "faux_fur"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "mouth",
+     "head"
+    ],
+    "coverage": 85,
+    "encumbrance_min": 3,
+    "encumbrance_max": 3,
+    "material_thickness": 2.0
+   }
+  ],
+  "warmth": 50,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "scarf_faux_fur_long",
+  "name": "long faux fur scarf",
+  "color": "brown",
+  "looks_like": null,
+  "description": "A really long faux fur scarf, worn over the mouth for warmth.  With the extra length, it's enough to handle nonstandard facial features and accommodate your hands too.  Use it to loosen it if you get too warm.",
+  "category": "clothing",
+  "materials": [
+   "faux_fur"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 85,
+    "encumbrance_min": 10,
+    "encumbrance_max": 10,
+    "material_thickness": 2.0
+   }
+  ],
+  "warmth": 50,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "scarf_faux_fur_long_headwrap",
+  "name": "long faux fur scarf (headwrap)",
+  "color": "brown",
+  "looks_like": null,
+  "description": "A really long faux fur scarf, worn over the head and mouth for warmth.  Use it to wear it around your mouth.",
+  "category": "clothing",
+  "materials": [
+   "faux_fur"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "mouth",
+     "head"
+    ],
+    "coverage": 85,
+    "encumbrance_min": 3,
+    "encumbrance_max": 3,
+    "material_thickness": 2.0
+   }
+  ],
+  "warmth": 50,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "scarf_faux_fur_long_loose",
+  "name": "long faux fur scarf (loose)",
+  "color": "brown",
+  "looks_like": null,
+  "description": "A really long faux fur scarf, worn over the mouth for warmth.  With the extra length, it's enough to handle nonstandard facial features and accommodate your hands too.  Use it to wear it around your head if you get too cold.",
+  "category": "clothing",
+  "materials": [
+   "faux_fur"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 45,
+    "encumbrance_min": 10,
+    "encumbrance_max": 10,
+    "material_thickness": 2.0
+   }
+  ],
+  "warmth": 25,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "scarf_faux_fur_loose",
+  "name": "faux fur scarf (loose)",
+  "color": "brown",
+  "looks_like": null,
+  "description": "A long faux fur scarf, worn over the mouth for warmth.  Use it to wear it around your head if you get too cold.",
+  "category": "clothing",
+  "materials": [
+   "faux_fur"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 45,
+    "encumbrance_min": 10,
+    "encumbrance_max": 10,
+    "material_thickness": 2.0
+   }
+  ],
+  "warmth": 25,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "scarf_fur_headwrap",
+  "name": "fur scarf (headwrap)",
+  "color": "brown",
+  "looks_like": null,
+  "description": "A long fur scarf, worn over the head and mouth for warmth.  Use it to wear it around your mouth.",
+  "category": "clothing",
+  "materials": [
+   "fur"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "mouth",
+     "head"
+    ],
+    "coverage": 85,
+    "encumbrance_min": 3,
+    "encumbrance_max": 3,
+    "material_thickness": 2.0
+   }
+  ],
+  "warmth": 65,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "scarf_fur_long_headwrap",
+  "name": "long fur scarf (headwrap)",
+  "color": "brown",
+  "looks_like": null,
+  "description": "A really long fur scarf, worn over the head and mouth for warmth.  With the extra length, it's enough to handle nonstandard facial features and accommodate your hands too.  Use it to wear it around your mouth.",
+  "category": "clothing",
+  "materials": [
+   "fur"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "mouth",
+     "head"
+    ],
+    "coverage": 85,
+    "encumbrance_min": 3,
+    "encumbrance_max": 3,
+    "material_thickness": 2.0
+   }
+  ],
+  "warmth": 65,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "scarf_fur_long_loose",
+  "name": "long fur scarf (loose)",
+  "color": "brown",
+  "looks_like": null,
+  "description": "A really long fur scarf, worn over the mouth for warmth.  With the extra length, it's enough to handle nonstandard facial features and accommodate your hands too.  Use it to wear it around your head if you get too cold.",
+  "category": "clothing",
+  "materials": [
+   "fur"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 45,
+    "encumbrance_min": 10,
+    "encumbrance_max": 10,
+    "material_thickness": 2.0
+   }
+  ],
+  "warmth": 30,
+  "flags": [],
+  "ground_fg": "scarf_fur_long"
+ },
+ {
+  "sid": "scarf_fur_loose",
+  "name": "fur scarf (loose)",
+  "color": "brown",
+  "looks_like": null,
+  "description": "A long fur scarf, worn over the mouth for warmth.  Use it to wear it around your head if you get too cold.",
+  "category": "clothing",
+  "materials": [
+   "fur"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 45,
+    "encumbrance_min": 10,
+    "encumbrance_max": 10,
+    "material_thickness": 2.0
+   }
+  ],
+  "warmth": 30,
+  "flags": [],
+  "ground_fg": "scarf_fur"
+ },
+ {
+  "sid": "scarf_headwrap",
+  "name": "wool scarf (headwrap)",
+  "color": "brown",
+  "looks_like": null,
+  "description": "A long wool scarf, worn over the head and mouth for warmth.  Use it to wear it around your mouth.",
+  "category": "clothing",
+  "materials": [
+   "wool"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "mouth",
+     "head"
+    ],
+    "coverage": 85,
+    "encumbrance_min": 3,
+    "encumbrance_max": 3,
+    "material_thickness": 1.0
+   }
+  ],
+  "warmth": 45,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "scarf_long_headwrap",
+  "name": "long wool scarf (headwrap)",
+  "color": "brown",
+  "looks_like": null,
+  "description": "A really long wool scarf, worn over the head and mouth for warmth.  With the extra length, it's enough to handle nonstandard facial features and accommodate your hands too.  Use it to wear it around your mouth.",
+  "category": "clothing",
+  "materials": [
+   "wool"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "mouth",
+     "head"
+    ],
+    "coverage": 85,
+    "encumbrance_min": 3,
+    "encumbrance_max": 3,
+    "material_thickness": 1.0
+   }
+  ],
+  "warmth": 45,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "scarf_long_loose",
+  "name": "long wool scarf (loose)",
+  "color": "brown",
+  "looks_like": null,
+  "description": "A really long wool scarf, worn over the mouth for warmth.  With the extra length, it's enough to handle nonstandard facial features and accommodate your hands too.  Use it to wear it around your head if you get too cold.",
+  "category": "clothing",
+  "materials": [
+   "wool"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 45,
+    "encumbrance_min": 2,
+    "encumbrance_max": 2,
+    "material_thickness": 1.0
+   }
+  ],
+  "warmth": 20,
+  "flags": [],
+  "ground_fg": "scarf_long"
+ },
+ {
+  "sid": "shield_visor",
+  "name": "shield visor",
+  "color": "light_blue",
+  "looks_like": null,
+  "description": "A common shield visor intended to be attached on a hard hat or helmet.",
+  "category": "armor",
+  "materials": [
+   "plastic"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "eyes"
+    ],
+    "coverage": 90,
+    "encumbrance_min": 2,
+    "encumbrance_max": 2,
+    "material_thickness": 1.0
+   }
+  ],
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "tefillin_head",
+  "name": "tefillin (head)",
+  "color": "light_gray",
+  "looks_like": null,
+  "description": "A set of leather straps attached to a wooden box, to fulfill the commandment written in Deuteronomy that states \"And you shall set these words of Mine upon your heart and upon your soul, and bind them for a sign upon your hand and they shall be for ornaments between your eyes.\"  This one is for the forehead.",
+  "category": null,
+  "materials": [
+   "leather"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 10,
+    "encumbrance_min": 15,
+    "encumbrance_max": 15,
+    "material_thickness": 1.0
+   }
+  ],
+  "warmth": 0,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "thermal_mask",
+  "name": "thermal electric balaclava",
+  "color": "light_gray",
+  "looks_like": null,
+  "description": "A snug cloth mask with internal battery-powered heating elements.  Use it to turn it on.",
+  "category": "clothing",
+  "materials": [
+   "cotton"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "head",
+     "mouth"
+    ],
+    "coverage": 100,
+    "material_thickness": 0.3
+   }
+  ],
+  "warmth": 10,
+  "flags": [],
+  "ground_fg": "thermal_mask"
+ },
+ {
+  "sid": "thermal_mask_on",
+  "name": "thermal electric balaclava (on)",
+  "color": "light_gray",
+  "looks_like": null,
+  "description": "A snug cloth mask with internal battery-powered heating elements.  It is are currently on, and continually draining batteries.  Use it to turn it off.",
+  "category": "clothing",
+  "materials": [
+   "cotton"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "head",
+     "mouth"
+    ],
+    "coverage": 100,
+    "material_thickness": 0.3
+   }
+  ],
+  "warmth": 60,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "throat_guard_canvas",
+  "name": "canvas throat guard",
+  "color": "light_gray",
+  "looks_like": "iotv_neck_plate",
+  "description": "A common canvas throat guard commonly used for neck protection when playing sports like hockey.",
+  "category": "armor",
+  "materials": [
+   "canvas"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 100,
+    "material_thickness": 2.0
+   }
+  ],
+  "warmth": 8,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "throat_guard_cut_resistant",
+  "name": "cut-resistant throat guard",
+  "color": "dark_gray",
+  "looks_like": "iotv_neck_plate",
+  "description": "A cut-resistant Kevlar throat guard, commonly used by welders, security forces and in some sports.",
+  "category": "armor",
+  "materials": [
+   "kevlar"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 100,
+    "material_thickness": 2.0
+   }
+  ],
+  "warmth": 8,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "throat_guard_mercenary",
+  "name": "mercenary throat guard",
+  "color": "dark_gray",
+  "looks_like": "iotv_neck_plate",
+  "description": "A ballistic collar modified to wear it as a standalone armor, carefully combined with a regular nylon throat guard for extra protection.",
+  "category": "armor",
+  "materials": [
+   "kevlar_layered",
+   "nylon"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 100,
+    "materials": [
+     [
+      "nylon",
+      100,
+      3.0
+     ],
+     [
+      "kevlar_layered",
+      90,
+      4.4
+     ]
+    ]
+   }
+  ],
+  "warmth": 10,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "throat_guard_nylon",
+  "name": "nylon throat guard",
+  "color": "light_blue",
+  "looks_like": "iotv_neck_plate",
+  "description": "A common nylon throat guard commonly used for neck protection when playing sports.",
+  "category": "armor",
+  "materials": [
+   "nylon"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 100,
+    "material_thickness": 2.0
+   }
+  ],
+  "warmth": 8,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "throat_guard_plastic",
+  "name": "plastic throat guard",
+  "color": "dark_gray",
+  "looks_like": "iotv_neck_plate",
+  "description": "A rare variety of throat guard originally known as a gorget and used for neck protection in HEMA.  It's made from thick rubber covered by nylon.  It offers good protection for the throat, but it only covers a small portion of the nape.",
+  "category": "armor",
+  "materials": [
+   "thermo_resin",
+   "nylon"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 100,
+    "material_thickness": 4.0,
+    "materials": [
+     [
+      "nylon",
+      100,
+      0.5
+     ],
+     [
+      "thermo_resin",
+      95,
+      4.0
+     ]
+    ]
+   },
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 20,
+    "material_thickness": 4.0,
+    "materials": [
+     [
+      "nylon",
+      100,
+      0.5
+     ],
+     [
+      "thermo_resin",
+      75,
+      4.0
+     ]
+    ]
+   }
+  ],
+  "warmth": 10,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "tourmaline_dental_grill",
+  "name": "tourmaline dental grill",
+  "color": "light_red",
+  "looks_like": "gold_dental_grill",
+  "description": "Fake teeth inlaid with tourmaline, worn over the teeth.  It looks very shiny.",
+  "category": null,
+  "materials": null,
+  "armor": [
+   {
+    "covers": [
+     "mouth"
+    ],
+    "encumbrance_min": 10,
+    "encumbrance_max": 10
+   }
+  ],
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "vampire_fangs",
+  "name": "vampire fangs",
+  "color": "white",
+  "looks_like": "mouthpiece",
+  "description": "A pair of white vampire fangs made of plastic.",
+  "category": null,
+  "materials": [
+   "plastic"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 10,
+    "encumbrance_min": 5,
+    "encumbrance_max": 5,
+    "material_thickness": 0.01
+   }
+  ],
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "xl_ch_chainmail_face",
+  "name": "hardened steel chainmail partial aventail",
+  "color": "light_red",
+  "looks_like": null,
+  "description": "A wide chainmail ring designed to attach to a cap helmet, hanging down to extend protection to the face and neck.",
+  "category": "armor",
+  "materials": [
+   "ch_steel_chain"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 90,
+    "encumbrance_min": 5,
+    "encumbrance_max": 5,
+    "materials": [
+     [
+      "lc_steel_chain",
+      100,
+      1.2
+     ]
+    ]
+   },
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 5,
+    "encumbrance_max": 5,
+    "materials": [
+     [
+      "lc_steel_chain",
+      100,
+      1.2
+     ]
+    ]
+   }
+  ],
+  "warmth": 3,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "xl_ch_steel_facemask",
+  "name": "hardened steel armored face mask",
+  "color": "light_red",
+  "looks_like": null,
+  "description": "A metal face mask designed to attach to a cap helmet to protect the lower half.  This one is made of hardened steel with fancy gold inlays, who says armor can't be stylish!",
+  "category": "armor",
+  "materials": [
+   "ch_steel",
+   "gold"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 7,
+    "encumbrance_max": 7,
+    "materials": [
+     [
+      "ch_steel",
+      100,
+      1.2
+     ],
+     [
+      "gold",
+      25,
+      0.1
+     ]
+    ]
+   },
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 7,
+    "encumbrance_max": 7,
+    "materials": [
+     [
+      "ch_steel",
+      100,
+      1.2
+     ],
+     [
+      "gold",
+      25,
+      0.1
+     ]
+    ]
+   }
+  ],
+  "warmth": 3,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "xl_hc_chainmail_face",
+  "name": "high steel chainmail partial aventail",
+  "color": "light_red",
+  "looks_like": null,
+  "description": "A wide chainmail ring designed to attach to a cap helmet, hanging down to extend protection to the face and neck.",
+  "category": "armor",
+  "materials": [
+   "lc_steel_chain"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 90,
+    "encumbrance_min": 5,
+    "encumbrance_max": 5,
+    "materials": [
+     [
+      "lc_steel_chain",
+      100,
+      1.2
+     ]
+    ]
+   },
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 5,
+    "encumbrance_max": 5,
+    "materials": [
+     [
+      "lc_steel_chain",
+      100,
+      1.2
+     ]
+    ]
+   }
+  ],
+  "warmth": 3,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "xl_hc_steel_facemask",
+  "name": "high steel armored face mask",
+  "color": "light_red",
+  "looks_like": null,
+  "description": "A metal face mask designed to attach to a cap helmet to protect the lower half.  This one is made of high steel, and you've got it with a fancy mustache and everything.",
+  "category": "armor",
+  "materials": [
+   "lc_steel"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 7,
+    "encumbrance_max": 7,
+    "materials": [
+     [
+      "lc_steel",
+      100,
+      1.2
+     ]
+    ]
+   },
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 7,
+    "encumbrance_max": 7,
+    "materials": [
+     [
+      "lc_steel",
+      100,
+      1.2
+     ]
+    ]
+   }
+  ],
+  "warmth": 3,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "xl_lc_chainmail_face",
+  "name": "mild steel chainmail partial aventail",
+  "color": "light_red",
+  "looks_like": null,
+  "description": "A wide chainmail ring designed to attach to a cap helmet, hanging down to extend protection to the face and neck.",
+  "category": "armor",
+  "materials": [
+   "lc_steel_chain"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 90,
+    "encumbrance_min": 5,
+    "encumbrance_max": 5,
+    "materials": [
+     [
+      "lc_steel_chain",
+      100,
+      1.2
+     ]
+    ]
+   },
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 5,
+    "encumbrance_max": 5,
+    "materials": [
+     [
+      "lc_steel_chain",
+      100,
+      1.2
+     ]
+    ]
+   }
+  ],
+  "warmth": 3,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "xl_lc_steel_facemask",
+  "name": "mild steel armored face mask",
+  "color": "light_red",
+  "looks_like": null,
+  "description": "A metal face mask designed to attach to a cap helmet to protect the lower half.  This is a crude, dull facsimile of the original masterpieces made of mild steel.",
+  "category": "armor",
+  "materials": [
+   "lc_steel"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 7,
+    "encumbrance_max": 7,
+    "materials": [
+     [
+      "lc_steel",
+      100,
+      1.2
+     ]
+    ]
+   },
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 7,
+    "encumbrance_max": 7,
+    "materials": [
+     [
+      "lc_steel",
+      100,
+      1.2
+     ]
+    ]
+   }
+  ],
+  "warmth": 3,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "xl_mc_chainmail_face",
+  "name": "medium steel chainmail partial aventail",
+  "color": "light_red",
+  "looks_like": null,
+  "description": "A wide chainmail ring designed to attach to a cap helmet, hanging down to extend protection to the face and neck.",
+  "category": "armor",
+  "materials": [
+   "lc_steel_chain"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 90,
+    "encumbrance_min": 5,
+    "encumbrance_max": 5,
+    "materials": [
+     [
+      "lc_steel_chain",
+      100,
+      1.2
+     ]
+    ]
+   },
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 5,
+    "encumbrance_max": 5,
+    "materials": [
+     [
+      "lc_steel_chain",
+      100,
+      1.2
+     ]
+    ]
+   }
+  ],
+  "warmth": 3,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "xl_mc_steel_facemask",
+  "name": "medium steel armored face mask",
+  "color": "light_red",
+  "looks_like": null,
+  "description": "A metal face mask designed to attach to a cap helmet to protect the lower half.  This one is made of medium steel, and at least has some ornamentation, but not much.",
+  "category": "armor",
+  "materials": [
+   "lc_steel"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 7,
+    "encumbrance_max": 7,
+    "materials": [
+     [
+      "lc_steel",
+      100,
+      1.2
+     ]
+    ]
+   },
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 7,
+    "encumbrance_max": 7,
+    "materials": [
+     [
+      "lc_steel",
+      100,
+      1.2
+     ]
+    ]
+   }
+  ],
+  "warmth": 3,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "xl_qt_chainmail_face",
+  "name": "tempered steel chainmail partial aventail",
+  "color": "light_red",
+  "looks_like": null,
+  "description": "A wide chainmail ring designed to attach to a cap helmet, hanging down to extend protection to the face and neck.",
+  "category": "armor",
+  "materials": [
+   "lc_steel_chain"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 90,
+    "encumbrance_min": 5,
+    "encumbrance_max": 5,
+    "materials": [
+     [
+      "lc_steel_chain",
+      100,
+      1.2
+     ]
+    ]
+   },
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 5,
+    "encumbrance_max": 5,
+    "materials": [
+     [
+      "lc_steel_chain",
+      100,
+      1.2
+     ]
+    ]
+   }
+  ],
+  "warmth": 3,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "xl_qt_steel_facemask",
+  "name": "tempered steel armored face mask",
+  "color": "light_red",
+  "looks_like": null,
+  "description": "A metal face mask designed to attach to a cap helmet to protect the lower half.  This one is made of tempered steel with gold inlays and a setting for a gemstone.  This isn't just surviving the apocalypse, this is about living truly apocalypse fancy.",
+  "category": "armor",
+  "materials": [
+   "ch_steel",
+   "gold"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 7,
+    "encumbrance_max": 7,
+    "materials": [
+     [
+      "ch_steel",
+      100,
+      1.2
+     ],
+     [
+      "gold",
+      25,
+      0.1
+     ]
+    ]
+   },
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 7,
+    "encumbrance_max": 7,
+    "materials": [
+     [
+      "ch_steel",
+      100,
+      1.2
+     ],
+     [
+      "gold",
+      25,
+      0.1
+     ]
+    ]
+   }
+  ],
+  "warmth": 3,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "xs_ch_chainmail_face",
+  "name": "hardened steel chainmail partial aventail",
+  "color": "light_red",
+  "looks_like": null,
+  "description": "A wide chainmail ring designed to attach to a cap helmet, hanging down to extend protection to the face and neck.",
+  "category": "armor",
+  "materials": [
+   "ch_steel_chain"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 90,
+    "encumbrance_min": 5,
+    "encumbrance_max": 5,
+    "materials": [
+     [
+      "lc_steel_chain",
+      100,
+      1.2
+     ]
+    ]
+   },
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 5,
+    "encumbrance_max": 5,
+    "materials": [
+     [
+      "lc_steel_chain",
+      100,
+      1.2
+     ]
+    ]
+   }
+  ],
+  "warmth": 3,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "xs_ch_steel_facemask",
+  "name": "hardened steel armored face mask",
+  "color": "light_red",
+  "looks_like": null,
+  "description": "A metal face mask designed to attach to a cap helmet to protect the lower half.  This one is made of hardened steel with fancy gold inlays, who says armor can't be stylish!",
+  "category": "armor",
+  "materials": [
+   "ch_steel",
+   "gold"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 7,
+    "encumbrance_max": 7,
+    "materials": [
+     [
+      "ch_steel",
+      100,
+      1.2
+     ],
+     [
+      "gold",
+      25,
+      0.1
+     ]
+    ]
+   },
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 7,
+    "encumbrance_max": 7,
+    "materials": [
+     [
+      "ch_steel",
+      100,
+      1.2
+     ],
+     [
+      "gold",
+      25,
+      0.1
+     ]
+    ]
+   }
+  ],
+  "warmth": 3,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "xs_hc_chainmail_face",
+  "name": "high steel chainmail partial aventail",
+  "color": "light_red",
+  "looks_like": null,
+  "description": "A wide chainmail ring designed to attach to a cap helmet, hanging down to extend protection to the face and neck.",
+  "category": "armor",
+  "materials": [
+   "lc_steel_chain"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 90,
+    "encumbrance_min": 5,
+    "encumbrance_max": 5,
+    "materials": [
+     [
+      "lc_steel_chain",
+      100,
+      1.2
+     ]
+    ]
+   },
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 5,
+    "encumbrance_max": 5,
+    "materials": [
+     [
+      "lc_steel_chain",
+      100,
+      1.2
+     ]
+    ]
+   }
+  ],
+  "warmth": 3,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "xs_hc_steel_facemask",
+  "name": "high steel armored face mask",
+  "color": "light_red",
+  "looks_like": null,
+  "description": "A metal face mask designed to attach to a cap helmet to protect the lower half.  This one is made of high steel, and you've got it with a fancy mustache and everything.",
+  "category": "armor",
+  "materials": [
+   "lc_steel"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 7,
+    "encumbrance_max": 7,
+    "materials": [
+     [
+      "lc_steel",
+      100,
+      1.2
+     ]
+    ]
+   },
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 7,
+    "encumbrance_max": 7,
+    "materials": [
+     [
+      "lc_steel",
+      100,
+      1.2
+     ]
+    ]
+   }
+  ],
+  "warmth": 3,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "xs_lc_chainmail_face",
+  "name": "mild steel chainmail partial aventail",
+  "color": "light_red",
+  "looks_like": null,
+  "description": "A wide chainmail ring designed to attach to a cap helmet, hanging down to extend protection to the face and neck.",
+  "category": "armor",
+  "materials": [
+   "lc_steel_chain"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 90,
+    "encumbrance_min": 5,
+    "encumbrance_max": 5,
+    "materials": [
+     [
+      "lc_steel_chain",
+      100,
+      1.2
+     ]
+    ]
+   },
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 5,
+    "encumbrance_max": 5,
+    "materials": [
+     [
+      "lc_steel_chain",
+      100,
+      1.2
+     ]
+    ]
+   }
+  ],
+  "warmth": 3,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "xs_lc_steel_facemask",
+  "name": "mild steel armored face mask",
+  "color": "light_red",
+  "looks_like": null,
+  "description": "A metal face mask designed to attach to a cap helmet to protect the lower half.  This is a crude, dull facsimile of the original masterpieces made of mild steel.",
+  "category": "armor",
+  "materials": [
+   "lc_steel"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 7,
+    "encumbrance_max": 7,
+    "materials": [
+     [
+      "lc_steel",
+      100,
+      1.2
+     ]
+    ]
+   },
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 7,
+    "encumbrance_max": 7,
+    "materials": [
+     [
+      "lc_steel",
+      100,
+      1.2
+     ]
+    ]
+   }
+  ],
+  "warmth": 3,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "xs_mc_chainmail_face",
+  "name": "medium steel chainmail partial aventail",
+  "color": "light_red",
+  "looks_like": null,
+  "description": "A wide chainmail ring designed to attach to a cap helmet, hanging down to extend protection to the face and neck.",
+  "category": "armor",
+  "materials": [
+   "lc_steel_chain"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 90,
+    "encumbrance_min": 5,
+    "encumbrance_max": 5,
+    "materials": [
+     [
+      "lc_steel_chain",
+      100,
+      1.2
+     ]
+    ]
+   },
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 5,
+    "encumbrance_max": 5,
+    "materials": [
+     [
+      "lc_steel_chain",
+      100,
+      1.2
+     ]
+    ]
+   }
+  ],
+  "warmth": 3,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "xs_mc_steel_facemask",
+  "name": "medium steel armored face mask",
+  "color": "light_red",
+  "looks_like": null,
+  "description": "A metal face mask designed to attach to a cap helmet to protect the lower half.  This one is made of medium steel, and at least has some ornamentation, but not much.",
+  "category": "armor",
+  "materials": [
+   "lc_steel"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 7,
+    "encumbrance_max": 7,
+    "materials": [
+     [
+      "lc_steel",
+      100,
+      1.2
+     ]
+    ]
+   },
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 7,
+    "encumbrance_max": 7,
+    "materials": [
+     [
+      "lc_steel",
+      100,
+      1.2
+     ]
+    ]
+   }
+  ],
+  "warmth": 3,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "xs_qt_chainmail_face",
+  "name": "tempered steel chainmail partial aventail",
+  "color": "light_red",
+  "looks_like": null,
+  "description": "A wide chainmail ring designed to attach to a cap helmet, hanging down to extend protection to the face and neck.",
+  "category": "armor",
+  "materials": [
+   "lc_steel_chain"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 90,
+    "encumbrance_min": 5,
+    "encumbrance_max": 5,
+    "materials": [
+     [
+      "lc_steel_chain",
+      100,
+      1.2
+     ]
+    ]
+   },
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 5,
+    "encumbrance_max": 5,
+    "materials": [
+     [
+      "lc_steel_chain",
+      100,
+      1.2
+     ]
+    ]
+   }
+  ],
+  "warmth": 3,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "xs_qt_steel_facemask",
+  "name": "tempered steel armored face mask",
+  "color": "light_red",
+  "looks_like": null,
+  "description": "A metal face mask designed to attach to a cap helmet to protect the lower half.  This one is made of tempered steel with gold inlays and a setting for a gemstone.  This isn't just surviving the apocalypse, this is about living truly apocalypse fancy.",
+  "category": "armor",
+  "materials": [
+   "ch_steel",
+   "gold"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "head"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 7,
+    "encumbrance_max": 7,
+    "materials": [
+     [
+      "ch_steel",
+      100,
+      1.2
+     ],
+     [
+      "gold",
+      25,
+      0.1
+     ]
+    ]
+   },
+   {
+    "covers": [
+     "mouth"
+    ],
+    "coverage": 100,
+    "encumbrance_min": 7,
+    "encumbrance_max": 7,
+    "materials": [
+     [
+      "ch_steel",
+      100,
+      1.2
+     ],
+     [
+      "gold",
+      25,
+      0.1
+     ]
+    ]
+   }
+  ],
+  "warmth": 3,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "zombie_mask",
+  "name": "zombie mask",
+  "color": "white",
+  "looks_like": null,
+  "description": "A flimsy leather zombie mask.  When zombies were still works of fiction.",
+  "category": null,
+  "materials": [
+   "leather"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "head",
+     "mouth"
+    ],
+    "coverage": 95,
+    "encumbrance_min": 8,
+    "encumbrance_max": 8,
+    "material_thickness": 0.5
+   }
+  ],
+  "warmth": 5,
+  "flags": [],
+  "ground_fg": null
+ }
+]

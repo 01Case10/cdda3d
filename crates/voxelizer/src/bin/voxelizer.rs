@@ -1,6 +1,7 @@
 //! voxelizer CLI (plan §5 Phase 5 deliverable).
 //! Usage:
-//!   voxelizer --tileset <dir> --out <dir> [--composed <tile_config.json>]
+//!   voxelizer --tileset <dir> [--overlay-tileset <dir>...] --out <dir>
+//!             [--composed <tile_config.json>]
 //!             [--overrides <file>] [--season spring|summer|autumn|winter]
 //!             [--ids <file: one game id per line>]
 //!             [--looks-like <file: TSV id<TAB>looks_like_id>]
@@ -25,6 +26,7 @@ fn main() {
         std::process::exit(run_preview(&args[1..]));
     }
     let mut tileset_dir: Option<PathBuf> = None;
+    let mut overlay_dirs: Vec<PathBuf> = Vec::new();
     let mut composed: Option<PathBuf> = None;
     let mut out: Option<PathBuf> = None;
     let mut overrides_path: Option<PathBuf> = None;
@@ -43,6 +45,7 @@ fn main() {
         };
         match args[i].as_str() {
             "--tileset" => tileset_dir = Some(take(&mut i)),
+            "--overlay-tileset" => overlay_dirs.push(take(&mut i)),
             "--composed" => composed = Some(take(&mut i)),
             "--out" => out = Some(take(&mut i)),
             "--overrides" => overrides_path = Some(take(&mut i)),
@@ -57,7 +60,7 @@ fn main() {
             "--v2" => want_v2 = true,
             "--field-ids" => field_ids_path = Some(take(&mut i)),
             "-h" | "--help" => {
-                println!("voxelizer --tileset <dir> --out <dir> [--composed <tile_config.json>] [--overrides f] [--season s] [--ids f] [--looks-like f] [--game-json path...]");
+                println!("voxelizer --tileset <dir> [--overlay-tileset <dir>...] --out <dir> [--composed <tile_config.json>] [--overrides f] [--season s] [--ids f] [--looks-like f] [--game-json path...]");
                 return;
             }
             other => {
@@ -83,7 +86,7 @@ fn main() {
             }
         }
     } else if let Some(dir) = &tileset_dir {
-        match tileset::load_decomposed(dir) {
+        match tileset::load_decomposed_with_overlays(dir, &overlay_dirs) {
             Ok(t) => t,
             Err(e) => {
                 eprintln!("voxelizer: tileset load failed: {e}");

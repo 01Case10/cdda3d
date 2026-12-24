@@ -1,0 +1,745 @@
+[
+ {
+  "sid": "1911_22",
+  "name": ".22 1911 pistol",
+  "color": "light_gray",
+  "looks_like": "1911",
+  "description": "A 1911 in .22 LR, with a 4 1/4\" barrel, and feeding from 10 round magazines.",
+  "category": null,
+  "materials": [
+   "steel"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "LIXA_spit_light",
+  "name": "photonic gun",
+  "color": "red",
+  "looks_like": null,
+  "description": "Horks up a glob of congealed light.",
+  "category": null,
+  "materials": null,
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "LIXA_vector_volley",
+  "name": "coordinate rotation volley",
+  "color": "red",
+  "looks_like": null,
+  "description": "Fake gun that fires, uh.  Coordinate transform matrices?",
+  "category": null,
+  "materials": null,
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "M6_shotgun",
+  "name": "M6 Survival Gun shotgun",
+  "color": "light_red",
+  "looks_like": null,
+  "description": "The integrated 12 gauge shotgun barrel of the Chiappa M6 Survival Gun.  It's irremovable.",
+  "category": null,
+  "materials": [
+   "steel"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "acid_sniper",
+  "name": "acid dart gun",
+  "color": "red",
+  "looks_like": null,
+  "description": "Fake gun that fires acid globs.",
+  "category": null,
+  "materials": [
+   "flesh"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "acid_spit",
+  "name": "acid spit gun",
+  "color": "red",
+  "looks_like": null,
+  "description": "Fake gun that fires acid globs.",
+  "category": null,
+  "materials": [
+   "flesh"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "acid_spray",
+  "name": "acid dart volley",
+  "color": "red",
+  "looks_like": null,
+  "description": "Fake gun that fires acid globs.",
+  "category": null,
+  "materials": [
+   "flesh"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "atlatl",
+  "name": "atlatl",
+  "color": "brown",
+  "looks_like": null,
+  "description": "Although spear throwing contraptions were used throughout the entire world, this design in particular hails from Mesoamericas.  It was especially popular among Peruvian natives, despite the Nahuatl origin of the name.  It is essentially a carved piece of wooden shaft with a hollowed space to place the projectile of the same name.  It'll also do well as a melee weapon in a pinch.",
+  "category": null,
+  "materials": [
+   "wood"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "ballista",
+  "name": "carroballista",
+  "color": "brown",
+  "looks_like": null,
+  "description": "A smaller, mounted version of the Greco-Roman ballista, for those situations where the crossbow just isn't enough.  Unlike crossbows, it is powered by a torsion spring that is wound by a hand crank and uses two prods instead of one bow.  Its size and design make it unfeasible to be used by hand, requiring it to be set down or mounted to a vehicle.",
+  "category": null,
+  "materials": [
+   "wood",
+   "steel"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "barb_launcher",
+  "name": "barb launching organ",
+  "color": "red",
+  "looks_like": null,
+  "description": "A mutated organ capable of launching bony barbs at great speed.",
+  "category": null,
+  "materials": [
+   "hflesh"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "bio_emp_gun",
+  "name": "EMP Projector",
+  "color": "cyan",
+  "looks_like": null,
+  "description": "this a pseudo item",
+  "category": null,
+  "materials": [
+   "steel",
+   "plastic"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "brogyaga",
+  "name": "Exodii express gun",
+  "color": "dark_gray",
+  "looks_like": "trexgun",
+  "description": "An over/under fowling piece with a long barrel, Brogyaga were favored for their versatility in taking large game and fowl with their 27.3 x 110 Diyua shells.  They would be pressed into combat during two global conflicts, initially as 'light' wall guns, and later as the downsized and down-loaded Brogyeki '23, before being brought along by the Exodii to dimensions unknown.  Though unwieldy in combat as either a primary or secondary, Brogyaga serve as useful parts donors for Brogyeki counterparts, fantastic pieces for the occasional hunting party, and popular trade goods for the locals.",
+  "category": null,
+  "materials": [
+   "qt_steel",
+   "wood"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "browning_a5",
+  "name": "4-round semi-auto hunting shotgun",
+  "color": "light_gray",
+  "looks_like": null,
+  "description": "A reliable 4 round semi-automatic hunting shotgun, capable of delivering it's lethal shot quicker than a pump action.  However, it cannot cycle lower power loads like birdshot.",
+  "category": null,
+  "materials": [
+   "steel",
+   "wood"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "combination_gun_shotgun",
+  "name": "combination gun shotgun",
+  "color": "light_red",
+  "looks_like": null,
+  "description": "The integrated underbarrel shotgun of a combination gun which holds two shots.  It's irremovable.",
+  "category": null,
+  "materials": [
+   "steel"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "dp_12",
+  "name": "double-barreled pump shotgun",
+  "color": "light_gray",
+  "looks_like": null,
+  "description": "A hefty shotgun with a double-barrel configuration, though each barrel feeds from its own magazine, making the weapon actually two firearms in a single frame.  While each barrel has its own associated trigger, considering there is a single pump to actuate both mechanisms, one can't really use it precisely.  This, however, isn't to say that the weapon isn't fit for the service of shooting zombies at point blank ranges.",
+  "category": null,
+  "materials": [
+   "steel",
+   "plastic"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "emp_frond",
+  "name": "electric alien frond",
+  "color": "red",
+  "looks_like": null,
+  "description": "Electricity unnaturally arcs from the tips of this alien frond.",
+  "category": null,
+  "materials": [
+   "hflesh"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "feral_human_thrown_rock",
+  "name": "hurled rubble",
+  "color": "red",
+  "looks_like": null,
+  "description": "Stone at the ready to crush that which isn't part of the blob.",
+  "category": null,
+  "materials": [
+   "stone"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "firework_cannon",
+  "name": "fireworks cannon",
+  "color": "red",
+  "looks_like": null,
+  "description": "An autoloading fireworks launcher.",
+  "category": null,
+  "materials": [
+   "steel"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "gatling_mech_laser",
+  "name": "CMES laser cannon",
+  "color": "blue",
+  "looks_like": null,
+  "description": "The integral weapon system for the CMES exoskeleton mech-suit, a rotating-barrel actively-cooled rapid-fire laser system.",
+  "category": null,
+  "materials": [
+   "steel",
+   "plastic"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "gene_sting_gun",
+  "name": "viscous barb launcher",
+  "color": "red",
+  "looks_like": null,
+  "description": "A mutated organ capable of launching bony barbs at great speed.",
+  "category": null,
+  "materials": [
+   "hflesh"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "glock_34",
+  "name": "Glock 34",
+  "color": "light_gray",
+  "looks_like": null,
+  "description": "A large, stylish Glock chambered in 9mm.  Developed for accuracy, this pistol is used by competition shooters, law enforcement, and even the Baba Yaga.",
+  "category": null,
+  "materials": [
+   "plastic",
+   "steel"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "glock_44",
+  "name": "Glock 44",
+  "color": "light_gray",
+  "looks_like": "glock19",
+  "description": "A Glock chambered in .22LR.  While effective against paper targets and rodents, it will struggle against the walking dead.",
+  "category": null,
+  "materials": [
+   "steel",
+   "plastic"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "greatbow_meteor",
+  "name": "blackwood greatbow",
+  "color": "yellow",
+  "looks_like": null,
+  "description": "A tall bow made from very finely grained black wood.  Its large asymmetrical limbs are improperly shaped to fire arrows of regular length, and they require incredible strength to pull back.",
+  "category": null,
+  "materials": [
+   "wood",
+   "monolith_heavy"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "torso"
+    ],
+    "coverage": 14,
+    "encumbrance_min": 25,
+    "encumbrance_max": 25,
+    "materials": [
+     [
+      "wood",
+      100,
+      2.0
+     ],
+     [
+      "monolith_heavy",
+      10,
+      2.0
+     ]
+    ]
+   }
+  ],
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "gun_crossbow",
+  "name": "rail-mounted crossbow",
+  "color": "light_red",
+  "looks_like": null,
+  "description": "A kit to attach a pair of crossbow arms and a firing rail to the barrel of a long firearm.  It allows crossbow bolts to be fired.",
+  "category": null,
+  "materials": [
+   "steel",
+   "wood"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "ithaca37",
+  "name": "4-round hunting shotgun",
+  "color": "light_gray",
+  "looks_like": null,
+  "description": "A 4-round pump-action shotgun, ones like these have existed for many decades, and are still very popular due to their reliability and lethality, whether for hunting or home defense.",
+  "category": null,
+  "materials": [
+   "steel",
+   "wood"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "ksg25_aux_shotgun",
+  "name": "KSG-25 second magazine",
+  "color": "light_red",
+  "looks_like": null,
+  "description": "The integrated second tube magazine of the Kel-Tec KSG-25, which holds 12 shots.  It's irremovable.",
+  "category": null,
+  "materials": [
+   "steel"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "m203",
+  "name": "base underbarrel gun",
+  "color": "light_red",
+  "looks_like": null,
+  "description": "The M203 was originally designed for use with M16 variants but today can be attached to almost any rifle.  It allows a single 40mm grenade to be loaded and fired.",
+  "category": null,
+  "materials": [
+   "steel",
+   "plastic"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "m26_mass",
+  "name": "M26-MASS shotgun",
+  "color": "white",
+  "looks_like": null,
+  "description": "The Modular Accessory Shotgun System is an underbarrel bolt-action shotgun that was inspired by the \"Masterkey\" and fixed most of its predecessor's problems.  It can be mounted under the barrel of a rifle, or used as a standalone weapon by attaching a pistol grip or collapsible buttstock module.  It feeds from three- or five-shot detachable magazines.",
+  "category": null,
+  "materials": [
+   "steel"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "m26_mass_standalone",
+  "name": "M26-MASS standalone shotgun",
+  "color": "light_gray",
+  "looks_like": null,
+  "description": "The Modular Accessory Shotgun System is an underbarrel bolt-action shotgun that was inspired by the \"Masterkey\" and which fixed most of its predecessor's problems.  This one is configured for standalone usage.",
+  "category": null,
+  "materials": [
+   "steel",
+   "plastic"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "m320_mod",
+  "name": "base underbarrel gun",
+  "color": "dark_gray",
+  "looks_like": null,
+  "description": "The M320 Grenade Launcher Module offers the functionality of larger launchers in a very small package at the cost of decreased accuracy.  It can be either attached to a rifle or combined with a buttstock for standalone use.",
+  "category": null,
+  "materials": [
+   "steel"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "marlin60",
+  "name": "tube fed varmint rifle",
+  "color": "light_gray",
+  "looks_like": "ruger1022",
+  "description": "A lightweight and modular pistol caliber hunting carbine, firing the low power .22 LR cartridge.  Before the Cataclysm, a mix of high customizability, cheap ammunition, and low recoil made this a very popular varmint rifle among civilian shooters.",
+  "category": null,
+  "materials": [
+   "steel",
+   "wood"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "masterkey",
+  "name": "masterkey shotgun",
+  "color": "light_red",
+  "looks_like": null,
+  "description": "A minimalist pump-action shotgun, which can be mounted under the barrel of many rifles.  It allows a total of four shotgun shells to be loaded and fired.",
+  "category": null,
+  "materials": [
+   "steel"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "migo_bio_gun",
+  "name": "mi-go bio-gun",
+  "color": "red",
+  "looks_like": null,
+  "description": "Fake gun that fires some sort of solidified organic matter at very high speed by unknown means of propulsion.",
+  "category": null,
+  "materials": [
+   "flesh"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "mut_longpull",
+  "name": "Ranged pulling implement",
+  "color": "magenta",
+  "looks_like": null,
+  "description": "this a pseudo item",
+  "category": null,
+  "materials": [
+   "steel",
+   "plastic"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "mut_quills",
+  "name": "Assault barbs",
+  "color": "magenta",
+  "looks_like": null,
+  "description": "this a pseudo item",
+  "category": null,
+  "materials": [
+   "steel",
+   "plastic"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "nether_huntsman_arm",
+  "name": "huntsman appendage",
+  "color": "red",
+  "looks_like": null,
+  "description": "huntsman throwing appendage as a pseudo item.",
+  "category": null,
+  "materials": [
+   "bone"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "pseudo_m203",
+  "name": "M203 array",
+  "color": "light_gray",
+  "looks_like": "m203",
+  "description": "An array of six M203 grenade launchers for use on the TALON UGV platform.",
+  "category": null,
+  "materials": [
+   "steel"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "recon_mech_laser",
+  "name": "RMES marksman system",
+  "color": "blue",
+  "looks_like": null,
+  "description": "The integral weapon system for the RMES exoskeleton mech-suit, a quiet and accurate marksman laser rifle.",
+  "category": null,
+  "materials": [
+   "steel",
+   "plastic"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "remington_1100",
+  "name": "4-round semi-auto fowling shotgun",
+  "color": "light_gray",
+  "looks_like": null,
+  "description": "This is a 4 round semi-automatic shotgun, with the ability to automatically cycle birdshot as well.  Not like birdshot will do you much good against the undead.",
+  "category": null,
+  "materials": [
+   "steel",
+   "wood"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "rm121aux",
+  "name": "caseless aux shotgun",
+  "color": "dark_gray",
+  "looks_like": null,
+  "description": "Designated the Rivtech RM121 auxiliary weapon system, this is a magazine-fed semi-automatic caseless shotgun, which can be mounted under the barrel of many rifles.  Accepts RMSA10 box magazines.",
+  "category": null,
+  "materials": [
+   "superalloy",
+   "ceramic"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "rough_rider_pistol",
+  "name": ".22 six-shooter",
+  "color": "light_gray",
+  "looks_like": null,
+  "description": "A revolver chambered in .22 LR, with 6 shots and a 6.5 inch barrel.",
+  "category": null,
+  "materials": [
+   "steel"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "rough_rider_pistol_9",
+  "name": "large .22 six-shooter",
+  "color": "light_gray",
+  "looks_like": null,
+  "description": "A revolver chambered in .22 LR, with 6 shots and a 9 inch barrel.",
+  "category": null,
+  "materials": [
+   "steel"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "scar_16s",
+  "name": "civilian FN SCAR-L rifle",
+  "color": "light_gray",
+  "looks_like": null,
+  "description": "A highly accurate and modular rifle specially designed for the United States Special Operations Command, in semi-auto only to be sold on the civilian market.",
+  "category": null,
+  "materials": [
+   "steel",
+   "aluminum",
+   "plastic"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "slingshot",
+  "name": "slingshot",
+  "color": "brown",
+  "looks_like": null,
+  "description": "A forked piece of wood with an elastic band stretched between two of its tips.  Can launch tiny pebbles and similar things at high speeds.",
+  "category": null,
+  "materials": [
+   "wood"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": "slingshot"
+ },
+ {
+  "sid": "sr22",
+  "name": ".22 plinking handgun",
+  "color": "light_gray",
+  "looks_like": null,
+  "description": "A small handgun with a short barrel.  Feeds from 10 round magazines.",
+  "category": null,
+  "materials": [
+   "steel"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "sw617",
+  "name": "high capacity revolver",
+  "color": "light_gray",
+  "looks_like": null,
+  "description": "A revolver chambered in .22 LR, with 10 shots and a 6 inch barrel.",
+  "category": null,
+  "materials": [
+   "steel"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "u_shotgun",
+  "name": "underslung shotgun",
+  "color": "light_red",
+  "looks_like": null,
+  "description": "A short shotgun with 2 barrels, which can be mounted under the barrel of many rifles.  It allows two shotgun shells to be loaded and fired.",
+  "category": null,
+  "materials": [
+   "steel"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ }
+]

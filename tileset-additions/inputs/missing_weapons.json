@@ -1,0 +1,824 @@
+[
+ {
+  "sid": "EMPbomb",
+  "name": "EMP bomb",
+  "color": "light_gray",
+  "looks_like": null,
+  "description": "This substantial device is a bomb that generates an electromagnetic pulse.  When activated, the plutonium fuel cell is drained into a flux compression generator, the detonation of which creates a strong magnetic field.  When this magnetic field is fed into the antenna, it creates a strong electro-magnetic pulse.",
+  "category": "weapons",
+  "materials": [
+   "steel",
+   "plastic"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": "EMPbomb"
+ },
+ {
+  "sid": "EMPbomb_act",
+  "name": "active EMP bomb",
+  "color": "light_gray",
+  "looks_like": null,
+  "description": "This EMP bomb is active and will shortly detonate, creating a large EMP field that damages robots and drains bionic energy, as well as a sizeable explosion.  You may not want to be holding it much longer.",
+  "category": "weapons",
+  "materials": [
+   "steel",
+   "plastic"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": "EMPbomb_act0"
+ },
+ {
+  "sid": "arisaka_bayonet",
+  "name": "Type 30 bayonet",
+  "color": "light_gray",
+  "looks_like": null,
+  "description": "An essential tool within any 20th-century Japanese soldier's toolbox, the Type 30 is a massive, single-edged sword-style bayonet intended for use with Arisaka rifles and even light machineguns.  Possessing a J-shaped quillon guard for hooking an opponent's weapon during combat, the bayonet, when dismounted, acts like a particularly sizable machete.",
+  "category": "weapons",
+  "materials": [
+   "steel"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "c4",
+  "name": "C-4 explosive",
+  "color": "light_gray",
+  "looks_like": null,
+  "description": "A block of military-grade RDX composition explosive.  A label reads: \"Highly explosive, use with extreme caution!\" It comes with a small timer.",
+  "category": "weapons",
+  "materials": [
+   "rdx"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "c4_payload",
+  "name": "C-4 payload",
+  "color": "dark_gray",
+  "looks_like": null,
+  "description": "This is a dummy item used by c4 hacks.  You should never see it outside of debug.",
+  "category": "weapons",
+  "materials": null,
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "c4armed",
+  "name": "C-4 explosive (armed)",
+  "color": "light_gray",
+  "looks_like": null,
+  "description": "A block of military-grade RDX composition explosive.  A label reads: \"Highly explosive, use with extreme caution!\" It comes with a small timer, which is currently ticking down.",
+  "category": "weapons",
+  "materials": [
+   "rdx"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "crater_bomb",
+  "name": "active alien bomb",
+  "color": "light_red",
+  "looks_like": null,
+  "description": "This item is used to make a hole for a crater.  It should not otherwise appear in game.",
+  "category": "weapons",
+  "materials": [
+   "steel"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "crutches",
+  "name": "crutches",
+  "color": "dark_gray",
+  "looks_like": null,
+  "description": "A pair of crutches.",
+  "category": "weapons",
+  "materials": [
+   "aluminum"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "dynamite",
+  "name": "dynamite",
+  "color": "red",
+  "looks_like": null,
+  "description": "Several sticks of explosives, bundled together with a fuse attached.  Use this item to light the fuse.  You will, of course, need a lighter or matches in your inventory to do this.  Shortly after lighting the fuse, this item will explode, so get away!",
+  "category": "weapons",
+  "materials": null,
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": "dynamite"
+ },
+ {
+  "sid": "dynamite_act",
+  "name": "dynamite (lit)",
+  "color": "red",
+  "looks_like": null,
+  "description": "The fuse on this dynamite is lit and hissing.  It'll explode any moment now.",
+  "category": "weapons",
+  "materials": null,
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": "dynamite_act0"
+ },
+ {
+  "sid": "dynamite_bomb",
+  "name": "dynamite bomb",
+  "color": "red",
+  "looks_like": null,
+  "description": "Several sticks of explosives stuffed inside a metal container and surrounded with shrapnel.  The fuse is sticking out through a small hole.  Use this item to light the fuse.  You will, of course, need a lighter or matches in your inventory to do this.  Shortly after lighting the fuse, this item will explode, so get away!",
+  "category": "weapons",
+  "materials": null,
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": "dynamite_bomb"
+ },
+ {
+  "sid": "dynamite_bomb_act",
+  "name": "dynamite bomb (lit)",
+  "color": "red",
+  "looks_like": null,
+  "description": "The fuse on this dynamite bomb is lit and hissing.  It'll explode any moment now.",
+  "category": "weapons",
+  "materials": null,
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": "dynamite_bomb_act0"
+ },
+ {
+  "sid": "enfield_bayonet",
+  "name": "Enfield No. 4 bayonet",
+  "color": "light_gray",
+  "looks_like": null,
+  "description": "This is a vintage spike bayonet for the British Lee Enfield No. 4 rifle, featuring a distinct cruciform blade and socket-based mounting system.",
+  "category": "weapons",
+  "materials": [
+   "steel"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "fake_dynamite_50lbs",
+  "name": "fake 50lbs dynamite car bomb",
+  "color": "red",
+  "looks_like": null,
+  "description": "Several sticks of explosives, bundled together with a fuse attached.  Use this item to light the fuse.  You will, of course, need a lighter or matches in your inventory to do this.  Shortly after lighting the fuse, this item will explode, so get away!",
+  "category": "weapons",
+  "materials": null,
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "flashbang",
+  "name": "flashbang",
+  "color": "dark_gray",
+  "looks_like": null,
+  "description": "A military police-style flashbang.  Use this item to pull the pin and start the fuse.  You will then have five seconds before it detonates with intense light and sound, blinding, deafening, and disorienting anyone nearby.",
+  "category": "weapons",
+  "materials": [
+   "steel",
+   "plastic"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": "flashbang"
+ },
+ {
+  "sid": "flashbang_act",
+  "name": "active flashbang",
+  "color": "dark_gray",
+  "looks_like": null,
+  "description": "This flashbang is active, and will soon detonate with intense light and sound, blinding, deafening, and disorienting anyone nearby.  It may be a good idea to throw it!",
+  "category": "weapons",
+  "materials": [
+   "steel",
+   "plastic"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": "flashbang_act0"
+ },
+ {
+  "sid": "full_barrel_bomb",
+  "name": "100 L barrel bomb",
+  "color": "red",
+  "looks_like": null,
+  "description": "A 100 L metal barrel filled with military explosives.  Once it has been activated it will explode after 100 seconds, raining fire and steel on everything in sight.",
+  "category": "weapons",
+  "materials": [
+   "steel"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": "full_barrel_bomb"
+ },
+ {
+  "sid": "full_barrel_bomb_act",
+  "name": "active 100 L barrel bomb",
+  "color": "light_red",
+  "looks_like": null,
+  "description": "A 100 L metal barrel filled with military explosives.  It has been activated and will soon explode, delivering its entire destructive power to everything in sight.",
+  "category": "weapons",
+  "materials": [
+   "steel"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": "full_barrel_bomb_act0"
+ },
+ {
+  "sid": "gasbomb_makeshift_act",
+  "name": "active makeshift gas canister",
+  "color": "dark_gray",
+  "looks_like": null,
+  "description": "This homemade canister of poison gas has been unsealed, and is (or will shortly be) expelling highly toxic gas.  You should consider getting rid of it soon.",
+  "category": "weapons",
+  "materials": [
+   "steel"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "half_barrel_bomb",
+  "name": "50 L barrel bomb",
+  "color": "red",
+  "looks_like": null,
+  "description": "A metal keg filled with stable explosives.  Contains a volatile explosive core, so 100 seconds after the fuse has been lit the charge will detonate completely, delivering its entire destructive power to everything in sight.",
+  "category": "weapons",
+  "materials": [
+   "steel"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": "half_barrel_bomb"
+ },
+ {
+  "sid": "half_barrel_bomb_act",
+  "name": "active 50 L barrel bomb",
+  "color": "light_red",
+  "looks_like": null,
+  "description": "A metal keg filled with stable explosives.  The fuse has been lit and once it ignites the primary explosive, the bomb will detonate and rain fire and steel on everything in sight.",
+  "category": "weapons",
+  "materials": [
+   "steel"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": "half_barrel_bomb_act0"
+ },
+ {
+  "sid": "homemade_bomb",
+  "name": "homemade bomb",
+  "color": "red",
+  "looks_like": null,
+  "description": "A homemade explosive device, consisting of a large plastic jug filled with stable explosives and scrap metal, equipped with a long fuse.  Use this item to light the fuse.  Once you do, it should explode after about 20 seconds.",
+  "category": "weapons",
+  "materials": [
+   "steel",
+   "plastic"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": "homemade_bomb"
+ },
+ {
+  "sid": "homemade_bomb_act",
+  "name": "homemade bomb",
+  "color": "light_red",
+  "looks_like": null,
+  "description": "A homemade explosive device, consisting of a large plastic jug filled with stable explosives and scrap metal.  Its fuse has been lit, its final countdown starting.",
+  "category": "weapons",
+  "materials": [
+   "steel",
+   "plastic"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": "homemade_bomb_act0"
+ },
+ {
+  "sid": "homemade_demolition_charge",
+  "name": "homemade demolition charge",
+  "color": "red",
+  "looks_like": null,
+  "description": "An improvised demolition charge.  Use this item to light the fuse.  You will, of course, need a lighter or matches in your inventory to do this.  20 seconds after lighting the fuse, it will explode, so get away!",
+  "category": "weapons",
+  "materials": [
+   "plastic",
+   "powder"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "homemade_demolition_charge_act",
+  "name": "homemade demolition charge (lit)",
+  "color": "red",
+  "looks_like": null,
+  "description": "The fuse on this primitive demolition charge is lit and hissing.  It'll explode any moment now.",
+  "category": "weapons",
+  "materials": [
+   "plastic",
+   "powder"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "homemade_grenade",
+  "name": "homemade grenade",
+  "color": "green",
+  "looks_like": null,
+  "description": "An improvised explosive device cobbled together from spare parts.  Use this item to light the fuse.  You will then have 5 seconds before it explodes; throwing it would be a good idea.",
+  "category": "weapons",
+  "materials": [
+   "aluminum",
+   "iron"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": "grenade"
+ },
+ {
+  "sid": "homemade_grenade_act",
+  "name": "active homemade grenade",
+  "color": "green",
+  "looks_like": null,
+  "description": "The fuse on this improvised grenade is lit, and it will explode any second now.  Better throw it!",
+  "category": "weapons",
+  "materials": [
+   "aluminum",
+   "iron"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": "flashbang_act0"
+ },
+ {
+  "sid": "knife_cleaver",
+  "name": "cleaver",
+  "color": "light_gray",
+  "looks_like": null,
+  "description": "generic item template",
+  "category": "weapons",
+  "materials": [
+   "steel"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "knife_huge",
+  "name": "huge kitchen knife",
+  "color": "light_gray",
+  "looks_like": null,
+  "description": "generic item template",
+  "category": "weapons",
+  "materials": [
+   "steel"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "knife_hunting",
+  "name": "hunting knife",
+  "color": "dark_gray",
+  "looks_like": null,
+  "description": "Commonly used by hunters, this single-edged sheath knife is designed for cutting and skinning game rather than combat.",
+  "category": "weapons",
+  "materials": [
+   "steel",
+   "leather"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": "knife_hunting"
+ },
+ {
+  "sid": "knife_large",
+  "name": "large kitchen knife",
+  "color": "light_gray",
+  "looks_like": null,
+  "description": "generic item template",
+  "category": "weapons",
+  "materials": [
+   "steel"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "knife_small",
+  "name": "small kitchen knife",
+  "color": "light_gray",
+  "looks_like": null,
+  "description": "generic item template",
+  "category": "weapons",
+  "materials": [
+   "steel"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "louverture",
+  "name": "mace",
+  "color": "dark_gray",
+  "looks_like": null,
+  "description": "An oddly-vented mace with an internal fuel reservoir built into the pommel.  Can be engaged to ignite large puffs of gasoline and start fires.",
+  "category": "weapons",
+  "materials": [
+   "steel",
+   "wood"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "makeshift_crutches",
+  "name": "makeshift crutches",
+  "color": "dark_gray",
+  "looks_like": null,
+  "description": "A pair of wooden makeshift crutches.",
+  "category": "weapons",
+  "materials": [
+   "wood"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "military_explosive_bomb",
+  "name": "military explosive bomb",
+  "color": "red",
+  "looks_like": "homemade_bomb",
+  "description": "A homemade explosive device, consisting of a large plastic jug filled with military explosives and scrap metal, equipped with a delayed fuse.  Use this item to pull the pin.  Once you do, it should explode after about 20 seconds.",
+  "category": "weapons",
+  "materials": [
+   "steel",
+   "plastic"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "military_explosive_bomb_act",
+  "name": "active military explosive bomb",
+  "color": "light_red",
+  "looks_like": "homemade_bomb_act",
+  "description": "A homemade explosive device, consisting of a large plastic jug filled with military explosives and scrap metal.  Its fuse has been lit, its final countdown starting.",
+  "category": "weapons",
+  "materials": [
+   "steel",
+   "plastic"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "military_explosive_full_barrel_bomb",
+  "name": "military explosive 100 L barrel bomb",
+  "color": "red",
+  "looks_like": null,
+  "description": "A 100 L metal barrel filled with military explosives.  Once it has been activated it will explode after 100 seconds, raining fire and steel on everything in sight.",
+  "category": "weapons",
+  "materials": [
+   "steel"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": "full_barrel_bomb"
+ },
+ {
+  "sid": "military_explosive_full_barrel_bomb_act",
+  "name": "active military explosive 100 L barrel bomb",
+  "color": "light_red",
+  "looks_like": null,
+  "description": "A 100 L metal barrel filled with military explosives.  It has been activated and will soon explode, delivering its entire destructive power to everything in sight.",
+  "category": "weapons",
+  "materials": [
+   "steel"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": "full_barrel_bomb_act0"
+ },
+ {
+  "sid": "military_explosive_half_barrel_bomb",
+  "name": "military explosive 50 L barrel bomb",
+  "color": "red",
+  "looks_like": "half_barrel_bomb",
+  "description": "A metal keg filled with military explosives.  Once it has been activated, it will explode after 100 seconds, raining fire and steel on everything in sight.",
+  "category": "weapons",
+  "materials": [
+   "steel"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": "half_barrel_bomb"
+ },
+ {
+  "sid": "military_explosive_half_barrel_bomb_act",
+  "name": "active military explosive 50 L barrel bomb",
+  "color": "light_red",
+  "looks_like": "half_barrel_bomb_act",
+  "description": "A metal keg filled with military explosives.  It has been activated and will soon explode, delivering its entire destructive power to everything in sight.",
+  "category": "weapons",
+  "materials": [
+   "steel"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": "half_barrel_bomb_act0"
+ },
+ {
+  "sid": "mininuke",
+  "name": "SADM mininuke",
+  "color": "light_green",
+  "looks_like": null,
+  "description": "The B54 Special Atomic Demolition Munition is an extremely powerful weapon, a portable nuclear bomb, using the smallest nuclear warhead in US inventory.  It is housed inside a extremely sturdy transit container.  Use it to activate the timer.  You guess that the explosion would be large enough to take out a small house.",
+  "category": "weapons",
+  "materials": [
+   "aluminum",
+   "nylon"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "hand_l",
+     "hand_r"
+    ],
+    "coverage": 10,
+    "encumbrance_min": 90,
+    "encumbrance_max": 90,
+    "materials": [
+     [
+      "nylon",
+      100,
+      2.0
+     ]
+    ]
+   }
+  ],
+  "warmth": null,
+  "flags": [],
+  "ground_fg": "mininuke"
+ },
+ {
+  "sid": "mininuke_act",
+  "name": "active SADM mininuke",
+  "color": "light_green",
+  "looks_like": null,
+  "description": "The nuclear bomb looks no different from the outside, yet you know that the device is armed and counting down.  You should probably get far, far away from it.",
+  "category": "weapons",
+  "materials": [
+   "aluminum",
+   "nylon"
+  ],
+  "armor": [
+   {
+    "covers": [
+     "hand_l",
+     "hand_r"
+    ],
+    "coverage": 10,
+    "encumbrance_min": 90,
+    "encumbrance_max": 90,
+    "materials": [
+     [
+      "nylon",
+      100,
+      2.0
+     ]
+    ]
+   }
+  ],
+  "warmth": null,
+  "flags": [],
+  "ground_fg": "mininuke_act"
+ },
+ {
+  "sid": "molotov",
+  "name": "Molotov cocktail",
+  "color": "light_gray",
+  "looks_like": null,
+  "description": "A bottle of flammable liquid with a rag inserted.  Use this item to light the rag.  You will, of course, need a lighter or matches in your inventory to do this.  After lighting it, throw it to cause fires.",
+  "category": "weapons",
+  "materials": [
+   "glass",
+   "cotton"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": "molotov"
+ },
+ {
+  "sid": "molotov_lit",
+  "name": "Molotov cocktail",
+  "color": "light_gray",
+  "looks_like": null,
+  "description": "A bottle of flammable liquid with a flaming rag stoppered in its neck.  Throwing it will shatter the bottle on impact and ignite a fireball.  Dropping it will set you on fire, so don't do that unless you want to burn to death.",
+  "category": "weapons",
+  "materials": [
+   "glass",
+   "cotton"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": "molotov_act0"
+ },
+ {
+  "sid": "office_letter_opener",
+  "name": "letter opener",
+  "color": "light_gray",
+  "looks_like": null,
+  "description": "A sterling silver letter opener resembling a small dagger, with a sharp point and no cutting edge.  It's used to open mail envelopes neatly and quickly.",
+  "category": "weapons",
+  "materials": [
+   "silver"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "small_homemade_grenade",
+  "name": "small homemade grenade",
+  "color": "green",
+  "looks_like": "homemade_grenade",
+  "description": "An improvised explosive device cobbled together from spare parts.  Use this item to light the fuse.  You will then have 5 seconds before it explodes; throwing it would be a good idea.",
+  "category": "weapons",
+  "materials": [
+   "aluminum",
+   "iron"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": "grenade"
+ },
+ {
+  "sid": "small_homemade_grenade_act",
+  "name": "active small homemade grenade",
+  "color": "green",
+  "looks_like": "homemade_grenade",
+  "description": "The fuse on this improvised grenade is lit, and it will explode any second now.  Better throw it!",
+  "category": "weapons",
+  "materials": [
+   "aluminum",
+   "iron"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": "flashbang_act0"
+ },
+ {
+  "sid": "tear_gas_payload",
+  "name": "tear gas payload",
+  "color": "dark_gray",
+  "looks_like": null,
+  "description": "This is a dummy item used by tear gas hacks.  You should never see it outside of debug.",
+  "category": "weapons",
+  "materials": null,
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "tear_gas_payload_act",
+  "name": "active tear gas payload",
+  "color": "dark_gray",
+  "looks_like": null,
+  "description": "This is a dummy item used by tear gas hacks that just so happens to be counting down.  You should never see it outside of debug.",
+  "category": "weapons",
+  "materials": null,
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "tool_rocket_candy",
+  "name": "rocket candy",
+  "color": "green",
+  "looks_like": null,
+  "description": "A pear-shaped chunk of rocket candy obtained by heating saltpeter with sugar and casting the obtained liquid.  Can serve as a rocket fuel, but also as a smokescreen - if you light the narrow end, you should be able to throw it before the flame reaches the broad end.",
+  "category": "weapons",
+  "materials": [
+   "steel",
+   "plastic"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "tool_rocket_candy_act",
+  "name": "burning rocket candy",
+  "color": "green",
+  "looks_like": null,
+  "description": "A chunk of rocket candy that has been lit on fire and burns with a loud hiss, spewing forth large amounts of smoke.",
+  "category": "weapons",
+  "materials": [
+   "steel",
+   "plastic"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ },
+ {
+  "sid": "weighted_dart",
+  "name": "weighted dart",
+  "color": "dark_gray",
+  "looks_like": null,
+  "description": "A lead weighted dart for throwing at enemies, like the Romans used.",
+  "category": "weapons",
+  "materials": [
+   "wood",
+   "iron",
+   "lead"
+  ],
+  "armor": null,
+  "warmth": null,
+  "flags": [],
+  "ground_fg": null
+ }
+]

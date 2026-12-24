@@ -445,8 +445,16 @@ pub fn run(ts: &Tileset, cfg: &VoxelizerConfig, out_dir: &Path) -> Result<RunRep
     std::fs::create_dir_all(&blocks_dir).map_err(|e| e.to_string())?;
     let tile = cfg.tile_size;
 
-    // Id universe: tileset entries + extras, sorted.
-    let mut ids: Vec<String> = ts.entries.keys().cloned().collect();
+    // Id universe: tileset entries + extras, sorted. Overlay-dir
+    // additions (`billboard_only`) are excluded: they resolve in
+    // the billboard tables/atlas below, but an overlay alias is
+    // not a voxel material (see tileset::Tileset::billboard_only).
+    let mut ids: Vec<String> = ts
+        .entries
+        .keys()
+        .filter(|id| !ts.billboard_only.contains(*id))
+        .cloned()
+        .collect();
     for e in &cfg.extra_ids {
         if !ids.contains(e) {
             ids.push(e.clone());
