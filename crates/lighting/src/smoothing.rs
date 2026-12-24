@@ -46,6 +46,29 @@
 //! show the average of diagonally-touching air tiles at the shared
 //! vertex — that is interpolation *within* the air side, not leaking
 //! through a wall, and it is bounded to one vertex.
+//!
+//! 4. **A visible face with a hidden air side takes its own tile's
+//!    light** (2026-12-24, Joey: fix the black diorama sides;
+//!    viewing must not invent or destroy light). Rule 1 reads the
+//!    air tile, but when that tile is `Hidden` (BLANK/unseen
+//!    exterior grass, basement rock) while the face's own tile is
+//!    `Visible`, the face the diorama camera sees is a visible
+//!    face whose light the ceiling destroyed to multiplier 0 —
+//!    pure-black building sides at noon. The fallback is the own
+//!    tile's raw sample: the game stamps an opaque shell tile
+//!    with its best lit face's value (lit=BRIGHT/outside=false at
+//!    noon is the sunlit exterior face), so the exterior side
+//!    reads sunlit, a midnight wall reads its own LOW, and a
+//!    Visible DARK tile stays in the DARK band. One exception,
+//!    mirroring the enclosed-rim rule: a sheltered occluding
+//!    tile facing a *sheltered* hidden tile (basement wall
+//!    against rock, divider against a hidden interior) takes
+//!    the enclosed ambient instead, so a hidden interior face
+//!    never reads as sunlit. `Memorized` is untouched in both
+//!    directions (memorized air keeps its presentation;
+//!    a memorized own tile facing hidden air stays black), and
+//!    a `Hidden` own tile stays black/unmeshed — the fallback
+//!    lights only faces of tiles the game already shows.
 
 use crate::grid::LightSampler;
 use crate::mapping::{LightSample, Visibility};
@@ -66,11 +89,43 @@ fn axis_of(dir: [i32; 3]) -> usize {
 }
 
 /// Centre light of the face of solid tile `solid` in direction `di`
-/// (an index into [`FACE_DIRS`]). Rule 1 only — no averaging.
+/// (an index into [`FACE_DIRS`]). Rule 1 only — no averaging —
+/// plus the rule-4 visible-face fallback when the air side is
+/// hidden.
 pub fn face_light<S: LightSampler + ?Sized>(s: &S, solid: [i32; 3], di: usize) -> LightSample {
     let d = FACE_DIRS[di];
     let air = [solid[0] + d[0], solid[1] + d[1], solid[2] + d[2]];
+    if s.tile_light(air[0], air[1], air[2]).visibility() == Visibility::Hidden {
+        if let Some(sample) = visible_face_fallback(s, solid, air) {
+            return sample;
+        }
+    }
     air_side_sample(s, air)
+}
+
+/// Rule 4: the sample for a face whose air-side tile is
+/// `Hidden` but whose own tile is `Visible` — the own tile's
+/// raw sample, or the enclosed ambient when a sheltered
+/// occluding tile faces a sheltered hidden tile (basement
+/// rock / hidden interior: that face is an enclosed face and
+/// must not take the shell's sunlit value). `None` when the
+/// own tile is not `Visible` (hidden stays black, memorized
+/// presentation unchanged).
+fn visible_face_fallback<S: LightSampler + ?Sized>(
+    s: &S,
+    solid: [i32; 3],
+    air: [i32; 3],
+) -> Option<LightSample> {
+    let own = s.tile_light(solid[0], solid[1], solid[2]);
+    if own.visibility() != Visibility::Visible {
+        return None;
+    }
+    let air_tile = s.tile_light(air[0], air[1], air[2]);
+    if !own.outside && own.occluding && !air_tile.outside {
+        Some(enclosed_ambient_sample(s, solid, None))
+    } else {
+        Some(own.raw_sample())
+    }
 }
 
 /// The presented-aware sample of a single air-side tile: `Hidden`
@@ -122,7 +177,16 @@ pub fn vertex_light_from_air<S: LightSampler + ?Sized>(
     let centre = s.tile_light(air[0], air[1], air[2]);
     let vis = centre.visibility();
     if vis != Visibility::Visible {
-        // No smoothing across the memory / hidden boundary (rule 2).
+        // No smoothing across the memory / hidden boundary (rule 2);
+        // a visible face with a hidden air side takes the rule-4
+        // own-tile fallback instead of black.
+        if vis == Visibility::Hidden {
+            let d = FACE_DIRS[di];
+            let solid = [air[0] - d[0], air[1] - d[1], air[2] - d[2]];
+            if let Some(sample) = visible_face_fallback(s, solid, air) {
+                return (sample, Visibility::Visible);
+            }
+        }
         return (air_side_sample(s, air), vis);
     }
     let d = FACE_DIRS[di];
@@ -163,6 +227,18 @@ pub fn vertex_light_at_grid_corner<S: LightSampler + ?Sized>(
     let centre = s.tile_light(air[0], air[1], air[2]);
     let vis = centre.visibility();
     if vis != Visibility::Visible {
+        // Rule 4: a visible face with a hidden air side takes
+        // its own tile's sample (or the enclosed ambient for a
+        // sheltered shell facing sheltered hidden tiles)
+        // instead of the black ceiling. No vertex averaging:
+        // the hidden side contributes no samples to average.
+        if vis == Visibility::Hidden {
+            let d = FACE_DIRS[di];
+            let solid = [air[0] - d[0], air[1] - d[1], air[2] - d[2]];
+            if let Some(sample) = visible_face_fallback(s, solid, air) {
+                return (sample, Visibility::Visible);
+            }
+        }
         return (air_side_sample(s, air), vis);
     }
     let d = FACE_DIRS[di];
