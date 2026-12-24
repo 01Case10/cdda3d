@@ -388,6 +388,7 @@ fn connect_session_captures_live_wire_world() {
                 first: Some(first_png.clone()),
                 end: Some(end_png.clone()),
                 size: (640, 360),
+                ..Default::default()
             }),
             models_dir: None,
             billboards_dir: None,

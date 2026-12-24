@@ -289,6 +289,20 @@ impl LiveWorld {
         size: (u32, u32),
         now_ms: u64,
     ) -> Option<CaptureArgs> {
+        self.capture_args_with(out, size, now_ms, &ConnectCaptures::default())
+    }
+
+    /// [`Self::capture_args`] with the session's capture
+    /// options seated: the voxelizer texture pack (without it
+    /// the wire world renders flat palette — the Dec 24 lab
+    /// capture gap) and camera distance/yaw/pitch overrides.
+    pub fn capture_args_with(
+        &mut self,
+        out: &Path,
+        size: (u32, u32),
+        now_ms: u64,
+        caps: &ConnectCaptures,
+    ) -> Option<CaptureArgs> {
         let wire = self.wire_scene()?;
         let mut args = CaptureArgs::default();
         args.snapshot = "wire".to_string();
@@ -317,6 +331,16 @@ impl LiveWorld {
         args.wire = Some(wire);
         args.out = out.to_path_buf();
         args.size = size;
+        args.textures = caps.textures.clone();
+        if let Some(d) = caps.distance {
+            args.distance = d;
+        }
+        if let Some(y) = caps.yaw_deg {
+            args.yaw_deg = y;
+        }
+        if let Some(pitch) = caps.pitch_deg {
+            args.pitch_deg = pitch;
+        }
         if let Some(p) = self.player_pos {
             args.camera_target = (p[0] as f32 + 0.5, p[1] as f32 + 0.5);
             args.cutaway_z = p[2];
@@ -489,12 +513,22 @@ pub enum ConnectInput {
 /// session: `first` right after the first accepted Snapshot,
 /// `end` after the input ends and the wire has drained, just
 /// before Shutdown. Outcomes land in the [`ConnectReport`].
+#[derive(Clone)]
 pub struct ConnectCaptures {
     pub first: Option<PathBuf>,
     pub end: Option<PathBuf>,
     /// Capture size (the headless default is 1280x720; gates
     /// use a smaller frame).
     pub size: (u32, u32),
+    /// Voxelizer output directory for textured terrain/props
+    /// (the same dir `models_dir`/`billboards_dir` point at).
+    /// `None` = flat-palette terrain, as before.
+    pub textures: Option<PathBuf>,
+    /// Camera overrides; `None` keeps the capture defaults
+    /// (distance 28, yaw/pitch 45).
+    pub distance: Option<f32>,
+    pub yaw_deg: Option<f32>,
+    pub pitch_deg: Option<f32>,
 }
 
 impl Default for ConnectCaptures {
@@ -503,8 +537,71 @@ impl Default for ConnectCaptures {
             first: None,
             end: None,
             size: (1280, 720),
+            textures: None,
+            distance: None,
+            yaw_deg: None,
+            pitch_deg: None,
         }
     }
+}
+
+/// One-line density summary of a Snapshot for the session log:
+/// entities by sprite id, item-bearing tiles / item units, and
+/// the lit-level histogram over live (non-memory) blocks. This
+/// is the numbers half of a live capture — how crowded the
+/// place actually is, independent of how the frame reads.
+pub fn snapshot_density(snap: &SnapshotT) -> String {
+    let entities = snap.entities.as_deref().unwrap_or(&[]);
+    let mut by_sprite: std::collections::BTreeMap<&str, usize> = Default::default();
+    for e in entities {
+        *by_sprite.entry(e.sprite_id.as_deref().unwrap_or("?")).or_default() += 1;
+    }
+    let mut sprites: Vec<(&str, usize)> = by_sprite.into_iter().collect();
+    sprites.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+    let sprite_list: Vec<String> = sprites
+        .iter()
+        .take(16)
+        .map(|(id, n)| format!("{id}x{n}"))
+        .collect();
+    let (mut item_tiles, mut item_units, mut stack_entries) = (0usize, 0u64, 0usize);
+    let mut lit_hist = [0usize; 7];
+    for block in snap.blocks.as_deref().unwrap_or(&[]) {
+        if let Some(top) = &block.top_item {
+            for (i, &def) in top.iter().enumerate() {
+                if def != 0 {
+                    item_tiles += 1;
+                    item_units += block
+                        .item_count
+                        .as_ref()
+                        .and_then(|c| c.get(i))
+                        .copied()
+                        .unwrap_or(1) as u64;
+                }
+            }
+        }
+        stack_entries += block.item_stacks.as_ref().map_or(0, |v| v.len());
+        if let Some(lit) = &block.lit {
+            for &l in lit {
+                lit_hist[(l.0 as usize).min(6)] += 1;
+            }
+        }
+    }
+    format!(
+        "entities={} [{}] item_tiles={} item_units={} stack_entries={} \
+         lit[DARK={},LOW={},BRIGHT_ONLY={},LIT={},BRIGHT={},MEMORIZED={},BLANK={}]",
+        entities.len(),
+        sprite_list.join(", "),
+        item_tiles,
+        item_units,
+        stack_entries,
+        lit_hist[0],
+        lit_hist[1],
+        lit_hist[2],
+        lit_hist[3],
+        lit_hist[4],
+        lit_hist[5],
+        lit_hist[6],
+    )
 }
 
 /// Session configuration for [`run_connect_with`].
@@ -742,13 +839,28 @@ impl Session {
     }
 
     fn expect(&mut self, what: &str) -> Result<MessageT, String> {
-        let deadline = Instant::now() + Duration::from_secs(30);
+        self.expect_within(what, Duration::from_secs(30))
+    }
+
+    /// [`Self::expect`] with a caller-chosen deadline. Pings
+    /// once a second while waiting: the fork drops a silent
+    /// handshaken peer after 3 s, and a Snapshot can be a
+    /// whole chargen away when the client connects first.
+    fn expect_within(&mut self, what: &str, within: Duration) -> Result<MessageT, String> {
+        let deadline = Instant::now() + within;
+        let mut last_ping = Instant::now();
         loop {
             if let Some(msg) = self.poll_message(Duration::from_millis(100))? {
                 return Ok(msg);
             }
             if Instant::now() >= deadline {
                 return Err(format!("timed out waiting for {what}"));
+            }
+            if last_ping.elapsed() > Duration::from_secs(1) {
+                last_ping = Instant::now();
+                let mut ping = PingT::default();
+                ping.sent_ms = now_ms(self.start);
+                let _ = self.send(&MessageT::Ping(Box::new(ping)));
             }
         }
     }
@@ -793,8 +905,37 @@ impl Session {
     /// and record the outcome. A missing adapter is an
     /// outcome, not a session failure — the session's job is
     /// the protocol; the capture is evidence about it.
-    fn capture_live(&mut self, out: &Path, size: (u32, u32)) {
-        let outcome = match self.live.capture_args(out, size, now_ms(self.start)) {
+    fn capture_live(&mut self, out: &Path, caps: &ConnectCaptures) {
+        // A capture blocks this loop for tens of seconds on a
+        // software adapter (texture load + llvmpipe raster);
+        // the fork drops a silent handshaken peer after 3 s,
+        // which killed the session right after the first lab
+        // capture (broken pipe on the next ping). Ping from a
+        // side thread for the duration — writes serialise on
+        // the same send lock the input lane uses.
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let ping_thread = self.stream.try_clone().ok().map(|mut stream| {
+            let stop = stop.clone();
+            let send_lock = self.send_lock.clone();
+            let start = self.start;
+            std::thread::spawn(move || {
+                while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    std::thread::sleep(Duration::from_millis(500));
+                    let mut ping = PingT::default();
+                    ping.sent_ms = now_ms(start);
+                    let framed =
+                        FrameEncoder::encode(&encode_message(&MessageT::Ping(Box::new(ping))));
+                    let _guard = send_lock.lock().expect("send lock");
+                    if stream.write_all(&framed).is_err() {
+                        break;
+                    }
+                }
+            })
+        });
+        let outcome = match self
+            .live
+            .capture_args_with(out, caps.size, now_ms(self.start), caps)
+        {
             Some(args) => crate::capture::run_capture(&args)
                 .map(|o| {
                     println!(
@@ -807,6 +948,10 @@ impl Session {
                 .map_err(|e: CaptureError| e.to_string()),
             None => Err("no live world to capture yet".to_string()),
         };
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        if let Some(t) = ping_thread {
+            let _ = t.join();
+        }
         self.capture_outcomes.push(outcome);
     }
 
@@ -839,14 +984,15 @@ impl Session {
                         map.chunks.len()
                     );
                 }
+                println!("connect: snapshot density: {}", snapshot_density(s));
                 self.live.note_snapshot(s);
                 self.publish();
                 if !self.first_capture_done {
                     self.first_capture_done = true;
                     if let Some(caps) = &self.captures {
                         if let Some(first) = caps.first.clone() {
-                            let size = caps.size;
-                            self.capture_live(&first, size);
+                            let caps = caps.clone();
+                            self.capture_live(&first, &caps);
                         }
                     }
                 }
@@ -1281,25 +1427,36 @@ pub fn run_connect_with(
     // in Crafting. Accept the sequence (ingest holds each
     // pending, the UiFrame publishes them); a bare UiFrame
     // is the Classic/fork shape.
+    // The UiFrame is optional: the sim pairs one with the
+    // handshake Snapshot, the real fork never sends one (its
+    // UI is the curses screen). Wait a short grace for the
+    // sim's pairing sequence, ingest anything else that
+    // arrives meanwhile (a Delta from a turn taken during
+    // the grace), and proceed either way — requiring the
+    // UiFrame wedged every fork session at this point for
+    // the full 30 s expect deadline, then errored it.
+    let ui_deadline = Instant::now() + Duration::from_millis(2500);
     loop {
-        match session.expect("UiFrame")? {
-            MessageT::HudView(view) => {
-                session.ingest(&MessageT::HudView(view))?;
-            }
-            MessageT::MenuView(view) => {
-                session.ingest(&MessageT::MenuView(view))?;
-            }
-            MessageT::CraftRequirementsView(view) => {
-                session.ingest(&MessageT::CraftRequirementsView(view))?;
-            }
-            MessageT::UiFrame(note) => {
+        let remaining = ui_deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            println!("connect: no handshake UiFrame (fork peer) — proceeding");
+            break;
+        }
+        match session.expect_within("UiFrame", remaining) {
+            Ok(MessageT::UiFrame(note)) => {
                 // Hand off to the UI lane (it opens the shm
                 // store and publishes) — the world thread
                 // never prepares UI frames, handshake included.
                 session.ingest(&MessageT::UiFrame(note))?;
                 break;
             }
-            other => return Err(format!("expected UiFrame, got {other:?}")),
+            Ok(other) => {
+                session.ingest(&other)?;
+            }
+            Err(_) => {
+                println!("connect: no handshake UiFrame (fork peer) — proceeding");
+                break;
+            }
         }
     }
 
@@ -1407,8 +1564,8 @@ pub fn run_connect_with(
     // would be showing.
     if let Some(caps) = &session.captures {
         if let Some(end) = caps.end.clone() {
-            let size = caps.size;
-            session.capture_live(&end, size);
+            let caps = caps.clone();
+            session.capture_live(&end, &caps);
         }
     }
 
