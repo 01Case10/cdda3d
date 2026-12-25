@@ -606,8 +606,14 @@ impl WireScene {
         // own ids (coarse-only, as before).
         if let (Some(table), Some(ids)) = (table, scene.material_ids.as_mut()) {
             let looks = looks_like_map(defs);
+            // Season for seasonal-variant material fallback:
+            // the snapshot's piggybacked environment carries
+            // it (season_type 0 spring .. 3 winter); scenes
+            // without an environment resolve spring-first
+            // (see resolve_material_sid).
+            let season = snapshot.environment.as_ref().map(|env| env.season);
             for sid in ids.values_mut() {
-                if let Some(resolved) = resolve_material_sid(table, sid, &looks) {
+                if let Some(resolved) = resolve_material_sid(table, sid, &looks, season) {
                     *sid = resolved;
                 }
             }
@@ -869,23 +875,94 @@ fn resolve_modelled_sid(
     })
 }
 
-/// The string id whose MATERIAL entry `start` textures with:
-/// its own entry when the pack carries one, else the first
-/// entry along its `looks_like` chain the pack carries — the
-/// coarse-block counterpart of [`resolve_modelled_sid`]
-/// (2026-12-24 lab capture: `t_reinforced_door_glass_lab_c`
-/// and `t_nanofab` have no pack entry, their donors do, and
-/// the material map carried the own id so both rendered as
-/// flat hash-colour blocks). `None` when no chain entry is in
-/// the pack: the caller keeps the own id, so the flat
-/// fallback stays named instead of silently borrowing art
-/// the game does not assign.
+/// Same-object sibling donors for terrain ids the pack
+/// carries no material for (flat-terrain census 2026-12-24,
+/// category (b); Joey approved exactly these seven). Each
+/// donor depicts the same object — the variant differs only
+/// in roof/instance/state naming — so this is an explicit
+/// table, not a suffix rule: a general rule would sweep in
+/// category-(c) judgement calls (related-but-not-identical
+/// art) that are Joey's to make one by one.
+const SIBLING_MATERIAL_ALIASES: [(&str, &str); 7] = [
+    // Identical name "elevator control panel"; _no_roof is
+    // the same panel without a roof result.
+    ("t_elevator_control_no_roof", "t_elevator_control"),
+    ("t_elevator_control_off_no_roof", "t_elevator_control_off"),
+    // Named instance of the same intercom.
+    ("t_intercom_balthazar", "t_intercom"),
+    // Identical name "reinforced glass".
+    ("t_reinforced_glass_lab", "t_reinforced_glass"),
+    // Identical name "fungus wall"; transformed is its
+    // post-transformation state.
+    ("t_fungus_wall_transformed", "t_fungus_wall"),
+    // Identical name "paper".
+    ("t_paper_brood", "t_paper"),
+    // Same cube of water, salt variant.
+    ("t_saltwater_cube", "t_water_cube"),
+];
+
+/// The string id whose MATERIAL entry `start` textures with.
+/// Resolution order (2026-12-24 flat-terrain census fix):
+/// 1. its own entry when the pack carries one — never
+///    overridden;
+/// 2. the first entry along its `looks_like` chain the pack
+///    carries (the game's own display rule; lab-capture
+///    fix for `t_reinforced_door_glass_lab_c`/`t_nanofab`);
+/// 3. a seasonal variant of `start` itself
+///    (`<id>_season_<season>`): the tileset carries fences/
+///    gates only in seasonal forms and the game resolves
+///    base -> seasonal (`find_tile_type_by_season`), so the
+///    exact object's art exists under the variant id. The
+///    snapshot environment's season is preferred; remaining
+///    seasons follow in spring..winter order, and with no
+///    environment the order is spring-first (assistant
+///    default: a wrong-season fence texture beats a flat
+///    brown block; Joey can flip the default). Seasonal
+///    fallback applies to `start` only, never to chain
+///    entries — `t_gate_metal_c`'s chain leads to the
+///    wooden fencegate, and painting a metal gate as wood
+///    is a category-(c) judgement call, not this fix;
+/// 4. the explicit same-object sibling alias table above,
+///    when its donor is in the pack.
+/// `None` when nothing resolves: the caller keeps the own
+/// id, so the flat fallback stays named instead of silently
+/// borrowing art the game does not assign. No id of the 12
+/// has both a seasonal form and an alias; seasonal precedes
+/// alias because it is the exact object's own art.
 fn resolve_material_sid(
     table: &crate::materials::MaterialTable,
     start: &str,
     looks: &std::collections::HashMap<String, String>,
+    season: Option<u8>,
 ) -> Option<String> {
-    resolve_chain_sid(start, looks, &|sid| table.get(sid).is_some())
+    if let Some(resolved) = resolve_chain_sid(start, looks, &|sid| table.get(sid).is_some()) {
+        return Some(resolved);
+    }
+    const SEASON_SUFFIXES: [&str; 4] = [
+        "_season_spring",
+        "_season_summer",
+        "_season_autumn",
+        "_season_winter",
+    ];
+    // Environment season first, then the rest in fixed
+    // spring..winter order; no environment = spring-first.
+    let first = season.map(|s| (s.min(3)) as usize);
+    let order = (0..4).filter(|&i| Some(i) != first);
+    for i in first.into_iter().chain(order) {
+        let candidate = format!("{start}{}", SEASON_SUFFIXES[i]);
+        if table.get(&candidate).is_some() {
+            return Some(candidate);
+        }
+    }
+    if let Some((_, donor)) = SIBLING_MATERIAL_ALIASES
+        .iter()
+        .find(|(alias, _)| *alias == start)
+    {
+        if table.get(donor).is_some() {
+            return Some(donor.to_string());
+        }
+    }
+    None
 }
 
 /// Shared `looks_like` chain walk: `start` itself when it
@@ -1846,6 +1923,124 @@ mod tests {
             ids.get(&5).map(String::as_str),
             Some("t_nanofab_body"),
             "no donor: own id stays, flat fallback remains named"
+        );
+    }
+
+    /// Flat-terrain no-call fix (2026-12-24 census, Joey's
+    /// pick): the 12 ids whose exact art exists under a
+    /// seasonal variant id (fences/gates — the pack carries
+    /// only `t_fence_season_*` forms, the game's tileset
+    /// resolves base -> seasonal) or a same-object sibling
+    /// donor must resolve to those materials instead of
+    /// rendering flat. Seasonal resolution prefers the
+    /// snapshot environment's season; with no environment it
+    /// falls back spring-first. Gate state must not cross
+    /// (`_c` closed art, `_o` open), an own material is never
+    /// overridden, and the category-(c) metal gates — whose
+    /// `looks_like` chain leads to the wooden fencegate —
+    /// stay flat: seasonal fallback applies to the presented
+    /// id itself, never to chain entries, so no judgement
+    /// call is smuggled in.
+    #[test]
+    fn wire_material_ids_seasonal_and_sibling_alias_fallback() {
+        fn def(id: u32, sid: &str, looks: Option<&str>) -> proto::TileDefT {
+            let mut d = proto::TileDefT::default();
+            d.id = id;
+            d.string_id = Some(sid.to_string());
+            d.kind = proto::TileKind::Terrain;
+            d.looks_like = looks.map(str::to_string);
+            d
+        }
+        let mut defs = proto::TileDefsT::default();
+        defs.defs = Some(vec![
+            def(1, "t_fence", None),
+            def(2, "t_fencegate_c", None),
+            def(3, "t_fencegate_o", None),
+            def(4, "t_saltwater_cube", None),
+            def(5, "t_elevator_control_no_roof", None),
+            def(6, "t_wall_p", Some("t_wall")),
+            def(7, "t_gate_metal_c", Some("t_fencegate_c")),
+            def(8, "t_fence_barbed", None),
+        ]);
+        let mut terrain = vec![0u32; 144];
+        for (i, id) in [1u32, 2, 3, 4, 5, 6, 7, 8].iter().enumerate() {
+            terrain[i] = *id;
+        }
+        let mut block = proto::SubmapBlockT::default();
+        block.terrain = Some(terrain);
+        // Pack membership as in ultica_run1: seasonal fence
+        // forms + sibling donors + t_wall_p present; the 12
+        // base ids and the metal gate absent.
+        let table = crate::materials::MaterialTable::test_table(&[
+            "t_fence_season_spring",
+            "t_fence_season_winter",
+            "t_fencegate_c_season_spring",
+            "t_fencegate_c_season_winter",
+            "t_fencegate_o_season_spring",
+            "t_fencegate_o_season_winter",
+            "t_fence_barbed_season_spring",
+            "t_water_cube",
+            "t_elevator_control",
+            "t_wall_p",
+            "t_wall",
+        ]);
+        // Winter environment: seasonal picks follow it.
+        let mut snap = proto::SnapshotT::default();
+        snap.blocks = Some(vec![block.clone()]);
+        let mut env = proto::EnvironmentUpdateT::default();
+        env.season = 3; // winter
+        snap.environment = Some(Box::new(env));
+        let scene = WireScene::from_wire(&defs, &snap, &palette_resolver(&defs), Some(&table));
+        let ids = scene.material_ids.expect("material id map derived");
+        assert_eq!(
+            ids.get(&1).map(String::as_str),
+            Some("t_fence_season_winter"),
+            "fence resolves to the environment season's variant"
+        );
+        assert_eq!(
+            ids.get(&2).map(String::as_str),
+            Some("t_fencegate_c_season_winter"),
+            "closed gate resolves to closed seasonal art"
+        );
+        assert_eq!(
+            ids.get(&3).map(String::as_str),
+            Some("t_fencegate_o_season_winter"),
+            "open gate resolves to open seasonal art, state does not cross"
+        );
+        assert_eq!(
+            ids.get(&8).map(String::as_str),
+            Some("t_fence_barbed_season_spring"),
+            "missing winter form falls back in fixed season order, textured beats flat"
+        );
+        assert_eq!(
+            ids.get(&4).map(String::as_str),
+            Some("t_water_cube"),
+            "sibling alias: saltwater cube textures as water cube"
+        );
+        assert_eq!(
+            ids.get(&5).map(String::as_str),
+            Some("t_elevator_control"),
+            "sibling alias: no-roof elevator control textures as elevator control"
+        );
+        assert_eq!(
+            ids.get(&6).map(String::as_str),
+            Some("t_wall_p"),
+            "own material is never overridden by seasonal/alias fallback"
+        );
+        assert_eq!(
+            ids.get(&7).map(String::as_str),
+            Some("t_gate_metal_c"),
+            "metal gate stays flat: seasonal fallback never applies to looks_like chain entries"
+        );
+        // No environment: spring-first fixed order.
+        let mut snap = proto::SnapshotT::default();
+        snap.blocks = Some(vec![block]);
+        let scene = WireScene::from_wire(&defs, &snap, &palette_resolver(&defs), Some(&table));
+        let ids = scene.material_ids.expect("material id map derived");
+        assert_eq!(
+            ids.get(&1).map(String::as_str),
+            Some("t_fence_season_spring"),
+            "no environment: spring-first seasonal fallback"
         );
     }
 
