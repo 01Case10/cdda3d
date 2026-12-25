@@ -4310,6 +4310,19 @@ fn terrain_manual_model(id: &str) -> Option<PropModel> {
         "t_crossbuck_wood" | "t_crossbuck_wood_season_winter" => {
             Some(terrain_signal(false, true))
         }
+        // B5 posts/columns (2026-12-25).
+        "t_radio_tower" => Some(terrain_radio_tower()),
+        "t_support_l" => Some(terrain_support(true)),
+        "t_support_s" => Some(terrain_support(false)),
+        "t_nl_obelisk_0" => Some(terrain_obelisk(0)),
+        "t_nl_obelisk_1" => Some(terrain_obelisk(1)),
+        "t_nl_obelisk_2" => Some(terrain_obelisk(2)),
+        "t_nl_obelisk_3" => Some(terrain_obelisk(3)),
+        "t_bollard" => Some(terrain_bollard()),
+        "t_buffer_stop" => Some(terrain_buffer_stop()),
+        "t_pedestal_temple" => Some(terrain_pedestal(false)),
+        "t_pedestal_wyrm" => Some(terrain_pedestal(true)),
+        "t_column_halfway" => Some(terrain_column_halfway()),
         _ => None,
     }
 }
@@ -4462,6 +4475,9 @@ fn terrain_column(fluted: bool) -> PropModel {
     let h = m.size[1];
     let (r_shaft, r_cap) = if fluted { (7.0f32, 8.0f32) } else { (6.0f32, 7.0f32) };
     cyl_y(&mut m, 16, 16, r_cap, 0, 3, dark);
+    // Square stone plinth the sprite stands on (B5).
+    box_fill(&mut m, 5, 26, 0, 2, 5, 26, cap);
+    box_fill(&mut m, 5, 26, 0, 0, 5, 26, dark);
     cyl_y(&mut m, 16, 16, r_shaft, 4, h - 6, main);
     // Fluting / shading on the shaft's outer ring, all the way around.
     for y in 4..=(h - 6) {
@@ -4512,6 +4528,14 @@ fn terrain_signal(lamps: bool, wood: bool) -> PropModel {
         box_fill(&mut m, 20, 21, 32, 33, 19, 19, red);
         box_fill(&mut m, 11, 12, 32, 33, 13, 13, red);
         box_fill(&mut m, 20, 21, 32, 33, 13, 13, red);
+        // B5: depicted lit lenses glow (slot strength);
+        // crossbuck red paint does not.
+        for x in [11u32, 12, 20, 21] {
+            for y in [32u32, 33] {
+                m.set_emissive(x, y, 19, 2);
+                m.set_emissive(x, y, 13, 2);
+            }
+        }
     }
     // Crossbuck X: two diagonal blades in the front plane, 3 thick,
     // segmented light / red / dark as the sprites paint them. The X is
@@ -4527,6 +4551,307 @@ fn terrain_signal(lamps: bool, wood: bool) -> PropModel {
         let yb = 50 - (x - 10);
         box_fill(&mut m, x as u32, x as u32, ya as u32, (ya + 1) as u32, 15, 17, seg);
         box_fill(&mut m, x as u32, x as u32, yb as u32, (yb + 1) as u32, 15, 17, seg);
+    }
+    m
+}
+
+/// B5 posts/columns (2026-12-25, Joey start): shaped
+/// builders from sprite study
+/// (terrain-b5-posts-2026-12-25/sprite-study-b5.png).
+/// Proportions from sprite aspect; identity marks on
+/// every side (B1/B2 readability lesson).
+
+/// Lattice radio mast on a concrete base block: two
+/// X-braced tiers (red lower, pale upper as painted),
+/// legs tapering in, open centre.
+fn terrain_radio_tower() -> PropModel {
+    let mut m = PropModel::new([32, 48, 32]);
+    let base = rgb(231, 222, 174);
+    let base_dk = rgb(175, 166, 128);
+    let red = rgb(175, 12, 12);
+    let pale = rgb(189, 189, 189);
+    let grey = rgb(120, 120, 120);
+    box_fill(&mut m, 3, 28, 0, 8, 3, 28, base);
+    box_fill(&mut m, 3, 28, 9, 9, 3, 28, base_dk);
+    // Base face shading: front pale, back darker.
+    box_fill(&mut m, 3, 28, 0, 8, 28, 28, base);
+    box_fill(&mut m, 3, 28, 0, 8, 3, 3, base_dk);
+    // Legs taper from (6..25) at y10 to (11..20) at y46.
+    let leg = |y: i32| -> i32 { 6 + (y - 10) * 5 / 36 };
+    for y in 10..=46 {
+        let a = leg(y);
+        let b = 31 - a;
+        for (x, z) in [(a, a), (b, a), (a, b), (b, b)] {
+            box_fill(&mut m, x as u32, (x + 1) as u32, y as u32, y as u32, z as u32, (z + 1) as u32, grey);
+        }
+    }
+    // X braces + rings per tier, all four faces.
+    for (y0, y1, c) in [(10, 27, red), (28, 45, pale)] {
+        let (a0, b0) = (leg(y0), 31 - leg(y0));
+        let (a1, b1) = (leg(y1), 31 - leg(y1));
+        // front/back faces
+        beam(&mut m, a0, y0, b0, b1, y1, b1, c);
+        beam(&mut m, b0, y0, b0, a1, y1, b1, c);
+        beam(&mut m, a0, y0, a0, b1, y1, a1, c);
+        beam(&mut m, b0, y0, a0, a1, y1, a1, c);
+        // side faces
+        beam(&mut m, a0, y0, a0, a1, y1, b1, c);
+        beam(&mut m, a0, y0, b0, a1, y1, a1, c);
+        beam(&mut m, b0, y0, a0, b1, y1, b1, c);
+        beam(&mut m, b0, y0, b0, b1, y1, a1, c);
+    }
+    for y in [10, 27, 28, 45, 46] {
+        let a = leg(y);
+        let b = 31 - a;
+        let c = if y < 28 { red } else { pale };
+        beam(&mut m, a, y, a, b, y, a, c);
+        beam(&mut m, a, y, b, b, y, b, c);
+        beam(&mut m, a, y, a, a, y, b, c);
+        beam(&mut m, b, y, a, b, y, b, c);
+    }
+    m
+}
+
+/// Metal support column: round section, panel seams
+/// all around, base + top rim rings. Large is wider;
+/// small carries the mesh band near its top.
+fn terrain_support(large: bool) -> PropModel {
+    let (h, r) = if large { (46u32, 11.0f32) } else { (44, 8.5) };
+    let mut m = PropModel::new([32, h, 32]);
+    let main = rgb(149, 149, 149);
+    let light = rgb(186, 186, 186);
+    let mid = rgb(120, 120, 120);
+    let dark = rgb(83, 93, 98);
+    cyl_y(&mut m, 16, 16, r + 1.0, 0, 2, dark);
+    cyl_y(&mut m, 16, 16, r, 3, h - 4, main);
+    cyl_y(&mut m, 16, 16, r + 0.5, h - 3, h - 2, mid);
+    cyl_y(&mut m, 16, 16, r - 0.5, h - 1, h - 1, light);
+    // Vertical panel seams + horizontal joints on the
+    // outer ring, every side.
+    for y in 3..=(h - 4) {
+        for x in 0..32i32 {
+            for z in 0..32i32 {
+                let (dx, dz) = (x - 16, z - 16);
+                let d2 = (dx * dx + dz * dz) as f32;
+                if d2 <= r * r && d2 > (r - 1.6) * (r - 1.6) {
+                    let seam = (dx == 0 || dz == 0 || dx.abs() == dz.abs())
+                        || y == 16
+                        || y == 30;
+                    let mesh = !large && y >= h - 10 && (x + y as i32 + z) % 2 == 0;
+                    let c = if mesh {
+                        dark
+                    } else if seam {
+                        dark
+                    } else if dz > 0 && dx < -3 {
+                        light
+                    } else if dz > 0 && dx > 3 {
+                        mid
+                    } else if dz < 0 {
+                        mid
+                    } else {
+                        main
+                    };
+                    m.set(x as u32, y, z as u32, Some(c));
+                }
+            }
+        }
+    }
+    m
+}
+
+/// NL obelisks: tapered faceted stone pillars, each
+/// variant its sprite's palette and top (0 slanted,
+/// 1 leaning shard, 2 domed, 3 red diagonal stripes).
+fn terrain_obelisk(variant: u8) -> PropModel {
+    let (h, main, light, dark, accent) = match variant {
+        0 => (44, rgb(78, 81, 71), rgb(103, 105, 97), rgb(56, 56, 53), rgb(137, 153, 117)),
+        1 => (46, rgb(55, 60, 78), rgb(86, 90, 97), rgb(10, 15, 39), rgb(130, 132, 139)),
+        2 => (44, rgb(83, 76, 58), rgb(113, 106, 70), rgb(56, 54, 50), rgb(154, 154, 131)),
+        _ => (46, rgb(123, 40, 65), rgb(172, 35, 35), rgb(63, 31, 15), rgb(233, 122, 73)),
+    };
+    let mut m = PropModel::new([32, h, 32]);
+    for y in 0..h {
+        let t = y as f32 / h as f32;
+        let mut hw = match variant {
+            1 => 11.0 - 8.0 * t * t,
+            3 => 10.5 - 1.5 * t,
+            _ => 11.0 - 3.0 * t,
+        };
+        if variant == 2 && y >= h - 6 {
+            hw *= 1.0 - (y - (h - 6)) as f32 * 0.13;
+        }
+        if y <= 3 {
+            hw += 1.5;
+        }
+        let cx = if variant == 1 {
+            16.0 + t * 5.0
+        } else {
+            16.0
+        };
+        for x in 0..32i32 {
+            for z in 0..32i32 {
+                let (dx, dz) = (x as f32 - cx, z as f32 - 16.0);
+                // Faceted superellipse section.
+                let d = (dx.abs() / hw).powi(3) + (dz.abs() / hw).powi(3);
+                if d > 1.0 {
+                    continue;
+                }
+                if variant == 0 && y as i32 > h as i32 - 4 - (x - 8).max(0) / 6 {
+                    continue; // slanted top
+                }
+                let facet = if dz.abs() >= dx.abs() {
+                    if dz > 0.0 { light } else { dark }
+                } else if dx > 0.0 {
+                    main
+                } else {
+                    accent
+                };
+                let c = if variant == 3 {
+                    // Diagonal red stripes wrap all sides.
+                    if ((x + z) / 9 + y as i32 / 11) % 2 == 0 {
+                        light
+                    } else if dz > 0.0 {
+                        accent
+                    } else {
+                        main
+                    }
+                } else if (variant == 0 || variant == 2)
+                    && d > 0.55
+                    && hash01(x as u32, y * 31 + z as u32) > 0.93
+                {
+                    dark // carved speckle, front and back
+                } else {
+                    facet
+                };
+                m.set(x as u32, y, z as u32, Some(c));
+            }
+        }
+    }
+    m
+}
+
+/// Short pale bollard: domed cap, dark band, flanged
+/// base. Sprite is 6 wide x 20 tall on its 32 canvas.
+fn terrain_bollard() -> PropModel {
+    let mut m = PropModel::new([32, 20, 32]);
+    let main = rgb(149, 149, 149);
+    let light = rgb(182, 180, 178);
+    let dark = rgb(75, 75, 75);
+    cyl_y(&mut m, 16, 16, 4.5, 0, 1, dark);
+    cyl_y(&mut m, 16, 16, 3.2, 2, 15, main);
+    cyl_y(&mut m, 16, 16, 3.4, 10, 12, dark);
+    cyl_y(&mut m, 16, 16, 3.0, 16, 17, light);
+    cyl_y(&mut m, 16, 16, 2.0, 18, 18, light);
+    cyl_y(&mut m, 16, 16, 1.0, 19, 19, light);
+    m
+}
+
+/// Railroad buffer stop: stacked timber beams across
+/// the track (+z face), posts, diagonal braces back
+/// to the rails, sleepers under.
+fn terrain_buffer_stop() -> PropModel {
+    let mut m = PropModel::new([32, 32, 32]);
+    let wood = rgb(97, 71, 52);
+    let wood_dk = rgb(63, 50, 31);
+    let wood_lt = rgb(128, 98, 66);
+    let steel = rgb(85, 81, 78);
+    let steel_lt = rgb(150, 150, 150);
+    // Sleepers + rails running back (-z).
+    for z in [3u32, 11, 19] {
+        box_fill(&mut m, 5, 26, 0, 1, z, z + 3, wood_dk);
+    }
+    for x in [9u32, 21] {
+        box_fill(&mut m, x, x + 2, 2, 3, 2, 28, steel);
+        box_fill(&mut m, x, x + 2, 4, 4, 2, 28, steel_lt);
+    }
+    // Posts.
+    box_fill(&mut m, 5, 7, 0, 27, 20, 24, wood_dk);
+    box_fill(&mut m, 24, 26, 0, 27, 20, 24, wood_dk);
+    // Three timber beams, plank seams on the face.
+    for (y0, y1) in [(20u32, 27u32), (11, 15), (3, 7)] {
+        box_fill(&mut m, 2, 29, y0, y1, 22, 26, wood);
+        for x in 2..=29u32 {
+            if x % 7 == 0 {
+                box_fill(&mut m, x, x, y0, y1, 26, 26, wood_dk);
+            }
+        }
+        box_fill(&mut m, 2, 29, y1, y1, 26, 26, wood_lt);
+        box_fill(&mut m, 2, 29, y0, y0, 22, 22, wood_dk);
+    }
+    // Diagonal braces post-top to rail back.
+    beam(&mut m, 5, 24, 20, 8, 3, 4, wood_dk);
+    beam(&mut m, 24, 24, 20, 21, 3, 4, wood_dk);
+    beam(&mut m, 5, 12, 20, 8, 3, 10, wood);
+    beam(&mut m, 24, 12, 20, 21, 3, 10, wood);
+    m
+}
+
+/// Temple/wyrm pedestal: dark tapered stone body,
+/// shoulder, head block with red inset on front and
+/// back; wyrm adds horns + side spikes.
+fn terrain_pedestal(wyrm: bool) -> PropModel {
+    let h = if wyrm { 36 } else { 32 };
+    let mut m = PropModel::new([32, h, 32]);
+    let body = rgb(46, 37, 37);
+    let trim = rgb(84, 70, 54);
+    let dark = rgb(28, 18, 18);
+    let red = rgb(170, 25, 25);
+    box_fill(&mut m, 8, 23, 0, 3, 8, 23, dark);
+    box_fill(&mut m, 8, 23, 4, 4, 8, 23, trim);
+    for y in 5..=19u32 {
+        let hw = if y < 12 { 7 } else { 6 };
+        box_fill(&mut m, 16 - hw, 15 + hw, y, y, 16 - hw, 15 + hw, body);
+    }
+    box_fill(&mut m, 8, 23, 20, 21, 8, 23, trim);
+    box_fill(&mut m, 10, 21, 22, 29, 10, 21, body);
+    box_fill(&mut m, 9, 22, 30, 30, 9, 22, dark);
+    // Red inset, front and back faces of the head.
+    box_fill(&mut m, 13, 18, 24, 27, 21, 21, red);
+    box_fill(&mut m, 13, 18, 24, 27, 10, 10, red);
+    box_fill(&mut m, 21, 21, 25, 26, 14, 17, red);
+    box_fill(&mut m, 10, 10, 25, 26, 14, 17, red);
+    if wyrm {
+        // Horns rising from the head corners + spikes.
+        beam(&mut m, 10, 30, 12, 8, 35, 11, dark);
+        beam(&mut m, 20, 30, 12, 22, 35, 11, dark);
+        beam(&mut m, 10, 30, 19, 8, 34, 20, dark);
+        beam(&mut m, 20, 30, 19, 22, 34, 20, dark);
+        box_fill(&mut m, 6, 8, 16, 18, 14, 17, dark);
+        box_fill(&mut m, 23, 25, 16, 18, 14, 17, dark);
+    }
+    m
+}
+
+/// Half-built column: orange rebar cage (vertical
+/// bars + tie rings) on the column plinth, open core.
+fn terrain_column_halfway() -> PropModel {
+    let mut m = PropModel::new([32, 48, 32]);
+    let stone = rgb(131, 126, 104);
+    let stone_dk = rgb(108, 96, 77);
+    let rebar = rgb(163, 112, 39);
+    let rebar_dk = rgb(101, 70, 31);
+    box_fill(&mut m, 5, 26, 0, 3, 5, 26, stone);
+    box_fill(&mut m, 5, 26, 0, 0, 5, 26, stone_dk);
+    // 12 vertical bars around r=9, uneven tops.
+    for i in 0..12 {
+        let a = i as f32 * std::f32::consts::TAU / 12.0;
+        let x = (16.0 + 9.0 * a.cos()).round() as u32;
+        let z = (16.0 + 9.0 * a.sin()).round() as u32;
+        let top = 42 + (i % 3) as u32 * 2;
+        let c = if i % 2 == 0 { rebar } else { rebar_dk };
+        box_fill(&mut m, x, x + 1, 4, top, z, z + 1, c);
+    }
+    // Tie rings.
+    for y in [10u32, 20, 30, 40] {
+        for x in 0..32i32 {
+            for z in 0..32i32 {
+                let (dx, dz) = (x - 16, z - 16);
+                let d2 = (dx * dx + dz * dz) as f32;
+                if (64.0..=110.0).contains(&d2) {
+                    m.set(x as u32, y, z as u32, Some(rebar_dk));
+                }
+            }
+        }
     }
     m
 }
@@ -8103,6 +8428,16 @@ pub fn terrain_model_for(
     // models for the pump / vat / playground / column / signal families,
     // dispatched before the silhouette fallback. Sprite studies and the
     // per-family decisions are in hand-build-prep-2026-11-23.md.
+    if matches!(
+        id,
+        "t_railroad_crossing_signal" | "t_railroad_crossing_signal_season_winter"
+    ) {
+        return Some((
+            terrain_signal(true, false),
+            TerrainModelKind::Standing,
+            Some(TerrainSurface::Emissive),
+        ));
+    }
     if let Some(m) = terrain_manual_model(id) {
         return Some((m, TerrainModelKind::Standing, None));
     }
