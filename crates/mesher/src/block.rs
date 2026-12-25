@@ -57,6 +57,16 @@ pub const AIR_ID: u32 = 0;
 /// (0.30, 0.40); keep the three in sync.
 pub const WATER_ALPHA: f32 = 0.35;
 
+/// Wall-cutaway stub marker (Joey 2026-12-24): an opaque
+/// block whose colour alpha is exactly this value is the
+/// surviving bottom block of a stubbed foreground wall.
+/// Both renderers darken its up face (the cut face) so the
+/// stub reads as cut wall, not floor slab; the raster stamp
+/// also gives its top face the wall's side depiction. Same
+/// alpha-marker shape as `WATER_ALPHA`; sky-exposure alpha
+/// stamping must skip these blocks or the marker is lost.
+pub const CUT_STUB_ALPHA: f32 = 0.55;
+
 impl Block {
     pub const AIR: Block = Block {
         id: AIR_ID,
@@ -71,6 +81,10 @@ impl Block {
 
     /// True for a water-surface cell (see
     /// [`WATER_ALPHA`]).
+    pub fn is_cut_stub(self) -> bool {
+        self.pass == Pass::Opaque && (self.color[3] - CUT_STUB_ALPHA).abs() < 0.01
+    }
+
     pub fn is_water_surface(self) -> bool {
         self.pass == Pass::Opaque && (self.color[3] - WATER_ALPHA).abs() < 0.01
     }

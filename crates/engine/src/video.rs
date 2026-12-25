@@ -207,6 +207,9 @@ pub struct VideoSettings {
     pub ao: AoMode,
     /// Anti-aliasing mode (TAA lane, 2026-12-16).
     pub aa: AaMode,
+    /// Wall cutaway toggle (Joey, 2026-12-24, D7=A):
+    /// camera-facing room walls stub down. Default ON.
+    pub wall_cutaway: bool,
 }
 
 impl Default for VideoSettings {
@@ -222,6 +225,7 @@ impl Default for VideoSettings {
             ao: AoMode::RayTraced,
             // Assistant default: Off (see AaMode docs).
             aa: AaMode::Off,
+            wall_cutaway: true,
         }
     }
 }
@@ -287,6 +291,10 @@ impl VideoSettings {
                 .and_then(|v| v.as_str())
                 .and_then(AaMode::parse)
                 .unwrap_or(default.aa),
+            wall_cutaway: obj
+                .get("wall_cutaway")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(default.wall_cutaway),
         }
     }
 
@@ -299,6 +307,7 @@ impl VideoSettings {
             windowed_size: Option<[u32; 2]>,
             ao: AoMode,
             aa: AaMode,
+            wall_cutaway: bool,
         }
         let file = SettingsFile {
             version: SETTINGS_VERSION,
@@ -307,6 +316,7 @@ impl VideoSettings {
             windowed_size: self.windowed_size.map(|(w, h)| [w, h]),
             ao: self.ao,
             aa: self.aa,
+            wall_cutaway: self.wall_cutaway,
         };
         // Serializing this fixed shape cannot fail; the fallback
         // is unreachable and only avoids an unwrap in a save path.
@@ -650,6 +660,8 @@ pub fn validate_request(
         // `None` keeps the current AA, any explicit AA
         // is always applicable (no keep/revert).
         aa: aa.unwrap_or(current.aa),
+        // Wall cutaway has no wire pick yet: keep current.
+        wall_cutaway: current.wall_cutaway,
     }
 }
 
@@ -823,6 +835,23 @@ pub fn ao_env_override() -> Option<AoMode> {
     )
 }
 
+/// Wall-cutaway env override: `CDDA_VOXEL_WALL_CUTAWAY=0|off|false`
+/// disables, `1|on|true` enables, above the persisted setting
+/// (A/B switch, the AO env shape). Invalid = ignored.
+pub fn wall_cutaway_env_override_from(v: Option<&str>) -> Option<bool> {
+    match v {
+        Some("0") | Some("off") | Some("false") => Some(false),
+        Some("1") | Some("on") | Some("true") => Some(true),
+        _ => None,
+    }
+}
+
+pub fn wall_cutaway_env_override() -> Option<bool> {
+    wall_cutaway_env_override_from(
+        std::env::var("CDDA_VOXEL_WALL_CUTAWAY").ok().as_deref(),
+    )
+}
+
 /// Build the authoritative `VideoState` echo (slice 2) from
 /// the applied settings, the current monitor's modes and
 /// its native size (`None` = no monitor to ask; the native
@@ -976,6 +1005,7 @@ mod tests {
             windowed_size: Some((1600, 900)),
             ao: AoMode::Gtao,
             aa: AaMode::Taa,
+            wall_cutaway: false,
         };
         save(&path, &settings).expect("save");
         assert_eq!(load(Some(&path)), settings);

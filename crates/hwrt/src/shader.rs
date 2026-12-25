@@ -513,6 +513,12 @@ fn closest_hit(
             indirect = max(indirect, tint * fl);
         }
     }
+    // Wall-cutaway stub cut face (Joey 2026-12-24):
+    // FLAG_CUT_STUB (bit 8) up faces darken, mirroring
+    // raster + SW RT.
+    if ((face.data.z & 256u) != 0u && normal.z > 0.5) {
+        albedo = albedo * 0.6;
+    }
     var spec_add = 0.0;
     if ((face.data.z & 16u) != 0u && normal.z > 0.5) {
         let v = -ray_dir;

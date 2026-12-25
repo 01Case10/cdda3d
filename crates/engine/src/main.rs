@@ -565,6 +565,19 @@ fn headless_main(args: &[String]) -> ExitCode {
             }
         }
     }
+    // Wall cutaway A/B: --wall-cutaway on|off, else env,
+    // else default on (D7=A).
+    cap.wall_cutaway =
+        engine::video::wall_cutaway_env_override().unwrap_or(true);
+    if let Some(v) = value_after(args, "--wall-cutaway") {
+        match engine::video::wall_cutaway_env_override_from(Some(v.as_str())) {
+            Some(on) => cap.wall_cutaway = on,
+            None => {
+                eprintln!("headless-capture: --wall-cutaway must be on|off (got '{v}')");
+                return ExitCode::from(2);
+            }
+        }
+    }
     if let Some(s) = value_after(args, "--render-scale") {
         match s.parse::<u32>() {
             Ok(v) if v >= 1 => cap.render_scale = v,
@@ -662,6 +675,7 @@ fn headless_main(args: &[String]) -> ExitCode {
         eprintln!("headless-capture: {e}");
         return ExitCode::from(2);
     }
+    cap.wall_eye_dir = engine::cutaway::eye_dir_for_yaw(cap.yaw_deg);
     match run_capture(&cap) {
         Ok(outcome) => {
             // Slice 2: the RT capture prints the tree build's
@@ -974,6 +988,8 @@ impl App {
             // TAA lane: the persisted AA row seats the
             // first frame; picks re-seat it live.
             aa_mode: cfg.video_launch.settings.aa,
+            wall_cutaway: engine::video::wall_cutaway_env_override()
+                .unwrap_or(cfg.video_launch.settings.wall_cutaway),
             fine_props: cfg.fine_props,
             textures: cfg.textures_dir,
             effects: cfg.effects,
@@ -1279,6 +1295,8 @@ impl App {
         // AA applies live likewise (TAA lane; history
         // resets itself on the toggle in render_frame).
         self.frame_args.aa_mode = self.video.settings.aa;
+        self.frame_args.wall_cutaway = engine::video::wall_cutaway_env_override()
+            .unwrap_or(self.video.settings.wall_cutaway);
         self.pacer.mark_world_dirty();
         settings
     }
@@ -1442,6 +1460,9 @@ impl App {
                             }
                             self.frame_args.ao_mode = self.effective_ao();
                             self.frame_args.aa_mode = self.video.settings.aa;
+                            self.frame_args.wall_cutaway =
+                                engine::video::wall_cutaway_env_override()
+                                    .unwrap_or(self.video.settings.wall_cutaway);
                             self.pacer.mark_world_dirty();
                             self.persist_video_settings();
                         }
@@ -2008,9 +2029,16 @@ impl App {
         }
         self.frame_args.ao_mode = self.effective_ao();
         self.frame_args.aa_mode = self.video.settings.aa;
+        self.frame_args.wall_cutaway = engine::video::wall_cutaway_env_override()
+            .unwrap_or(self.video.settings.wall_cutaway);
         let a = &mut self.frame_args;
         a.camera_target = (self.camera.target.x, -self.camera.target.z);
         a.yaw_deg = self.camera.yaw_deg;
+        // Wall cutaway eye quadrant with hysteresis: flips
+        // (and the scene rebuild + TAA reset they key) happen
+        // once per cardinal crossing, not per orbit frame.
+        a.wall_eye_dir =
+            engine::cutaway::eye_dir_hysteresis(self.camera.yaw_deg, a.wall_eye_dir);
         a.pitch_deg = self.camera.pitch_deg;
         a.distance = self.camera.distance;
         a.cutaway_z = self
@@ -5209,6 +5237,7 @@ mod app_wiring_tests {
             windowed_size: Some((1600, 900)),
             ao: AoMode::RayTraced,
             aa: AaMode::Off,
+            wall_cutaway: true,
         };
         engine::video::save(&path, &confirmed).expect("seed settings file");
         let (tx, rx) = std::sync::mpsc::channel::<engine::client::LiveInput>();

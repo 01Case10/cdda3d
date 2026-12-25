@@ -235,6 +235,19 @@ pub struct CaptureArgs {
     /// `None` = derive in `frame::background_for` (one-shot
     /// captures, fixtures).
     pub background_grid: Option<std::sync::Arc<lighting::BackgroundGrid>>,
+    /// Wall cutaway (Joey, 2026-12-24, D7=A): the Video
+    /// options toggle's engine-confirmed value, default ON.
+    /// Seated by the live loop from the video settings (env
+    /// override above it) and by headless capture from
+    /// `--wall-cutaway` / env. `render_frame` is pure in
+    /// this field.
+    pub wall_cutaway: bool,
+    /// Cardinal signs toward the camera eye in grid space
+    /// (`cutaway::eye_dir_for_yaw`), seated with quadrant
+    /// hysteresis by the windowed loop so orbiting across a
+    /// cardinal boundary rebuilds the scene once, not per
+    /// frame. Default NE, the yaw-45 default view.
+    pub wall_eye_dir: [i32; 2],
 }
 
 impl Default for CaptureArgs {
@@ -277,6 +290,8 @@ impl Default for CaptureArgs {
             aa_frames: 1,
             background: lighting::BackgroundPolicy::default(),
             background_grid: None,
+            wall_cutaway: true,
+            wall_eye_dir: [1, -1],
         }
     }
 }

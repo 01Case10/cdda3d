@@ -46,12 +46,17 @@ fn stamp_tex_layers(map: &mut mesher::chunk::ChunkMap, spec: &TextureSpec) {
                             // its top layer — the mesher turns it
                             // into world-based UVs and the raster
                             // shader samples the macro array.
-                            let top = match spec.material_macros.get(b.id as usize) {
+                            // Cut stub: top face takes the
+                            // wall's side depiction (cut face),
+                            // not the pale wall-top sprite.
+                            let top = if b.is_cut_stub() {
+                                ml[1]
+                            } else { match spec.material_macros.get(b.id as usize) {
                                 Some(mm) if mm[3] == 1 => {
                                     mesher::mesh::encode_macro_layer(mm[0], mm[2])
                                 }
                                 _ => ml[0],
-                            };
+                            } };
                             // Brick-face plan: the side slots
                             // carry the material's axis split
                             // (duplicated side for everything
@@ -2052,9 +2057,26 @@ pub fn prepare_raster_house_lit_vp(
 /// keeps its coarse fill (standing full-height, ground
 /// slab-only) — a general wire terrain-model seating for
 /// walls/doors remains undesigned.
+/// Default-eye wrapper (yaw-45 NE foreground, cut on) for
+/// callers with no camera: gates and fixtures.
 pub fn prepare_raster_wire(
     visible_levels: &[i32],
     wire: &crate::wire::WireScene,
+    lit: Option<&crate::frame::LightingScene>,
+    vehicles: Option<&crate::frame::VehicleScene>,
+    textures_dir: Option<&Path>,
+    frustum: Option<&Frustum>,
+) -> Result<(PassMeshes, MeshStats, Option<TextureSpec>), String> {
+    prepare_raster_wire_eye(
+        visible_levels, wire, [1, -1], true, lit, vehicles, textures_dir, frustum,
+    )
+}
+
+pub fn prepare_raster_wire_eye(
+    visible_levels: &[i32],
+    wire: &crate::wire::WireScene,
+    wall_eye: [i32; 2],
+    wall_enabled: bool,
     lit: Option<&crate::frame::LightingScene>,
     vehicles: Option<&crate::frame::VehicleScene>,
     textures_dir: Option<&Path>,
@@ -2064,7 +2086,7 @@ pub fn prepare_raster_wire(
     // The wire scene's filtered map carries the conditional
     // cutaway (Joey 2026-11-30): qualifying buildings' roofs
     // are cut inside it, per-building, not by level.
-    let mut filtered = wire.filtered_wire_map(visible_levels);
+    let mut filtered = wire.filtered_wire_map_eye(visible_levels, wall_eye, wall_enabled);
     // Lane V: the wire scene's OWN vehicle scene (derived
     // from its snapshot) wins over the caller's fixture
     // scene — a wire world renders its snapshot's vehicles,
@@ -2595,7 +2617,10 @@ pub fn apply_sky_exposure_alpha(
             for y in 0..chunk.grid.size[1] {
                 for x in 0..chunk.grid.size[0] {
                     let b = chunk.grid.get(x as i32, y as i32, z as i32);
-                    if b.is_air() || b.pass == mesher::block::Pass::Transparent {
+                    if b.is_air()
+                        || b.pass == mesher::block::Pass::Transparent
+                        || b.is_cut_stub()
+                    {
                         continue;
                     }
                     let tile = [origin[0] + x as i32, origin[1] + y as i32, game_z];
@@ -2687,6 +2712,11 @@ pub fn refine_sky_factor_alpha(
             } else {
                 [solid_tile[0] + d[0], solid_tile[1] + d[1], solid_tile[2]]
             };
+            // Cut-stub quads carry their marker in alpha;
+            // refining would overwrite it with the factor.
+            if (mesh.colors[verts[0]][3] - mesher::block::CUT_STUB_ALPHA).abs() < 0.01 {
+                continue;
+            }
             let f = exposure.factor(sample_tile);
             for &i in &verts {
                 assignments.push((i, f));
@@ -3040,6 +3070,7 @@ mod fence_composition_gate {
             roof_cuts: std::collections::HashSet::new(),
             roof_cut_player_z: None,
             outside_present: false,
+            wall_inputs: None,
         };
         let mut wmap2 = build_wire_map();
         let wire_scene =
@@ -3144,6 +3175,7 @@ mod tree_top_gate {
             roof_cuts: std::collections::HashSet::new(),
             roof_cut_player_z: None,
             outside_present: false,
+            wall_inputs: None,
         };
         let model = crate::materials::PropModelData {
             size: [2, 4, 2],

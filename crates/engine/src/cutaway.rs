@@ -99,8 +99,9 @@ impl CutawayMode {
 /// The whole qualifying component's columns are returned
 /// (D2=A: a footprint's roof comes off as a unit, the vehicle
 /// roof rule's shape). The caller clears the roof level's
-/// blocks over exactly these columns and nothing else — walls
-/// at the player's own level are never touched (the
+/// blocks over exactly these columns. Walls at the player's
+/// own level are the wall cutaway's separate derivation
+/// ([`wall_cut_columns`], Joey 2026-12-24, superseding the
 /// 2026-11-25 roof-only rule). Tiles the grid does not cover
 /// at the player's z are not enclosed, so a grid with no data
 /// at that z qualifies nothing here; the wire scene's
@@ -331,4 +332,268 @@ mod tests {
         s.step_up();
         assert_eq!(s.visible_levels(), vec![GAME_Z_MIN, GAME_Z_MIN + 1]);
     }
+}
+
+/// Wall cutaway (Joey, 2026-12-24, D1–D7 all A): the
+/// camera-facing walls of the room(s) the player is in (or
+/// peeks into from adjacent) stub to their bottom block, the
+/// far walls stand — Project Zomboid's room shape (§8 of the
+/// plan), camera-relative because our camera orbits (D1).
+///
+/// Inputs are tile sets at the player's z, derived by the
+/// caller from the snapshot + defs (the same split as
+/// [`roof_cut_columns`]' sight set):
+/// - `enclosed`: not-outside tiles (the component space);
+/// - `boundary`: wall/door/window terrain tiles — room
+///   segmentation boundaries (an open door is boundary, so it
+///   does not merge rooms);
+/// - `opaque`: boundary tiles whose terrain is not
+///   TRANSPARENT/TRANSLUCENT — used for the exposed-face
+///   test. Cut candidates are ALL boundary
+///   tiles: windows/glass/open doors in a cut run stub with
+///   the wall (Joey 2026-12-24 — a full-height window in a
+///   stubbed run reads as a broken wall, not as glass);
+///   D5: furniture never cuts, it is not terrain boundary;
+/// - `seen_interior`: enclosed tiles the player's LOS reaches
+///   (the roof rule's sight set).
+#[derive(Debug, Clone, Default)]
+pub struct WallCutInputs {
+    pub enclosed: HashSet<[i32; 2]>,
+    pub boundary: HashSet<[i32; 2]>,
+    pub opaque: HashSet<[i32; 2]>,
+    pub seen_interior: HashSet<[i32; 2]>,
+    pub player: [i32; 3],
+}
+
+/// Grid-space direction from the follow target toward the
+/// camera eye, as cardinal signs, for an orbit yaw. Grid is
+/// x east / y south, world is (x, z, -y), eye offset is
+/// (sin yaw, ·, cos yaw) in world — so grid eye direction is
+/// (sin yaw, -cos yaw): yaw 45 = NE [1, -1] (the default
+/// view's foreground is the north+east runs), yaw 225 = SW.
+pub fn eye_dir_for_yaw(yaw_deg: f32) -> [i32; 2] {
+    let yaw = if yaw_deg.is_finite() { yaw_deg } else { 45.0 }.to_radians();
+    let sign = |v: f32| {
+        if v > 1e-6 {
+            1
+        } else if v < -1e-6 {
+            -1
+        } else {
+            0
+        }
+    };
+    [sign(yaw.sin()), sign(-yaw.cos())]
+}
+
+/// [`eye_dir_for_yaw`] with quadrant hysteresis: a component
+/// keeps its previous sign until the yaw is ~5 degrees past
+/// the cardinal boundary, so orbiting across a boundary does
+/// not flip the cut set back and forth (each flip is a scene
+/// rebuild). A zero previous component takes the raw sign.
+pub fn eye_dir_hysteresis(yaw_deg: f32, prev: [i32; 2]) -> [i32; 2] {
+    let yaw = if yaw_deg.is_finite() { yaw_deg } else { 45.0 }.to_radians();
+    let raw = [yaw.sin(), -yaw.cos()];
+    let deadband = 5.0f32.to_radians().sin();
+    let mut out = [0; 2];
+    for i in 0..2 {
+        out[i] = if raw[i].abs() < deadband && prev[i] != 0 {
+            prev[i]
+        } else if raw[i] > 1e-6 {
+            1
+        } else if raw[i] < -1e-6 {
+            -1
+        } else {
+            0
+        };
+    }
+    out
+}
+
+/// The wall columns to stub for eye direction `eye` (cardinal
+/// signs toward the camera). A component (4-connected
+/// enclosed tiles, as the roof rule) qualifies when the
+/// player is inside it, or adjacent to it (Chebyshev <= 1)
+/// with LOS into it — the PZ peek (D3); sight from farther
+/// away cuts the roof only, never walls, and the cursor
+/// plays no part. Inside a qualifying component, rooms are
+/// flood-filled over enclosed non-boundary tiles; marked
+/// rooms are the player's room (rooms adjacent to the player
+/// tile when they stand in a doorway) plus rooms containing
+/// a seen-interior tile. Classification is by ROOM SIDE,
+/// not by a plane through the player (Joey 2026-12-24,
+/// PZ whole runs): a boundary tile adjacent to a marked
+/// room cuts iff it sits on a camera-facing side of that
+/// room — the direction from the room tile to the wall
+/// aligns with the eye quadrant (NE eye: the room's north
+/// and east sides stub corner to corner, south and west
+/// stand) — wherever the player stands in the room. The
+/// previous player-diagonal plane truncated a run's far
+/// end when the player stood off-centre. Junction corners
+/// (diagonal to the room, where a cut run meets a standing
+/// run) stub with the cut run; no corner posts. A boundary
+/// tile NOT adjacent to a marked room is an intervening
+/// wall: it cuts only with an exposed face toward the
+/// camera and a marked room tile within three intervening
+/// tiles behind it away from the camera (the PZ depth
+/// rule — cuts through a shallow intervening room, not a
+/// deep one; D4). Standing-side walls are adjacent to the
+/// marked room, so the depth path can never take them via
+/// their camera-exposed inner face.
+pub fn wall_cut_columns(inputs: &WallCutInputs, eye: [i32; 2]) -> HashSet<[i32; 2]> {
+    let player_xy = [inputs.player[0], inputs.player[1]];
+    let mut cuts = HashSet::new();
+    if eye == [0, 0] || inputs.enclosed.is_empty() {
+        return cuts;
+    }
+    // Components of enclosed tiles.
+    let mut assigned: HashSet<[i32; 2]> = HashSet::new();
+    for start in inputs.enclosed.iter().copied() {
+        if assigned.contains(&start) {
+            continue;
+        }
+        let mut comp: HashSet<[i32; 2]> = HashSet::new();
+        let mut queue = VecDeque::from([start]);
+        assigned.insert(start);
+        while let Some(xy) = queue.pop_front() {
+            comp.insert(xy);
+            for d in [[1, 0], [-1, 0], [0, 1], [0, -1]] {
+                let n = [xy[0] + d[0], xy[1] + d[1]];
+                if inputs.enclosed.contains(&n) && assigned.insert(n) {
+                    queue.push_back(n);
+                }
+            }
+        }
+        let inside = comp.contains(&player_xy);
+        let seen_here: Vec<[i32; 2]> = inputs
+            .seen_interior
+            .iter()
+            .copied()
+            .filter(|xy| comp.contains(xy) && !inputs.boundary.contains(xy))
+            .collect();
+        let adjacent = comp.iter().any(|xy| {
+            (xy[0] - player_xy[0]).abs() <= 1 && (xy[1] - player_xy[1]).abs() <= 1
+        });
+        if !inside && !(adjacent && !seen_here.is_empty()) {
+            continue;
+        }
+        // Rooms: flood enclosed non-boundary tiles.
+        let room_tiles: HashSet<[i32; 2]> = comp
+            .iter()
+            .copied()
+            .filter(|xy| !inputs.boundary.contains(xy))
+            .collect();
+        let mut room_of: std::collections::HashMap<[i32; 2], usize> =
+            std::collections::HashMap::new();
+        let mut rooms: Vec<HashSet<[i32; 2]>> = Vec::new();
+        for start in room_tiles.iter().copied() {
+            if room_of.contains_key(&start) {
+                continue;
+            }
+            let id = rooms.len();
+            let mut room = HashSet::new();
+            let mut queue = VecDeque::from([start]);
+            room_of.insert(start, id);
+            while let Some(xy) = queue.pop_front() {
+                room.insert(xy);
+                for d in [[1, 0], [-1, 0], [0, 1], [0, -1]] {
+                    let n = [xy[0] + d[0], xy[1] + d[1]];
+                    if room_tiles.contains(&n) && !room_of.contains_key(&n) {
+                        room_of.insert(n, id);
+                        queue.push_back(n);
+                    }
+                }
+            }
+            rooms.push(room);
+        }
+        let mut marked: HashSet<usize> = HashSet::new();
+        if inside {
+            // Player's room, or the rooms around a doorway tile.
+            for d in [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]] {
+                if let Some(id) = room_of.get(&[player_xy[0] + d[0], player_xy[1] + d[1]]) {
+                    marked.insert(*id);
+                }
+            }
+        }
+        for xy in &seen_here {
+            if let Some(id) = room_of.get(xy) {
+                marked.insert(*id);
+            }
+        }
+        if marked.is_empty() {
+            continue;
+        }
+        let marked_tiles: HashSet<[i32; 2]> = marked
+            .iter()
+            .flat_map(|id| rooms[*id].iter().copied())
+            .collect();
+        let mut comp_cuts: HashSet<[i32; 2]> = HashSet::new();
+        for wall in comp.iter().copied() {
+            if !inputs.boundary.contains(&wall) {
+                continue;
+            }
+            // Room-side classification: sides of a marked
+            // room this wall sits on (direction room -> wall
+            // for each marked neighbour). Camera-facing side
+            // cuts whole-run; standing side never cuts.
+            let mut adjacent_marked = false;
+            let mut camera_side = false;
+            for d in [[1, 0], [-1, 0], [0, 1], [0, -1]] {
+                if marked_tiles.contains(&[wall[0] - d[0], wall[1] - d[1]]) {
+                    adjacent_marked = true;
+                    if d[0] * eye[0] > 0 || d[1] * eye[1] > 0 {
+                        camera_side = true;
+                    }
+                }
+            }
+            if camera_side {
+                comp_cuts.insert(wall);
+                continue;
+            }
+            if adjacent_marked {
+                // Standing side of a marked room: stands,
+                // even though its inner face is exposed to
+                // the camera and the room is right behind it.
+                continue;
+            }
+            // Intervening wall (not a marked room's own
+            // side): PZ depth rule. Exposed face toward the
+            // camera: stepping toward the eye reaches a tile
+            // that is not opaque wall. This also keeps
+            // partition end tiles standing — they are
+            // side-wall tiles whose camera-side neighbour is
+            // opaque side wall (T-junction, not a corner).
+            let exposed = [[eye[0], 0], [0, eye[1]]].iter().any(|d| {
+                (d[0] != 0 || d[1] != 0)
+                    && !inputs.opaque.contains(&[wall[0] + d[0], wall[1] + d[1]])
+            });
+            if !exposed {
+                continue;
+            }
+            // Marked room within 3 tiles behind the wall, in
+            // the anti-camera quadrant. Junction corners
+            // qualify here: the room lies diagonally inward
+            // (one tile of lateral tolerance), so the band
+            // runs corner to corner with no posts.
+            let behind = marked_tiles.iter().any(|m| {
+                let dx = m[0] - wall[0];
+                let dy = m[1] - wall[1];
+                dx.abs() <= 4
+                    && dy.abs() <= 4
+                    && (dx != 0 || dy != 0)
+                    && (eye[0] == 0 || dx * eye[0] <= 1)
+                    && (eye[1] == 0 || dy * eye[1] <= 1)
+            });
+            if behind {
+                comp_cuts.insert(wall);
+            }
+        }
+        // No corner-post exemption (Joey 2026-12-24, reversed
+        // same day): junction tiles stub with the run. Posts
+        // meant to terminate standing runs read in captures
+        // as leftover pieces of the chopped wall at both
+        // junctions; the band runs clean corner to corner and
+        // standing runs end abruptly (PZ-like).
+        cuts.extend(comp_cuts);
+    }
+    cuts
 }

@@ -73,6 +73,10 @@ use proto::{LitLevel, SnapshotT, SubmapBlockT};
 /// the flags by string_id to what the real data carries:
 /// walls, the closed door, and roof materials are opaque;
 /// grass, floor, windows, and the open door are transparent.
+/// Boundary flags are restored too (real t_wall/t_window
+/// carry WALL/WINDOW): without them the window never
+/// derives as wall boundary and the window-chop rule
+/// (Joey 2026-12-24) goes unexercised at wire level.
 fn honest_defs() -> proto::TileDefsT {
     let mut defs = sample_roofed_tiledefs();
     for d in defs.defs.as_mut().unwrap().iter_mut() {
@@ -81,11 +85,18 @@ fn honest_defs() -> proto::TileDefsT {
             sid,
             "t_open_air" | "t_grass" | "t_floor" | "t_window" | "t_door_o"
         );
-        d.flags = Some(if transparent {
+        let mut flags: Vec<String> = if transparent {
             vec!["TRANSPARENT".to_string()]
         } else {
             Vec::new()
-        });
+        };
+        match sid {
+            "t_wall" => flags.push("WALL".to_string()),
+            "t_window" => flags.push("WINDOW".to_string()),
+            "t_door_c" | "t_door_o" => flags.push("DOOR".to_string()),
+            _ => {}
+        }
+        d.flags = Some(flags);
     }
     defs
 }
@@ -310,12 +321,22 @@ fn player_inside_cuts_only_his_building() {
     let (r1, r2, w1, w2) = run(&sc);
     assert_eq!(r1, 0, "house 1: the building the player is inside is cut");
     assert_eq!(r2, FULL_ROOF, "house 2: the neighbouring building is NOT cut");
+    // Wall cutaway (Joey, 2026-12-24, supersedes the
+    // 2026-11-25 roof-only rule): house 1's camera-facing
+    // (north+east at the default eye) boundary walls stub to
+    // 1 block — north run 6 tiles (x3..=8 at y3, window
+    // included: windows chop with the wall) + east run 6
+    // tiles (y3..=8 at x8) minus the shared foreground
+    // corner (8,3) = 11 stub tiles; no corner-post
+    // exemption at the NW/SE junctions (Joey reversed the
+    // posts same day — they read as leftover wall). Each
+    // stub loses 2 blocks: 60 - 22 = 38. House 2 untouched.
     assert_eq!(
         (w1, w2),
-        (FULL_WALLS, FULL_WALLS),
-        "the cut removes the roof only — walls stand in both houses (2026-11-25 rule)"
+        (FULL_WALLS - 22, FULL_WALLS),
+        "foreground walls stub in the player's house only"
     );
-    println!("conditional cutaway gate: inside cuts only his building, walls stand");
+    println!("conditional cutaway gate: inside cuts only his building, foreground walls stub");
 }
 
 #[test]

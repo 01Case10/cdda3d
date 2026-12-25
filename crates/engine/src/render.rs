@@ -442,6 +442,12 @@ fn shade_fragment(input: VsOut, cutout: bool, transparent: bool) -> vec4<f32> {
     // water read is view-dependent, which no baked
     // colour can fake. Output alpha is 1.0: the marker
     // is not opacity.
+    // Wall-cutaway stub (Joey 2026-12-24): alpha marker
+    // (mesher::block::CUT_STUB_ALPHA) on an up face darkens
+    // the cut face so the stub reads as cut wall. Mirrors
+    // the RT FLAG_CUT_STUB treatment; factor shared by hand.
+    let cut_stub = select(1.0, 0.6,
+        input.color.a > 0.50 && input.color.a < 0.60 && n.y > 0.5);
     if input.color.a > 0.30 && input.color.a < 0.40 && n.y > 0.5 {
         // The flat base is albedo x bake (vertex-colour
         // contract below); the textured base takes the same
@@ -501,7 +507,7 @@ fn shade_fragment(input: VsOut, cutout: bool, transparent: bool) -> vec4<f32> {
         if transparent {
             return vec4<f32>(input.color.rgb * (shade + emit), input.color.a);
         }
-        return vec4<f32>(input.color.rgb * (shade + emit), 1.0);
+        return vec4<f32>(input.color.rgb * cut_stub * (shade + emit), 1.0);
     }
     if cutout && texel.a < 0.5 {
         discard;
@@ -517,7 +523,7 @@ fn shade_fragment(input: VsOut, cutout: bool, transparent: bool) -> vec4<f32> {
     if transparent {
         return vec4<f32>(texel.rgb * input.occ * bake_ceil * (shade + emit), texel.a * input.color.a);
     }
-    return vec4<f32>(texel.rgb * input.occ * bake_ceil * (shade + emit), texel.a);
+    return vec4<f32>(texel.rgb * cut_stub * input.occ * bake_ceil * (shade + emit), texel.a);
 }
 
 @fragment

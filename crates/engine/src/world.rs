@@ -10,6 +10,7 @@ use mesher::block::*;
 use mesher::chunk::{Chunk, ChunkMap, CHUNK_H, CHUNK_W};
 use mesher::mesh::PassMeshes;
 use mesher::scale::WorldScale;
+use mesher::VoxelSampler;
 
 use crate::overlay::MeshStats;
 
@@ -191,6 +192,48 @@ pub fn filtered_map_with_roof_cuts(
     for &[x, y] in cut_columns {
         for bz in base..base + per {
             filtered.set_global_block(x, y, bz, mesher::block::Block::AIR);
+        }
+    }
+    filtered.clear_dirty();
+    filtered
+}
+
+/// [`filtered_map_with_roof_cuts`] plus the wall cutaway
+/// (Joey, 2026-12-24, D2=A): columns in `wall_cuts` at
+/// `wall_game_z` (the player's own level, D6) keep only their
+/// bottom block — a 1-block stub — the blocks above it in the
+/// level are cleared. Same data-level shared map, so raster
+/// and RT stub identically. A level selection excluding the
+/// wall level leaves the columns untouched (explicit capture
+/// cutaway keeps its global meaning).
+pub fn filtered_map_with_cuts(
+    map: &ChunkMap,
+    min_game_z: i32,
+    visible_levels: &[i32],
+    roof_cuts: &std::collections::HashSet<[i32; 2]>,
+    roof_game_z: i32,
+    wall_cuts: &std::collections::HashSet<[i32; 2]>,
+    wall_game_z: i32,
+) -> ChunkMap {
+    let mut filtered =
+        filtered_map_with_roof_cuts(map, min_game_z, visible_levels, roof_cuts, roof_game_z);
+    if wall_cuts.is_empty() || !visible_levels.contains(&wall_game_z) {
+        return filtered;
+    }
+    let per = filtered.scale.blocks_per_z_level as i32;
+    let base = (wall_game_z - min_game_z) * per;
+    for &[x, y] in wall_cuts {
+        for bz in base + 1..base + per {
+            filtered.set_global_block(x, y, bz, mesher::block::Block::AIR);
+        }
+        // Mark the surviving bottom block as a cut stub so
+        // both renderers shade its up (cut) face darker and
+        // the raster stamp tops it with the wall's side
+        // depiction instead of the pale wall-top sprite.
+        let mut stub = filtered.block_at(x, y, base);
+        if !stub.is_air() && stub.pass == mesher::block::Pass::Opaque {
+            stub.color[3] = mesher::block::CUT_STUB_ALPHA;
+            filtered.set_global_block(x, y, base, stub);
         }
     }
     filtered.clear_dirty();

@@ -61,6 +61,12 @@ pub const FLAG_TOP_OPEN: u32 = 1 << 6;
 /// the tile verdict (the exterior face really is sunlit). The
 /// WGSL tests bit 7 (128u) -- keep in sync.
 pub const FLAG_SHELTERED_SHELL: u32 = 1 << 7;
+/// Wall-cutaway stub (Joey 2026-12-24): surviving bottom
+/// block of a stubbed foreground wall (block carries
+/// `mesher::block::CUT_STUB_ALPHA`); RT shade darkens its
+/// up (cut) face. WGSL tests bit 8 (256u) -- keep in sync
+/// across treebuild render + hwrt shader.
+pub const FLAG_CUT_STUB: u32 = 1 << 8;
 
 /// One occupied voxel.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -201,11 +207,14 @@ impl VoxelWorld {
                         if b.is_water_surface() {
                             flags |= FLAG_WATER;
                         }
+                        if b.is_cut_stub() {
+                            flags |= FLAG_CUT_STUB;
+                        }
                         out.set(
                             [origin[0] + x, origin[1] + y, origin[2] + z],
                             VoxelCell {
                                 color: [b.color[0], b.color[1], b.color[2]],
-                                alpha: if flags & FLAG_WATER != 0 { 1.0 } else { b.color[3] },
+                                alpha: if flags & (FLAG_WATER | FLAG_CUT_STUB) != 0 { 1.0 } else { b.color[3] },
                                 material_id: b.id,
                                 lit: LIT_LIT,
                                 flags,
@@ -258,11 +267,14 @@ impl VoxelWorld {
                             if b.is_water_surface() {
                                 flags |= FLAG_WATER;
                             }
+                            if b.is_cut_stub() {
+                                flags |= FLAG_CUT_STUB;
+                            }
                             out.set(
                                 [tile.0 * FINE + lx, tile.1 * FINE + ly, fz],
                                 VoxelCell {
                                     color: [b.color[0], b.color[1], b.color[2]],
-                                    alpha: if flags & FLAG_WATER != 0 { 1.0 } else { b.color[3] },
+                                    alpha: if flags & (FLAG_WATER | FLAG_CUT_STUB) != 0 { 1.0 } else { b.color[3] },
                                     material_id: b.id,
                                     lit: LIT_LIT,
                                     flags,
