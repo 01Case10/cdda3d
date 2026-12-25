@@ -419,13 +419,26 @@ pub fn eye_dir_hysteresis(yaw_deg: f32, prev: [i32; 2]) -> [i32; 2] {
 /// flood-filled over enclosed non-boundary tiles; marked
 /// rooms are the player's room (rooms adjacent to the player
 /// tile when they stand in a doorway) plus rooms containing
-/// a seen-interior tile. A candidate wall cuts when it is
-/// boundary (opaque wall, window/glass, or door tile), has
-/// an exposed face toward the camera,
-/// sits on the camera side of the player, and a marked room
-/// tile lies within three intervening tiles behind it away
-/// from the camera (the PZ depth rule — cuts through a shallow intervening
-/// room, not a deep one; D4).
+/// a seen-interior tile. Classification is by ROOM SIDE,
+/// not by a plane through the player (Joey 2026-12-24,
+/// PZ whole runs): a boundary tile adjacent to a marked
+/// room cuts iff it sits on a camera-facing side of that
+/// room — the direction from the room tile to the wall
+/// aligns with the eye quadrant (NE eye: the room's north
+/// and east sides stub corner to corner, south and west
+/// stand) — wherever the player stands in the room. The
+/// previous player-diagonal plane truncated a run's far
+/// end when the player stood off-centre. Junction corners
+/// (diagonal to the room, where a cut run meets a standing
+/// run) stub with the cut run; no corner posts. A boundary
+/// tile NOT adjacent to a marked room is an intervening
+/// wall: it cuts only with an exposed face toward the
+/// camera and a marked room tile within three intervening
+/// tiles behind it away from the camera (the PZ depth
+/// rule — cuts through a shallow intervening room, not a
+/// deep one; D4). Standing-side walls are adjacent to the
+/// marked room, so the depth path can never take them via
+/// their camera-exposed inner face.
 pub fn wall_cut_columns(inputs: &WallCutInputs, eye: [i32; 2]) -> HashSet<[i32; 2]> {
     let player_xy = [inputs.player[0], inputs.player[1]];
     let mut cuts = HashSet::new();
@@ -518,15 +531,37 @@ pub fn wall_cut_columns(inputs: &WallCutInputs, eye: [i32; 2]) -> HashSet<[i32; 
             if !inputs.boundary.contains(&wall) {
                 continue;
             }
-            // Camera side of the player plane (on-plane
-            // counts: the run-end corners sit exactly on the
-            // diagonal plane through the player).
-            let dot = (wall[0] - player_xy[0]) * eye[0] + (wall[1] - player_xy[1]) * eye[1];
-            if dot < 0 {
+            // Room-side classification: sides of a marked
+            // room this wall sits on (direction room -> wall
+            // for each marked neighbour). Camera-facing side
+            // cuts whole-run; standing side never cuts.
+            let mut adjacent_marked = false;
+            let mut camera_side = false;
+            for d in [[1, 0], [-1, 0], [0, 1], [0, -1]] {
+                if marked_tiles.contains(&[wall[0] - d[0], wall[1] - d[1]]) {
+                    adjacent_marked = true;
+                    if d[0] * eye[0] > 0 || d[1] * eye[1] > 0 {
+                        camera_side = true;
+                    }
+                }
+            }
+            if camera_side {
+                comp_cuts.insert(wall);
                 continue;
             }
-            // Exposed face toward the camera: stepping toward
-            // the eye reaches a tile that is not opaque wall.
+            if adjacent_marked {
+                // Standing side of a marked room: stands,
+                // even though its inner face is exposed to
+                // the camera and the room is right behind it.
+                continue;
+            }
+            // Intervening wall (not a marked room's own
+            // side): PZ depth rule. Exposed face toward the
+            // camera: stepping toward the eye reaches a tile
+            // that is not opaque wall. This also keeps
+            // partition end tiles standing — they are
+            // side-wall tiles whose camera-side neighbour is
+            // opaque side wall (T-junction, not a corner).
             let exposed = [[eye[0], 0], [0, eye[1]]].iter().any(|d| {
                 (d[0] != 0 || d[1] != 0)
                     && !inputs.opaque.contains(&[wall[0] + d[0], wall[1] + d[1]])
@@ -535,15 +570,16 @@ pub fn wall_cut_columns(inputs: &WallCutInputs, eye: [i32; 2]) -> HashSet<[i32; 
                 continue;
             }
             // Marked room within 3 tiles behind the wall, in
-            // the anti-camera quadrant (PZ depth rule).
+            // the anti-camera quadrant. Junction corners
+            // qualify here: the room lies diagonally inward
+            // (one tile of lateral tolerance), so the band
+            // runs corner to corner with no posts.
             let behind = marked_tiles.iter().any(|m| {
                 let dx = m[0] - wall[0];
                 let dy = m[1] - wall[1];
                 dx.abs() <= 4
                     && dy.abs() <= 4
                     && (dx != 0 || dy != 0)
-                    // One tile of lateral tolerance: run-end
-                    // corners have the room diagonally inward.
                     && (eye[0] == 0 || dx * eye[0] <= 1)
                     && (eye[1] == 0 || dy * eye[1] <= 1)
             });

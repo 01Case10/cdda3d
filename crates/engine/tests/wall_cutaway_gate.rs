@@ -99,6 +99,93 @@ fn single_room_cuts_camera_runs_only() {
 }
 
 #[test]
+fn off_centre_player_still_cuts_whole_runs_corner_to_corner() {
+    // Joey 2026-12-24: PZ-style whole runs. The old
+    // player-diagonal plane truncated the north run's west
+    // end when the player stood off-centre (tall chunk at
+    // the left/back of the single-inside capture). Room-side
+    // classification is player-position independent: the
+    // exact cut set is the full north+east runs wherever
+    // the player stands in the room.
+    let rows = [
+        "             ",
+        " ########### ",
+        " #.........# ",
+        " #.........# ",
+        " #.........# ",
+        " ########### ",
+        "             ",
+    ];
+    let mut want: HashSet<[i32; 2]> = (1..=11).map(|x| [x, 1]).collect();
+    want.extend((2..=5).map(|y| [11, y]));
+    for player in [[9, 4, 0], [3, 2, 0], [10, 4, 0], [2, 4, 0]] {
+        let inp = inputs(&rows, player, &[]);
+        assert_eq!(
+            wall_cut_columns(&inp, [1, -1]),
+            want,
+            "player {player:?}: whole N+E runs, S+W stand"
+        );
+    }
+    // South wall's exposed north (inner) face must not make
+    // it cut via the depth path; same for the west wall.
+    let inp = inputs(&rows, [6, 3, 0], &[]);
+    let cuts = wall_cut_columns(&inp, [1, -1]);
+    assert!(!cuts.contains(&[6, 5]), "south wall stands: {cuts:?}");
+    assert!(!cuts.contains(&[1, 3]), "west wall stands: {cuts:?}");
+}
+
+#[test]
+fn l_shaped_room_cuts_camera_sides_of_both_legs() {
+    // L: wide north leg + east leg down. Eye NE: north run
+    // and east runs of both legs cut; the notch's south-
+    // facing segment (row 4, x1..5: wall south of the north
+    // leg) and west/south standing sides stand.
+    let rows = [
+        "           ",
+        " ######### ",
+        " #.......# ",
+        " #.......# ",
+        " #####...# ",
+        "     #...# ",
+        "     ##### ",
+        "           ",
+    ];
+    let inp = inputs(&rows, [3, 2, 0], &[]);
+    let cuts = wall_cut_columns(&inp, [1, -1]);
+    for xy in [[1, 1], [5, 1], [9, 1], [9, 3], [9, 5], [9, 6]] {
+        assert!(cuts.contains(&xy), "camera side {xy:?} cuts: {cuts:?}");
+    }
+    for xy in [[3, 4], [1, 3], [7, 6], [5, 5]] {
+        assert!(!cuts.contains(&xy), "standing side {xy:?} stands: {cuts:?}");
+    }
+}
+
+#[test]
+fn partition_between_marked_rooms_cuts_south_exterior_stands() {
+    // Player in north room, LOS into south room: both
+    // marked. Eye NE: partition is the south room's north
+    // side, cuts; south exterior is a standing side of a
+    // marked room and must not cut via depth.
+    let rows = [
+        "         ",
+        " ####### ",
+        " #.....# ",
+        " #.....# ",
+        " ###d### ",
+        " #.....# ",
+        " #.....# ",
+        " ####### ",
+        "         ",
+    ];
+    let inp = inputs(&rows, [4, 2, 0], &[[4, 6]]);
+    let cuts = wall_cut_columns(&inp, [1, -1]);
+    assert!(cuts.contains(&[3, 4]), "partition cuts: {cuts:?}");
+    assert!(cuts.contains(&[7, 6]), "south room east side cuts: {cuts:?}");
+    assert!(!cuts.contains(&[4, 7]), "south exterior stands: {cuts:?}");
+    assert!(!cuts.contains(&[1, 6]), "west side stands: {cuts:?}");
+}
+
+#[test]
 fn multi_room_depth_rule_cuts_through_shallow_room_only() {
     // Two rooms stacked N-S, partition at y=5 with open door.
     // Player in north room; eye from south (cardinal [0,1]):
@@ -161,6 +248,15 @@ fn peek_adjacent_only_not_distance() {
     let inp = inputs(ROOM, [3, 6, 0], &[[3, 4]]);
     let cuts = wall_cut_columns(&inp, [1, -1]);
     assert!(cuts.contains(&[3, 1]), "adjacent peek cuts: {cuts:?}");
+    // Peek stubs the peeked room's whole camera sides,
+    // corner to corner, same set as standing inside.
+    let want: HashSet<[i32; 2]> = [
+        [1, 1], [2, 1], [3, 1], [4, 1], [5, 1],
+        [5, 2], [5, 3], [5, 4], [5, 5],
+    ]
+    .into_iter()
+    .collect();
+    assert_eq!(cuts, want, "peek whole-run set");
     // Same sight set from far away: no wall cut (D3).
     let inp = inputs(ROOM, [3, 12, 0], &[[3, 4]]);
     assert!(wall_cut_columns(&inp, [1, -1]).is_empty());
