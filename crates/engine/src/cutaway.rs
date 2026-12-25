@@ -348,9 +348,12 @@ mod tests {
 ///   segmentation boundaries (an open door is boundary, so it
 ///   does not merge rooms);
 /// - `opaque`: boundary tiles whose terrain is not
-///   TRANSPARENT/TRANSLUCENT — the cut candidates (windows,
-///   open doors and glass walls stand; D5: furniture never
-///   cuts, it is not terrain boundary);
+///   TRANSPARENT/TRANSLUCENT — used for exposed-face and
+///   corner-post tests. Cut candidates are ALL boundary
+///   tiles: windows/glass/open doors in a cut run stub with
+///   the wall (Joey 2026-12-24 — a full-height window in a
+///   stubbed run reads as a broken wall, not as glass);
+///   D5: furniture never cuts, it is not terrain boundary;
 /// - `seen_interior`: enclosed tiles the player's LOS reaches
 ///   (the roof rule's sight set).
 #[derive(Debug, Clone, Default)]
@@ -417,7 +420,8 @@ pub fn eye_dir_hysteresis(yaw_deg: f32, prev: [i32; 2]) -> [i32; 2] {
 /// rooms are the player's room (rooms adjacent to the player
 /// tile when they stand in a doorway) plus rooms containing
 /// a seen-interior tile. A candidate wall cuts when it is
-/// opaque boundary, has an exposed face toward the camera,
+/// boundary (opaque wall, window/glass, or door tile), has
+/// an exposed face toward the camera,
 /// sits on the camera side of the player, and a marked room
 /// tile lies within three intervening tiles behind it away
 /// from the camera (the PZ depth rule — cuts through a shallow intervening
@@ -511,7 +515,7 @@ pub fn wall_cut_columns(inputs: &WallCutInputs, eye: [i32; 2]) -> HashSet<[i32; 
             .collect();
         let mut comp_cuts: HashSet<[i32; 2]> = HashSet::new();
         for wall in comp.iter().copied() {
-            if !inputs.opaque.contains(&wall) {
+            if !inputs.boundary.contains(&wall) {
                 continue;
             }
             // Camera side of the player plane (on-plane
@@ -553,8 +557,10 @@ pub fn wall_cut_columns(inputs: &WallCutInputs, eye: [i32; 2]) -> HashSet<[i32; 
         // meets it (SE/NW junctions, partition ends against a
         // standing side wall, cut-segment boundaries). The
         // foreground corner, whose neighbours are both cut,
-        // stays stubbed; window/open-door neighbours are not
-        // opaque and already stand as posts themselves.
+        // stays stubbed; a standing-run window neighbour is
+        // not opaque and already stands as a post itself,
+        // while a window at the junction itself posts (it is
+        // the corner column of the standing run).
         let cut_snapshot = comp_cuts.clone();
         comp_cuts.retain(|wall| {
             // Post only at a true junction: standing opaque

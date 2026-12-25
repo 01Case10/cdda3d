@@ -78,20 +78,24 @@ fn single_room_cuts_camera_runs_only() {
     assert!(cuts.contains(&[1, 5]) && cuts.contains(&[4, 5]));
     assert!(cuts.contains(&[1, 2]) && cuts.contains(&[1, 4]));
     assert!(!cuts.contains(&[3, 1]) && !cuts.contains(&[5, 3]));
-    // Closed door in a cut run cuts; window does not.
+    // Closed door and window in a cut run both cut (Joey
+    // 2026-12-24: windows chop with the wall, else the run
+    // looks broken); a window in a standing run stands.
     let rows = [
         "       ",
         " ##W## ",
         " #...# ",
         " #...D ",
-        " #...# ",
-        " ##### ",
+        " W...# ",
+        " ##W## ",
         "       ",
     ];
     let inp = inputs(&rows, [3, 3, 0], &[]);
     let cuts = wall_cut_columns(&inp, [1, -1]);
-    assert!(!cuts.contains(&[3, 1]), "window stays (transparent)");
+    assert!(cuts.contains(&[3, 1]), "window in cut run cuts: {cuts:?}");
     assert!(cuts.contains(&[5, 3]), "closed door in east run cuts");
+    assert!(!cuts.contains(&[1, 4]), "west window stands (standing run)");
+    assert!(!cuts.contains(&[3, 5]), "south window stands (standing run)");
 }
 
 #[test]
@@ -117,7 +121,7 @@ fn multi_room_depth_rule_cuts_through_shallow_room_only() {
     assert!(cuts.contains(&[2, 5]) && cuts.contains(&[6, 5]), "partition cuts: {cuts:?}");
     assert!(!cuts.contains(&[1, 5]) && !cuts.contains(&[7, 5]),
         "partition ends keep corner posts against standing side walls: {cuts:?}");
-    assert!(!cuts.contains(&[4, 5]), "open door does not cut");
+    assert!(cuts.contains(&[4, 5]), "open door in cut partition stubs with the run: {cuts:?}");
     assert!(cuts.contains(&[4, 8]), "south exterior cuts through shallow room");
     assert!(!cuts.contains(&[4, 1]), "north wall stands");
     // Deep intervening room (>3 tiles): exterior wall stands.
@@ -132,13 +136,15 @@ fn multi_room_depth_rule_cuts_through_shallow_room_only() {
         " #.....# ",
         " #.....# ",
         " #.....# ",
-        " ####### ",
+        " ###W### ",
         "         ",
     ];
     let inp = inputs(&deep, [4, 3, 0], &[]);
     let cuts = wall_cut_columns(&inp, [0, 1]);
     assert!(cuts.contains(&[2, 4]), "partition still cuts");
     assert!(!cuts.contains(&[4, 10]), "deep exterior stands (PZ depth)");
+    assert!(!cuts.contains(&[4, 10]) && !cuts.contains(&[3, 10]),
+        "window in deep/unmarked room exterior stands: {cuts:?}");
 }
 
 #[test]
