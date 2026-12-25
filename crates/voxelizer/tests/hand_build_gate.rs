@@ -181,3 +181,55 @@ fn hand_signal_shape() {
         assert!((9..=12).any(|x| (47..=51).any(|y| m.get(x, y, 16).is_some())), "{id}: X blade");
     }
 }
+
+/// Occupied z-extent at height y (max-min+1), 0 if empty.
+fn z_extent(m: &props::PropModel, y: u32) -> u32 {
+    let (mut lo, mut hi) = (i32::MAX, i32::MIN);
+    for x in 0..m.size[0] {
+        for z in 0..m.size[2] {
+            if m.get(x, y, z).is_some() {
+                lo = lo.min(z as i32);
+                hi = hi.max(z as i32);
+            }
+        }
+    }
+    if hi < lo { 0 } else { (hi - lo + 1) as u32 }
+}
+
+#[test]
+fn elevator_panel_shape() {
+    // 2026-12-24 fine-model lane: a panel unit on legs,
+    // not the silhouette full-tile shell box (z extent 32
+    // at every height, solid to the floor).
+    for id in ["t_elevator_control", "t_elevator_control_off"] {
+        let m = model(id);
+        assert_eq!(m.size[1], 42, "{id}: panel height");
+        assert!(z_extent(&m, 25) <= 10, "{id}: body depth {}", z_extent(&m, 25));
+        assert!(x_extent(&m, 25) >= 24 && x_extent(&m, 25) <= 28, "{id}: body width");
+        // Legs: solid under the outer columns, open between.
+        assert!(m.get(7, 2, 16).is_some() && m.get(23, 2, 16).is_some(), "{id}: legs");
+        assert!(m.get(16, 2, 16).is_none(), "{id}: open between legs");
+        assert!(m.get(0, 25, 16).is_none() && m.get(31, 25, 16).is_none(), "{id}: margins");
+    }
+}
+
+#[test]
+fn paper_wall_shape() {
+    // A thin full-height wall panel, not the h48 shell box.
+    let m = model("t_paper");
+    assert_eq!(m.size[1], 64, "paper wall fills the band above the slab");
+    assert!(z_extent(&m, 32) <= 8, "paper panel depth {}", z_extent(&m, 32));
+    assert_eq!(x_extent(&m, 32), 32, "paper panel full width (runs meet)");
+    assert!(m.get(16, 32, 18).is_some() && m.get(16, 32, 13).is_some(), "both faces");
+    assert!(m.get(16, 32, 4).is_none() && m.get(16, 32, 27).is_none(), "thin panel");
+}
+
+#[test]
+fn water_cube_shape() {
+    // A cube of submersed water is a full-tile volume;
+    // the fix is height (h36 shell -> full band 64).
+    let m = model("t_water_cube");
+    assert_eq!(m.size[1], 64, "water cube fills its level");
+    assert_eq!(x_extent(&m, 32), 32);
+    assert_eq!(z_extent(&m, 32), 32);
+}
