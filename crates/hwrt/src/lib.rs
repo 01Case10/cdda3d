@@ -65,7 +65,7 @@ pub use pipeline::{probe_caps, HwRtRenderer};
 /// defaults to `true` (hardware path preferred, software
 /// fallback on unsupported adapters) and the toggle is the
 /// opt-out.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct HwRtConfig {
     /// Master switch. Default `true`; the video-options
     /// toggle turns it off.
@@ -114,6 +114,15 @@ pub struct HwRtConfig {
     /// tracer consumes (`to_grid_space` form). Empty (default)
     /// renders byte-identically to the pre-emitter frame.
     pub emitters: lighting::EmitterUniforms,
+    /// Black-unseen background policy (Joey, 2026-12-24):
+    /// primary-miss classification. Default ForceSky —
+    /// byte-identical legacy miss. Shadow/RTAO rays never
+    /// read it.
+    pub background: lighting::BackgroundPolicy,
+    /// The classification grid for `background` (shared;
+    /// the renderer uploads on version change). Empty
+    /// default pairs with ForceSky.
+    pub background_grid: std::sync::Arc<lighting::BackgroundGrid>,
 }
 
 impl Default for HwRtConfig {
@@ -127,6 +136,8 @@ impl Default for HwRtConfig {
             fsr_mode: FsrMode::Off,
             temporal_jitter: None,
             emitters: lighting::EmitterUniforms::empty(),
+            background: lighting::BackgroundPolicy::default(),
+            background_grid: std::sync::Arc::new(lighting::BackgroundGrid::empty(3.0)),
         }
     }
 }

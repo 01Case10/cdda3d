@@ -42,7 +42,10 @@
 
 use bytemuck::{Pod, Zeroable};
 use glam::Vec3;
-use lighting::{EmitterUniforms, SkyUniforms, EMITTER_WGSL, SKY_WGSL};
+use lighting::{
+    BackgroundGrid, BackgroundPolicy, BackgroundUniforms, EmitterUniforms, SkyUniforms,
+    BACKGROUND_WGSL, EMITTER_WGSL, SKY_WGSL,
+};
 use Sparse_Voxel_64Tree::Tree64GpuManager;
 use wgpu::util::DeviceExt;
 
@@ -680,6 +683,12 @@ const RENDER_WGSL: &str = r#"
 // blocks); shade() converts to tree space per emitter.
 @group(1) @binding(13) var<uniform> emitters_u: EmitterUniforms;
 
+// Black-unseen (2026-12-24): background classification on a
+// primary miss (lighting::BACKGROUND_WGSL). Shadow/RTAO rays
+// never read these — only render_main's background init.
+@group(1) @binding(15) var<uniform> bg_u: BackgroundUniforms;
+@group(1) @binding(16) var<storage, read> bg_grid: array<u32>;
+
 @group(1) @binding(2) var color_out: texture_storage_2d<rgba8unorm, write>;
 @group(1) @binding(3) var<storage, read_write> depth_out: array<f32>;
 @group(1) @binding(4) var tex_array: texture_2d_array<f32>;
@@ -1315,7 +1324,13 @@ fn render_main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let ro = u.cam_pos;
     let first = trace_two(ro, rd, false);
     let opq = trace_two(ro, rd, true);
-    var col = sky(rd);
+    // Black-unseen: background is classified, not assumed
+    // sky. ro is tree-local; the walk wants global grid
+    // coords. Transparent overlays blend over this below.
+    var col = vec3<f32>(0.0, 0.0, 0.0);
+    if bg_is_sky(ro + u.tree_origin, rd) {
+        col = sky(rd);
+    }
     var depth = u.max_dist;
     if opq.hit {
         col = shade(ro, rd, opq);
@@ -1388,7 +1403,7 @@ fn query_main(@builtin(global_invocation_id) gid: vec3<u32>) {
 /// diagnostics and source-level test assertions.
 pub fn wgsl_sources() -> (String, String) {
     (
-        format!("{TRAVERSAL_WGSL}\n{SKY_WGSL}\n{RENDER_WGSL}"),
+        format!("{TRAVERSAL_WGSL}\n{SKY_WGSL}\n{EMITTER_WGSL}\n{BACKGROUND_WGSL}\n{RENDER_WGSL}"),
         format!("{TRAVERSAL_WGSL}\n{QUERY_WGSL}"),
     )
 }
@@ -1848,6 +1863,16 @@ pub struct RtScene {
     /// [`EmitterUniforms::empty`] (count 0), under which the
     /// shading is byte-identical to the pre-Addendum-11 render.
     emitter_uniform_buffer: wgpu::Buffer,
+    /// Black-unseen background state (bindings 15/16):
+    /// classifier uniforms + packed grid. Starts ForceSky;
+    /// `set_background` re-uploads the grid only when its
+    /// content version changes (buffer regrows as needed —
+    /// the bind group is rebuilt per render, so swapping
+    /// the buffer here is safe).
+    bg_uniform_buffer: wgpu::Buffer,
+    bg_grid_buffer: std::cell::RefCell<wgpu::Buffer>,
+    bg_grid_capacity: std::cell::Cell<usize>,
+    bg_grid_version: std::cell::Cell<u64>,
     /// Bound textures; starts as the dummy set (all flat color)
     /// until `attach_textures` replaces it.
     pub textures: TextureSet,
@@ -1907,6 +1932,45 @@ impl RtScene {
             0,
             bytemuck::cast_slice(rows.as_slice()),
         );
+    }
+
+    /// Black-unseen: upload the frame's background policy +
+    /// classification grid. Called every frame by the
+    /// engine (like `set_sky`) so a cached scene never
+    /// leaks a previous frame's verdict; the grid payload
+    /// itself uploads only on a version change.
+    pub fn set_background(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        policy: &BackgroundPolicy,
+        grid: &BackgroundGrid,
+    ) {
+        let uniforms = BackgroundUniforms::new(policy, grid);
+        queue.write_buffer(
+            &self.bg_uniform_buffer,
+            0,
+            bytemuck::cast_slice(&uniforms.as_rows()),
+        );
+        if self.bg_grid_version.get() == grid.version && grid.version != 0 {
+            return;
+        }
+        let packed = grid.packed();
+        if packed.len() > self.bg_grid_capacity.get() {
+            *self.bg_grid_buffer.borrow_mut() = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("rt-background-grid"),
+                size: (packed.len() * 4) as u64,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            self.bg_grid_capacity.set(packed.len());
+        }
+        queue.write_buffer(
+            &self.bg_grid_buffer.borrow(),
+            0,
+            bytemuck::cast_slice(&packed),
+        );
+        self.bg_grid_version.set(grid.version);
     }
 
     /// Replace the scene's texture set with a real one built from
@@ -2075,6 +2139,10 @@ impl RtRenderer {
                 // side layers — render pipeline only, same
                 // reasoning as the blocks at 12/13.
                 side_layout_entry(14),
+                // Black-unseen: background classifier —
+                // render pipeline only, same reasoning.
+                uniform_layout_entry(15),
+                side_layout_entry(16),
             ],
         });
         let query_group1_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -2101,7 +2169,7 @@ impl RtRenderer {
         let render_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("rt-render-shader"),
             source: wgpu::ShaderSource::Wgsl(
-                format!("{TRAVERSAL_WGSL}\n{SKY_WGSL}\n{EMITTER_WGSL}\n{RENDER_WGSL}").into(),
+                format!("{TRAVERSAL_WGSL}\n{SKY_WGSL}\n{EMITTER_WGSL}\n{BACKGROUND_WGSL}\n{RENDER_WGSL}").into(),
             ),
         });
         let query_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -2232,6 +2300,22 @@ impl RtRenderer {
                 contents: bytemuck::cast_slice(emitter_rows.as_slice()),
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             }),
+            bg_uniform_buffer: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("rt-background-uniforms"),
+                contents: bytemuck::cast_slice(
+                    BackgroundUniforms::force_sky().as_rows().as_slice(),
+                ),
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            }),
+            bg_grid_buffer: std::cell::RefCell::new(device.create_buffer_init(
+                &wgpu::util::BufferInitDescriptor {
+                    label: Some("rt-background-grid"),
+                    contents: bytemuck::cast_slice(&[0u32; 1]),
+                    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                },
+            )),
+            bg_grid_capacity: std::cell::Cell::new(1),
+            bg_grid_version: std::cell::Cell::new(0),
             node_count: built.node_count(),
             depth: built.depth,
             size: built.size,
@@ -2445,6 +2529,7 @@ impl RtRenderer {
             mapped_at_creation: false,
         });
         let color_view = color.create_view(&Default::default());
+        let bg_grid_buffer = scene.bg_grid_buffer.borrow();
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("rt-render-bg"),
             layout: &self.render_group1_layout,
@@ -2509,8 +2594,17 @@ impl RtRenderer {
                     binding: 14,
                     resource: scene.textures.side_split_buffer.as_entire_binding(),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 15,
+                    resource: scene.bg_uniform_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 16,
+                    resource: bg_grid_buffer.as_entire_binding(),
+                },
             ],
         });
+        drop(bg_grid_buffer);
         // Dispatch in row bands of at most the renderer's
         // workgroup cap (see SOFTWARE_DISPATCH_CAP for the
         // llvmpipe segfault this avoids on software adapters; a

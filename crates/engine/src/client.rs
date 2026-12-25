@@ -328,6 +328,13 @@ impl LiveWorld {
                 Some(scene)
             }
         };
+        // Black-unseen: seat the live Auto policy from the
+        // actual player tile; a capture override replaces
+        // only the mode, keeping the player facts.
+        args.background = wire.background_policy();
+        if let Some(mode) = caps.background {
+            args.background.mode = mode;
+        }
         args.wire = Some(wire);
         args.out = out.to_path_buf();
         args.size = size;
@@ -529,6 +536,11 @@ pub struct ConnectCaptures {
     pub distance: Option<f32>,
     pub yaw_deg: Option<f32>,
     pub pitch_deg: Option<f32>,
+    /// Black-unseen capture override (`--background`):
+    /// `None` = the live rule (Auto from the player tile);
+    /// `Some(mode)` forces that mode for the capture only.
+    /// Live play has no toggle (D7).
+    pub background: Option<lighting::BackgroundMode>,
 }
 
 impl Default for ConnectCaptures {
@@ -541,6 +553,7 @@ impl Default for ConnectCaptures {
             distance: None,
             yaw_deg: None,
             pitch_deg: None,
+            background: None,
         }
     }
 }

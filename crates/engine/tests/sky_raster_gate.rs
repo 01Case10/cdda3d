@@ -18,7 +18,10 @@
 //! - 10.3b (GPU): fake house, cutaway 0/1. Interior lamp-room
 //!   patch at noon == the neutral-default render (sky GI does not
 //!   reach sheltered tiles); exterior roof patch brightens at
-//!   noon vs midnight; a BLANK region renders as sky only.
+//!   noon vs midnight; a BLANK region renders as sky only
+//!   under the fixture ForceSky background default
+//!   (black-unseen, 2026-12-24: Auto/inside renders it
+//!   black — proven in background_gate, not here).
 //!
 //! GPU tests skip LOUDLY when no wgpu adapter exists (the
 //! golden_gate convention): a skip proves nothing.
@@ -594,7 +597,10 @@ fn gate_10_3b_ceiling_rule_raster() {
         brightness(roof_mid)
     );
 
-    // BLANK region renders as sky only: blank the centre floor
+    // BLANK region renders as sky only (fixture ForceSky
+    // default; black-unseen Auto renders it black — see
+    // background_gate::background_blank_patch_black_inside):
+    // blank the centre floor
     // tiles; the patch through the hole must move strongly toward
     // the background and away from the floor colour.
     let blank: Vec<[i32; 3]> = (5..=7)

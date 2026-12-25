@@ -1026,6 +1026,8 @@ fn try_render_hw_rt(
     ao: crate::video::AoMode,
     jitter: Option<[f32; 2]>,
     fsr_mode: hwrt::FsrMode,
+    background: &lighting::BackgroundPolicy,
+    background_grid: &std::sync::Arc<lighting::BackgroundGrid>,
 ) -> Result<RtFrameOut, hwrt::HwRtError> {
     let mut config = hwrt::HwRtConfig {
         // Match the software tracer's miss depth (treebuild
@@ -1046,6 +1048,10 @@ fn try_render_hw_rt(
         // Sky block is grid-space by the entry contract.
         config.sky = *sky;
     }
+    // Black-unseen: primary-miss classification (the
+    // renderer drains its ring on an inside/outside flip).
+    config.background = *background;
+    config.background_grid = background_grid.clone();
     log_hw_caps_once();
     // FSR (dispatch plan slice 1): the caller resolved the
     // mode (CaptureArgs, CDDA_VOXEL_FSR override first) and
@@ -1197,6 +1203,12 @@ fn render_built_rt(
             .scene
             .set_emitters(queue, &lighting::EmitterUniforms::empty()),
     }
+    // Black-unseen: derive once, seat on both tracers —
+    // per-frame input like sky/emitters, deliberately not
+    // in RtCacheKey (the built scene does not change).
+    let (bg_policy, bg_grid) = crate::frame::background_for(args);
+    let bg_grid = std::sync::Arc::new(bg_grid);
+    built.scene.set_background(device, queue, &bg_policy, &bg_grid);
     let (width, height) = (args.size.0.max(1), args.size.1.max(1));
     let aspect = width as f32 / height as f32;
     let camera = capture_camera(args, aspect);
@@ -1221,6 +1233,8 @@ fn render_built_rt(
             args.ao_mode,
             jitter,
             args.fsr_mode,
+            &bg_policy,
+            &bg_grid,
         ) {
             Ok(out) => return out,
             Err(error) => log_hw_rt_fallback_once(&error),

@@ -1661,12 +1661,107 @@ pub fn readback_rgba(
 /// under the same source do not reset — the resolve's
 /// neighborhood clamp rejects stale pixels.
 fn taa_scene_key(args: &CaptureArgs) -> String {
+    // Black-unseen D6: an inside/outside (or mode) flip is a
+    // hard background change — history from the sky side must
+    // not smear into the black side, so the flip key rides
+    // the scene key and resets TAA. Grid-content changes do
+    // NOT ride it (they arrive every snapshot).
+    let (mode, outside) = args.background.flip_key();
     format!(
-        "{}|{}|{}",
+        "{}|{}|{}|{}|{}",
         args.snapshot,
         u8::from(args.wire.is_some()),
-        args.cutaway_z
+        args.cutaway_z,
+        mode,
+        u8::from(outside)
     )
+}
+
+/// The frame's resolved background: policy + classification
+/// grid (black-unseen, Joey 2026-12-24). One derivation for
+/// every renderer, so raster / SW RT / HW RT cannot disagree.
+///
+/// Resolution: the seated policy's mode always wins
+/// (`--background` / fixture `ForceSky` / live `Auto`). In
+/// `Auto` with no seated player facts, facts derive here:
+/// from the wire scene's actual player tile + outside
+/// verdict, else (fixture Auto) from the camera-target tile
+/// in the lighting grid — fixtures have no player entity,
+/// and `--background auto` on a fixture means "judge from
+/// where the camera looks". The grid builds only when the
+/// walk can run (Auto + player outside); other modes carry
+/// an empty grid and the uniform mode decides alone.
+pub fn background_for(
+    args: &CaptureArgs,
+) -> (lighting::BackgroundPolicy, lighting::BackgroundGrid) {
+    let level_blocks = mesher::scale::WorldScale::default().blocks_per_z_level as f32;
+    let mut policy = args.background;
+    if policy.mode != lighting::BackgroundMode::Auto {
+        return (policy, lighting::BackgroundGrid::empty(level_blocks));
+    }
+    if policy.player_tile.is_none() {
+        if let Some(wire) = &args.wire {
+            let derived = wire.background_policy();
+            policy.player_tile = derived.player_tile;
+            policy.player_outside = derived.player_outside;
+        } else if let Some(lit) = &args.lighting {
+            let z = (args.cutaway_z - 1).clamp(
+                lit.grid.origin[2],
+                lit.grid.origin[2] + lit.grid.size[2] as i32 - 1,
+            );
+            let tile = [
+                args.camera_target.0.floor() as i32,
+                args.camera_target.1.floor() as i32,
+                z,
+            ];
+            policy.player_outside = lit.grid.get(tile[0], tile[1], tile[2]).outside;
+            policy.player_tile = Some(tile);
+        }
+    }
+    if !policy.player_outside {
+        return (policy, lighting::BackgroundGrid::empty(level_blocks));
+    }
+    if let Some(grid) = &args.background_grid {
+        return (policy, (**grid).clone());
+    }
+    let Some(lit) = &args.lighting else {
+        return (policy, lighting::BackgroundGrid::empty(level_blocks));
+    };
+    // Enclosed volume: the cut-open building footprint at
+    // the player's z plus its cut roof column above.
+    let mut enclosed: Vec<[i32; 3]> = Vec::new();
+    if let Some(wire) = &args.wire {
+        if let Some(pz) = wire.roof_cut_player_z {
+            for &[x, y] in &wire.roof_cuts {
+                enclosed.push([x, y, pz]);
+                enclosed.push([x, y, pz + 1]);
+            }
+        }
+    }
+    let player_z = policy.player_tile.map(|t| t[2]).unwrap_or(args.cutaway_z);
+    let min_game_z = args
+        .wire
+        .as_ref()
+        .map(|w| w.min_game_z)
+        .unwrap_or(lit.min_game_z);
+    let grid = lighting::build_background_grid(
+        &lit.grid,
+        args.cutaway_z,
+        &enclosed,
+        player_z,
+        min_game_z,
+        level_blocks,
+    );
+    (policy, grid)
+}
+
+/// Derive and seat `args.background_grid` for the live
+/// loop (called on publish, not per frame). The cutaway
+/// top live is player_z + 1; `args.cutaway_z` is seated
+/// from the same player z in `sync_frame_args`.
+pub fn seat_background_grid(args: &mut CaptureArgs) {
+    let (_, grid) = background_for(args);
+    args.background_grid = Some(std::sync::Arc::new(grid));
 }
 
 /// Render one composed frame on an existing device/queue. This is
@@ -2506,6 +2601,19 @@ fn render_frame_inner(
     // Phase 10 slice 10.3: the frame's sky (background pass +
     // GI uniforms), evaluated once above.
     renderer.set_sky(queue, &sky_uniforms, view_proj.inverse(), (width, height));
+    // Black-unseen: classified background (sky only where
+    // the walk escapes / player outside). Eye in grid space.
+    {
+        let (policy, grid) = background_for(args);
+        let eye = camera.eye();
+        renderer.set_background(
+            device,
+            queue,
+            &policy,
+            &grid,
+            [eye.x, -eye.z, eye.y],
+        );
+    }
     // Addendum 11 (emitter prototype): the frame's emitters,
     // converted to mesher world space — the empty block when no
     // emitter scene is seated, so group 3 is always current and

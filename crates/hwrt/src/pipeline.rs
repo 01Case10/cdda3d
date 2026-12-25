@@ -777,6 +777,19 @@ impl Shared {
                         min_binding_size: None,
                     },
                 ),
+                // Black-unseen: background classifier, miss
+                // stage only (primary miss; shadow miss
+                // returns before reading it).
+                entry(
+                    17,
+                    wgpu::ShaderStages::MISS,
+                    wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                ),
+                entry(18, wgpu::ShaderStages::MISS, storage(true)),
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -892,6 +905,19 @@ pub struct HwRtRenderer {
     uniform_buffer: wgpu::Buffer,
     emitter_buffer: wgpu::Buffer,
     sky_buffer: wgpu::Buffer,
+    /// Black-unseen background state (bindings 17/18). The
+    /// grid buffer is fixed-capacity (4 MiB = 4M tiles,
+    /// ~11x the full 132x132x21 bubble packed) so slot bind
+    /// groups never need rebuilding for it; uploads happen
+    /// on grid version change. An over-capacity grid fails
+    /// closed to black rather than classifying truncated.
+    bg_uniform_buffer: wgpu::Buffer,
+    bg_grid_buffer: wgpu::Buffer,
+    bg_grid_version: u64,
+    /// Last submitted background flip key; a change drains
+    /// the async ring so a stale sky frame never presents
+    /// indoors (D6).
+    prev_bg_flip: Option<(u32, bool)>,
     textures: std::sync::Arc<HwTextureSet>,
     slots: [Option<OutputSlot>; 2],
     pending: Option<Pending>,
@@ -1094,6 +1120,18 @@ impl HwRtRenderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let bg_uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("hwrt-background-uniforms"),
+            size: 64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let bg_grid_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("hwrt-background-grid"),
+            size: 4 * 1024 * 1024,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let textures = shared.textures_for(spec)?;
 
         if let Some(error) = error_scope.pop().await {
@@ -1117,6 +1155,10 @@ impl HwRtRenderer {
             uniform_buffer,
             emitter_buffer,
             sky_buffer,
+            bg_uniform_buffer,
+            bg_grid_buffer,
+            bg_grid_version: 0,
+            prev_bg_flip: None,
             textures,
             slots: [None, None],
             pending: None,
@@ -1231,6 +1273,14 @@ impl HwRtRenderer {
                         binding: 16,
                         resource: reactive.as_entire_binding(),
                     },
+                    wgpu::BindGroupEntry {
+                        binding: 17,
+                        resource: self.bg_uniform_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 18,
+                        resource: self.bg_grid_buffer.as_entire_binding(),
+                    },
                 ],
             });
         self.slots[index] = Some(OutputSlot {
@@ -1300,6 +1350,30 @@ impl HwRtRenderer {
             &self.sky_buffer,
             0,
             bytemuck::cast_slice(&config.sky.as_rows()),
+        );
+        // Black-unseen: classifier uniforms every submit
+        // (queue-ordered ahead of the trace, like sky); the
+        // grid payload only on version change.
+        let bg_grid = &config.background_grid;
+        let packed_len = bg_grid.classes.len().div_ceil(4).max(1);
+        let mut bg_uniforms =
+            lighting::BackgroundUniforms::new(&config.background, bg_grid);
+        if packed_len > 1024 * 1024 {
+            // Over the fixed buffer: fail closed to black
+            // instead of classifying a truncated grid.
+            bg_uniforms.mode = lighting::BackgroundMode::ForceBlack.as_u32();
+        } else if self.bg_grid_version != bg_grid.version || bg_grid.version == 0 {
+            self.shared.queue.write_buffer(
+                &self.bg_grid_buffer,
+                0,
+                bytemuck::cast_slice(&bg_grid.packed()),
+            );
+            self.bg_grid_version = bg_grid.version;
+        }
+        self.shared.queue.write_buffer(
+            &self.bg_uniform_buffer,
+            0,
+            bytemuck::cast_slice(&bg_uniforms.as_rows()),
         );
         let mv_enabled = config.fsr_mode.is_on() || config.temporal_jitter.is_some();
         self.ensure_slot(slot_index, size, mv_enabled);
@@ -1447,6 +1521,19 @@ impl HwRtRenderer {
                 self.frame_index = 0;
             }
         }
+        // Black-unseen flip (D6): inside/outside or mode
+        // changed — drain the ring and re-prime so the
+        // previous side's background never presents, and
+        // temporal history resets with it.
+        let bg_flip = config.background.flip_key();
+        if self.prev_bg_flip.is_some() && self.prev_bg_flip != Some(bg_flip) {
+            if let Some(pending) = self.pending.take() {
+                let _ = self.collect(pending);
+            }
+            self.prev_camera = None;
+            self.frame_index = 0;
+        }
+        self.prev_bg_flip = Some(bg_flip);
         // FSR mode change: motion history and jitter phase
         // restart, exactly like a resize — MVs traced for one
         // render size/mode must not seed another's history.

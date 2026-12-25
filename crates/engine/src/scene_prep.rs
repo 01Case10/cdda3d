@@ -3039,6 +3039,7 @@ mod fence_composition_gate {
             // derives no roof cuts.
             roof_cuts: std::collections::HashSet::new(),
             roof_cut_player_z: None,
+            outside_present: false,
         };
         let mut wmap2 = build_wire_map();
         let wire_scene =
@@ -3142,6 +3143,7 @@ mod tree_top_gate {
             vehicles: None,
             roof_cuts: std::collections::HashSet::new(),
             roof_cut_player_z: None,
+            outside_present: false,
         };
         let model = crate::materials::PropModelData {
             size: [2, 4, 2],

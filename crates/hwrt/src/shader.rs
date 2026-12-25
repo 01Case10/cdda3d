@@ -70,9 +70,10 @@ pub struct FaceGpu {
 /// stages. Built once per pipeline creation.
 pub fn hw_rt_wgsl() -> String {
     format!(
-        "enable wgpu_ray_tracing_pipeline;\nenable primitive_index;\n{}\n{}\n{}",
+        "enable wgpu_ray_tracing_pipeline;\nenable primitive_index;\n{}\n{}\n{}\n{}",
         lighting::SKY_WGSL,
         lighting::EMITTER_WGSL,
+        lighting::BACKGROUND_WGSL,
         HW_RT_WGSL_BODY
     )
 }
@@ -127,6 +128,10 @@ struct Payload {
 // pixel (0 where the opaque/cutout hit won). Read back only
 // when FSR is on, like motion_out.
 @group(0) @binding(16) var<storage, read_write> reactive_out: array<f32>;
+// Black-unseen (2026-12-24): background classification on
+// primary miss only (lighting::BACKGROUND_WGSL).
+@group(0) @binding(17) var<uniform> bg_u: BackgroundUniforms;
+@group(0) @binding(18) var<storage, read> bg_grid: array<u32>;
 
 var<ray_payload> payload: Payload;
 var<incoming_ray_payload> incoming: Payload;
@@ -557,10 +562,20 @@ fn closest_hit(
 
 @miss @incoming_payload(incoming)
 fn miss(
+    @builtin(world_ray_origin) ray_origin: vec3<f32>,
     @builtin(world_ray_direction) ray_dir: vec3<f32>,
 ) {
     if (incoming.kind == KIND_SHADOW) {
         incoming.occluded = 0u;
+        return;
+    }
+    // Black-unseen: classify the primary miss — black
+    // where the player cannot see, sky where the walk
+    // escapes (or ForceSky). Shadow misses returned above,
+    // unchanged.
+    if !bg_is_sky(ray_origin, ray_dir) {
+        incoming.color = vec4<f32>(0.0, 0.0, 0.0, 1.0);
+        incoming.depth = u.cam_pos.w;
         return;
     }
     // Shared sky function (lighting::SKY_WGSL), grid space.

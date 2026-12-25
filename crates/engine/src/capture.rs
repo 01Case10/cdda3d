@@ -218,6 +218,23 @@ pub struct CaptureArgs {
     /// capture converges deterministically. 1 = the
     /// single-frame capture, as before.
     pub aa_frames: u32,
+    /// Black-unseen background policy (Joey, 2026-12-24):
+    /// sky is for lighting and for a player outside; unseen
+    /// space reads as black tiles. Live seating
+    /// (`main::sync_frame_args`, `client::capture_args_with`)
+    /// sets `Auto` from the actual player tile + the game's
+    /// outside verdict, always on, no menu toggle (D7).
+    /// Fixtures default `ForceSky` (D5) so showcase/golden
+    /// captures keep the legacy sky; `--background
+    /// auto|sky|black` overrides the mode for captures.
+    pub background: lighting::BackgroundPolicy,
+    /// Pre-derived classification grid for `background`,
+    /// seated by the live loop on each publish so the
+    /// per-frame path does not rebuild it (slice-5 perf:
+    /// full-bubble build is milliseconds even clipped).
+    /// `None` = derive in `frame::background_for` (one-shot
+    /// captures, fixtures).
+    pub background_grid: Option<std::sync::Arc<lighting::BackgroundGrid>>,
 }
 
 impl Default for CaptureArgs {
@@ -258,6 +275,8 @@ impl Default for CaptureArgs {
             ao_mode: crate::video::AoMode::RayTraced,
             aa_mode: crate::video::AaMode::Off,
             aa_frames: 1,
+            background: lighting::BackgroundPolicy::default(),
+            background_grid: None,
         }
     }
 }

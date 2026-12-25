@@ -67,6 +67,28 @@ fn billboard_entities_culls_unseen_and_distant() {
 }
 
 #[test]
+fn billboard_entities_culls_seen_flag_on_blank_tile() {
+    // Black-unseen audit (2026-12-24): `seen > 0` alone is not
+    // visibility — a BLANK lit level is Hidden even if a stale
+    // seen byte survives, and an entity there must not leak
+    // over the black tile.
+    let mut b = block([0, 0, 0], &[(5, 10), (6, 10), (7, 10)]);
+    let mut lit = vec![proto::LitLevel::LIT; 144];
+    lit[(10 * 12 + 7) as usize] = proto::LitLevel::BLANK;
+    b.lit = Some(lit);
+    let snap = snapshot(
+        vec![
+            entity(1, "player_male", [5, 10, 0]),
+            entity(2, "mon_zombie", [6, 10, 0]),
+            entity(3, "mon_zombie", [7, 10, 0]),
+        ],
+        vec![b],
+    );
+    let ids: Vec<u64> = billboard_entities(&snap).iter().map(|e| e.id).collect();
+    assert_eq!(ids, vec![1, 2], "BLANK tile entity must be culled despite seen byte");
+}
+
+#[test]
 fn billboard_entities_keeps_all_when_no_seen_data() {
     let mut snap = snapshot(
         vec![
