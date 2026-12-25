@@ -5026,6 +5026,384 @@ fn manual_cellphone_booster() -> PropModel {
 /// back + conduit, seamed body access panel with
 /// vents, lamp pods in profile, plain flanks).
 
+/// B6 vegetation/organic (2026-12-25, Joey start):
+/// shaped builders from sprite study
+/// (terrain-b6-vegetation-2026-12-25/sprite-study-b6.png).
+/// Palettes sampled from each sprite (season variants
+/// build from their own art); proportions from sprite
+/// aspect — fungal mat is a low ground mat, trunk a
+/// fallen log, bamboo shoots low cones, not posts.
+/// Identity on every side (B1/B2 readability lesson).
+
+fn sprite_palette(sprite: &RgbaImage, n: usize) -> Vec<Rgba<u8>> {
+    palette_of(sprite.pixels().copied(), n)
+}
+
+fn b6_shade(c: Rgba<u8>, f: f32) -> Rgba<u8> {
+    rgb(
+        (c[0] as f32 * f).min(255.0) as u8,
+        (c[1] as f32 * f).min(255.0) as u8,
+        (c[2] as f32 * f).min(255.0) as u8,
+    )
+}
+
+/// Organic dome/mound: ellipsoid profile, hash-roughened
+/// rim, sprite palette mottling, darker back/low shading.
+/// `rough` 0 = smooth dome (fungus mound), 1 = rubble
+/// (claymound). Solid core throughout.
+fn organic_mound(sprite: &RgbaImage, h: u32, r_base: f32, rough: f32) -> PropModel {
+    let pal = sprite_palette(sprite, 10);
+    let mut m = PropModel::new([32, h, 32]);
+    for y in 0..h {
+        let t = y as f32 / h as f32;
+        let r = r_base * (1.0 - 0.82 * t * t).sqrt();
+        for x in 0..32i32 {
+            for z in 0..32i32 {
+                let (dx, dz) = (x as f32 - 15.5, z as f32 - 15.5);
+                let d = (dx * dx + dz * dz).sqrt();
+                let wobble = 1.0
+                    + rough * 0.16 * (hash01((x * 7 + z * 13) as u32, y * 3) - 0.5)
+                    + 0.05 * (hash01(z as u32, x as u32) - 0.5);
+                if d > r * wobble {
+                    continue;
+                }
+                let mut c = pick(&pal, hash01(x as u32 * 3 + y, z as u32 * 5));
+                if dz < -4.0 {
+                    c = b6_shade(c, 0.82);
+                } else if dz > 6.0 && t > 0.45 {
+                    c = b6_shade(c, 1.10);
+                }
+                m.set(x as u32, y, z as u32, Some(c));
+            }
+        }
+    }
+    m
+}
+
+/// Fungal bed: low pale mycelium mat over the whole
+/// tile (NOCOLLIDE ground cover in game), tendril
+/// bumps on top, rounded rim. Not a pillar.
+fn fungus_mat(sprite: &RgbaImage) -> PropModel {
+    let mut m = organic_mound(sprite, 10, 15.5, 0.35);
+    let pal = sprite_palette(sprite, 8);
+    // Tendril bumps: small pale discs scattered on top.
+    for i in 0..26u32 {
+        let cx = 3 + (hash01(i, 71) * 26.0) as i32;
+        let cz = 3 + (hash01(i, 97) * 26.0) as i32;
+        let (dx, dz) = (cx as f32 - 15.5, cz as f32 - 15.5);
+        if dx * dx + dz * dz > 13.5 * 13.5 {
+            continue;
+        }
+        let c = b6_shade(pick(&pal, hash01(i, 13)), 1.12);
+        cyl_y(&mut m, cx, cz, 1.6 + hash01(i, 29) * 1.6, 8, 9, c);
+    }
+    m
+}
+
+/// Triffid leaves: dense leafy mound — dome core with
+/// overlapping leaf discs in sprite greens all around,
+/// brown branch hints low on the sides.
+fn triffid_leaf_mound(sprite: &RgbaImage) -> PropModel {
+    let greens: Vec<Rgba<u8>> = sprite_palette(sprite, 16)
+        .into_iter()
+        .filter(|c| c[1] > c[0])
+        .collect();
+    let browns: Vec<Rgba<u8>> = sprite_palette(sprite, 16)
+        .into_iter()
+        .filter(|c| c[0] >= c[1])
+        .collect();
+    let mut m = organic_mound(sprite, 34, 15.0, 0.45);
+    // Leaf discs seated on the dome surface, all sides.
+    for i in 0..70u32 {
+        let ang = hash01(i, 41) * std::f32::consts::TAU;
+        let t = hash01(i, 53);
+        let y = 4.0 + t * 27.0;
+        let r = 15.0 * (1.0 - 0.82 * (y / 34.0).powi(2)).sqrt();
+        let cx = (15.5 + ang.cos() * (r - 1.5)) as i32;
+        let cz = (15.5 + ang.sin() * (r - 1.5)) as i32;
+        let c = if greens.is_empty() {
+            rgb(70, 130, 50)
+        } else {
+            pick(&greens, hash01(i, 67))
+        };
+        let lr = 2.6 + hash01(i, 73) * 2.2;
+        cyl_y(&mut m, cx, cz, lr, y as u32, (y as u32 + 1).min(33), c);
+    }
+    // Branch hints low front/back.
+    if !browns.is_empty() {
+        for i in 0..10u32 {
+            let x = 5 + (hash01(i, 83) * 22.0) as u32;
+            let z = if i % 2 == 0 { 27 } else { 4 };
+            box_fill(&mut m, x, x + 1, 2, 7, z, z, pick(&browns, hash01(i, 89)));
+        }
+    }
+    m
+}
+
+/// Fallen trunk: horizontal log along z (sprite primary
+/// is the NS multitile form), bark stripes lengthwise,
+/// pale growth rings on both cut ends.
+fn fallen_log(sprite: &RgbaImage) -> PropModel {
+    let pal = sprite_palette(sprite, 10);
+    let mut m = PropModel::new([32, 16, 32]);
+    let (cx, cy, r) = (15.5f32, 7.0f32, 7.0f32);
+    for z in 1..=30i32 {
+        for x in 0..32i32 {
+            for y in 0..16i32 {
+                let (dx, dy) = (x as f32 - cx, y as f32 - cy);
+                let d2 = dx * dx + dy * dy;
+                if d2 > r * r {
+                    continue;
+                }
+                let mut c = pick(&pal, hash01(x as u32 * 11, y as u32 * 7 + z as u32));
+                if dy > 4.0 {
+                    c = b6_shade(c, 1.12); // lit top
+                } else if dy < -4.0 {
+                    c = b6_shade(c, 0.75); // ground shadow side
+                }
+                m.set(x as u32, y as u32, z as u32, Some(c));
+            }
+        }
+    }
+    // Cut ends: concentric rings, pale heart.
+    for z in [0u32, 31] {
+        for x in 0..32i32 {
+            for y in 0..16i32 {
+                let (dx, dy) = (x as f32 - cx, y as f32 - cy);
+                let d = (dx * dx + dy * dy).sqrt();
+                if d > r - 0.4 {
+                    continue;
+                }
+                let c = if d < 1.6 {
+                    rgb(214, 186, 140)
+                } else if (d as i32) % 2 == 0 {
+                    rgb(196, 164, 112)
+                } else {
+                    rgb(158, 122, 78)
+                };
+                m.set(x as u32, y as u32, z, Some(c));
+            }
+        }
+    }
+    m
+}
+
+/// Gnarled stump: tapered bark cylinder, root lobes
+/// flaring at the base, pale ringed cut top.
+fn stump_model(sprite: &RgbaImage) -> PropModel {
+    let pal = sprite_palette(sprite, 10);
+    let h = 22u32;
+    let mut m = PropModel::new([32, h, 32]);
+    for y in 0..h {
+        let t = y as f32 / h as f32;
+        let r = 11.5 - 3.0 * t;
+        for x in 0..32i32 {
+            for z in 0..32i32 {
+                let (dx, dz) = (x as f32 - 15.5, z as f32 - 15.5);
+                let d = (dx * dx + dz * dz).sqrt();
+                // Bark furrows: angular wobble.
+                let ang = dz.atan2(dx);
+                let wobble = 1.0 + 0.07 * (ang * 7.0).sin();
+                if d > r * wobble {
+                    continue;
+                }
+                let mut c = pick(&pal, hash01(x as u32 * 5 + y, z as u32 * 3));
+                if dz < -4.0 {
+                    c = b6_shade(c, 0.85);
+                }
+                m.set(x as u32, y, z as u32, Some(c));
+            }
+        }
+    }
+    // Root lobes.
+    for i in 0..6u32 {
+        let ang = i as f32 * std::f32::consts::TAU / 6.0 + 0.4;
+        let cx = (15.5 + ang.cos() * 11.0) as i32;
+        let cz = (15.5 + ang.sin() * 11.0) as i32;
+        cyl_y(&mut m, cx, cz, 3.4, 0, 3, b6_shade(pick(&pal, hash01(i, 31)), 0.9));
+        cyl_y(&mut m, cx, cz, 2.4, 4, 5, pick(&pal, hash01(i, 37)));
+    }
+    // Cut top rings.
+    for x in 0..32i32 {
+        for z in 0..32i32 {
+            let (dx, dz) = (x as f32 - 15.5, z as f32 - 15.5);
+            let d = (dx * dx + dz * dz).sqrt();
+            if d > 8.2 {
+                continue;
+            }
+            let c = if d < 1.6 {
+                rgb(222, 204, 158)
+            } else if (d as i32) % 2 == 0 {
+                rgb(206, 188, 138)
+            } else {
+                rgb(178, 158, 110)
+            };
+            m.set(x as u32, h - 1, z as u32, Some(c));
+            m.set(x as u32, h - 2, z as u32, Some(b6_shade(c, 0.92)));
+        }
+    }
+    m
+}
+
+/// Apiary hive: orange stacked supers with seam lines,
+/// arched lid, dark handhold slots front AND back,
+/// entrance arch at the front base; the stocked hive
+/// carries the sprite's pink markers over the slots,
+/// the empty one does not (that is the variant read).
+fn apiary_model(sprite: &RgbaImage, empty: bool) -> PropModel {
+    let pal = sprite_palette(sprite, 10);
+    let orange = pal
+        .iter()
+        .copied()
+        .find(|c| c[0] > 170 && c[2] < 90)
+        .unwrap_or(rgb(232, 128, 24));
+    let light = b6_shade(orange, 1.12);
+    let dark_orange = b6_shade(orange, 0.78);
+    let seam = rgb(120, 62, 18);
+    let slot = rgb(38, 26, 18);
+    let mut m = PropModel::new([32, 38, 32]);
+    // Feet + base board.
+    box_fill(&mut m, 5, 26, 0, 1, 8, 23, dark_orange);
+    // Supers: three stacked boxes, seams between.
+    for (y0, y1) in [(2u32, 11u32), (13, 21), (23, 30)] {
+        box_fill(&mut m, 4, 27, y0, y1, 7, 24, orange);
+        // Face shading: front light, back darker, sides mid.
+        box_fill(&mut m, 4, 27, y0, y1, 24, 24, light);
+        box_fill(&mut m, 4, 27, y0, y1, 7, 7, dark_orange);
+        box_fill(&mut m, 4, 4, y0, y1, 7, 24, b6_shade(orange, 0.92));
+        box_fill(&mut m, 27, 27, y0, y1, 7, 24, b6_shade(orange, 0.92));
+    }
+    for y in [12u32, 22] {
+        box_fill(&mut m, 4, 27, y, y, 7, 24, seam);
+    }
+    // Arched lid: profile narrows with height.
+    for y in 31..=37u32 {
+        let inset = ((y - 31) as f32 * 1.1) as u32;
+        box_fill(&mut m, 4 + inset, 27 - inset, y, y, 7, 24, if y > 34 { light } else { orange });
+        box_fill(&mut m, 4 + inset, 27 - inset, y, y, 24, 24, light);
+        box_fill(&mut m, 4 + inset, 27 - inset, y, y, 7, 7, dark_orange);
+    }
+    // Handhold slots front + back, side handholds.
+    for y in [16u32, 26] {
+        box_fill(&mut m, 12, 19, y, y, 24, 24, slot);
+        box_fill(&mut m, 12, 19, y, y, 7, 7, slot);
+        box_fill(&mut m, 4, 4, y, y, 13, 18, slot);
+        box_fill(&mut m, 27, 27, y, y, 13, 18, slot);
+        if !empty {
+            // Pink markers over the front slots (sprite).
+            box_fill(&mut m, 14, 17, y + 1, y + 2, 24, 24, rgb(238, 160, 140));
+        }
+    }
+    // Entrance arch front base + landing strip.
+    box_fill(&mut m, 13, 18, 2, 5, 24, 24, slot);
+    box_fill(&mut m, 14, 17, 6, 6, 24, 24, slot);
+    box_fill(&mut m, 11, 20, 0, 0, 25, 27, dark_orange);
+    if !empty {
+        box_fill(&mut m, 14, 17, 7, 8, 24, 24, rgb(238, 160, 140));
+    }
+    m
+}
+
+/// Bamboo shoots: low tapered cones at the sprite's
+/// own shoot-cluster positions (sprite x -> model x,
+/// sprite row -> model z), bright tips, ringed bases.
+/// Young/long/harvested differ by cone size + count as
+/// their sprites do; winter art builds pale.
+fn bamboo_shoots(sprite: &RgbaImage, max_h: u32, max_r: f32) -> PropModel {
+    let (sw, sh) = (sprite.width() as i32, sprite.height() as i32);
+    let full_pal = sprite_palette(sprite, 12);
+    let pal: Vec<Rgba<u8>> = if full_pal.len() > 1
+        && sprite.pixels().filter(|px| px[3] >= 128).count() as f32
+            > 0.5 * (sprite.width() * sprite.height()) as f32
+    {
+        full_pal.into_iter().skip(1).collect()
+    } else {
+        full_pal
+    };
+    // Sparse shoot fg (<64 opaque px) arrives composited
+    // over its bg ground (terrain_fg_image overlay rule):
+    // the modal colour is that ground, shoots are the
+    // pixels far from it. Without the mask harvested
+    // bamboo clusters as one centred cone.
+    let modal = sprite_palette(sprite, 1)
+        .first()
+        .copied()
+        .unwrap_or(rgb(0, 0, 0));
+    let opaque_frac = sprite.pixels().filter(|px| px[3] >= 128).count() as f32
+        / (sw * sh) as f32;
+    let composited = opaque_frac > 0.5;
+    let is_shoot = |x: i32, r: i32| -> bool {
+        let px = sprite.get_pixel(x as u32, r as u32);
+        if px[3] < 128 {
+            return false;
+        }
+        if !composited {
+            return true;
+        }
+        let d = (px[0] as i32 - modal[0] as i32).abs()
+            + (px[1] as i32 - modal[1] as i32).abs()
+            + (px[2] as i32 - modal[2] as i32).abs();
+        // Ground mottling also differs from modal; shoots
+        // are green-dominant over brown dirt (or pale
+        // blue-grey winter shoots over snow).
+        d > 60 && (px[1] as i32 > px[0] as i32 + 8 || px[2] as i32 > px[0] as i32 + 20)
+    };
+    let mut seen = vec![false; (sw * sh) as usize];
+    let mut clusters: Vec<(f32, f32, usize)> = Vec::new();
+    for r in 0..sh {
+        for x in 0..sw {
+            if seen[(r * sw + x) as usize] || !is_shoot(x, r) {
+                continue;
+            }
+            // Flood fill one shoot cluster.
+            let mut stack = vec![(x, r)];
+            seen[(r * sw + x) as usize] = true;
+            let (mut sx, mut sr, mut n) = (0i32, 0i32, 0usize);
+            while let Some((cx, cr)) = stack.pop() {
+                sx += cx;
+                sr += cr;
+                n += 1;
+                for dr in -1..=1 {
+                    for dx in -1..=1 {
+                        let (nx, nr) = (cx + dx, cr + dr);
+                        if nx < 0 || nr < 0 || nx >= sw || nr >= sh {
+                            continue;
+                        }
+                        if seen[(nr * sw + nx) as usize] || !is_shoot(nx, nr) {
+                            continue;
+                        }
+                        seen[(nr * sw + nx) as usize] = true;
+                        stack.push((nx, nr));
+                    }
+                }
+            }
+            if n >= 3 {
+                clusters.push((sx as f32 / n as f32, sr as f32 / n as f32, n));
+            }
+        }
+    }
+    let mut m = PropModel::new([32, max_h, 32]);
+    for (i, (fx, fr, n)) in clusters.iter().enumerate() {
+        let cx = (fx * 32.0 / sw as f32) as i32;
+        let cz = (fr * 32.0 / sh as f32) as i32;
+        let scale = ((*n as f32) / 24.0).clamp(0.65, 1.15);
+        let h = ((max_h as f32 * scale) as u32).max(5);
+        let r0 = max_r * scale;
+        for y in 0..h {
+            let t = y as f32 / h as f32;
+            let r = r0 * (1.0 - 0.78 * t);
+            let mut c = pick(&pal, hash01(i as u32, y));
+            if t > 0.7 {
+                c = b6_shade(c, 1.25); // bright tip
+            } else if y % 4 == 3 {
+                c = b6_shade(c, 0.8); // node ring
+            }
+            cyl_y(&mut m, cx.clamp(2, 29), cz.clamp(2, 29), r.max(0.8), y, y, c);
+        }
+    }
+    m
+}
+
 /// A stepped beam of 2x2 cells from (x0, y0, z0) to
 /// (x1, y1, z1): the D2 frames' slanted legs, arms
 /// and braces.
@@ -8232,6 +8610,74 @@ pub fn terrain_model_for(
             DoorStyle::Closed
         };
         return Some((terrain_door(sprite, style), TerrainModelKind::Standing, None));
+    }
+    // B6 vegetation/organic (2026-12-25): exact ids +
+    // season variants get shaped builders before the
+    // family routes (fungus/trunk/stump/apiary/claymound
+    // were silhouette shell boxes; bamboo shoots built
+    // as tall posts). Claymound exact: B10 ground route
+    // takes clay_ prefix only, this object stays standing.
+    match id {
+        "t_fungus" => return Some((fungus_mat(sprite), TerrainModelKind::Standing, None)),
+        _ if id.starts_with("t_fungus_season") => {
+            return Some((fungus_mat(sprite), TerrainModelKind::Standing, None))
+        }
+        "t_fungus_mound" => {
+            return Some((organic_mound(sprite, 30, 15.5, 0.25), TerrainModelKind::Standing, None))
+        }
+        _ if id.starts_with("t_fungus_mound_season") => {
+            return Some((organic_mound(sprite, 30, 15.5, 0.25), TerrainModelKind::Standing, None))
+        }
+        "t_claymound" | "t_claymound_underground" => {
+            return Some((organic_mound(sprite, 20, 15.0, 1.0), TerrainModelKind::Standing, None))
+        }
+        "t_triffid_leaves" => {
+            return Some((triffid_leaf_mound(sprite), TerrainModelKind::Standing, None))
+        }
+        "t_trunk" => return Some((fallen_log(sprite), TerrainModelKind::Standing, None)),
+        _ if id.starts_with("t_trunk_season") => {
+            return Some((fallen_log(sprite), TerrainModelKind::Standing, None))
+        }
+        "t_stump" => return Some((stump_model(sprite), TerrainModelKind::Standing, None)),
+        _ if id.starts_with("t_stump_season") => {
+            return Some((stump_model(sprite), TerrainModelKind::Standing, None))
+        }
+        "t_apiary" => {
+            return Some((apiary_model(sprite, false), TerrainModelKind::Standing, None))
+        }
+        _ if id.starts_with("t_apiary_season") => {
+            return Some((apiary_model(sprite, false), TerrainModelKind::Standing, None))
+        }
+        "t_apiary_empty" => {
+            return Some((apiary_model(sprite, true), TerrainModelKind::Standing, None))
+        }
+        _ if id.starts_with("t_apiary_empty_season") => {
+            return Some((apiary_model(sprite, true), TerrainModelKind::Standing, None))
+        }
+        "t_bamboo" => {
+            return Some((bamboo_shoots(sprite, 15, 2.4), TerrainModelKind::Standing, None))
+        }
+        _ if id.starts_with("t_bamboo_season") => {
+            return Some((bamboo_shoots(sprite, 15, 2.4), TerrainModelKind::Standing, None))
+        }
+        "t_bamboo_long" => {
+            return Some((bamboo_shoots(sprite, 21, 3.2), TerrainModelKind::Standing, None))
+        }
+        _ if id.starts_with("t_bamboo_long_season") => {
+            return Some((bamboo_shoots(sprite, 21, 3.2), TerrainModelKind::Standing, None))
+        }
+        "t_bamboo_harvested" => {
+            return Some((bamboo_shoots(sprite, 11, 2.0), TerrainModelKind::Standing, None))
+        }
+        // Young tree: smaller than t_tree (base 76) as
+        // its 64px sprite depicts; season variants own art.
+        "t_tree_young" => {
+            return Some((vegetation_model(sprite, 62), TerrainModelKind::Standing, None))
+        }
+        _ if id.starts_with("t_tree_young_season") => {
+            return Some((vegetation_model(sprite, 62), TerrainModelKind::Standing, None))
+        }
+        _ => {}
     }
     if s.contains("tree")
         || s.contains("shrub")
