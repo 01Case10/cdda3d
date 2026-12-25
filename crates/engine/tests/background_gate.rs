@@ -12,6 +12,11 @@
 //! - Outside (Auto, perimeter tile, pitch 20): sky survives
 //!   above the horizon; unknown ground below reads black
 //!   where ForceSky showed sky gradient.
+//! - Outside pitch 45 (horizon rule, Joey fix-first
+//!   2026-12-24): every background ray heads down, so the
+//!   surround is black — no pale sky frame at the bubble
+//!   edge. This deliberately replaces the ef9b8559
+//!   side-exit-sky behaviour the first captures showed.
 //! - RT parity: same inside/outside verdicts through the
 //!   software tracer.
 //!
@@ -189,6 +194,20 @@ fn inside_outside(renderer: RendererKind, gate: &str) {
     assert!(
         bottom_auto < bottom_sky - 15.0,
         "unknown ground outdoors reads black (auto {bottom_auto:.1} vs sky {bottom_sky:.1})"
+    );
+
+    // Outside pitch 45: downward background rays only, so
+    // no sky frame at the bubble edge (horizon rule).
+    let mut args45 = base_args(renderer);
+    args45.camera_target = (0.5, 6.5);
+    args45.pitch_deg = 45.0;
+    args45.background.mode = BackgroundMode::Auto;
+    let img45 = render(&device, &queue, &args45);
+    let corner45 = corner_brightness(&img45);
+    println!("{gate} outside pitch45 corners: auto {corner45:.1}");
+    assert!(
+        corner45 < 12.0,
+        "pitch-45 outdoor surround must be black, no sky frame (corner {corner45:.1})"
     );
 }
 

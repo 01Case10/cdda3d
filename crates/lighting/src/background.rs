@@ -26,12 +26,16 @@
 //!   that lane lands). Gaps inside a cut-open building read
 //!   black even for a player outside looking in.
 //!
-//! Escape rules (player outside, Auto): exit through the grid
-//! top => sky; exit through a side above the player's ground
-//! plane => sky; exit through the bottom, or through a side
-//! at/below the ground plane heading down (unknown ground,
-//! D3) => black. A ray that never enters the grid AABB is sky
-//! when heading up, black when heading down.
+//! Escape rule (player outside, Auto; horizon rule, Joey
+//! fix-first 2026-12-24): sky only where the primary ray
+//! genuinely escapes upward — heading up (`rd.z > 0`, above
+//! the horizon) and crossing no Hidden/Enclosed tile. Every
+//! downward or level ray that misses geometry is unknown
+//! ground/tiles => black (D3), wherever it exits the grid:
+//! the old side-exit-above-ground-plane sky painted a pale
+//! frame/wall around the bubble edge outdoors. A level ray
+//! (`rd.z == 0`) is black: the horizon line itself is
+//! unknown tiles.
 //!
 //! Player inside (Auto) or `ForceBlack`: black immediately, no
 //! grid walk (D2: no window exception — seen exterior geometry
@@ -164,9 +168,9 @@ pub struct BackgroundGrid {
     /// block-z space every renderer's ray origin uses.
     pub aabb_min_block_z: f32,
     /// Player ground plane in absolute block units:
-    /// `(player_z - min_game_z) * level_blocks`. Side exits
-    /// at/below this heading down are unknown ground
-    /// (black, D3).
+    /// `(player_z - min_game_z) * level_blocks`. Retained in
+    /// the uniform layout; the horizon rule no longer reads
+    /// it (downward/level exits are black at any height).
     pub player_ground_block_z: f32,
     pub classes: Vec<u8>,
     pub version: u64,
@@ -507,33 +511,20 @@ fn classify_walk(grid: &BackgroundGrid, u: &BackgroundUniforms, ro: [f32; 3], rd
         t_max[axis] += t_delta[axis];
         if tile[axis] < 0 || tile[axis] >= grid.size[axis] as i32 {
             // Exited the grid on this axis.
-            return exit_is_sky(axis, step[axis], ro, rd, t_exit, grid);
+            return exit_is_sky(rd);
         }
     }
-    // Walk exhausted inside Pass tiles: the slab exit decides.
+    // Walk exhausted inside Pass tiles: the horizon rule
+    // decides (exit_axis only picks where, not the colour).
     let _ = exit_axis;
-    exit_is_sky(exit_axis.min(2), if rd[exit_axis.min(2)] >= 0.0 { 1 } else { -1 }, ro, rd, t_exit, grid)
+    exit_is_sky(rd)
 }
 
-fn exit_is_sky(
-    axis: usize,
-    step: i32,
-    ro: [f32; 3],
-    rd: [f32; 3],
-    t_exit: f32,
-    grid: &BackgroundGrid,
-) -> bool {
-    if axis == 2 {
-        // Top exit is sky; bottom exit is unknown ground.
-        return step > 0;
-    }
-    // Side exit: sky above the player's ground plane; at or
-    // below it, a downward ray is heading into unknown
-    // ground (D3), an upward ray escapes to sky.
-    let exit_z = ro[2] + rd[2] * t_exit;
-    if exit_z > grid.player_ground_block_z {
-        return true;
-    }
+fn exit_is_sky(rd: [f32; 3]) -> bool {
+    // Horizon rule: only an upward ray escapes to sky. Top
+    // exits imply rd.z > 0 and bottom exits rd.z < 0, so one
+    // test covers every exit face; downward/level side exits
+    // are unknown tiles (black), not a sky frame.
     rd[2] > 0.0
 }
 
@@ -568,14 +559,9 @@ fn bg_class_at(tile: vec3<i32>) -> u32 {
     return (word >> ((idx % 4u) * 8u)) & 0xffu;
 }
 
-fn bg_exit_is_sky(axis: u32, step: i32, ro: vec3<f32>, rd: vec3<f32>, t_exit: f32) -> bool {
-    if axis == 2u {
-        return step > 0;
-    }
-    let exit_z = ro.z + rd.z * t_exit;
-    if exit_z > bg_u.player_ground_block_z {
-        return true;
-    }
+fn bg_exit_is_sky(rd: vec3<f32>) -> bool {
+    // Horizon rule (mirror of exit_is_sky): only an upward
+    // ray escapes to sky; downward/level exits are black.
     return rd.z > 0.0;
 }
 
@@ -664,11 +650,11 @@ fn bg_is_sky(ro: vec3<f32>, rd: vec3<f32>) -> bool {
         tile[axis] += step[axis];
         t_max[axis] += t_delta[axis];
         if tile[axis] < 0 || tile[axis] >= size[axis] {
-            return bg_exit_is_sky(axis, step[axis], ro, rd, t_exit);
+            return bg_exit_is_sky(rd);
         }
     }
-    let step_sign = select(-1, 1, rd[exit_axis] >= 0.0);
-    return bg_exit_is_sky(exit_axis, step_sign, ro, rd, t_exit);
+    _ = exit_axis;
+    return bg_exit_is_sky(rd);
 }
 "#;
 
@@ -730,7 +716,7 @@ mod tests {
         let (_, grid) = open_grid();
         // Straight up through Pass tiles exits the top.
         assert!(classify_background(&auto_outside(), &grid, [5.5, 5.5, 1.5], [0.0, 0.0, 1.0]));
-        // Shallow up exits a side above the ground plane.
+        // Shallow up exits a side heading above the horizon.
         assert!(classify_background(&auto_outside(), &grid, [5.5, 5.5, 1.5], [1.0, 0.0, 0.2]));
     }
 
@@ -741,8 +727,8 @@ mod tests {
         let grid = build_background_grid(&light, 1, &[], 0, 0, 3.0);
         // Ray east through the Hidden tile at x=7.
         assert!(!classify_background(&auto_outside(), &grid, [5.5, 5.5, 1.5], [1.0, 0.0, 0.0]));
-        // Ray west never touches it: side exit above ground.
-        assert!(classify_background(&auto_outside(), &grid, [5.5, 5.5, 1.5], [-1.0, 0.0, 0.0]));
+        // Ray west-up never touches it: upward escape is sky.
+        assert!(classify_background(&auto_outside(), &grid, [5.5, 5.5, 1.5], [-1.0, 0.0, 0.1]));
     }
 
     #[test]
@@ -802,8 +788,94 @@ mod tests {
         assert!(!classify_background(&auto_outside(), &grid, [5.5, 5.5, 20.0], [0.09, 0.0, -1.0]));
         // Near-vertical up: sky.
         assert!(classify_background(&auto_outside(), &grid, [5.5, 5.5, 1.5], [0.09, 0.0, 1.0]));
-        // Horizontal at eye height above ground plane: sky.
-        assert!(classify_background(&auto_outside(), &grid, [5.5, 5.5, 1.5], [1.0, 0.0, 0.0]));
+        // Horizontal (horizon line): unknown tiles, black.
+        assert!(!classify_background(&auto_outside(), &grid, [5.5, 5.5, 1.5], [1.0, 0.0, 0.0]));
+    }
+
+    #[test]
+    fn horizon_rule_downward_side_exit_above_ground_is_black() {
+        // The outdoor sky-frame case (Joey fix-first,
+        // 2026-12-24): a downward primary ray side-exiting
+        // well above the player's ground plane used to paint
+        // sky, reading as a pale wall around the bubble edge.
+        // Unknown tiles beyond the bubble are black; sky is
+        // only where the ray genuinely escapes upward.
+        let (_, grid) = open_grid();
+        assert!(!classify_background(
+            &auto_outside(),
+            &grid,
+            [5.5, 5.5, 5.0],
+            [1.0, 0.0, -0.2]
+        ));
+        // Rooftop: player on z=1 (ground block z=3), downward
+        // background over the roof edge is black too.
+        let (light, _) = open_grid();
+        let grid = build_background_grid(&light, 1, &[], 1, 0, 3.0);
+        assert!(!classify_background(
+            &auto_outside(),
+            &grid,
+            [5.5, 5.5, 5.5],
+            [1.0, 0.0, -0.2]
+        ));
+    }
+
+    #[test]
+    fn horizon_rule_level_ray_is_black() {
+        // rd.z == 0 exactly: the horizon line itself is
+        // unknown tiles, not sky.
+        let (_, grid) = open_grid();
+        assert!(!classify_background(
+            &auto_outside(),
+            &grid,
+            [5.5, 5.5, 1.5],
+            [1.0, 0.0, 0.0]
+        ));
+        assert!(!classify_background(
+            &auto_outside(),
+            &grid,
+            [50.0, 5.5, 1.5],
+            [1.0, 0.0, 0.0]
+        ));
+    }
+
+    #[test]
+    fn horizon_rule_upward_escape_is_sky() {
+        let (_, grid) = open_grid();
+        // Upward side exit (the pitch-20 sky strip).
+        assert!(classify_background(
+            &auto_outside(),
+            &grid,
+            [5.5, 5.5, 1.5],
+            [1.0, 0.0, 0.2]
+        ));
+        // Upward top exit.
+        assert!(classify_background(
+            &auto_outside(),
+            &grid,
+            [5.5, 5.5, 1.5],
+            [0.2, 0.0, 1.0]
+        ));
+    }
+
+    #[test]
+    fn horizon_rule_upward_through_hidden_or_enclosed_is_black() {
+        let (mut light, _) = open_grid();
+        light.set(7, 5, 0, tile(LitLevel::BLANK, 0));
+        let grid = build_background_grid(&light, 1, &[], 0, 0, 3.0);
+        assert!(!classify_background(
+            &auto_outside(),
+            &grid,
+            [5.5, 5.5, 1.5],
+            [1.0, 0.0, 0.1]
+        ));
+        let (light, _) = open_grid();
+        let grid = build_background_grid(&light, 1, &[[7, 5, 0]], 0, 0, 3.0);
+        assert!(!classify_background(
+            &auto_outside(),
+            &grid,
+            [5.5, 5.5, 1.5],
+            [1.0, 0.0, 0.1]
+        ));
     }
 
     #[test]

@@ -122,8 +122,21 @@ fn main() {
         Shot { name: "basement", scene: "underground_lab", stage_player: Some([4, 4, -1]), target: (4.5, 4.5), yaw: 45.0, pitch: 45.0, distance: 28.0, cutaway_z: 0, hour: 12.0, before_after: true },
     ];
 
+    // Optional recapture controls: BG_SHOTS=name,name limits
+    // the sheet; BG_SUFFIX=-noframe renames Auto outputs so a
+    // fix recapture sits beside the shots it supersedes.
+    let only: Vec<String> = std::env::var("BG_SHOTS")
+        .unwrap_or_default()
+        .split(',')
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect();
+    let auto_suffix = std::env::var("BG_SUFFIX").unwrap_or_default();
     let mut cache: std::collections::HashMap<&str, Arc<Scene>> = Default::default();
     for shot in &shots {
+        if !only.is_empty() && !only.iter().any(|n| n == shot.name) {
+            continue;
+        }
         let scene = cache
             .entry(shot.scene)
             .or_insert_with(|| Arc::new(load_scene(shot.scene, &textures)))
@@ -166,10 +179,14 @@ fn main() {
                     args.billboards = scene.wire.billboard_scene(atlas.clone());
                 }
                 let suffix = match (renderer, mode) {
-                    (RendererKind::Raster, BackgroundMode::Auto) => "raster-auto",
-                    (RendererKind::Rt, BackgroundMode::Auto) => "rt-auto",
-                    (RendererKind::Raster, _) => "raster-before-sky",
-                    (RendererKind::Rt, _) => "rt-before-sky",
+                    (RendererKind::Raster, BackgroundMode::Auto) => {
+                        format!("raster-auto{auto_suffix}")
+                    }
+                    (RendererKind::Rt, BackgroundMode::Auto) => {
+                        format!("rt-auto{auto_suffix}")
+                    }
+                    (RendererKind::Raster, _) => "raster-before-sky".into(),
+                    (RendererKind::Rt, _) => "rt-before-sky".into(),
                 };
                 let path = out_dir.join(format!("{}-{}.png", shot.name, suffix));
                 if path.exists() {
