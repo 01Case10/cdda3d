@@ -1662,10 +1662,13 @@ pub fn readback_rgba(
 /// neighborhood clamp rejects stale pixels.
 fn taa_scene_key(args: &CaptureArgs) -> String {
     format!(
-        "{}|{}|{}",
+        "{}|{}|{}|{}|{},{}",
         args.snapshot,
         u8::from(args.wire.is_some()),
-        args.cutaway_z
+        args.cutaway_z,
+        u8::from(args.wall_cutaway),
+        args.wall_eye_dir[0],
+        args.wall_eye_dir[1]
     )
 }
 
@@ -2348,9 +2351,11 @@ fn render_frame_inner(
     // dispatch and the tail below is shared.
     let wire_prepared = match &args.wire {
         Some(w) => Some(
-            crate::scene_prep::prepare_raster_wire(
+            crate::scene_prep::prepare_raster_wire_eye(
                 &visible,
                 w,
+                args.wall_eye_dir,
+                args.wall_cutaway,
                 args.lighting.as_ref(),
                 args.vehicles.as_ref(),
                 args.textures.as_deref(),

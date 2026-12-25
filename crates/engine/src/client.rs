@@ -341,6 +341,9 @@ impl LiveWorld {
         if let Some(pitch) = caps.pitch_deg {
             args.pitch_deg = pitch;
         }
+        args.wall_eye_dir = crate::cutaway::eye_dir_for_yaw(args.yaw_deg);
+        args.wall_cutaway =
+            crate::video::wall_cutaway_env_override().unwrap_or(true);
         if let Some(p) = self.player_pos {
             args.camera_target = (p[0] as f32 + 0.5, p[1] as f32 + 0.5);
             args.cutaway_z = p[2];

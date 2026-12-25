@@ -1,0 +1,305 @@
+//! Wall cutaway gate — Joey's decisions 2026-12-24, D1–D7 all A:
+//! camera-relative foreground walls stub to 1 block, room
+//! segmentation (PZ shape), inside-or-adjacent-peek, own floor,
+//! toggle default on. Pure derivation cases plus wire-level
+//! integration and the slice-0 masking classes.
+
+use std::collections::HashSet;
+
+use engine::cutaway::{eye_dir_for_yaw, eye_dir_hysteresis, wall_cut_columns, WallCutInputs};
+use engine::wire::{billboard_entities, palette_resolver, WireScene};
+use proto::samples::*;
+
+/// Build inputs from ASCII rows: `#` opaque boundary wall,
+/// `D` opaque boundary door, `W` transparent boundary window,
+/// `d` transparent boundary open door, `.` enclosed floor,
+/// ` ` outside. Player/seen supplied separately.
+fn inputs(rows: &[&str], player: [i32; 3], seen: &[[i32; 2]]) -> WallCutInputs {
+    let mut enclosed = HashSet::new();
+    let mut boundary = HashSet::new();
+    let mut opaque = HashSet::new();
+    for (y, row) in rows.iter().enumerate() {
+        for (x, c) in row.chars().enumerate() {
+            let xy = [x as i32, y as i32];
+            match c {
+                '#' | 'D' => {
+                    enclosed.insert(xy);
+                    boundary.insert(xy);
+                    opaque.insert(xy);
+                }
+                'W' | 'd' => {
+                    enclosed.insert(xy);
+                    boundary.insert(xy);
+                }
+                '.' => {
+                    enclosed.insert(xy);
+                }
+                _ => {}
+            }
+        }
+    }
+    WallCutInputs {
+        enclosed,
+        boundary,
+        opaque,
+        seen_interior: seen.iter().copied().collect(),
+        player,
+    }
+}
+
+const ROOM: &[&str] = &[
+    "       ",
+    " ##### ",
+    " #...# ",
+    " #...# ",
+    " #...# ",
+    " ##D## ",
+    "       ",
+];
+
+#[test]
+fn single_room_cuts_camera_runs_only() {
+    // Eye NE (yaw 45 default): north + east runs cut, south +
+    // west stand. Corner (5,1) cut once.
+    let inp = inputs(ROOM, [3, 3, 0], &[]);
+    let cuts = wall_cut_columns(&inp, [1, -1]);
+    let want: HashSet<[i32; 2]> = [
+        [1, 1], [2, 1], [3, 1], [4, 1], [5, 1], // north run
+        [5, 2], [5, 3], [5, 4], [5, 5], // east run
+    ]
+    .into_iter()
+    .collect();
+    assert_eq!(cuts, want);
+    // Orbit 180: eye SW cuts south + west (Joey's example).
+    let cuts = wall_cut_columns(&inp, [-1, 1]);
+    assert!(cuts.contains(&[1, 5]) && cuts.contains(&[4, 5]));
+    assert!(cuts.contains(&[1, 2]) && cuts.contains(&[1, 4]));
+    assert!(!cuts.contains(&[3, 1]) && !cuts.contains(&[5, 3]));
+    // Closed door in a cut run cuts; window does not.
+    let rows = [
+        "       ",
+        " ##W## ",
+        " #...# ",
+        " #...D ",
+        " #...# ",
+        " ##### ",
+        "       ",
+    ];
+    let inp = inputs(&rows, [3, 3, 0], &[]);
+    let cuts = wall_cut_columns(&inp, [1, -1]);
+    assert!(!cuts.contains(&[3, 1]), "window stays (transparent)");
+    assert!(cuts.contains(&[5, 3]), "closed door in east run cuts");
+}
+
+#[test]
+fn multi_room_depth_rule_cuts_through_shallow_room_only() {
+    // Two rooms stacked N-S, partition at y=5 with open door.
+    // Player in north room; eye from south (cardinal [0,1]):
+    // partition + south exterior wall cut (marked room within
+    // 3 behind the exterior wall: partition y5, floor y4..).
+    let rows = [
+        "         ",
+        " ####### ",
+        " #.....# ",
+        " #.....# ",
+        " #.....# ",
+        " ###d### ",
+        " #.....# ",
+        " #.....# ",
+        " ####### ",
+        "         ",
+    ];
+    let inp = inputs(&rows, [4, 3, 0], &[]);
+    let cuts = wall_cut_columns(&inp, [0, 1]);
+    assert!(cuts.contains(&[2, 5]) && cuts.contains(&[6, 5]), "partition cuts: {cuts:?}");
+    assert!(!cuts.contains(&[4, 5]), "open door does not cut");
+    assert!(cuts.contains(&[4, 8]), "south exterior cuts through shallow room");
+    assert!(!cuts.contains(&[4, 1]), "north wall stands");
+    // Deep intervening room (>3 tiles): exterior wall stands.
+    let deep = [
+        "         ",
+        " ####### ",
+        " #.....# ",
+        " #.....# ",
+        " ###d### ",
+        " #.....# ",
+        " #.....# ",
+        " #.....# ",
+        " #.....# ",
+        " #.....# ",
+        " ####### ",
+        "         ",
+    ];
+    let inp = inputs(&deep, [4, 3, 0], &[]);
+    let cuts = wall_cut_columns(&inp, [0, 1]);
+    assert!(cuts.contains(&[2, 4]), "partition still cuts");
+    assert!(!cuts.contains(&[4, 10]), "deep exterior stands (PZ depth)");
+}
+
+#[test]
+fn peek_adjacent_only_not_distance() {
+    // Player south of the door, adjacent, LOS into room (seen
+    // floor tile): peek qualifies.
+    let inp = inputs(ROOM, [3, 6, 0], &[[3, 4]]);
+    let cuts = wall_cut_columns(&inp, [1, -1]);
+    assert!(cuts.contains(&[3, 1]), "adjacent peek cuts: {cuts:?}");
+    // Same sight set from far away: no wall cut (D3).
+    let inp = inputs(ROOM, [3, 12, 0], &[[3, 4]]);
+    assert!(wall_cut_columns(&inp, [1, -1]).is_empty());
+    // Adjacent but no sight into the room: no cut.
+    let inp = inputs(ROOM, [3, 6, 0], &[]);
+    assert!(wall_cut_columns(&inp, [1, -1]).is_empty());
+    // Player inside a different building: this one stands.
+    let inp = inputs(ROOM, [20, 20, 0], &[]);
+    assert!(wall_cut_columns(&inp, [1, -1]).is_empty());
+}
+
+#[test]
+fn eye_dir_quadrants_and_hysteresis() {
+    assert_eq!(eye_dir_for_yaw(45.0), [1, -1], "yaw45 eye NE");
+    assert_eq!(eye_dir_for_yaw(225.0), [-1, 1], "yaw225 eye SW");
+    assert_eq!(eye_dir_for_yaw(0.0), [0, -1], "yaw0 eye north");
+    assert_eq!(eye_dir_for_yaw(90.0), [1, 0], "yaw90 eye east");
+    // Hysteresis: prev NE, yaw just past 90 boundary keeps
+    // north component until 5 degrees past.
+    assert_eq!(eye_dir_hysteresis(92.0, [1, -1]), [1, -1]);
+    assert_eq!(eye_dir_hysteresis(96.0, [1, -1]), [1, 1]);
+    assert_eq!(eye_dir_hysteresis(88.0, [1, 1]), [1, 1]);
+    assert_eq!(eye_dir_hysteresis(84.0, [1, 1]), [1, -1]);
+}
+
+/// Wire integration + masking: two-house fixture shape from
+/// the conditional gate, honest flags, player inside house 1.
+fn honest_defs() -> proto::TileDefsT {
+    let mut defs = sample_roofed_tiledefs();
+    for d in defs.defs.as_mut().unwrap().iter_mut() {
+        let sid = d.string_id.as_deref().unwrap_or("");
+        let transparent = matches!(
+            sid,
+            "t_open_air" | "t_grass" | "t_floor" | "t_window" | "t_door_o"
+        );
+        d.flags = Some(if transparent {
+            vec!["TRANSPARENT".to_string()]
+        } else {
+            Vec::new()
+        });
+    }
+    defs
+}
+
+#[test]
+fn wire_scene_stubs_foreground_walls_and_toggle_disables() {
+    let defs = honest_defs();
+    let mut snap = sample_roofed_house_snapshot();
+    // Player inside the sample house (footprint 3..=8).
+    let mut player = sample_player_entity();
+    player.pos = Some(v3(5, 5, 0));
+    snap.entities = Some(vec![player]);
+    // Ensure outside[] present on z0 blocks.
+    if let Some(blocks) = snap.blocks.as_mut() {
+        for b in blocks.iter_mut() {
+            if b.outside.is_none() {
+                let z = b.origin.as_ref().map(|o| o.z).unwrap_or(0);
+                let mut o = vec![true; 144];
+                if z == 0 {
+                    for y in 3..=8usize {
+                        for x in 3..=8usize {
+                            o[y * 12 + x] = false;
+                        }
+                    }
+                }
+                b.outside = Some(o);
+            }
+        }
+    }
+    let wire = WireScene::from_wire(&defs, &snap, &palette_resolver(&defs), None);
+    let cuts = wire.wall_cuts([1, -1], true);
+    assert!(!cuts.is_empty(), "foreground walls derived");
+    assert!(wire.wall_cuts([1, -1], false).is_empty(), "toggle off = no cuts");
+    let visible = engine::cutaway::CutawayMode::HideAbove(0).visible_levels(1);
+    let on = wire.filtered_wire_map_eye(&visible, [1, -1], true);
+    let off = wire.filtered_wire_map_eye(&visible, [1, -1], false);
+    let count = |m: &mesher::chunk::ChunkMap| -> usize {
+        m.chunks
+            .values()
+            .map(|c| c.grid.count_non_air())
+            .sum()
+    };
+    assert!(count(&on) < count(&off), "stub removes upper wall blocks");
+    // Stub keeps exactly the bottom block of a cut column:
+    // north wall tile (4,3) at game z0; window min z from snap.
+    let min_z = wire.min_game_z;
+    let base = (0 - min_z) * 3;
+    let col = |m: &mesher::chunk::ChunkMap, x: i32, y: i32| -> Vec<bool> {
+        (0..3)
+            .map(|i| {
+                m.chunks.values().any(|c| {
+                    let lx = x - c.coord[0] * 12;
+                    let ly = y - c.coord[1] * 12;
+                    lx >= 0 && ly >= 0 && lx < 12 && ly < 12
+                        && !c.grid.get(lx, ly, base + i).is_air()
+                })
+            })
+            .collect()
+    };
+    if cuts.contains(&[4, 3]) {
+        assert_eq!(col(&on, 4, 3), vec![true, false, false], "1-block stub");
+        assert_eq!(col(&off, 4, 3), vec![true, true, true], "toggle off full wall");
+    }
+}
+
+#[test]
+fn masking_unseen_entity_culled_by_seen_grid() {
+    // Slice 0: a creature on an unseen tile never reaches
+    // billboards when the snapshot carries seen data.
+    let mut snap = sample_roofed_house_snapshot();
+    let mut player = sample_player_entity();
+    player.pos = Some(v3(5, 5, 0));
+    let mut zombie = sample_player_entity();
+    zombie.id = 99;
+    zombie.sprite_id = Some("mon_zombie".to_string());
+    zombie.pos = Some(v3(6, 6, 0));
+    snap.entities = Some(vec![player, zombie]);
+    if let Some(blocks) = snap.blocks.as_mut() {
+        for b in blocks.iter_mut() {
+            let z = b.origin.as_ref().map(|o| o.z).unwrap_or(0);
+            if z == 0 {
+                let mut seen = vec![0u8; 144];
+                seen[5 * 12 + 5] = 255;
+                b.seen = Some(seen);
+            }
+        }
+    }
+    let ents = billboard_entities(&snap);
+    assert_eq!(ents.len(), 1, "only the seen player survives: {ents:?}");
+    assert_eq!(ents[0].sprite_id, "player_male");
+}
+
+#[test]
+fn masking_blank_terrain_dropped_by_bake() {
+    // Slice 0: geometry on a BLANK (never-seen) tile does
+    // not survive the lighting bake both renderers seat —
+    // cutting a wall in front of an unseen room reveals
+    // nothing of its terrain/furniture.
+    let scale = mesher::scale::WorldScale::default();
+    let mut map = mesher::chunk::ChunkMap::new(scale);
+    map.add_chunk([0, 0], 1);
+    let block = mesher::block::block_for_tile(1);
+    map.set_global_block(5, 5, 0, block);
+    map.set_global_block(6, 5, 0, block);
+    let mut grid = lighting::LightGrid::filled(
+        [0, 0, 0],
+        [12, 12, 1],
+        lighting::TileLight::new(proto::LitLevel::LIT, 255),
+    );
+    grid.set(
+        5,
+        5,
+        0,
+        lighting::TileLight::new(proto::LitLevel::BLANK, 0),
+    );
+    let baked = lighting::bake_chunk_map(&map, &grid, lighting::Environment::neutral());
+    let chunk = &baked.chunks[&[0, 0]];
+    assert!(chunk.grid.get(5, 5, 0).is_air(), "BLANK tile dropped");
+    assert!(!chunk.grid.get(6, 5, 0).is_air(), "seen tile kept");
+}

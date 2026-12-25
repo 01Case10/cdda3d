@@ -255,6 +255,114 @@ fn derive_roof_cuts(
     (comp, Some(pz))
 }
 
+/// One terrain def's wall-boundary verdict (wall cutaway,
+/// 2026-12-24): wall/door/window terrain — flags
+/// WALL/DOOR/WINDOW, an `open_result` (closed door), or the
+/// WALL connect group (door frames, bars, glass walls;
+/// verified against the real registry defs: t_wall/t_door_c/
+/// t_door_o/t_window/t_door_frame all carry it). Furniture
+/// is never boundary (D5), so this reads terrain defs only.
+fn def_wall_boundary(defs: &proto::TileDefsT, id: u32) -> bool {
+    if id == 0 {
+        return false;
+    }
+    let Some(d) = defs
+        .defs
+        .as_ref()
+        .and_then(|v| v.iter().find(|d| d.id == id))
+    else {
+        return false;
+    };
+    if d.open_result.is_some() {
+        return true;
+    }
+    if d.flags.as_ref().is_some_and(|f| {
+        f.iter()
+            .any(|x| matches!(x.as_str(), "WALL" | "DOOR" | "WINDOW"))
+    }) {
+        return true;
+    }
+    let names = defs.connect_groups.as_ref();
+    d.connect_groups.as_ref().is_some_and(|gs| {
+        gs.iter().any(|g| {
+            names
+                .and_then(|n| n.get(*g as usize))
+                .is_some_and(|n| n.eq_ignore_ascii_case("wall"))
+        })
+    })
+}
+
+/// Derive the wall-cutaway inputs for one snapshot (Joey,
+/// 2026-12-24): enclosed/boundary/opaque/seen sets at the
+/// player's z. `None` — fail closed, no wall cut — when
+/// there is no player, no `outside[]` data, or no defs
+/// (from_map-only scenes: boundary cannot be judged).
+fn derive_wall_inputs(
+    snapshot: &proto::SnapshotT,
+    entities: &[FakeEntity],
+    defs: Option<&proto::TileDefsT>,
+) -> Option<crate::cutaway::WallCutInputs> {
+    use std::collections::HashSet;
+    let defs = defs?;
+    let player = entities
+        .iter()
+        .find(|e| e.sprite_id == "player_male" || e.sprite_id == "player_female")?;
+    let player_pos = player.pos;
+    let pz = player_pos[2];
+    let outside_present = snapshot
+        .blocks
+        .as_ref()
+        .map(|bs| bs.iter().any(|b| b.outside.is_some()))
+        .unwrap_or(false);
+    if !outside_present {
+        return None;
+    }
+    let grid = lighting::proto_adapter::grid_from_snapshot(snapshot);
+    let mut enclosed = HashSet::new();
+    for (pos, t) in grid.iter_tiles() {
+        if pos[2] == pz && !t.outside {
+            enclosed.insert([pos[0], pos[1]]);
+        }
+    }
+    let mut boundary = HashSet::new();
+    let mut opaque = HashSet::new();
+    if let Some(blocks) = snapshot.blocks.as_ref() {
+        for b in blocks.iter() {
+            let Some(origin) = b.origin.as_ref() else {
+                continue;
+            };
+            if origin.z != pz {
+                continue;
+            }
+            let Some(terrain) = b.terrain.as_ref() else {
+                continue;
+            };
+            for y in 0..proto::samples::SUBMAP {
+                for x in 0..proto::samples::SUBMAP {
+                    let xy = [origin.x + x as i32, origin.y + y as i32];
+                    if !enclosed.contains(&xy) {
+                        continue;
+                    }
+                    let id = terrain[proto::samples::idx(x, y)];
+                    if def_wall_boundary(defs, id) {
+                        boundary.insert(xy);
+                        if !def_transparent(defs, id) {
+                            opaque.insert(xy);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Some(crate::cutaway::WallCutInputs {
+        enclosed,
+        boundary,
+        opaque,
+        seen_interior: los_seen_interior(snapshot, defs, &grid, player_pos),
+        player: player_pos,
+    })
+}
+
 /// One def's sight transparency, by the game's own rule
 /// (mapdata `set_flag`, mirrored from the sim's visibility):
 /// transparent iff its flags carry TRANSPARENT or
@@ -481,6 +589,14 @@ pub struct WireScene {
     /// `None` when the snapshot carried no player entity —
     /// then no conditional cut applies.
     pub roof_cut_player_z: Option<i32>,
+    /// Wall-cutaway inputs derived from the same snapshot
+    /// (Joey, 2026-12-24): enclosed/boundary/opaque/seen
+    /// sets at the player's z, or `None` fail-closed (no
+    /// outside data / no defs / no player). The cut set
+    /// itself depends on camera eye direction, so it is
+    /// derived per frame in [`WireScene::wall_cuts`] — pure
+    /// set work over these inputs, no snapshot re-read.
+    pub wall_inputs: Option<crate::cutaway::WallCutInputs>,
     /// Voxel tree models for this world, derived from the
     /// same snapshot by [`tree_scene_for_wire`] when the
     /// caller has the voxelizer model table: one placement
@@ -597,6 +713,7 @@ impl WireScene {
         );
         scene.roof_cuts = cuts;
         scene.roof_cut_player_z = cut_pz;
+        scene.wall_inputs = derive_wall_inputs(snapshot, &scene.entities, Some(defs));
         scene.material_ids = Some(material_ids_for(defs, snapshot));
         // With the pack table seated, a presented terrain def
         // whose own id has no material entry textures with its
@@ -691,6 +808,7 @@ impl WireScene {
             entities,
             roof_cuts,
             roof_cut_player_z,
+            wall_inputs: None,
             trees: None,
             tree_roof_ids: std::collections::HashSet::new(),
             shrubs: None,
@@ -709,13 +827,43 @@ impl WireScene {
     /// capture cutaway at the player's own z — keeps its
     /// global meaning untouched (D5=A).
     pub fn filtered_wire_map(&self, visible_levels: &[i32]) -> ChunkMap {
+        self.filtered_wire_map_eye(visible_levels, [1, -1], true)
+    }
+
+    /// The wall columns to stub for eye direction `eye`
+    /// (cardinal signs toward the camera) — empty when the
+    /// toggle is off or derivation failed closed.
+    pub fn wall_cuts(
+        &self,
+        eye: [i32; 2],
+        enabled: bool,
+    ) -> std::collections::HashSet<[i32; 2]> {
+        if !enabled {
+            return std::collections::HashSet::new();
+        }
+        match &self.wall_inputs {
+            Some(inputs) => crate::cutaway::wall_cut_columns(inputs, eye),
+            None => std::collections::HashSet::new(),
+        }
+    }
+
+    /// [`WireScene::filtered_wire_map`] for a camera eye
+    /// direction and toggle state (wall cutaway, 2026-12-24).
+    pub fn filtered_wire_map_eye(
+        &self,
+        visible_levels: &[i32],
+        eye: [i32; 2],
+        wall_enabled: bool,
+    ) -> ChunkMap {
         match self.roof_cut_player_z {
-            Some(pz) => crate::world::filtered_map_with_roof_cuts(
+            Some(pz) => crate::world::filtered_map_with_cuts(
                 &self.map,
                 self.min_game_z,
                 visible_levels,
                 &self.roof_cuts,
                 pz + 1,
+                &self.wall_cuts(eye, wall_enabled),
+                pz,
             ),
             None => crate::world::filtered_map(&self.map, self.min_game_z, visible_levels),
         }

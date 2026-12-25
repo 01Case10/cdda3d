@@ -197,6 +197,39 @@ pub fn filtered_map_with_roof_cuts(
     filtered
 }
 
+/// [`filtered_map_with_roof_cuts`] plus the wall cutaway
+/// (Joey, 2026-12-24, D2=A): columns in `wall_cuts` at
+/// `wall_game_z` (the player's own level, D6) keep only their
+/// bottom block — a 1-block stub — the blocks above it in the
+/// level are cleared. Same data-level shared map, so raster
+/// and RT stub identically. A level selection excluding the
+/// wall level leaves the columns untouched (explicit capture
+/// cutaway keeps its global meaning).
+pub fn filtered_map_with_cuts(
+    map: &ChunkMap,
+    min_game_z: i32,
+    visible_levels: &[i32],
+    roof_cuts: &std::collections::HashSet<[i32; 2]>,
+    roof_game_z: i32,
+    wall_cuts: &std::collections::HashSet<[i32; 2]>,
+    wall_game_z: i32,
+) -> ChunkMap {
+    let mut filtered =
+        filtered_map_with_roof_cuts(map, min_game_z, visible_levels, roof_cuts, roof_game_z);
+    if wall_cuts.is_empty() || !visible_levels.contains(&wall_game_z) {
+        return filtered;
+    }
+    let per = filtered.scale.blocks_per_z_level as i32;
+    let base = (wall_game_z - min_game_z) * per;
+    for &[x, y] in wall_cuts {
+        for bz in base + 1..base + per {
+            filtered.set_global_block(x, y, bz, mesher::block::Block::AIR);
+        }
+    }
+    filtered.clear_dirty();
+    filtered
+}
+
 /// Mesh every chunk in `map`, keeping only blocks whose game z-level is
 /// in `visible_levels` (the cutaway applied at data level, so windowed
 /// and headless paths render exactly the selected layers). Returns the

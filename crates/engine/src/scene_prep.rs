@@ -1950,9 +1950,26 @@ pub fn prepare_raster_house_lit_vp(
 /// ground slab-only)
 /// — a general wire terrain-model seating for walls/doors
 /// remains undesigned.
+/// Default-eye wrapper (yaw-45 NE foreground, cut on) for
+/// callers with no camera: gates and fixtures.
 pub fn prepare_raster_wire(
     visible_levels: &[i32],
     wire: &crate::wire::WireScene,
+    lit: Option<&crate::frame::LightingScene>,
+    vehicles: Option<&crate::frame::VehicleScene>,
+    textures_dir: Option<&Path>,
+    frustum: Option<&Frustum>,
+) -> Result<(PassMeshes, MeshStats, Option<TextureSpec>), String> {
+    prepare_raster_wire_eye(
+        visible_levels, wire, [1, -1], true, lit, vehicles, textures_dir, frustum,
+    )
+}
+
+pub fn prepare_raster_wire_eye(
+    visible_levels: &[i32],
+    wire: &crate::wire::WireScene,
+    wall_eye: [i32; 2],
+    wall_enabled: bool,
     lit: Option<&crate::frame::LightingScene>,
     vehicles: Option<&crate::frame::VehicleScene>,
     textures_dir: Option<&Path>,
@@ -1962,7 +1979,7 @@ pub fn prepare_raster_wire(
     // The wire scene's filtered map carries the conditional
     // cutaway (Joey 2026-11-30): qualifying buildings' roofs
     // are cut inside it, per-building, not by level.
-    let mut filtered = wire.filtered_wire_map(visible_levels);
+    let mut filtered = wire.filtered_wire_map_eye(visible_levels, wall_eye, wall_enabled);
     // Lane V: the wire scene's OWN vehicle scene (derived
     // from its snapshot) wins over the caller's fixture
     // scene — a wire world renders its snapshot's vehicles,
@@ -2937,6 +2954,7 @@ mod fence_composition_gate {
             // derives no roof cuts.
             roof_cuts: std::collections::HashSet::new(),
             roof_cut_player_z: None,
+            wall_inputs: None,
         };
         let mut wmap2 = build_wire_map();
         let wire_scene =
@@ -3040,6 +3058,7 @@ mod tree_top_gate {
             vehicles: None,
             roof_cuts: std::collections::HashSet::new(),
             roof_cut_player_z: None,
+            wall_inputs: None,
         };
         let model = crate::materials::PropModelData {
             size: [2, 4, 2],

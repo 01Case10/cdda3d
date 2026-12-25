@@ -775,7 +775,7 @@ pub fn world_from_wire(
     wire: &crate::wire::WireScene,
     vehicles: Option<&crate::frame::VehicleScene>,
 ) -> VoxelWorld {
-    world_from_wire_mapped(visible_levels, wire, vehicles, None)
+    world_from_wire_mapped(visible_levels, wire, vehicles, None, [1, -1], true)
 }
 
 /// [`world_from_wire`] with per-vpart material block ids
@@ -791,10 +791,13 @@ pub fn world_from_wire_mapped(
     wire: &crate::wire::WireScene,
     vehicles: Option<&crate::frame::VehicleScene>,
     mats: Option<&crate::scene_prep::VehicleMaterials>,
+    wall_eye: [i32; 2],
+    wall_enabled: bool,
 ) -> VoxelWorld {
     // The wire filtered map carries the conditional cutaway
-    // (Joey 2026-11-30), as on the raster path.
-    let mut filtered = wire.filtered_wire_map(visible_levels);
+    // (Joey 2026-11-30) and the wall cutaway (2026-12-24),
+    // as on the raster path.
+    let mut filtered = wire.filtered_wire_map_eye(visible_levels, wall_eye, wall_enabled);
     if let Some(v) = vehicles {
         crate::scene_prep::stamp_vehicles_mapped(&mut filtered, v, mats);
     }
@@ -1319,6 +1322,11 @@ struct RtCacheKey {
     props: Option<u64>,
     lighting: Option<(i32, u64, Option<u64>)>,
     vehicles: Option<u64>,
+    // Wall cutaway (2026-12-24): eye quadrant + toggle are
+    // build inputs — orbiting across a cardinal boundary
+    // must rebuild, orbiting within a quadrant must not.
+    wall_eye_dir: [i32; 2],
+    wall_cutaway: bool,
 }
 
 fn hash_prop_scene(scene: &crate::frame::PropScene) -> u64 {
@@ -1446,6 +1454,8 @@ impl RtCacheKey {
                 .and_then(|w| w.vehicles.as_ref())
                 .or(args.vehicles.as_ref())
                 .map(hash_vehicles),
+            wall_eye_dir: args.wall_eye_dir,
+            wall_cutaway: args.wall_cutaway,
         }
     }
 }
@@ -2047,10 +2057,10 @@ fn build_rt_scene(
     };
     let mut voxel_world = match (wire, &args.lighting) {
         (Some(w), Some(lit)) => apply_lit_contract(
-            world_from_wire_mapped(&levels, w, eff_vehicles, veh_mats.as_ref()),
+            world_from_wire_mapped(&levels, w, eff_vehicles, veh_mats.as_ref(), args.wall_eye_dir, args.wall_cutaway),
             lit,
         ),
-        (Some(w), None) => world_from_wire_mapped(&levels, w, eff_vehicles, veh_mats.as_ref()),
+        (Some(w), None) => world_from_wire_mapped(&levels, w, eff_vehicles, veh_mats.as_ref(), args.wall_eye_dir, args.wall_cutaway),
         (None, Some(lit)) => world_for_levels_lit_svm(
             &levels,
             lit,
@@ -2609,7 +2619,7 @@ fn build_rt_scene_wire_props(
     let scale = mesher::scale::WorldScale::default();
     // The wire filtered map carries the conditional cutaway
     // (Joey 2026-11-30), as on the other wire paths.
-    let mut filtered = wire.filtered_wire_map(&levels);
+    let mut filtered = wire.filtered_wire_map_eye(&levels, args.wall_eye_dir, args.wall_cutaway);
     let empty_props = crate::frame::PropScene {
         models: Vec::new(),
         placements: Vec::new(),

@@ -218,6 +218,19 @@ pub struct CaptureArgs {
     /// capture converges deterministically. 1 = the
     /// single-frame capture, as before.
     pub aa_frames: u32,
+    /// Wall cutaway (Joey, 2026-12-24, D7=A): the Video
+    /// options toggle's engine-confirmed value, default ON.
+    /// Seated by the live loop from the video settings (env
+    /// override above it) and by headless capture from
+    /// `--wall-cutaway` / env. `render_frame` is pure in
+    /// this field.
+    pub wall_cutaway: bool,
+    /// Cardinal signs toward the camera eye in grid space
+    /// (`cutaway::eye_dir_for_yaw`), seated with quadrant
+    /// hysteresis by the windowed loop so orbiting across a
+    /// cardinal boundary rebuilds the scene once, not per
+    /// frame. Default NE, the yaw-45 default view.
+    pub wall_eye_dir: [i32; 2],
 }
 
 impl Default for CaptureArgs {
@@ -258,6 +271,8 @@ impl Default for CaptureArgs {
             ao_mode: crate::video::AoMode::RayTraced,
             aa_mode: crate::video::AaMode::Off,
             aa_frames: 1,
+            wall_cutaway: true,
+            wall_eye_dir: [1, -1],
         }
     }
 }
