@@ -60,12 +60,15 @@ const ROOM: &[&str] = &[
 #[test]
 fn single_room_cuts_camera_runs_only() {
     // Eye NE (yaw 45 default): north + east runs cut, south +
-    // west stand. Corner (5,1) cut once.
+    // west stand. Foreground corner (5,1) cuts; junction
+    // corners (1,1) NW and (5,5) SE keep full-height corner
+    // posts where the cut run meets a standing run (Joey
+    // 2026-12-24: south wall must not end mid-air).
     let inp = inputs(ROOM, [3, 3, 0], &[]);
     let cuts = wall_cut_columns(&inp, [1, -1]);
     let want: HashSet<[i32; 2]> = [
-        [1, 1], [2, 1], [3, 1], [4, 1], [5, 1], // north run
-        [5, 2], [5, 3], [5, 4], [5, 5], // east run
+        [2, 1], [3, 1], [4, 1], [5, 1], // north run
+        [5, 2], [5, 3], [5, 4], // east run
     ]
     .into_iter()
     .collect();
@@ -112,6 +115,8 @@ fn multi_room_depth_rule_cuts_through_shallow_room_only() {
     let inp = inputs(&rows, [4, 3, 0], &[]);
     let cuts = wall_cut_columns(&inp, [0, 1]);
     assert!(cuts.contains(&[2, 5]) && cuts.contains(&[6, 5]), "partition cuts: {cuts:?}");
+    assert!(!cuts.contains(&[1, 5]) && !cuts.contains(&[7, 5]),
+        "partition ends keep corner posts against standing side walls: {cuts:?}");
     assert!(!cuts.contains(&[4, 5]), "open door does not cut");
     assert!(cuts.contains(&[4, 8]), "south exterior cuts through shallow room");
     assert!(!cuts.contains(&[4, 1]), "north wall stands");

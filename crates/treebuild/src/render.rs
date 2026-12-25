@@ -1220,6 +1220,11 @@ fn shade(ro: vec3<f32>, rd: vec3<f32>, h: Hit) -> vec3<f32> {
     // Blinn specular from the sun is added after.
     // Mirrors the raster treatment in engine::render;
     // constants are shared by hand, keep in sync.
+    // Wall-cutaway stub cut face (Joey 2026-12-24):
+    // FLAG_CUT_STUB up faces darken, mirroring raster.
+    if (e.flags & 256u) != 0u && n.z > 0.5 {
+        albedo = albedo * 0.6;
+    }
     var spec_add = 0.0;
     if (e.flags & 16u) != 0u && n.z > 0.5 {
         let v = -rd;

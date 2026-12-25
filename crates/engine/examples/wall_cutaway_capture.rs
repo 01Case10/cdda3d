@@ -271,15 +271,23 @@ fn main() {
     );
     std::fs::create_dir_all(&out_dir).expect("out dir");
     let single = build_args(SINGLE, SINGLE_FURN, [9, 6, 0], "noon");
-    shot(&single, out_dir.join("single-inside-raster-noon-on.png"), RendererKind::Raster, true);
-    shot(&single, out_dir.join("single-inside-raster-noon-off.png"), RendererKind::Raster, false);
-    shot(&single, out_dir.join("single-inside-rt-noon-on.png"), RendererKind::Rt, true);
+    shot(&single, out_dir.join("single-inside-raster-noon-on-cornerpost.png"), RendererKind::Raster, true);
+    shot(&single, out_dir.join("single-inside-raster-noon-off-cornerpost.png"), RendererKind::Raster, false);
+    shot(&single, out_dir.join("single-inside-rt-noon-on-cornerpost.png"), RendererKind::Rt, true);
     let single_night = build_args(SINGLE, SINGLE_FURN, [9, 6, 0], "midnight");
-    shot(&single_night, out_dir.join("single-inside-raster-midnight-on.png"), RendererKind::Raster, true);
+    shot(&single_night, out_dir.join("single-inside-raster-midnight-on-cornerpost.png"), RendererKind::Raster, true);
     let multi = build_args(MULTI, MULTI_FURN, [9, 9, 0], "noon");
-    shot(&multi, out_dir.join("multi-backroom-raster-noon-on.png"), RendererKind::Raster, true);
-    shot(&multi, out_dir.join("multi-backroom-rt-noon-on.png"), RendererKind::Rt, true);
+    shot(&multi, out_dir.join("multi-backroom-raster-noon-on-cornerpost.png"), RendererKind::Raster, true);
+    shot(&multi, out_dir.join("multi-backroom-rt-noon-on-cornerpost.png"), RendererKind::Rt, true);
+    // Back corner (SW, farthest from NE camera) at default
+    // and worst-case low pitch / close distance.
+    let corner = build_args(SINGLE, SINGLE_FURN, [5, 8, 0], "noon");
+    shot(&corner, out_dir.join("back-corner-raster-noon-on-cornerpost.png"), RendererKind::Raster, true);
+    let mut corner_low = corner.clone();
+    corner_low.pitch_deg = 20.0;
+    corner_low.distance = 12.0;
+    shot(&corner_low, out_dir.join("back-corner-lowpitch-raster-noon-on-cornerpost.png"), RendererKind::Raster, true);
     let lab = build_args(LAB, LAB_FURN, [9, 8, 0], "noon");
-    shot(&lab, out_dir.join("lab-partition-raster-noon-on.png"), RendererKind::Raster, true);
-    shot(&lab, out_dir.join("lab-partition-rt-noon-on.png"), RendererKind::Rt, true);
+    shot(&lab, out_dir.join("lab-partition-raster-noon-on-cornerpost.png"), RendererKind::Raster, true);
+    shot(&lab, out_dir.join("lab-partition-rt-noon-on-cornerpost.png"), RendererKind::Rt, true);
 }

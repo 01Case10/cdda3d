@@ -509,6 +509,7 @@ pub fn wall_cut_columns(inputs: &WallCutInputs, eye: [i32; 2]) -> HashSet<[i32; 
             .iter()
             .flat_map(|id| rooms[*id].iter().copied())
             .collect();
+        let mut comp_cuts: HashSet<[i32; 2]> = HashSet::new();
         for wall in comp.iter().copied() {
             if !inputs.opaque.contains(&wall) {
                 continue;
@@ -543,9 +544,37 @@ pub fn wall_cut_columns(inputs: &WallCutInputs, eye: [i32; 2]) -> HashSet<[i32; 
                     && (eye[1] == 0 || dy * eye[1] <= 1)
             });
             if behind {
-                cuts.insert(wall);
+                comp_cuts.insert(wall);
             }
         }
+        // Corner posts (Joey 2026-12-24): a cut tile touching
+        // a standing opaque wall tile keeps full height, so a
+        // standing run never ends mid-air where the cut run
+        // meets it (SE/NW junctions, partition ends against a
+        // standing side wall, cut-segment boundaries). The
+        // foreground corner, whose neighbours are both cut,
+        // stays stubbed; window/open-door neighbours are not
+        // opaque and already stand as posts themselves.
+        let cut_snapshot = comp_cuts.clone();
+        comp_cuts.retain(|wall| {
+            // Post only at a true junction: standing opaque
+            // neighbour across one axis while the cut run
+            // continues along the other. A standing neighbour
+            // along the run itself (depth-rule segment end,
+            // partition end already standing) does not post
+            // its neighbour, or stub segments shrink tile by
+            // tile from both ends.
+            ![[1, 0], [-1, 0], [0, 1], [0, -1]].iter().any(|d| {
+                let n = [wall[0] + d[0], wall[1] + d[1]];
+                comp.contains(&n)
+                    && inputs.opaque.contains(&n)
+                    && !cut_snapshot.contains(&n)
+                    && [[d[1], d[0]], [-d[1], -d[0]]]
+                        .iter()
+                        .any(|p| cut_snapshot.contains(&[wall[0] + p[0], wall[1] + p[1]]))
+            })
+        });
+        cuts.extend(comp_cuts);
     }
     cuts
 }

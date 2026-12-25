@@ -313,12 +313,13 @@ fn player_inside_cuts_only_his_building() {
     // Wall cutaway (Joey, 2026-12-24, supersedes the
     // 2026-11-25 roof-only rule): house 1's camera-facing
     // (north+east at the default eye) opaque walls stub to
-    // 1 block — north run 5 wall tiles (window stands),
-    // east run 5 more (corner counted once), each losing
-    // 2 blocks: 60 - 20 = 40. House 2 untouched.
+    // 1 block — north+east runs 10 wall tiles (window
+    // stands, foreground corner counted once) minus the 2
+    // junction corner posts (NW/SE) = 8 stub tiles, each
+    // losing 2 blocks: 60 - 16 = 44. House 2 untouched.
     assert_eq!(
         (w1, w2),
-        (FULL_WALLS - 20, FULL_WALLS),
+        (FULL_WALLS - 16, FULL_WALLS),
         "foreground walls stub in the player's house only"
     );
     println!("conditional cutaway gate: inside cuts only his building, foreground walls stub");

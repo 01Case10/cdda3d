@@ -46,12 +46,17 @@ fn stamp_tex_layers(map: &mut mesher::chunk::ChunkMap, spec: &TextureSpec) {
                             // its top layer — the mesher turns it
                             // into world-based UVs and the raster
                             // shader samples the macro array.
-                            let top = match spec.material_macros.get(b.id as usize) {
+                            // Cut stub: top face takes the
+                            // wall's side depiction (cut face),
+                            // not the pale wall-top sprite.
+                            let top = if b.is_cut_stub() {
+                                ml[1]
+                            } else { match spec.material_macros.get(b.id as usize) {
                                 Some(mm) if mm[3] == 1 => {
                                     mesher::mesh::encode_macro_layer(mm[0], mm[2])
                                 }
                                 _ => ml[0],
-                            };
+                            } };
                             // Brick-face plan: the side slots
                             // carry the material's axis split
                             // (duplicated side for everything
@@ -2510,7 +2515,10 @@ pub fn apply_sky_exposure_alpha(
             for y in 0..chunk.grid.size[1] {
                 for x in 0..chunk.grid.size[0] {
                     let b = chunk.grid.get(x as i32, y as i32, z as i32);
-                    if b.is_air() || b.pass == mesher::block::Pass::Transparent {
+                    if b.is_air()
+                        || b.pass == mesher::block::Pass::Transparent
+                        || b.is_cut_stub()
+                    {
                         continue;
                     }
                     let tile = [origin[0] + x as i32, origin[1] + y as i32, game_z];
@@ -2602,6 +2610,11 @@ pub fn refine_sky_factor_alpha(
             } else {
                 [solid_tile[0] + d[0], solid_tile[1] + d[1], solid_tile[2]]
             };
+            // Cut-stub quads carry their marker in alpha;
+            // refining would overwrite it with the factor.
+            if (mesh.colors[verts[0]][3] - mesher::block::CUT_STUB_ALPHA).abs() < 0.01 {
+                continue;
+            }
             let f = exposure.factor(sample_tile);
             for &i in &verts {
                 assignments.push((i, f));

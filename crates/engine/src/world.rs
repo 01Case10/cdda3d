@@ -10,6 +10,7 @@ use mesher::block::*;
 use mesher::chunk::{Chunk, ChunkMap, CHUNK_H, CHUNK_W};
 use mesher::mesh::PassMeshes;
 use mesher::scale::WorldScale;
+use mesher::VoxelSampler;
 
 use crate::overlay::MeshStats;
 
@@ -224,6 +225,15 @@ pub fn filtered_map_with_cuts(
     for &[x, y] in wall_cuts {
         for bz in base + 1..base + per {
             filtered.set_global_block(x, y, bz, mesher::block::Block::AIR);
+        }
+        // Mark the surviving bottom block as a cut stub so
+        // both renderers shade its up (cut) face darker and
+        // the raster stamp tops it with the wall's side
+        // depiction instead of the pale wall-top sprite.
+        let mut stub = filtered.block_at(x, y, base);
+        if !stub.is_air() && stub.pass == mesher::block::Pass::Opaque {
+            stub.color[3] = mesher::block::CUT_STUB_ALPHA;
+            filtered.set_global_block(x, y, base, stub);
         }
     }
     filtered.clear_dirty();
