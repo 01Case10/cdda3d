@@ -60,15 +60,15 @@ const ROOM: &[&str] = &[
 #[test]
 fn single_room_cuts_camera_runs_only() {
     // Eye NE (yaw 45 default): north + east runs cut, south +
-    // west stand. Foreground corner (5,1) cuts; junction
-    // corners (1,1) NW and (5,5) SE keep full-height corner
-    // posts where the cut run meets a standing run (Joey
-    // 2026-12-24: south wall must not end mid-air).
+    // west stand. No corner posts (Joey 2026-12-24, reversed
+    // same day): junction corners (1,1) NW and (5,5) SE stub
+    // with the run — posts read as leftover pieces of chopped
+    // wall. The chopped band runs clean corner to corner.
     let inp = inputs(ROOM, [3, 3, 0], &[]);
     let cuts = wall_cut_columns(&inp, [1, -1]);
     let want: HashSet<[i32; 2]> = [
-        [2, 1], [3, 1], [4, 1], [5, 1], // north run
-        [5, 2], [5, 3], [5, 4], // east run
+        [1, 1], [2, 1], [3, 1], [4, 1], [5, 1], // north run incl NW junction
+        [5, 2], [5, 3], [5, 4], [5, 5], // east run incl SE junction
     ]
     .into_iter()
     .collect();
@@ -119,8 +119,15 @@ fn multi_room_depth_rule_cuts_through_shallow_room_only() {
     let inp = inputs(&rows, [4, 3, 0], &[]);
     let cuts = wall_cut_columns(&inp, [0, 1]);
     assert!(cuts.contains(&[2, 5]) && cuts.contains(&[6, 5]), "partition cuts: {cuts:?}");
+    // Partition end tiles (1,5)/(7,5) are side-wall tiles:
+    // their camera-side neighbour is opaque side wall, so
+    // they have no camera-exposed face and stand by the
+    // exposed-face rule — not a corner-post exemption (the
+    // south exterior corners (1,8)/(7,8) DO stub).
     assert!(!cuts.contains(&[1, 5]) && !cuts.contains(&[7, 5]),
-        "partition ends keep corner posts against standing side walls: {cuts:?}");
+        "partition ends are side-wall tiles, no exposed face: {cuts:?}");
+    assert!(cuts.contains(&[1, 8]) && cuts.contains(&[7, 8]),
+        "exterior junction corners stub, no posts: {cuts:?}");
     assert!(cuts.contains(&[4, 5]), "open door in cut partition stubs with the run: {cuts:?}");
     assert!(cuts.contains(&[4, 8]), "south exterior cuts through shallow room");
     assert!(!cuts.contains(&[4, 1]), "north wall stands");

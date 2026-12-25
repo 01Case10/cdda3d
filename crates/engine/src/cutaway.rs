@@ -348,8 +348,8 @@ mod tests {
 ///   segmentation boundaries (an open door is boundary, so it
 ///   does not merge rooms);
 /// - `opaque`: boundary tiles whose terrain is not
-///   TRANSPARENT/TRANSLUCENT — used for exposed-face and
-///   corner-post tests. Cut candidates are ALL boundary
+///   TRANSPARENT/TRANSLUCENT — used for the exposed-face
+///   test. Cut candidates are ALL boundary
 ///   tiles: windows/glass/open doors in a cut run stub with
 ///   the wall (Joey 2026-12-24 — a full-height window in a
 ///   stubbed run reads as a broken wall, not as glass);
@@ -551,35 +551,12 @@ pub fn wall_cut_columns(inputs: &WallCutInputs, eye: [i32; 2]) -> HashSet<[i32; 
                 comp_cuts.insert(wall);
             }
         }
-        // Corner posts (Joey 2026-12-24): a cut tile touching
-        // a standing opaque wall tile keeps full height, so a
-        // standing run never ends mid-air where the cut run
-        // meets it (SE/NW junctions, partition ends against a
-        // standing side wall, cut-segment boundaries). The
-        // foreground corner, whose neighbours are both cut,
-        // stays stubbed; a standing-run window neighbour is
-        // not opaque and already stands as a post itself,
-        // while a window at the junction itself posts (it is
-        // the corner column of the standing run).
-        let cut_snapshot = comp_cuts.clone();
-        comp_cuts.retain(|wall| {
-            // Post only at a true junction: standing opaque
-            // neighbour across one axis while the cut run
-            // continues along the other. A standing neighbour
-            // along the run itself (depth-rule segment end,
-            // partition end already standing) does not post
-            // its neighbour, or stub segments shrink tile by
-            // tile from both ends.
-            ![[1, 0], [-1, 0], [0, 1], [0, -1]].iter().any(|d| {
-                let n = [wall[0] + d[0], wall[1] + d[1]];
-                comp.contains(&n)
-                    && inputs.opaque.contains(&n)
-                    && !cut_snapshot.contains(&n)
-                    && [[d[1], d[0]], [-d[1], -d[0]]]
-                        .iter()
-                        .any(|p| cut_snapshot.contains(&[wall[0] + p[0], wall[1] + p[1]]))
-            })
-        });
+        // No corner-post exemption (Joey 2026-12-24, reversed
+        // same day): junction tiles stub with the run. Posts
+        // meant to terminate standing runs read in captures
+        // as leftover pieces of the chopped wall at both
+        // junctions; the band runs clean corner to corner and
+        // standing runs end abruptly (PZ-like).
         cuts.extend(comp_cuts);
     }
     cuts
