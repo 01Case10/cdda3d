@@ -882,6 +882,8 @@ fn is_panel_terrain_id(name: &str) -> bool {
 /// (consistent with windows/doors chopping with the run,
 /// and the cutaway's purpose is seeing into the room —
 /// a full-height panel next to a 1-block stub floats).
+/// Stub clips at y20: floor-standing cabinets truncate,
+/// wall plates mounted at y18 chop away with their wall.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PanelCutawayMode {
     Stub,
@@ -1221,17 +1223,42 @@ pub(crate) fn extend_prop_scene_with_wire_terrain_mode(
                             continue;
                         }
                         PanelCutawayMode::Stub => {
+                            // Stub height: 20 fine voxels above
+                            // the slab (the wall stub is one
+                            // coarse block; the panel stub
+                            // rises half a block past the slab
+                            // top so it reads as a chopped
+                            // panel, not floor). A wall plate
+                            // mounted at y18 (Panel A readers /
+                            // intercom) is essentially ABOVE
+                            // the stub: clipping would leave a
+                            // 2-voxel strip floating on the
+                            // stub top, so it chops away with
+                            // its wall (no placement, coarse
+                            // column still aired below).
+                            // Floor-standing cabinets / pulley /
+                            // elevator truncate to the stub.
+                            const STUB_H: u32 = 20;
+                            let (mw, mh, md) = (
+                                model.size[0],
+                                model.size[1],
+                                model.size[2],
+                            );
+                            let lowest = (0..mh).find(|&yy| {
+                                model.voxels[(yy * md * mw) as usize
+                                    ..((yy + 1) * md * mw) as usize]
+                                    .iter()
+                                    .any(|&v| v != materials::PropModelData::EMPTY)
+                            });
+                            if lowest.map_or(true, |lo| lo + 2 >= STUB_H) {
+                                suppress.push((x, y, level, panel_ground));
+                                continue;
+                            }
                             furn_id = *stub_id.get_or_insert_with(|| {
                                 let mut stub = model.clone();
-                                // Stub height: 20 fine voxels
-                                // above the slab (the wall stub
-                                // is one coarse block; the panel
-                                // stub rises half a block past
-                                // the slab top so it reads as a
-                                // chopped panel, not floor).
                                 // Voxels are y-major, so
                                 // truncating keeps y < 20.
-                                let h = stub.size[1].min(20);
+                                let h = stub.size[1].min(STUB_H);
                                 stub.voxels.truncate(
                                     (stub.size[0] * h * stub.size[2]) as usize,
                                 );
@@ -3698,7 +3725,7 @@ mod panel_orientation_gate {
             ("t_floor", None),
             ("t_grass", None),
             ("t_wall", Some(("standing", [32, 96, 32]))),
-            ("t_card_science", Some(("standing", [32, 42, 32]))),
+            ("t_card_science", Some(("standing", [32, 48, 32]))),
             ("t_card_science_security_magenta", Some(("standing", [32, 42, 32]))),
             ("t_gates_control_brick", Some(("standing", [32, 34, 32]))),
             ("t_intercom", Some(("standing", [32, 48, 32]))),
@@ -3720,7 +3747,23 @@ mod panel_orientation_gate {
                 m.map(|(kind, [w, h, d])| {
                     format!(
                         r#"{{"material_index":{i},"kind":"{kind}","size":[{w},{h},{d}],"palette":[[120,120,120]],"voxels":"{}"}}"#,
-                        vec!["0000"; w * h * d].concat()
+                        // Card reader fixture is a mounted
+                        // plate (Panel A: empty below y18),
+                        // so cutaway stub clipping is
+                        // exercised against the real mount.
+                        if mats[i].0 == "t_card_science" {
+                            let mut v = vec!["ffff"; w * h * d];
+                            for y in 18..h {
+                                for z in 4..10 {
+                                    for x in 1..31 {
+                                        v[(y * d + z) * w + x] = "0000";
+                                    }
+                                }
+                            }
+                            v.concat()
+                        } else {
+                            vec!["0000"; w * h * d].concat()
+                        }
                     )
                 })
             })
@@ -3889,9 +3932,14 @@ mod panel_orientation_gate {
             placements: Vec::new(),
         };
         // Reader at (6,6), mounting wall stubbed at (6,5).
+        // Panel A plate mounts at y18, stub clips at y20:
+        // the plate is essentially above the stub, so Stub
+        // chops it away entirely (no 2-voxel strip floating
+        // on the stub top). Floor-standing cabinets still
+        // truncate under Stub (their base is below y20).
         for (mode, want_placement, want_max_h) in [
-            (PanelCutawayMode::Stub, true, Some(20u32)),
-            (PanelCutawayMode::Full, true, Some(42u32)),
+            (PanelCutawayMode::Stub, false, None),
+            (PanelCutawayMode::Full, true, Some(48u32)),
             (PanelCutawayMode::Drop, false, None),
         ] {
             let mut map = build_map();

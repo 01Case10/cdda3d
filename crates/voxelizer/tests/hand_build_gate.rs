@@ -247,83 +247,123 @@ fn water_cube_shape() {
 
 #[test]
 fn card_reader_panel_shape() {
-    // B1: thin wall panel (z extent 6 at mid height),
-    // full band height, identity colour on the front
-    // face. The old door route was h84, z 13..=18 with a
-    // frame, built from the emblem fg alone (no housing).
+    // B1 readability fix (Joey 2026-12-25, Panel A mockup):
+    // sprite-shaped square wall plate w30 x h30 mounted
+    // y18..=47, native-aspect sampling. The prototype
+    // h64 x w28 slab stretched the square sprite 2.3:1 and
+    // failed glance readability; these assertions fail on it.
     for id in [
         "t_card_science",
         "t_card_reader_broken",
         "t_card_science_security_magenta",
         "t_card_robofac",
-        "t_intercom",
     ] {
         let m = model(id);
-        assert_eq!(m.size[1], 64, "{id}: panel height");
-        assert!(z_extent(&m, 32) <= 8, "{id}: panel depth {}", z_extent(&m, 32));
-        assert!(x_extent(&m, 32) >= 26, "{id}: panel width");
+        assert_eq!(m.size, [32, 48, 32], "{id}: plate model size");
+        assert_eq!(x_extent(&m, 32), 30, "{id}: plate width");
+        assert!(z_extent(&m, 32) <= 6, "{id}: plate depth {}", z_extent(&m, 32));
         assert!(m.get(16, 32, 9).is_some(), "{id}: front face");
-        assert!(m.get(16, 32, 20).is_none(), "{id}: no column south of panel");
+        assert!(m.get(16, 32, 20).is_none(), "{id}: no column south of plate");
         assert!(m.get(0, 32, 6).is_none() && m.get(31, 32, 6).is_none(), "{id}: margins");
+        // Mounted plate: nothing below y18 (wall shows under it).
+        assert!(m.get(16, 17, 6).is_none(), "{id}: empty below mount");
+        assert!(m.get(16, 18, 6).is_some(), "{id}: plate bottom at y18");
+        assert!(m.get(16, 47, 6).is_some(), "{id}: plate top at y47");
     }
-    // Zone colour identity: magenta fill on the front
-    // face window (right half), red LED/slot column left.
+    // Zone colour identity front AND back: magenta window
+    // fill on the front, zone stripe on the identity back
+    // (z=4, stripe rows y31..=34) so facing reads from behind.
     let m = model("t_card_science_security_magenta");
-    let mut magenta = false;
-    for x in 16..=28 {
-        for y in 20..=50 {
-            if let Some(c) = m.get(x, y, 9) {
-                if c[0] > 100 && c[1] < 60 && c[2] > 60 {
-                    magenta = true;
-                }
-            }
-        }
-    }
-    assert!(magenta, "magenta zone fill on front face");
-    // Intercom: red LED survives on the front face.
+    let magenta_at = |z: u32, y0: u32, y1: u32| {
+        (16..=28).any(|x| {
+            (y0..=y1).any(|y| {
+                m.get(x, y, z)
+                    .map(|c| c[0] > 100 && c[1] < 60 && c[2] > 60)
+                    .unwrap_or(false)
+            })
+        })
+    };
+    assert!(magenta_at(9, 20, 45), "magenta zone fill on front face");
+    assert!(magenta_at(4, 31, 34), "magenta zone stripe on back");
+    // Intercom B mockup: w28 x h32 plate y18..=49, red LED front.
     let m = model("t_intercom");
-    assert!(any_red(&m, 14, 29, 40, 63, 9, 9), "intercom red LED on front");
+    assert_eq!(m.size, [32, 50, 32], "intercom plate model size");
+    assert_eq!(x_extent(&m, 34), 28, "intercom plate width");
+    assert!(m.get(16, 17, 6).is_none(), "intercom empty below mount");
+    assert!(any_red(&m, 2, 29, 18, 49, 9, 9), "intercom red LED on front");
 }
 
 #[test]
 fn gate_control_cabinet_shapes() {
-    // B2: cabinets, not shell boxes (z/x extent 32).
-    // Crank: shaft + arm east of the cabinet.
+    // B2 readability fix (Joey 2026-12-25, squat mockups):
+    // crank/lever cabinet w22 x h30, digital w18 x h30,
+    // identity marks scaled to read at 1x. Prototype tall
+    // cabinets (h42/h38) fail these.
     let m = model("t_gates_mech_control");
-    assert!(x_extent(&m, 20) <= 24, "crank cabinet width {}", x_extent(&m, 20));
-    assert!(m.get(27, 20, 14).is_some(), "crank arm east");
-    assert!(m.get(24, 26, 14).is_some(), "crank shaft");
-    assert!(m.get(16, 20, 20).is_some() && m.get(16, 20, 28).is_none(), "cabinet depth");
-    // Lever: rod + knob east, rising above the cabinet.
+    assert_eq!(m.size[1], 32, "crank cabinet model height");
+    assert!(m.get(23, 29, 19).is_some(), "crank cabinet top-east front");
+    assert!(m.get(23, 30, 19).is_none(), "crank cabinet squat: nothing at y30");
+    assert!(m.get(28, 15, 14).is_some(), "crank arm east, thick");
+    assert!(m.get(26, 21, 14).is_some(), "crank shaft");
+    let grip = m.get(28, 8, 14).expect("crank grip");
+    assert!(grip[0] > grip[1] && grip[1] > grip[2], "crank grip wood tone {grip:?}");
+    assert!(m.get(16, 20, 19).is_some() && m.get(16, 20, 28).is_none(), "cabinet depth");
+    // Identity back: seam band darker than housing above it.
+    let band = m.get(8, 13, 8).expect("cabinet back band");
+    let housing = m.get(8, 20, 8).expect("cabinet back housing");
+    assert!(band[0] < housing[0], "cabinet back seam band {band:?} vs {housing:?}");
+    // Lever: squat cabinet, rod + knob east rising above it.
     let m = model("t_gates_control_brick");
-    assert!(m.get(23, 40, 14).is_some(), "lever rod");
-    assert!(m.get(23, 44, 14).is_some(), "lever knob");
-    assert!(m.get(27, 20, 14).is_none(), "no crank arm on lever variant");
-    // Digital: red slot proud of the front face, no lever.
+    assert!(m.get(23, 29, 19).is_some() && m.get(23, 30, 19).is_none(), "lever cabinet squat");
+    assert!(m.get(25, 34, 14).is_some(), "lever rod");
+    assert!(m.get(25, 40, 14).is_some(), "lever knob");
+    assert!(m.get(28, 15, 14).is_none(), "no crank arm on lever variant");
+    // Digital: w18 cabinet, red slot w4 proud of front, no lever.
     let m = model("t_gates_mech_control_lab");
-    assert!(any_red(&m, 12, 15, 14, 27, 21, 21), "digital red slot");
-    assert!(m.get(23, 40, 14).is_none(), "no lever on digital variant");
-    assert!(x_extent(&m, 20) <= 16, "digital narrower {}", x_extent(&m, 20));
-    // Robofac elevator = generic keypad panel shape.
+    assert_eq!(x_extent(&m, 20), 18, "digital cabinet width");
+    assert!(m.get(22, 29, 19).is_some() && m.get(22, 30, 19).is_none(), "digital squat");
+    assert!(any_red(&m, 12, 12, 9, 21, 20, 20), "digital red slot west edge");
+    assert!(any_red(&m, 15, 15, 9, 21, 20, 20), "digital red slot east edge (w4)");
+    assert!(m.get(25, 34, 14).is_none(), "no lever on digital variant");
+    // Robofac elevator = generic keypad; back PLAIN (no
+    // buttons mirrored through — audit: facing lied).
     for id in ["t_elevator_control_robofac_up", "t_elevator_control_robofac_down"] {
         let m = model(id);
         assert_eq!(m.size[1], 42, "{id}: keypad height");
         assert!(z_extent(&m, 25) <= 10, "{id}: keypad depth");
+        assert_eq!(
+            m.get(10, 25, 12),
+            m.get(20, 25, 12),
+            "{id}: plain back, no button grid"
+        );
+        assert_ne!(
+            m.get(10, 25, 19),
+            m.get(10, 25, 12),
+            "{id}: front differs from back"
+        );
     }
 }
 
 #[test]
 fn palisade_pulley_shape() {
-    // Tall post + wheel + ropes, not a shell box.
+    // Golden sprite wood, wheel r11 (mockup), ropes 3-wide.
+    // Prototype dark r8 wheel fails rim/colour assertions.
     let m = model("t_palisade_pulley");
     assert!(m.size[1] >= 76, "pulley height {:?}", m.size);
     assert!(m.get(15, 10, 15).is_some(), "post low");
     assert!(m.get(15, 78, 15).is_some(), "post high");
-    assert!(x_extent(&m, 10) <= 20, "post layer extent {}", x_extent(&m, 10));
-    // Wheel rim at centre height, open quadrant between spokes.
-    assert!(m.get(16, 58, 16).is_some(), "wheel rim top");
-    assert!(m.get(24, 50, 16).is_some(), "wheel rim east");
-    assert!(m.get(20, 54, 16).is_none() || m.get(21, 53, 16).is_none(), "wheel open quadrant");
-    // Rope runs down both sides.
-    assert!(m.get(8, 20, 15).is_some() && m.get(23, 20, 15).is_some(), "ropes");
+    assert!(x_extent(&m, 10) <= 24, "post layer extent {}", x_extent(&m, 10));
+    // Wheel rim r11 at centre (16,52), open quadrant.
+    assert!(m.get(16, 63, 17).is_some(), "wheel rim top r11");
+    assert!(m.get(27, 52, 17).is_some(), "wheel rim east r11");
+    assert!(m.get(19, 59, 17).is_none(), "wheel open quadrant");
+    // Golden wood: red channel well above blue, not near-black.
+    let rim = m.get(27, 52, 18).expect("wheel front rim");
+    assert!(
+        rim[0] > rim[2] + 30 && rim[0] as u32 + rim[1] as u32 > 180,
+        "golden wheel tone {rim:?}"
+    );
+    // Rope runs 3-wide down both sides.
+    assert!(m.get(5, 20, 15).is_some() && m.get(7, 20, 15).is_some(), "west ropes");
+    assert!(m.get(25, 20, 15).is_some() && m.get(27, 20, 15).is_some(), "east ropes");
 }
