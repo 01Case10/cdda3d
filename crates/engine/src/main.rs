@@ -1966,6 +1966,11 @@ impl App {
                     // tile + outside verdict on every publish
                     // — never the camera target, which pans.
                     self.frame_args.background = w.background_policy();
+                    // Slice-5 perf: invalidate the seated
+                    // classification grid; it re-derives once
+                    // below after cutaway seating, not per
+                    // frame.
+                    self.frame_args.background_grid = None;
                     if let Some(env) = &w.environment {
                         match &mut self.frame_args.sky {
                             Some(sky) => {
@@ -2040,6 +2045,9 @@ impl App {
                 ];
                 sky.cave_factor = engine::frame::SkyScene::cave_factor_for(exposure, target);
             }
+        }
+        if a.wire.is_some() && a.background_grid.is_none() {
+            engine::frame::seat_background_grid(a);
         }
         let t = self.started.elapsed().as_secs_f32();
         a.fx_time = t;

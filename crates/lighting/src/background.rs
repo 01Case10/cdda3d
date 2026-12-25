@@ -270,8 +270,16 @@ pub fn build_background_grid(
     min_game_z: i32,
     level_blocks: f32,
 ) -> BackgroundGrid {
-    let origin = light.origin;
-    let top = visible_top_z.min(origin[2] + light.size[2] as i32 - 1);
+    // Clip the bottom to one level below the player: a ray
+    // that reaches below the player's ground plane heading
+    // down is unknown ground (black) whatever class it
+    // crosses there, so deeper levels cannot change the
+    // verdict — and the full bubble is 21 levels deep.
+    // (Slice-5 measurement: unclipped build+pack was
+    // ~40 ms/frame in a debug build at 132x132x12.)
+    let bottom = light.origin[2].max(player_z - 1);
+    let origin = [light.origin[0], light.origin[1], bottom];
+    let top = visible_top_z.min(light.origin[2] + light.size[2] as i32 - 1);
     let size_z = (top - origin[2] + 1).max(0) as u32;
     let size = [light.size[0] as u32, light.size[1] as u32, size_z];
     let mut classes = vec![TileClass::Pass as u8; (size[0] * size[1] * size[2]) as usize];
@@ -817,6 +825,30 @@ mod tests {
         assert_eq!(class(1), TileClass::Hidden as u32);
         assert_eq!(class(2), TileClass::Enclosed as u32);
         assert_eq!(class(0), TileClass::Pass as u32);
+    }
+
+    #[test]
+    fn grid_build_perf_full_bubble() {
+        // Slice-5 measurement (print only): full 132x132x21
+        // bubble classification build + pack, the per-frame
+        // CPU cost when the player is outside.
+        let mut light = LightGrid::new([-66, -66, -10], [132, 132, 21]);
+        for z in -10..11 {
+            for y in -66..66 {
+                for x in -66..66 {
+                    light.set(x, y, z, tile(LitLevel::BRIGHT, 1));
+                }
+            }
+        }
+        let t0 = std::time::Instant::now();
+        let mut total = 0u64;
+        for _ in 0..20 {
+            let grid = build_background_grid(&light, 1, &[], 0, -10, 3.0);
+            total = total.wrapping_add(grid.version);
+            std::hint::black_box(grid.packed());
+        }
+        let per = t0.elapsed().as_secs_f64() * 1000.0 / 20.0;
+        println!("background grid build+pack (132x132 bubble, clipped): {per:.3} ms/frame (checksum {total})");
     }
 
     #[test]

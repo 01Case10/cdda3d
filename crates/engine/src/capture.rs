@@ -228,6 +228,13 @@ pub struct CaptureArgs {
     /// captures keep the legacy sky; `--background
     /// auto|sky|black` overrides the mode for captures.
     pub background: lighting::BackgroundPolicy,
+    /// Pre-derived classification grid for `background`,
+    /// seated by the live loop on each publish so the
+    /// per-frame path does not rebuild it (slice-5 perf:
+    /// full-bubble build is milliseconds even clipped).
+    /// `None` = derive in `frame::background_for` (one-shot
+    /// captures, fixtures).
+    pub background_grid: Option<std::sync::Arc<lighting::BackgroundGrid>>,
 }
 
 impl Default for CaptureArgs {
@@ -269,6 +276,7 @@ impl Default for CaptureArgs {
             aa_mode: crate::video::AaMode::Off,
             aa_frames: 1,
             background: lighting::BackgroundPolicy::default(),
+            background_grid: None,
         }
     }
 }

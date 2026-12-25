@@ -1721,6 +1721,9 @@ pub fn background_for(
     if !policy.player_outside {
         return (policy, lighting::BackgroundGrid::empty(level_blocks));
     }
+    if let Some(grid) = &args.background_grid {
+        return (policy, (**grid).clone());
+    }
     let Some(lit) = &args.lighting else {
         return (policy, lighting::BackgroundGrid::empty(level_blocks));
     };
@@ -1750,6 +1753,15 @@ pub fn background_for(
         level_blocks,
     );
     (policy, grid)
+}
+
+/// Derive and seat `args.background_grid` for the live
+/// loop (called on publish, not per frame). The cutaway
+/// top live is player_z + 1; `args.cutaway_z` is seated
+/// from the same player z in `sync_frame_args`.
+pub fn seat_background_grid(args: &mut CaptureArgs) {
+    let (_, grid) = background_for(args);
+    args.background_grid = Some(std::sync::Arc::new(grid));
 }
 
 /// Render one composed frame on an existing device/queue. This is
