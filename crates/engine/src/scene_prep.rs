@@ -876,15 +876,13 @@ fn is_panel_terrain_id(name: &str) -> bool {
 }
 
 /// What a panel model does when its mounting wall is
-/// stubbed by the wall cutaway (Joey D6: prototype
-/// captures all three, he picks by eye). Switchable via
-/// `CDDA_VOXEL_PANEL_CUTAWAY=stub|full|drop` for the
-/// capture; default Stub is an ASSISTANT DEFAULT
-/// (consistent with windows/doors chopping with the run,
-/// and the cutaway's purpose is seeing into the room —
-/// a full-height panel next to a 1-block stub floats).
-/// Stub clips at y20: floor-standing cabinets truncate,
-/// wall plates mounted at y18 chop away with their wall.
+/// stubbed by the wall cutaway. Switchable via
+/// `CDDA_VOXEL_PANEL_CUTAWAY=stub|full|drop`; default
+/// Full is Joey's D6 pick (2026-12-25 sign-off, chosen
+/// by eye from the three-way capture: the panel stays
+/// whole next to the stubbed run). Stub clips at y20:
+/// floor-standing cabinets truncate, wall plates
+/// mounted at y18 chop away with their wall.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PanelCutawayMode {
     Stub,
@@ -894,13 +892,15 @@ pub(crate) enum PanelCutawayMode {
 
 impl PanelCutawayMode {
     fn from_env() -> Self {
-        match std::env::var("CDDA_VOXEL_PANEL_CUTAWAY")
-            .ok()
-            .as_deref()
-        {
-            Some("full") => Self::Full,
+        Self::parse(std::env::var("CDDA_VOXEL_PANEL_CUTAWAY").ok().as_deref())
+    }
+
+    fn parse(value: Option<&str>) -> Self {
+        match value {
+            Some("stub") => Self::Stub,
             Some("drop") => Self::Drop,
-            _ => Self::Stub,
+            // Joey D6 (2026-12-25): Full is the default.
+            _ => Self::Full,
         }
     }
 }
@@ -3938,6 +3938,12 @@ mod panel_orientation_gate {
 
     #[test]
     fn panel_cutaway_modes_stub_full_drop() {
+        // Joey D6 (2026-12-25): Full is the default; env
+        // still overrides to stub/drop.
+        assert_eq!(PanelCutawayMode::parse(None), PanelCutawayMode::Full);
+        assert_eq!(PanelCutawayMode::parse(Some("full")), PanelCutawayMode::Full);
+        assert_eq!(PanelCutawayMode::parse(Some("stub")), PanelCutawayMode::Stub);
+        assert_eq!(PanelCutawayMode::parse(Some("drop")), PanelCutawayMode::Drop);
         let dir = fixture_table("cutaway");
         let scale = mesher::scale::WorldScale::default();
         let empty = crate::frame::PropScene {
