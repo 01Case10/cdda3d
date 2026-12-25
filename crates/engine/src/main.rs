@@ -447,6 +447,11 @@ fn connect_config(args: &[String]) -> Result<engine::client::ConnectConfig, Stri
             yaw_deg: float_flag("--yaw")?,
             pitch_deg: float_flag("--pitch")?,
             background,
+            renderer: match value_after(args, "--renderer") {
+                Some(r) => engine::capture::RendererKind::parse(&r)
+                    .ok_or_else(|| format!("bad --renderer '{r}' (raster|rt)"))?,
+                None => engine::capture::RendererKind::Raster,
+            },
         })
     } else {
         None

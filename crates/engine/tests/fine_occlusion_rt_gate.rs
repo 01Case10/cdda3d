@@ -52,6 +52,7 @@ fn scene(ring: bool) -> (ChunkMap, FineLayer, VoxelWorld) {
     let mut model = PropModelData {
         size: [32, 2, 32],
         palette: vec![[200, 100, 50]],
+        emissive_palette: Vec::new(),
         voxels: vec![PropModelData::EMPTY; 32 * 2 * 32],
     };
     let set = |model: &mut PropModelData, x: u32, y: u32, z: u32| {

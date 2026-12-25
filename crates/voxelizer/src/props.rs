@@ -541,6 +541,11 @@ pub struct PropModel {
     pub size: [u32; 3],
     /// Row-major voxels, index `(y * depth + z) * width + x`.
     pub voxels: Vec<Option<Rgba<u8>>>,
+    /// Per-voxel emissive code, parallel to `voxels`:
+    /// 0 none, 1 badge window, 2 slot light (card
+    /// readers, Joey 2026-12-25). Encoded into the pack
+    /// as `emissive_palette`; absence = all zero.
+    pub emissive: Vec<u8>,
 }
 
 impl PropModel {
@@ -549,6 +554,7 @@ impl PropModel {
         PropModel {
             size,
             voxels: vec![None; n],
+            emissive: vec![0; n],
         }
     }
     fn idx(&self, x: u32, y: u32, z: u32) -> usize {
@@ -566,6 +572,19 @@ impl PropModel {
         }
         let i = self.idx(x, y, z);
         self.voxels[i] = c;
+    }
+    pub fn set_emissive(&mut self, x: u32, y: u32, z: u32, code: u8) {
+        if x >= self.size[0] || y >= self.size[1] || z >= self.size[2] {
+            return;
+        }
+        let i = self.idx(x, y, z);
+        self.emissive[i] = code;
+    }
+    pub fn emissive_at(&self, x: u32, y: u32, z: u32) -> u8 {
+        if x >= self.size[0] || y >= self.size[1] || z >= self.size[2] {
+            return 0;
+        }
+        self.emissive[self.idx(x, y, z)]
     }
     pub fn solid_count(&self) -> usize {
         self.voxels.iter().filter(|v| v.is_some()).count()
@@ -7695,6 +7714,11 @@ pub enum TerrainSurface {
     /// cells carry the water alpha marker, see
     /// `mesher::block::WATER_ALPHA`).
     Water,
+    /// Powered badge window + slot light (card readers):
+    /// per-voxel emissive codes ride the pack's
+    /// `emissive_palette`; stamped cells carry the
+    /// emissive alpha markers.
+    Emissive,
 }
 
 impl TerrainSurface {
@@ -7702,6 +7726,7 @@ impl TerrainSurface {
     pub fn as_str(&self) -> &'static str {
         match self {
             TerrainSurface::Water => "water",
+            TerrainSurface::Emissive => "emissive",
         }
     }
 }
@@ -7765,8 +7790,24 @@ pub fn terrain_model_for(
     // Card readers composite fg over the bg housing via
     // `underlay` (export passes it for these ids).
     match id {
+        // Broken reader: no glow (semantically wrong);
+        // artisans: slot light only (blank window glowing
+        // grey is worse) -- assistant default, Joey flag.
+        "t_card_reader_broken" => {
+            return Some((
+                terrain_wall_panel(sprite, underlay, 30, 30, 18, PanelGlow::None),
+                TerrainModelKind::Standing,
+                None,
+            ))
+        }
+        "t_card_artisans" => {
+            return Some((
+                terrain_wall_panel(sprite, underlay, 30, 30, 18, PanelGlow::SlotOnly),
+                TerrainModelKind::Standing,
+                Some(TerrainSurface::Emissive),
+            ))
+        }
         "t_card_science"
-        | "t_card_reader_broken"
         | "t_card_military"
         | "t_card_science_maintenance_yellow"
         | "t_card_science_security_magenta"
@@ -7784,16 +7825,16 @@ pub fn terrain_model_for(
         | "t_card_science_medical_red"
         | "t_card_science_mutagen_pink" => {
             return Some((
-                terrain_wall_panel(sprite, underlay, 30, 30, 18),
+                terrain_wall_panel(sprite, underlay, 30, 30, 18, PanelGlow::WindowSlot),
                 TerrainModelKind::Standing,
-                None,
+                Some(TerrainSurface::Emissive),
             ))
         }
         // Intercom B mockup (Joey 2026-12-25): w28 x h32
         // plate, grille reads bigger than the square A.
         "t_intercom" => {
             return Some((
-                terrain_wall_panel(sprite, underlay, 28, 32, 18),
+                terrain_wall_panel(sprite, underlay, 28, 32, 18, PanelGlow::None),
                 TerrainModelKind::Standing,
                 None,
             ))
@@ -9606,12 +9647,23 @@ fn panel_face_sample(
 /// zone-colour stripe + seam + corner screws, sprite
 /// palette only) so facing/variant read from behind.
 /// Solid cross-section.
+/// Card-reader glow scope (Joey 2026-12-25 B medium +
+/// true emissive): badge window + slot light, slot
+/// only (artisans), or none (broken, intercom).
+#[derive(Clone, Copy, PartialEq)]
+enum PanelGlow {
+    None,
+    SlotOnly,
+    WindowSlot,
+}
+
 fn terrain_wall_panel(
     fg: &RgbaImage,
     underlay: Option<&RgbaImage>,
     w: i32,
     h: i32,
     y0: i32,
+    glow: PanelGlow,
 ) -> PropModel {
     let sprite = match underlay {
         Some(bg) => composite_fg_over_bg(fg, bg),
@@ -9659,6 +9711,38 @@ fn terrain_wall_panel(
                     shade(modal, 0.78)
                 };
                 m.set(x as u32, y as u32, z as u32, Some(cc));
+            }
+            // Emissive tagging (front face z=9 only):
+            // badge-window background voxels glow at B
+            // strength; emblem voxels (fg opaque over the
+            // window) are protected. Slot light = the
+            // saturated-red mark in the slot column.
+            // Sprite coords mirror panel_face_sample's
+            // mapping for this builder (full sprite).
+            if glow != PanelGlow::None {
+                let sx = ((x - x0) * (sw - 1) / (x1 - x0).max(1)).clamp(0, sw - 1);
+                let sy = (sh - 1) - (yy * (sh - 1) / h.max(1)).clamp(0, sh - 1);
+                let comp = *sprite.get_pixel(
+                    sx.clamp(0, sw - 1) as u32,
+                    sy.clamp(0, sh - 1) as u32,
+                );
+                let in_window = (10..29).contains(&sx) && (8..27).contains(&sy);
+                let slot_light = sx < 10
+                    && comp[0] > 150
+                    && comp[1] < 90
+                    && comp[2] < 90;
+                // Emblem protection: the fg carries zone
+                // colour + emblem marks; only voxels whose
+                // colour matches the window's modal zone
+                // colour glow, emblem marks stay plain.
+                let zone_match = (0..3).all(|c| {
+                    (comp[c] as i32 - zone[c] as i32).abs() <= 24
+                });
+                if slot_light {
+                    m.set_emissive(x as u32, y as u32, 9, 2);
+                } else if glow == PanelGlow::WindowSlot && in_window && zone_match {
+                    m.set_emissive(x as u32, y as u32, 9, 1);
+                }
             }
         }
     }

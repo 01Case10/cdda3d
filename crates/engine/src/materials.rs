@@ -65,6 +65,13 @@ pub enum ModelSurface {
     /// give their up faces a specular highlight and a
     /// fresnel sky sheen.
     Water,
+    /// Powered badge window + slot light (card readers,
+    /// Joey 2026-12-25): per-voxel emissive codes in
+    /// `PropModelData::emissive_palette`; stamped cells
+    /// carry the emissive alpha markers and both
+    /// renderers add albedo x strength ignoring tile
+    /// light.
+    Emissive,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -153,6 +160,11 @@ pub struct PropModelData {
     pub size: [u32; 3],
     /// Distinct RGB colors; voxel indices address this table.
     pub palette: Vec<[u8; 3]>,
+    /// Per-palette-entry emissive code parallel to
+    /// `palette` (0 none, 1 badge window, 2 slot
+    /// light); empty when the model has no emissive
+    /// voxels (pre-emissive packs).
+    pub emissive_palette: Vec<u8>,
     /// One palette index per voxel, `(y * depth + z) * width + x`
     /// order; `EMPTY` where the model has no voxel.
     pub voxels: Vec<u16>,
@@ -190,6 +202,7 @@ impl PropModelData {
             let mut nxt = PropModelData {
                 size: [d, h, w],
                 palette: cur.palette.clone(),
+                emissive_palette: cur.emissive_palette.clone(),
                 voxels: vec![PropModelData::EMPTY; cur.voxels.len()],
             };
             for y in 0..h {
@@ -218,10 +231,24 @@ impl PropModelData {
                     if let Some(c) = src.get(x, y, z) {
                         let di = ((y * d + z) * w + x) as usize;
                         if self.voxels[di] == PropModelData::EMPTY {
-                            let idx = match self.palette.iter().position(|p| *p == c) {
+                            let code = src.emissive_code_at(x, y, z);
+                            let idx = match self
+                                .palette
+                                .iter()
+                                .enumerate()
+                                .position(|(i, p)| {
+                                    *p == c
+                                        && self.emissive_palette.get(i).copied().unwrap_or(0)
+                                            == code
+                                }) {
                                 Some(i) => i as u16,
                                 None => {
+                                    if self.emissive_palette.len() < self.palette.len() {
+                                        self.emissive_palette
+                                            .resize(self.palette.len(), 0);
+                                    }
                                     self.palette.push(c);
+                                    self.emissive_palette.push(code);
                                     (self.palette.len() - 1) as u16
                                 }
                             };
@@ -230,6 +257,24 @@ impl PropModelData {
                     }
                 }
             }
+        }
+    }
+
+    /// Emissive code at (x, y, z): 0 none, 1 badge
+    /// window, 2 slot light.
+    pub fn emissive_code_at(&self, x: u32, y: u32, z: u32) -> u8 {
+        let [w, h, d] = self.size;
+        if x >= w || y >= h || z >= d {
+            return 0;
+        }
+        let idx = self.voxels[((y * d + z) * w + x) as usize];
+        if idx == Self::EMPTY {
+            0
+        } else {
+            self.emissive_palette
+                .get(idx as usize)
+                .copied()
+                .unwrap_or(0)
         }
     }
 
@@ -292,9 +337,27 @@ impl PropModelData {
             }
             voxels.push(idx);
         }
+        let emissive_palette = match e["emissive_palette"].as_array() {
+            None => Vec::new(),
+            Some(arr) => {
+                if arr.len() != palette.len() {
+                    return Err(bad("emissive_palette length does not match palette"));
+                }
+                let mut codes = Vec::with_capacity(arr.len());
+                for c in arr {
+                    let code = c.as_u64().ok_or_else(|| bad("emissive code not a number"))?;
+                    if code > 2 {
+                        return Err(bad("emissive code out of range"));
+                    }
+                    codes.push(code as u8);
+                }
+                codes
+            }
+        };
         Ok(PropModelData {
             size,
             palette,
+            emissive_palette,
             voxels,
         })
     }
@@ -563,6 +626,7 @@ impl MaterialTable {
                     let surface = match e["surface"].as_str() {
                         None => ModelSurface::None,
                         Some("water") => ModelSurface::Water,
+                        Some("emissive") => ModelSurface::Emissive,
                         Some(other) => {
                             return Err(format!(
                                 "materials.json models entry: unknown surface {other:?}"
@@ -1039,6 +1103,7 @@ mod tests {
         let panel = PropModelData {
             size: [2, 1, 2],
             palette: vec![[7, 7, 7]],
+            emissive_palette: Vec::new(),
             voxels: vec![PropModelData::EMPTY, PropModelData::EMPTY, 0, 0],
         };
         // (y=0, z=0): EMPTY EMPTY; (y=0, z=1): 0 0.

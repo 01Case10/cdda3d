@@ -774,6 +774,7 @@ fn compose_fence_models(
                 let mut composed = materials::PropModelData {
                     size: half.size,
                     palette: half.palette.clone(),
+                    emissive_palette: Vec::new(),
                     voxels: vec![materials::PropModelData::EMPTY; half.voxels.len()],
                 };
                 for (bit, turns) in [(1u8, 0u8), (2, 1), (4, 2), (8, 3)] {
@@ -1604,15 +1605,20 @@ fn vehicle_quarter_turns(model: &vehicles::VehicleModel) -> u8 {
 /// palette form (first-seen colour order).
 fn prop_model_data(model: &voxelizer::PropModel) -> materials::PropModelData {
     let mut palette: Vec<[u8; 3]> = Vec::new();
+    let mut emissive_palette: Vec<u8> = Vec::new();
     let mut voxels = Vec::with_capacity(model.voxels.len());
-    for v in &model.voxels {
+    for (vi, v) in model.voxels.iter().enumerate() {
         match v {
             Some(c) => {
                 let rgb = [c[0], c[1], c[2]];
-                let idx = match palette.iter().position(|p| *p == rgb) {
+                let code = model.emissive.get(vi).copied().unwrap_or(0);
+                let idx = match palette.iter().enumerate().position(|(i, p)| {
+                    *p == rgb && emissive_palette.get(i).copied().unwrap_or(0) == code
+                }) {
                     Some(i) => i as u16,
                     None => {
                         palette.push(rgb);
+                        emissive_palette.push(code);
                         (palette.len() - 1) as u16
                     }
                 };
@@ -1624,6 +1630,7 @@ fn prop_model_data(model: &voxelizer::PropModel) -> materials::PropModelData {
     materials::PropModelData {
         size: model.size,
         palette,
+        emissive_palette,
         voxels,
     }
 }
@@ -2912,6 +2919,7 @@ pub fn apply_sky_exposure_alpha(
                     if b.is_air()
                         || b.pass == mesher::block::Pass::Transparent
                         || b.is_cut_stub()
+                        || b.emissive_code() != 0
                     {
                         continue;
                     }
@@ -3006,7 +3014,11 @@ pub fn refine_sky_factor_alpha(
             };
             // Cut-stub quads carry their marker in alpha;
             // refining would overwrite it with the factor.
-            if (mesh.colors[verts[0]][3] - mesher::block::CUT_STUB_ALPHA).abs() < 0.01 {
+            let marker_a = mesh.colors[verts[0]][3];
+            if (marker_a - mesher::block::CUT_STUB_ALPHA).abs() < 0.01
+                || (marker_a - mesher::block::EMISSIVE_ALPHA).abs() < 0.01
+                || (marker_a - mesher::block::EMISSIVE_SLOT_ALPHA).abs() < 0.01
+            {
                 continue;
             }
             let f = exposure.factor(sample_tile);
@@ -3472,6 +3484,7 @@ mod tree_top_gate {
         let model = crate::materials::PropModelData {
             size: [2, 4, 2],
             palette: vec![[40, 120, 40]],
+            emissive_palette: Vec::new(),
             voxels: vec![0; 2 * 4 * 2],
         };
         let placement = |x: i32| FurniturePlacement {
