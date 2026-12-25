@@ -690,6 +690,7 @@ pub(crate) fn extend_prop_scene_with_terrain(
             compose_fence_models(
                 &half,
                 &fence,
+                &fence,
                 &mut next_id,
                 &mut out.models,
                 &mut out.placements,
@@ -731,6 +732,7 @@ pub(crate) fn extend_prop_scene_with_terrain(
 fn compose_fence_models(
     half: &materials::PropModelData,
     tiles: &std::collections::BTreeSet<(i32, i32, i32)>,
+    connections: &std::collections::BTreeSet<(i32, i32, i32)>,
     next_id: &mut u32,
     out_models: &mut Vec<(u32, materials::PropModelData)>,
     out_placements: &mut Vec<FurniturePlacement>,
@@ -738,17 +740,24 @@ fn compose_fence_models(
 ) {
     let mut by_mask: std::collections::HashMap<u8, u32> = Default::default();
     for &(x, y, level) in tiles {
+        // The mask reads the CONNECTION set, not the
+        // material's own tiles: a gate in a fence row
+        // connects to the row even though its material
+        // differs (2026-12-24 — same-material masks left
+        // the gate mask-0 isolated in its own group, so
+        // it kept its coarse column in the middle of a
+        // modelled fence row).
         let mut mask = 0u8;
-        if tiles.contains(&(x - 1, y, level)) {
+        if connections.contains(&(x - 1, y, level)) {
             mask |= 1;
         }
-        if tiles.contains(&(x, y - 1, level)) {
+        if connections.contains(&(x, y - 1, level)) {
             mask |= 2;
         }
-        if tiles.contains(&(x + 1, y, level)) {
+        if connections.contains(&(x + 1, y, level)) {
             mask |= 4;
         }
-        if tiles.contains(&(x, y + 1, level)) {
+        if connections.contains(&(x, y + 1, level)) {
             mask |= 8;
         }
         if mask == 0 {
@@ -784,6 +793,24 @@ fn compose_fence_models(
         suppress.push((x, y, level));
     }
 }
+
+/// Resolved material ids whose Standing terrain model
+/// seats on the wire path (2026-12-24, Joey: "add a fine
+/// model for them" — the elevator-controls / paper-wall /
+/// water-cube coarse blocks in the fence-row capture).
+/// Keyed by RESOLVED material id, so the sibling aliases
+/// (`t_elevator_control_no_roof`, `t_paper_brood`,
+/// `t_saltwater_cube`) seat through their donors exactly
+/// as their textures resolve. An explicit allowlist, not
+/// general standing-terrain seating: walls/doors/windows
+/// keep their coarse fill until that programme is
+/// designed (see prepare_raster_wire's terrain note).
+const STANDING_TERRAIN_MODEL_IDS: [&str; 4] = [
+    "t_elevator_control",
+    "t_elevator_control_off",
+    "t_paper",
+    "t_water_cube",
+];
 
 /// The wire world's form of
 /// [`extend_prop_scene_with_terrain`] (D3-A: fine props
@@ -821,6 +848,7 @@ pub(crate) fn extend_prop_scene_with_wire_terrain(
         materials::MaterialTable::load_cached(textures_dir).map_err(|e| format!("materials: {e}"))?;
     let per = scale.blocks_per_z_level as i32;
     let mut groups: BTreeMap<String, BTreeSet<(i32, i32, i32)>> = BTreeMap::new();
+    let mut standing: BTreeMap<String, BTreeSet<(i32, i32, i32)>> = BTreeMap::new();
     for (coord, chunk) in &map.chunks {
         for level in 0..chunk.levels as i32 {
             for b in 0..per {
@@ -830,46 +858,59 @@ pub(crate) fn extend_prop_scene_with_wire_terrain(
                         let id = chunk.grid.get(lx, ly, bz).id;
                         let Some(name) = ids.get(&id) else { continue };
                         let Some(mat) = table.get(name) else { continue };
-                        if matches!(mat.model_kind, materials::ModelKind::Fence)
-                            && mat.model.is_some()
-                        {
-                            let x = coord[0] * mesher::chunk::CHUNK_W as i32 + lx;
-                            let y = coord[1] * mesher::chunk::CHUNK_H as i32 + ly;
+                        if mat.model.is_none() {
+                            continue;
+                        }
+                        let x = coord[0] * mesher::chunk::CHUNK_W as i32 + lx;
+                        let y = coord[1] * mesher::chunk::CHUNK_H as i32 + ly;
+                        if matches!(mat.model_kind, materials::ModelKind::Fence) {
                             groups.entry(name.clone()).or_default().insert((x, y, level));
+                        } else if matches!(mat.model_kind, materials::ModelKind::Standing)
+                            && STANDING_TERRAIN_MODEL_IDS.contains(&name.as_str())
+                        {
+                            standing
+                                .entry(name.clone())
+                                .or_default()
+                                .insert((x, y, level));
                         }
                     }
                 }
             }
         }
     }
-    if groups.is_empty() {
+    if groups.is_empty() && standing.is_empty() {
         return Ok(props.clone());
     }
-    // The scene's own grass block, copied verbatim (the
-    // same search `stamp_wire_standing_into` performs).
-    let grass_block = ids
-        .iter()
-        .find(|(_, s)| s.as_str() == "t_grass")
-        .map(|(id, _)| *id)
-        .and_then(|grass_id| {
-            for chunk in map.chunks.values() {
-                let size = chunk.grid.size;
-                for bz in 0..size[2] as i32 {
-                    for by in 0..size[1] as i32 {
-                        for bx in 0..size[0] as i32 {
-                            let b = chunk.grid.get(bx, by, bz);
-                            if b.id == grass_id && !b.is_air() {
-                                return Some(b);
-                            }
+    // The scene's own ground blocks, copied verbatim (the
+    // same search `stamp_wire_standing_into` performs):
+    // fences dress their slab as grass (outdoor rule);
+    // standing panels prefer an indoor floor, then grass,
+    // then dirt — a paper wall inside a building must not
+    // stand on a grass slab just because the scene also
+    // contains a yard.
+    let find_ground = |names: &[&str]| -> Option<mesher::block::Block> {
+        let want_id = names.iter().find_map(|want| {
+            ids.iter()
+                .find(|(_, s)| s.as_str() == *want)
+                .map(|(id, _)| *id)
+        })?;
+        for chunk in map.chunks.values() {
+            let size = chunk.grid.size;
+            for bz in 0..size[2] as i32 {
+                for by in 0..size[1] as i32 {
+                    for bx in 0..size[0] as i32 {
+                        let b = chunk.grid.get(bx, by, bz);
+                        if b.id == want_id && !b.is_air() {
+                            return Some(b);
                         }
                     }
                 }
             }
-            None
-        });
-    let Some(grass_block) = grass_block else {
-        return Ok(props.clone());
+        }
+        None
     };
+    let grass_block = find_ground(&["t_grass"]);
+    let panel_ground = find_ground(&["t_floor", "t_grass", "t_dirt"]);
     let mut out = props.clone();
     let mut next_id = props
         .models
@@ -877,29 +918,88 @@ pub(crate) fn extend_prop_scene_with_wire_terrain(
         .map(|(id, _)| *id)
         .max()
         .map_or(0, |m| m + 1);
-    let mut suppress: Vec<(i32, i32, i32)> = Vec::new();
-    for (name, tiles) in &groups {
-        let half = table
-            .get(name)
-            .and_then(|m| m.model.clone())
-            .expect("fence group resolved to a model above");
-        compose_fence_models(
-            &half,
-            tiles,
-            &mut next_id,
-            &mut out.models,
-            &mut out.placements,
-            &mut suppress,
+    // (x, y, level, slab replacement; None = keep slab)
+    let mut suppress: Vec<(i32, i32, i32, Option<mesher::block::Block>)> = Vec::new();
+    // Fences compose against the whole fence FAMILY's
+    // tiles (see compose_fence_models): a gate connects
+    // to the fence row it sits in. No grass block = the
+    // fences keep their coarse columns (never fabricate
+    // ground), exactly as before.
+    if let Some(grass_block) = grass_block {
+        let connections: BTreeSet<(i32, i32, i32)> =
+            groups.values().flat_map(|t| t.iter().copied()).collect();
+        let mut fence_suppress: Vec<(i32, i32, i32)> = Vec::new();
+        for (name, tiles) in &groups {
+            let half = table
+                .get(name)
+                .and_then(|m| m.model.clone())
+                .expect("fence group resolved to a model above");
+            compose_fence_models(
+                &half,
+                tiles,
+                &connections,
+                &mut next_id,
+                &mut out.models,
+                &mut out.placements,
+                &mut fence_suppress,
+            );
+        }
+        suppress.extend(
+            fence_suppress
+                .into_iter()
+                .map(|(x, y, level)| (x, y, level, Some(grass_block))),
         );
     }
-    for (x, y, level) in suppress {
-        for b in 0..per {
-            let block = if b == 0 {
-                grass_block
+    // Standing terrain models (the allowlist above): one
+    // placement per tile, model seated slab-top by the
+    // prop stamper like furniture. Paper walls rotate to
+    // their run: a tile whose same-material neighbours
+    // run N-S (and not E-W) gets a quarter turn, so the
+    // panel is never edge-on to its own wall line.
+    for (name, tiles) in &standing {
+        let is_water = name == "t_water_cube";
+        if !is_water && panel_ground.is_none() {
+            continue; // no ground to dress the slab with
+        }
+        let model = table
+            .get(name)
+            .and_then(|m| m.model.clone())
+            .expect("standing group resolved to a model above");
+        let id = next_id;
+        next_id += 1;
+        out.models.push((id, model));
+        for &(x, y, level) in tiles {
+            let quarter_turns = if name == "t_paper"
+                && (tiles.contains(&(x, y - 1, level)) || tiles.contains(&(x, y + 1, level)))
+                && !tiles.contains(&(x - 1, y, level))
+                && !tiles.contains(&(x + 1, y, level))
+            {
+                1
             } else {
-                mesher::block::Block::AIR
+                0
             };
-            map.set_global_block(x, y, level * per + b, block);
+            out.placements.push(FurniturePlacement {
+                x,
+                y,
+                level: level as u32,
+                furn_id: id,
+                quarter_turns,
+            });
+            // The water cube keeps its own slab (the band
+            // under the model reads as more water); panels
+            // dress theirs as ground.
+            suppress.push((x, y, level, if is_water { None } else { panel_ground }));
+        }
+    }
+    for (x, y, level, slab) in suppress {
+        for b in 0..per {
+            if b == 0 {
+                if let Some(block) = slab {
+                    map.set_global_block(x, y, level * per, block);
+                }
+            } else {
+                map.set_global_block(x, y, level * per + b, mesher::block::Block::AIR);
+            }
         }
     }
     Ok(out)
@@ -1945,11 +2045,13 @@ pub fn prepare_raster_house_lit_vp(
 /// terrain (the table's `ModelKind::Fence` materials)
 /// composes by connection mask into the same fine layer
 /// when textures are seated
-/// ([`extend_prop_scene_with_wire_terrain`], D3-A). Other
-/// terrain keeps its coarse fill (standing full-height,
-/// ground slab-only)
-/// — a general wire terrain-model seating for walls/doors
-/// remains undesigned.
+/// ([`extend_prop_scene_with_wire_terrain`], D3-A), as do
+/// the allowlisted Standing terrain models
+/// ([`STANDING_TERRAIN_MODEL_IDS`]: elevator controls,
+/// paper wall, water cube — 2026-12-24). Other terrain
+/// keeps its coarse fill (standing full-height, ground
+/// slab-only) — a general wire terrain-model seating for
+/// walls/doors remains undesigned.
 pub fn prepare_raster_wire(
     visible_levels: &[i32],
     wire: &crate::wire::WireScene,
@@ -3090,5 +3192,178 @@ mod tree_top_gate {
             map.block_at(2, 2, 0).id, 1000,
             "seated tree still stands on the grass slab"
         );
+    }
+}
+
+#[cfg(test)]
+mod terrain_fine_gate {
+    //! Regression gate (2026-12-24, Joey: "add a fine model
+    //! for them"): the three coarse-block tiles from the
+    //! fence-row capture (elevator controls, paper wall,
+    //! water cube — resolved material ids, so the sibling
+    //! aliases t_elevator_control_no_roof / t_paper_brood /
+    //! t_saltwater_cube seat through their donors) seat
+    //! their Standing fine models on the wire path, and a
+    //! fencegate tile in a fence row composes with the row
+    //! (connection mask over the fence FAMILY, not only the
+    //! same material — the gate used to be mask-0 isolated
+    //! in its own material group and kept its coarse
+    //! column). Ordinary wall terrain keeps its coarse
+    //! fill: general standing-terrain seating is not this
+    //! lane.
+    use super::*;
+    use std::path::PathBuf;
+
+    fn box_hex(w: usize, h: usize, d: usize) -> String {
+        vec!["0000"; w * h * d].concat()
+    }
+
+    fn fixture_table() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "engine_terrain_fine_gate_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("blocks.json"),
+            r#"{"format":"png-layers","tile_size":32,"layer_count":3}"#,
+        )
+        .unwrap();
+        // (id, kind, size) — kind None = no model entry.
+        let mats: [(&str, Option<(&str, [usize; 3])>); 7] = [
+            ("t_grass", None),
+            ("t_fence_season_spring", Some(("fence", [32, 28, 32]))),
+            ("t_fencegate_c_season_spring", Some(("fence", [32, 28, 32]))),
+            ("t_elevator_control", Some(("standing", [32, 42, 32]))),
+            ("t_paper", Some(("standing", [32, 64, 32]))),
+            ("t_water_cube", Some(("standing", [32, 64, 32]))),
+            ("t_wall", Some(("standing", [32, 96, 32]))),
+        ];
+        let mat_json: Vec<String> = mats
+            .iter()
+            .enumerate()
+            .map(|(i, (id, _))| {
+                format!(
+                    r#"{{"id":"{id}","resolved_id":"{id}","resolution":"exact","material_index":{i},"top_layer":0,"side_layer":1,"bottom_layer":2,"height_voxels":1,"transparency":"opaque","cutout":false,"transparent":false,"tint":[255,255,255],"sub_model":null,"multitile":false,"subtile_layers":{{}}}}"#
+                )
+            })
+            .collect();
+        let model_json: Vec<String> = mats
+            .iter()
+            .enumerate()
+            .filter_map(|(i, (_, m))| {
+                m.map(|(kind, [w, h, d])| {
+                    format!(
+                        r#"{{"material_index":{i},"kind":"{kind}","size":[{w},{h},{d}],"palette":[[120,120,120]],"voxels":"{}"}}"#,
+                        box_hex(w, h, d)
+                    )
+                })
+            })
+            .collect();
+        let json = format!(
+            r#"{{"version":2,"materials":[{}],"macros":[],"models":[{}]}}"#,
+            mat_json.join(","),
+            model_json.join(",")
+        );
+        std::fs::write(dir.join("materials.json"), json).unwrap();
+        dir
+    }
+
+    #[test]
+    fn standing_terrain_and_gate_seat_fine_models() {
+        let dir = fixture_table();
+        let scale = mesher::scale::WorldScale::default();
+        let empty = crate::frame::PropScene {
+            models: Vec::new(),
+            placements: Vec::new(),
+        };
+        // Wire ids: 1000 grass, 1001 fence, 1002 gate,
+        // 1003 elevator, 1004 paper, 1005 water, 1006 wall.
+        let names = [
+            "t_grass",
+            "t_fence_season_spring",
+            "t_fencegate_c_season_spring",
+            "t_elevator_control",
+            "t_paper",
+            "t_water_cube",
+            "t_wall",
+        ];
+        let block = |id: u32| mesher::block::Block {
+            id,
+            ..mesher::block::block_for_tile(mesher::block::TILE_GROUND)
+        };
+        let mut map = mesher::chunk::ChunkMap::new(scale);
+        map.add_chunk([0, 0], 1);
+        map.add_chunk([1, 0], 1);
+        for x in 0..20 {
+            for y in 0..10 {
+                map.set_global_block(x, y, 0, block(1000));
+            }
+        }
+        let column = |map: &mut mesher::chunk::ChunkMap, x: i32, y: i32, id: u32| {
+            for bz in 0..3 {
+                map.set_global_block(x, y, bz, block(id));
+            }
+        };
+        // Fence row with a gate in the middle.
+        for x in 2..=6 {
+            column(&mut map, x, 2, if x == 4 { 1002 } else { 1001 });
+        }
+        column(&mut map, 2, 5, 1003); // elevator
+        for x in 5..=7 {
+            column(&mut map, x, 5, 1004); // paper E-W run
+        }
+        for y in 5..=7 {
+            column(&mut map, 10, y, 1004); // paper N-S run
+        }
+        column(&mut map, 13, 5, 1005); // water cube
+        column(&mut map, 15, 5, 1006); // wall control
+        let wire = crate::wire::WireScene {
+            map: std::sync::Arc::new(mesher::chunk::ChunkMap::new(scale)),
+            min_game_z: 0,
+            props: Some(empty.clone()),
+            environment: None,
+            lighting: None,
+            material_ids: Some(
+                names
+                    .iter()
+                    .enumerate()
+                    .map(|(i, n)| (1000 + i as u32, n.to_string()))
+                    .collect(),
+            ),
+            entities: Vec::new(),
+            trees: None,
+            tree_roof_ids: std::collections::HashSet::new(),
+            shrubs: None,
+            stairs: None,
+            vehicles: None,
+            roof_cuts: std::collections::HashSet::new(),
+            roof_cut_player_z: None,
+        };
+        let scene = extend_prop_scene_with_wire_terrain(&mut map, &wire, &dir, scale, &empty)
+            .expect("wire extend");
+        let at = |x: i32, y: i32| scene.placements.iter().find(|p| p.x == x && p.y == y);
+        assert!(at(4, 2).is_some(), "gate in fence row seats a fine model");
+        assert!(at(2, 5).is_some(), "elevator controls seat a fine model");
+        assert!(at(13, 5).is_some(), "water cube seats a fine model");
+        assert!(at(15, 5).is_none(), "ordinary wall keeps its coarse fill");
+        let ew = at(6, 5).expect("paper E-W placement");
+        assert_eq!(ew.quarter_turns, 0, "paper E-W run unrotated");
+        let ns = at(10, 6).expect("paper N-S placement");
+        assert_eq!(ns.quarter_turns, 1, "paper N-S run rotated to the run");
+        // Suppression: panel/paper slab becomes ground,
+        // water slab keeps its own block, fill above aired.
+        assert_eq!(map.block_at(2, 5, 0).id, 1000, "elevator slab is ground");
+        assert_eq!(map.block_at(6, 5, 0).id, 1000, "paper slab is ground");
+        assert_eq!(map.block_at(13, 5, 0).id, 1005, "water slab keeps water");
+        for (x, y) in [(4, 2), (2, 5), (6, 5), (13, 5)] {
+            assert!(
+                map.block_at(x, y, 1).is_air() && map.block_at(x, y, 2).is_air(),
+                "coarse fill above slab aired at ({x}, {y})"
+            );
+        }
+        assert_eq!(map.block_at(15, 5, 2).id, 1006, "wall column untouched");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

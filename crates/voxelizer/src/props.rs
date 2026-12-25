@@ -7841,6 +7841,31 @@ pub fn terrain_model_for(
     {
         return Some((terrain_fence_panel(sprite), TerrainModelKind::Fence, None));
     }
+    // Fine-model lane (2026-12-24, Joey): the three
+    // coarse-block tiles from the fence-row capture get
+    // shaped models instead of silhouette shell boxes.
+    // Exact ids only — robofac elevator variants and
+    // paper-hard keep their current route until reviewed.
+    match id {
+        "t_elevator_control" | "t_elevator_control_off" => {
+            return Some((
+                terrain_elevator_panel(sprite),
+                TerrainModelKind::Standing,
+                None,
+            ))
+        }
+        "t_paper" => {
+            return Some((terrain_paper_wall(sprite), TerrainModelKind::Standing, None))
+        }
+        // A cube of submersed water IS a full-tile volume:
+        // the box shape was right, its height was not
+        // (h36 shell seated slab-top left a squat column).
+        // Full band height so it fills its level.
+        "t_water_cube" => {
+            return Some((terrain_box(sprite, 64), TerrainModelKind::Standing, None))
+        }
+        _ => {}
+    }
     if s.contains("window") {
         // Empty windows and bare frames have no pane:
         // the builder's glass plane would fill the
@@ -9264,6 +9289,139 @@ fn terrain_window(sprite: &RgbaImage, pane: bool) -> PropModel {
                 for z in [15, 16] {
                     m.set(x as u32, y as u32, z as u32, Some(c));
                 }
+            }
+        }
+    }
+    m
+}
+
+
+/// An elevator control panel (2026-12-24, Joey: fine
+/// model for the coarse block in the fence-row capture).
+/// Sprite study (UltiCa FG, 32x32 top layer): a
+/// freestanding slate panel unit — bevelled top band,
+/// 4x3 grid of pale buttons on the front face, two short
+/// legs at the bottom, drop shadow on the right (omitted,
+/// as with the hand-builds). The silhouette fallback made
+/// it a full-tile shell box (h42) and the wire path never
+/// seated it, so it rendered as a 3-block column with the
+/// button grid on its TOP face. This build: panel body
+/// x 3..=28, z 12..=19 (8 thick), y 8..=41; front face
+/// (z=19) carries the sprite sampled over its opaque
+/// bbox (buttons read), back face the same drawing
+/// shaded (a panel unit is finished on both sides),
+/// sides/top the modal slate; legs x 6..=9 and 22..=25,
+/// y 0..=7, same depth, dark feet. Real cross-section
+/// every side; no hollow shell.
+fn terrain_elevator_panel(sprite: &RgbaImage) -> PropModel {
+    let (sw, sh) = (sprite.width() as i32, sprite.height() as i32);
+    let mut m = PropModel::new([32, 42, 32]);
+    let modal = modal_color(sprite.pixels().copied().filter(|p| p[3] >= 128))
+        .unwrap_or(rgb(90, 105, 110));
+    let (mut bx0, mut by0, mut bx1, mut by1) = (sw, sh, -1, -1);
+    for yy in 0..sh {
+        for xx in 0..sw {
+            if sprite.get_pixel(xx as u32, yy as u32)[3] >= 128 {
+                bx0 = bx0.min(xx);
+                bx1 = bx1.max(xx);
+                by0 = by0.min(yy);
+                by1 = by1.max(yy);
+            }
+        }
+    }
+    if bx1 < 0 {
+        (bx0, by0, bx1, by1) = (0, 0, sw - 1, sh - 1);
+    }
+    let (bw, bh) = (bx1 - bx0 + 1, by1 - by0 + 1);
+    // Body face sample: x across the panel width (the
+    // bbox's right ~22% is the drop shadow, not panel),
+    // y over the body band with the sprite's leg rows
+    // (bottom ~20%) mapped to the model's leg band, so
+    // all three button rows land on the body.
+    let face = |x: i32, y: i32| -> Rgba<u8> {
+        let sx = bx0 + ((x - 3) * bw * 78 / 2600).clamp(0, bw - 1);
+        let sy = if y >= 8 {
+            (by1 - bh / 5) - ((y - 8) * bh * 4 / 170).clamp(0, bh - 1)
+        } else {
+            by1 - (y * bh / 40).clamp(0, bh - 1)
+        };
+        let p = *sprite.get_pixel(sx as u32, sy as u32);
+        if p[3] >= 128 { p } else { modal }
+    };
+    for y in 8..42i32 {
+        for x in 3..=28i32 {
+            let c = face(x, y);
+            for z in 12..=19i32 {
+                let cc = if z == 19 {
+                    c
+                } else if z == 12 {
+                    shade(c, 0.82)
+                } else if x == 3 || x == 28 || y == 41 {
+                    shade(modal, 0.92)
+                } else {
+                    shade(modal, 0.78)
+                };
+                m.set(x as u32, y as u32, z as u32, Some(cc));
+            }
+        }
+    }
+    // Legs + dark feet, under the button grid's outer
+    // columns as drawn.
+    for x in (6..=9i32).chain(22..=25) {
+        for y in 0..8i32 {
+            for z in 12..=19i32 {
+                let c = if y < 2 {
+                    shade(modal, 0.45)
+                } else if z == 19 {
+                    face(x, y)
+                } else {
+                    shade(modal, 0.7)
+                };
+                m.set(x as u32, y as u32, z as u32, Some(c));
+            }
+        }
+    }
+    m
+}
+
+/// A paper wall (2026-12-24): the sprite is a full-frame
+/// diagonal woven-paper pattern; the def carries WALL.
+/// The silhouette fallback made a half-height (h48)
+/// full-tile shell box. This build is a wall PANEL:
+/// full band height (64, so slab-top seating fills the
+/// level exactly), 6 thick on the tile centre plane
+/// (z 13..=18, the door/window convention), full width
+/// so runs meet, weave sampled on both faces, edge
+/// posts in the pattern's dark tone at x 0 and 31 so
+/// junctions and corners read, top cap strip shaded.
+/// The engine rotates the placement to the wall run
+/// (N-S runs get a quarter turn), so the panel is never
+/// edge-on to its own wall line.
+fn terrain_paper_wall(sprite: &RgbaImage) -> PropModel {
+    let (sw, sh) = (sprite.width() as i32, sprite.height() as i32);
+    let mut m = PropModel::new([32, 64, 32]);
+    let modal = modal_color(sprite.pixels().copied().filter(|p| p[3] >= 128))
+        .unwrap_or(rgb(170, 165, 150));
+    let face = |x: i32, y: i32| -> Rgba<u8> {
+        let sx = (x * sw / 32).clamp(0, sw - 1);
+        let sy = (sh - 1 - (y * sh / 64)).clamp(0, sh - 1);
+        let p = *sprite.get_pixel(sx as u32, sy as u32);
+        if p[3] >= 128 { p } else { modal }
+    };
+    for y in 0..64i32 {
+        for x in 0..32i32 {
+            let c = face(x, y);
+            for z in 13..=18i32 {
+                let cc = if x == 0 || x == 31 {
+                    shade(modal, 0.55)
+                } else if z == 18 {
+                    c
+                } else if z == 13 {
+                    shade(c, 0.85)
+                } else {
+                    shade(modal, 0.8)
+                };
+                m.set(x as u32, y as u32, z as u32, Some(cc));
             }
         }
     }
