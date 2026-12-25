@@ -4323,6 +4323,19 @@ fn terrain_manual_model(id: &str) -> Option<PropModel> {
         "t_pedestal_temple" => Some(terrain_pedestal(false)),
         "t_pedestal_wyrm" => Some(terrain_pedestal(true)),
         "t_column_halfway" => Some(terrain_column_halfway()),
+        // B4 machines/cabinets (2026-12-25).
+        "t_conveyor" => Some(terrain_conveyor()),
+        "t_sai_box" => Some(terrain_sai_box(false)),
+        "t_sai_box_damaged" => Some(terrain_sai_box(true)),
+        "t_potential_trans" => Some(terrain_transformer(false)),
+        "t_current_trans" => Some(terrain_transformer(true)),
+        "t_gas_pump" => Some(terrain_gas_pump()),
+        "t_slot_machine" => Some(terrain_slot_machine()),
+        "t_lgtn_arrest" => Some(terrain_lightning_arrester()),
+        "t_oil_circ_brkr_l" => Some(terrain_oil_breaker_large()),
+        "t_oil_circ_brkr_s" => Some(terrain_oil_breaker_small()),
+        "t_ticket_vendor" => Some(terrain_ticket_machine(true)),
+        "t_ticket_machine" => Some(terrain_ticket_machine(false)),
         _ => None,
     }
 }
@@ -4381,6 +4394,12 @@ fn terrain_vat() -> PropModel {
     box_fill(&mut m, 14, 18, 37, 37, 24, 24, red);
     m.set(13, 38, 24, Some(red));
     m.set(19, 38, 24, Some(red));
+    // B4 identity back (unseen side mocked): red strip
+    // + gauge mirrored so the vat reads from behind.
+    box_fill(&mut m, 9, 9, 7, 32, 15, 17, red);
+    box_fill(&mut m, 14, 18, 37, 37, 8, 8, red);
+    m.set(13, 38, 8, Some(red));
+    m.set(19, 38, 8, Some(red));
     m
 }
 
@@ -4853,6 +4872,430 @@ fn terrain_column_halfway() -> PropModel {
             }
         }
     }
+    m
+}
+
+/// B4 machines/cabinets (2026-12-25, Joey start):
+/// shaped builders from sprite study
+/// (terrain-b4-machines-2026-12-25/sprite-study-b4.png).
+/// Proportions from sprite aspect; identity marks on
+/// every side (B1/B2 readability lesson). Depicted lit
+/// screens (slot reels, ticket displays) glow at window
+/// strength; rack indicator colours are ambiguous
+/// (paint vs LED) -- proposal only, not emissive.
+
+/// Roller conveyor, centre/unconnected reading: olive
+/// frame rails, pale steel rollers (axes N-S, travel
+/// E-W as the centre sprite draws), four legs with
+/// braces, drive motor under the bed. Multitile
+/// corner/t/edge variants are not distinguished by
+/// the pack model -- flagged remainder; the engine
+/// rotates the bed to a N-S run.
+fn terrain_conveyor() -> PropModel {
+    let mut m = PropModel::new([32, 24, 32]);
+    let olive = rgb(120, 120, 56);
+    let olive_dk = rgb(72, 72, 40);
+    let steel = rgb(184, 200, 200);
+    let steel_dk = rgb(120, 136, 152);
+    let dark = rgb(40, 40, 24);
+    // Frame rails along both long edges + end bars.
+    box_fill(&mut m, 0, 31, 16, 20, 2, 4, olive);
+    box_fill(&mut m, 0, 31, 16, 20, 27, 29, olive);
+    box_fill(&mut m, 0, 1, 16, 19, 5, 26, olive_dk);
+    box_fill(&mut m, 30, 31, 16, 19, 5, 26, olive_dk);
+    // Rollers: tubes along z, pale with dark gaps.
+    for x in (3..=29).step_by(4) {
+        tube_z(&mut m, 5, 26, x, 19, 1.8, steel);
+        tube_z(&mut m, 5, 26, x + 1, 19, 1.2, steel_dk);
+    }
+    // Legs + feet + braces on all four sides.
+    for (x, z) in [(3u32, 4u32), (27, 4), (3, 26), (27, 26)] {
+        box_fill(&mut m, x, x + 1, 0, 15, z, z + 1, olive_dk);
+        box_fill(&mut m, x - 1, x + 2, 0, 1, z - 1, z + 2, dark);
+    }
+    beam(&mut m, 4, 2, 28, 27, 14, 28, olive_dk);
+    beam(&mut m, 27, 2, 28, 4, 14, 28, olive_dk);
+    beam(&mut m, 4, 2, 4, 27, 14, 4, olive_dk);
+    beam(&mut m, 27, 2, 4, 4, 14, 4, olive_dk);
+    beam(&mut m, 4, 2, 5, 4, 14, 26, olive_dk);
+    beam(&mut m, 28, 2, 26, 28, 14, 5, olive_dk);
+    // Drive motor + belt housing under the bed centre.
+    box_fill(&mut m, 12, 19, 6, 13, 12, 19, dark);
+    cyl_y(&mut m, 16, 16, 3.2, 13, 15, steel_dk);
+    m
+}
+
+/// Telecom (SAI) cabinet: tall narrow rack cabinet,
+/// pale frame, open front with shelf modules in the
+/// sprite's colours, vented back/sides. Damaged:
+/// scorch-black patches, dark dead modules, bent top
+/// corner, cracked front diagonal.
+fn terrain_sai_box(damaged: bool) -> PropModel {
+    let mut m = PropModel::new([32, 48, 32]);
+    let frame = rgb(200, 184, 184);
+    let body = rgb(120, 136, 136);
+    let body_dk = rgb(88, 96, 104);
+    let dark = rgb(40, 40, 44);
+    let scorch = rgb(24, 24, 24);
+    // Cabinet shell x7..24, z8..23; front frame proud.
+    box_fill(&mut m, 7, 24, 0, 47, 8, 22, body);
+    box_fill(&mut m, 7, 24, 0, 2, 8, 23, body_dk);
+    box_fill(&mut m, 6, 25, 45, 47, 7, 24, frame);
+    // Front frame border + dark rack recess.
+    box_fill(&mut m, 7, 9, 3, 44, 23, 23, frame);
+    box_fill(&mut m, 22, 24, 3, 44, 23, 23, frame);
+    box_fill(&mut m, 7, 24, 42, 44, 23, 23, frame);
+    box_fill(&mut m, 10, 21, 4, 41, 22, 22, dark);
+    // Shelf modules: rows of coloured blocks.
+    let mods = [
+        rgb(170, 40, 40),
+        rgb(40, 140, 70),
+        rgb(50, 80, 180),
+        rgb(210, 170, 40),
+        rgb(150, 150, 150),
+        rgb(90, 90, 110),
+    ];
+    for (row, y0) in [6u32, 14, 22, 30, 36].iter().enumerate() {
+        box_fill(&mut m, 10, 21, *y0, y0 + 5, 22, 22, rgb(70, 70, 78));
+        for i in 0..4u32 {
+            let c = if damaged && (row + i as usize) % 2 == 0 {
+                scorch
+            } else {
+                mods[(row * 4 + i as usize) % mods.len()]
+            };
+            box_fill(&mut m, 11 + i * 3, 12 + i * 3, y0 + 1, y0 + 3, 23, 23, c);
+        }
+    }
+    // Back: vent slots + seam + cable gland.
+    for y in [10u32, 18, 26, 34] {
+        box_fill(&mut m, 10, 21, y, y + 1, 8, 8, dark);
+    }
+    box_fill(&mut m, 15, 16, 3, 44, 8, 8, body_dk);
+    box_fill(&mut m, 13, 18, 3, 6, 7, 7, dark);
+    // Side vents.
+    for y in [14u32, 24, 34] {
+        box_fill(&mut m, 7, 7, y, y + 1, 11, 20, dark);
+        box_fill(&mut m, 24, 24, y, y + 1, 11, 20, dark);
+    }
+    if damaged {
+        // Scorch patches front/side, bent top corner,
+        // crack diagonal across the rack.
+        box_fill(&mut m, 17, 24, 28, 44, 23, 23, scorch);
+        box_fill(&mut m, 24, 24, 20, 40, 14, 23, scorch);
+        box_fill(&mut m, 7, 12, 4, 12, 23, 23, scorch);
+        beam(&mut m, 10, 40, 24, 21, 8, 24, scorch);
+        box_fill(&mut m, 22, 25, 48 - 1, 47, 20, 24, body_dk);
+    }
+    m
+}
+
+/// Substation transformer tank (potential = shorter,
+/// current = taller, per sprite bbox): wide mottled
+/// green-grey tank, pale lid slab, cooling fins on
+/// every side, base plinth, nameplate + drain valve.
+/// No bushings: the sprites show a plain lid.
+fn terrain_transformer(current: bool) -> PropModel {
+    let h = if current { 36 } else { 30 };
+    let mut m = PropModel::new([32, h, 32]);
+    let tank = rgb(88, 96, 84);
+    let tank_lt = rgb(104, 116, 96);
+    let tank_dk = rgb(64, 72, 60);
+    let lid = rgb(200, 184, 168);
+    let lid_dk = rgb(168, 152, 132);
+    let dark = rgb(44, 48, 44);
+    box_fill(&mut m, 2, 29, 0, 2, 5, 26, dark);
+    box_fill(&mut m, 3, 28, 3, h - 6, 6, 25, tank);
+    // Mottled patches (deterministic) on front/back.
+    for x in 3..=28u32 {
+        for y in 3..=(h - 6) {
+            if (x * 7 + y * 13) % 11 < 3 {
+                m.set(x, y, 25, Some(tank_lt));
+                m.set(x, y, 6, Some(tank_dk));
+            }
+        }
+    }
+    // Cooling fins: vertical ribs front/back/sides.
+    for x in (5..=27).step_by(4) {
+        box_fill(&mut m, x, x + 1, 5, h - 8, 26, 26, tank_dk);
+        box_fill(&mut m, x, x + 1, 5, h - 8, 5, 5, tank_dk);
+    }
+    for z in (8..=24).step_by(4) {
+        box_fill(&mut m, 2, 2, 5, h - 8, z, z + 1, tank_dk);
+        box_fill(&mut m, 29, 29, 5, h - 8, z, z + 1, tank_dk);
+    }
+    // Pale lid slab overhanging, rim under it.
+    box_fill(&mut m, 2, 29, h - 5, h - 4, 5, 26, lid_dk);
+    box_fill(&mut m, 1, 30, h - 3, h - 1, 4, 27, lid);
+    // Nameplate front, drain valve front-low, lifting
+    // lugs on the lid corners.
+    box_fill(&mut m, 13, 18, h - 12, h - 9, 26, 26, lid);
+    cyl_y(&mut m, 24, 27, 1.4, 4, 7, dark);
+    for (x, z) in [(4u32, 7u32), (26, 7), (4, 23), (26, 23)] {
+        box_fill(&mut m, x, x + 1, h - 1, h - 1, z, z + 1, dark);
+    }
+    m
+}
+
+/// Vintage gasoline pump: narrow red body, white
+/// globe with red mark, cream dial window front and
+/// back (unseen side mocked), black hose + nozzle
+/// down the right side, black base.
+fn terrain_gas_pump() -> PropModel {
+    let mut m = PropModel::new([32, 42, 32]);
+    let red = rgb(184, 32, 32);
+    let red_dk = rgb(140, 24, 24);
+    let cream = rgb(232, 224, 200);
+    let white = rgb(240, 240, 240);
+    let black = rgb(32, 32, 36);
+    box_fill(&mut m, 10, 21, 0, 2, 10, 21, black);
+    box_fill(&mut m, 11, 20, 3, 30, 11, 20, red);
+    // Rounded shoulders + neck.
+    box_fill(&mut m, 12, 19, 31, 32, 12, 19, red);
+    cyl_y(&mut m, 16, 16, 3.0, 33, 34, red_dk);
+    // Side panel seams + lower door outline front/back.
+    box_fill(&mut m, 11, 11, 5, 28, 15, 16, red_dk);
+    box_fill(&mut m, 20, 20, 5, 28, 15, 16, red_dk);
+    box_fill(&mut m, 13, 18, 5, 12, 20, 20, red_dk);
+    box_fill(&mut m, 13, 18, 5, 12, 11, 11, red_dk);
+    // Dial windows front + back with dark dial marks.
+    for z in [20u32, 11] {
+        box_fill(&mut m, 13, 18, 20, 27, z, z, cream);
+        box_fill(&mut m, 14, 14, 22, 25, z, z, black);
+        box_fill(&mut m, 17, 17, 22, 25, z, z, black);
+        box_fill(&mut m, 13, 18, 28, 29, z, z, white);
+    }
+    // Globe: white sphere-ish stack, red mark both faces.
+    cyl_y(&mut m, 16, 16, 3.2, 35, 35, white);
+    cyl_y(&mut m, 16, 16, 4.2, 36, 38, white);
+    cyl_y(&mut m, 16, 16, 3.2, 39, 40, white);
+    cyl_y(&mut m, 16, 16, 1.6, 41, 41, white);
+    box_fill(&mut m, 15, 16, 37, 38, 20, 20, red);
+    box_fill(&mut m, 15, 16, 37, 38, 12, 12, red);
+    // Hose: black loop down the right side + nozzle.
+    beam(&mut m, 21, 28, 16, 24, 20, 16, black);
+    beam(&mut m, 24, 20, 16, 24, 10, 16, black);
+    beam(&mut m, 24, 10, 16, 21, 6, 16, black);
+    box_fill(&mut m, 20, 22, 24, 28, 15, 17, black);
+    m
+}
+
+/// Slot machine: grey cabinet, pale top sign, lit
+/// reel window (emissive, depicted screen), coin
+/// slot + tray, side lever with red knob, vented back.
+fn terrain_slot_machine() -> PropModel {
+    let mut m = PropModel::new([32, 44, 32]);
+    let body = rgb(140, 140, 140);
+    let body_dk = rgb(96, 96, 100);
+    let pale = rgb(196, 196, 196);
+    let dark = rgb(44, 44, 48);
+    let cream = rgb(236, 228, 204);
+    let red = rgb(180, 36, 36);
+    box_fill(&mut m, 7, 24, 0, 43, 8, 22, body);
+    box_fill(&mut m, 7, 24, 0, 3, 8, 23, body_dk);
+    // Top sign box, pale with red stripe both faces.
+    box_fill(&mut m, 8, 23, 38, 43, 9, 22, pale);
+    box_fill(&mut m, 10, 21, 40, 41, 22, 22, red);
+    box_fill(&mut m, 10, 21, 40, 41, 9, 9, red);
+    // Reel window front: cream, three symbol blocks,
+    // emissive (lit reels).
+    box_fill(&mut m, 9, 22, 26, 36, 22, 22, dark);
+    box_fill(&mut m, 10, 21, 27, 35, 23, 23, cream);
+    for (i, c) in [red, rgb(40, 90, 180), rgb(40, 150, 70)].iter().enumerate() {
+        let x = 11 + i as u32 * 4;
+        box_fill(&mut m, x, x + 2, 29, 33, 23, 23, *c);
+    }
+    for x in 10..=21u32 {
+        for y in 27..=35u32 {
+            m.set_emissive(x, y, 23, 1);
+        }
+    }
+    // Coin slot + button row + payout tray recess.
+    box_fill(&mut m, 20, 20, 20, 24, 23, 23, dark);
+    for (i, c) in [red, rgb(220, 180, 40), rgb(40, 150, 70)].iter().enumerate() {
+        box_fill(&mut m, 10 + i as u32 * 3, 11 + i as u32 * 3, 21, 22, 23, 23, *c);
+    }
+    box_fill(&mut m, 10, 21, 8, 14, 22, 23, dark);
+    box_fill(&mut m, 11, 20, 9, 10, 23, 23, pale);
+    // Lever on the right side: arm + red knob.
+    beam(&mut m, 25, 34, 16, 28, 26, 16, dark);
+    cyl_y(&mut m, 28, 16, 2.0, 24, 26, red);
+    // Back vents + seam; side stripes.
+    for y in [12u32, 20, 28] {
+        box_fill(&mut m, 10, 21, y, y + 1, 8, 8, dark);
+    }
+    box_fill(&mut m, 15, 16, 4, 37, 8, 8, body_dk);
+    box_fill(&mut m, 7, 7, 24, 36, 10, 21, body_dk);
+    box_fill(&mut m, 24, 24, 24, 36, 10, 21, body_dk);
+    m
+}
+
+/// Lightning arrester: slim insulator stack on a
+/// base, terminal ball + spike on top, ground lead
+/// down the side. Thinner than the small breaker.
+fn terrain_lightning_arrester() -> PropModel {
+    let mut m = PropModel::new([32, 48, 32]);
+    let grey = rgb(120, 136, 136);
+    let grey_dk = rgb(56, 72, 88);
+    let dark = rgb(32, 36, 44);
+    let pale = rgb(184, 184, 184);
+    cyl_y(&mut m, 16, 16, 5.0, 0, 2, dark);
+    cyl_y(&mut m, 16, 16, 3.4, 3, 6, grey_dk);
+    // Insulator sheds: alternating disc / neck.
+    let mut y = 7;
+    while y < 38 {
+        cyl_y(&mut m, 16, 16, 3.0, y, y + 1, grey);
+        cyl_y(&mut m, 16, 16, 1.6, y + 2, y + 3, grey_dk);
+        y += 4;
+    }
+    cyl_y(&mut m, 16, 16, 2.2, 39, 41, grey);
+    cyl_y(&mut m, 16, 16, 2.6, 42, 44, pale);
+    cyl_y(&mut m, 16, 16, 0.9, 45, 47, dark);
+    // Ground lead cable down the back side.
+    beam(&mut m, 14, 38, 13, 12, 4, 12, dark);
+    box_fill(&mut m, 11, 13, 2, 4, 11, 13, dark);
+    m
+}
+
+/// Large HV oil circuit breaker: round grey tank,
+/// lid rim, twin horn bushings leaning out, base
+/// plinth + legs, gauge/nameplate front, side pipe.
+fn terrain_oil_breaker_large() -> PropModel {
+    let mut m = PropModel::new([32, 46, 32]);
+    let tank = rgb(128, 140, 140);
+    let tank_lt = rgb(160, 172, 168);
+    let tank_dk = rgb(88, 96, 96);
+    let dark = rgb(44, 48, 52);
+    box_fill(&mut m, 4, 27, 0, 2, 4, 27, dark);
+    for (x, z) in [(7u32, 7u32), (23, 7), (7, 23), (23, 23)] {
+        box_fill(&mut m, x, x + 1, 3, 6, z, z + 1, tank_dk);
+    }
+    cyl_y(&mut m, 16, 16, 11.0, 7, 30, tank);
+    cyl_y(&mut m, 16, 16, 11.4, 14, 15, tank_dk);
+    cyl_y(&mut m, 16, 16, 11.4, 24, 25, tank_dk);
+    // Front highlight + back shading on the outer ring.
+    for y in 7..=30u32 {
+        for x in 0..32i32 {
+            for z in 0..32i32 {
+                let (dx, dz) = (x - 16, z - 16);
+                let d2 = (dx * dx + dz * dz) as f32;
+                if d2 <= 121.0 && d2 > 90.0 {
+                    let c = if dz > 4 && dx < -3 {
+                        tank_lt
+                    } else if dz < -4 {
+                        tank_dk
+                    } else {
+                        tank
+                    };
+                    m.set(x as u32, y, z as u32, Some(c));
+                }
+            }
+        }
+    }
+    // Lid dome + rim.
+    cyl_y(&mut m, 16, 16, 11.4, 31, 32, tank_dk);
+    cyl_y(&mut m, 16, 16, 9.5, 33, 34, tank_lt);
+    // Twin horn bushings: insulator stacks leaning out.
+    for (sx, dir) in [(11i32, -1i32), (21, 1)] {
+        for i in 0..5i32 {
+            let x = sx + dir * i;
+            let y = 35 + i * 2;
+            cyl_y(&mut m, x, 16, 2.4 - i as f32 * 0.25, y as u32, (y + 1) as u32, tank_dk);
+        }
+        let tx = sx + dir * 5;
+        cyl_y(&mut m, tx, 16, 1.2, 45, 45, dark);
+    }
+    // Gauge + nameplate front, pipe down the side.
+    cyl_y(&mut m, 16, 27, 2.2, 20, 23, rgb(232, 228, 210));
+    box_fill(&mut m, 13, 18, 10, 13, 27, 27, rgb(200, 190, 160));
+    beam(&mut m, 26, 28, 16, 28, 8, 16, tank_dk);
+    // Back inspection hatch.
+    box_fill(&mut m, 12, 19, 12, 22, 5, 5, tank_dk);
+    m
+}
+
+/// Small HV oil circuit breaker: base cabinet with a
+/// tall stacked-disc bushing column and terminal cap.
+/// Wider discs + cabinet distinguish it from the
+/// lightning arrester's slim rod.
+fn terrain_oil_breaker_small() -> PropModel {
+    let mut m = PropModel::new([32, 48, 32]);
+    let grey = rgb(140, 148, 148);
+    let grey_dk = rgb(72, 88, 104);
+    let dark = rgb(36, 40, 48);
+    let pale = rgb(190, 190, 190);
+    box_fill(&mut m, 8, 23, 0, 9, 8, 23, grey_dk);
+    box_fill(&mut m, 8, 23, 0, 2, 8, 23, dark);
+    box_fill(&mut m, 11, 20, 4, 7, 23, 23, pale);
+    box_fill(&mut m, 11, 20, 4, 7, 8, 8, dark);
+    cyl_y(&mut m, 16, 16, 5.0, 10, 12, grey);
+    let mut y = 13;
+    while y < 42 {
+        cyl_y(&mut m, 16, 16, 4.2, y, y + 1, grey);
+        cyl_y(&mut m, 16, 16, 2.2, y + 2, y + 3, grey_dk);
+        y += 4;
+    }
+    cyl_y(&mut m, 16, 16, 3.0, 42, 44, pale);
+    cyl_y(&mut m, 16, 16, 1.4, 45, 47, dark);
+    // Side terminal arm near the top.
+    beam(&mut m, 17, 43, 16, 24, 45, 16, dark);
+    m
+}
+
+/// Ticket vendor kiosk: grey cabinet, TICKET sign
+/// band (dark letter blocks), lit green screen
+/// (emissive), card slot, dispenser recess, vented
+/// back. Ticket machine: narrower blue/white unit,
+/// blue top panel with lit screen, no sign band.
+fn terrain_ticket_machine(vendor: bool) -> PropModel {
+    let mut m = PropModel::new([32, 46, 32]);
+    let (body, body_dk, accent) = if vendor {
+        (rgb(160, 168, 168), rgb(110, 116, 116), rgb(40, 140, 90))
+    } else {
+        (rgb(216, 220, 232), rgb(140, 156, 180), rgb(50, 100, 200))
+    };
+    let dark = rgb(40, 42, 46);
+    let pale = rgb(236, 236, 236);
+    let (x0, x1, z0, z1) = if vendor { (8u32, 23u32, 9u32, 22u32) } else { (9, 22, 10, 21) };
+    box_fill(&mut m, x0, x1, 0, 45, z0, z1, body);
+    box_fill(&mut m, x0, x1, 0, 3, z0, z1, body_dk);
+    // Sloped top cap.
+    box_fill(&mut m, x0, x1, 44, 45, z0, z1 - 3, body_dk);
+    if vendor {
+        // Sign band with letter blocks, both faces.
+        box_fill(&mut m, x0 + 1, x1 - 1, 38, 42, z1, z1, pale);
+        box_fill(&mut m, x0 + 1, x1 - 1, 38, 42, z0, z0, pale);
+        for i in 0..6u32 {
+            let x = x0 + 2 + i * 2;
+            box_fill(&mut m, x, x, 39, 41, z1, z1, dark);
+            box_fill(&mut m, x, x, 39, 41, z0, z0, dark);
+        }
+    } else {
+        // Blue top panel front.
+        box_fill(&mut m, x0 + 1, x1 - 1, 36, 43, z1, z1, accent);
+        box_fill(&mut m, x0 + 1, x1 - 1, 36, 43, z0, z0, body_dk);
+    }
+    // Lit screen (emissive) + card slot beside it.
+    let (sx0, sx1, sy0, sy1) = if vendor { (11u32, 17u32, 28u32, 35u32) } else { (11, 16, 29, 35) };
+    box_fill(&mut m, sx0 - 1, sx1 + 1, sy0 - 1, sy1 + 1, z1, z1, dark);
+    box_fill(&mut m, sx0, sx1, sy0, sy1, z1, z1, accent);
+    for x in sx0..=sx1 {
+        for y in sy0..=sy1 {
+            m.set_emissive(x, y, z1, 1);
+        }
+    }
+    box_fill(&mut m, x1 - 3, x1 - 3, 28, 34, z1, z1, dark);
+    box_fill(&mut m, x1 - 4, x1 - 2, 25, 26, z1, z1, accent);
+    // Dispenser recess + door seam front.
+    box_fill(&mut m, x0 + 3, x1 - 3, 12, 18, z1 - 1, z1, dark);
+    box_fill(&mut m, x0 + 4, x1 - 4, 13, 14, z1, z1, pale);
+    box_fill(&mut m, x0 + 2, x1 - 2, 6, 6, z1, z1, body_dk);
+    // Back vents + seam; side accent stripe.
+    for y in [14u32, 22, 30] {
+        box_fill(&mut m, x0 + 3, x1 - 3, y, y + 1, z0, z0, dark);
+    }
+    box_fill(&mut m, 15, 16, 4, 43, z0, z0, body_dk);
+    box_fill(&mut m, x0, x0, 20, 36, z0 + 2, z1 - 2, accent);
+    box_fill(&mut m, x1, x1, 20, 36, z0 + 2, z1 - 2, accent);
     m
 }
 
@@ -8439,7 +8882,17 @@ pub fn terrain_model_for(
         ));
     }
     if let Some(m) = terrain_manual_model(id) {
-        return Some((m, TerrainModelKind::Standing, None));
+        // B4: depicted lit screens glow (slot reels,
+        // ticket displays); other manual models plain.
+        let surface = if matches!(
+            id,
+            "t_slot_machine" | "t_ticket_vendor" | "t_ticket_machine"
+        ) {
+            Some(TerrainSurface::Emissive)
+        } else {
+            None
+        };
+        return Some((m, TerrainModelKind::Standing, surface));
     }
     terrain_silhouette(sprite).map(|m| (m, TerrainModelKind::Standing, None))
 }

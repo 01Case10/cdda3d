@@ -892,6 +892,45 @@ const POST_TERRAIN_MODEL_IDS: [&str; 17] = [
     "t_crossbuck_wood",
 ];
 
+/// B4 machines/cabinets batch (2026-12-25, Joey D1
+/// allowlist): shaped machine models seat by resolved
+/// material id. Directional members (rack cabinets,
+/// gas pump, slot/ticket machines, water pump) face
+/// by the same wall-adjacency inference as panels
+/// (Joey D2) but are NOT panel ids: wall cutaway
+/// Full/Stub/Drop does not chop floor-standing
+/// machines. Conveyor rotates to its run axis like
+/// paper; transformers/breakers/arrester/vat radial.
+const MACHINE_TERRAIN_MODEL_IDS: [&str; 14] = [
+    "t_water_pump",
+    "t_conveyor",
+    "t_sai_box",
+    "t_vat",
+    "t_potential_trans",
+    "t_gas_pump",
+    "t_current_trans",
+    "t_slot_machine",
+    "t_lgtn_arrest",
+    "t_oil_circ_brkr_l",
+    "t_sai_box_damaged",
+    "t_ticket_vendor",
+    "t_oil_circ_brkr_s",
+    "t_ticket_machine",
+];
+
+fn is_machine_directional_id(name: &str) -> bool {
+    matches!(
+        name,
+        "t_water_pump"
+            | "t_sai_box"
+            | "t_sai_box_damaged"
+            | "t_gas_pump"
+            | "t_slot_machine"
+            | "t_ticket_vendor"
+            | "t_ticket_machine"
+    )
+}
+
 /// Panel-facing ids: the B1+B2 batch plus the elevator
 /// controls from the first fine lane (their button face
 /// pointed south unconditionally — the unresolved facing
@@ -1072,7 +1111,8 @@ pub(crate) fn extend_prop_scene_with_wire_terrain_mode(
                         } else if matches!(mat.model_kind, materials::ModelKind::Standing)
                             && (STANDING_TERRAIN_MODEL_IDS.contains(&name.as_str())
                                 || PANEL_TERRAIN_MODEL_IDS.contains(&name.as_str())
-                                || POST_TERRAIN_MODEL_IDS.contains(&name.as_str()))
+                                || POST_TERRAIN_MODEL_IDS.contains(&name.as_str())
+                                || MACHINE_TERRAIN_MODEL_IDS.contains(&name.as_str()))
                         {
                             standing
                                 .entry(name.clone())
@@ -1229,7 +1269,17 @@ pub(crate) fn extend_prop_scene_with_wire_terrain_mode(
         let mut stub_id: Option<u32> = None;
         for &(x, y, level) in tiles {
             let mut furn_id = id;
-            let quarter_turns = if name == "t_paper"
+            let quarter_turns = if name == "t_conveyor"
+                && (tiles.contains(&(x, y - 1, level)) || tiles.contains(&(x, y + 1, level)))
+                && !tiles.contains(&(x - 1, y, level))
+                && !tiles.contains(&(x + 1, y, level))
+            {
+                // Bed travel is E-W at turns 0; a N-S run
+                // rotates so rollers stay across travel.
+                1
+            } else if is_machine_directional_id(name) {
+                panel_quarter_turns(panel_neighbours(x, y, level))
+            } else if name == "t_paper"
                 && (tiles.contains(&(x, y - 1, level)) || tiles.contains(&(x, y + 1, level)))
                 && !tiles.contains(&(x - 1, y, level))
                 && !tiles.contains(&(x + 1, y, level))
@@ -4035,8 +4085,36 @@ mod b5_posts_gate {
             assert!(!is_panel_terrain_id(id), "{id} must not take panel cutaway");
         }
         // Neighbour batches stay out.
-        for id in ["t_wall", "t_gutter_downspout", "t_water_pump"] {
+        for id in ["t_wall", "t_gutter_downspout", "t_gutter"] {
             assert!(!POST_TERRAIN_MODEL_IDS.contains(&id));
         }
+    }
+}
+
+#[cfg(test)]
+mod b4_machines_gate {
+    use super::*;
+
+    #[test]
+    fn b4_allowlist_seats_and_orientation() {
+        assert_eq!(MACHINE_TERRAIN_MODEL_IDS.len(), 14);
+        for id in MACHINE_TERRAIN_MODEL_IDS {
+            assert!(!is_panel_terrain_id(id), "{id} must not take panel cutaway");
+            assert!(!POST_TERRAIN_MODEL_IDS.contains(&id), "{id} not B5");
+        }
+        // Directional machines face away from mounting
+        // wall (panel inference); radial ones fixed.
+        for id in ["t_sai_box", "t_gas_pump", "t_slot_machine", "t_ticket_vendor"] {
+            assert!(is_machine_directional_id(id), "{id} directional");
+        }
+        for id in ["t_conveyor", "t_vat", "t_current_trans", "t_lgtn_arrest"] {
+            assert!(!is_machine_directional_id(id), "{id} radial/run-axis");
+        }
+        // Wall to the north -> face south (turns 0);
+        // wall to the south -> face north (turns 2).
+        let wall = PanelNeighbour { wall: true, ..Default::default() };
+        let open = PanelNeighbour { open: true, enclosed: true, ..Default::default() };
+        assert_eq!(panel_quarter_turns([wall, open, open, open]), 0);
+        assert_eq!(panel_quarter_turns([open, open, wall, open]), 2);
     }
 }
