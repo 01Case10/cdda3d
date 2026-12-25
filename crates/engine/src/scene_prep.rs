@@ -774,6 +774,7 @@ fn compose_fence_models(
                 let mut composed = materials::PropModelData {
                     size: half.size,
                     palette: half.palette.clone(),
+                    emissive_palette: Vec::new(),
                     voxels: vec![materials::PropModelData::EMPTY; half.voxels.len()],
                 };
                 for (bit, turns) in [(1u8, 0u8), (2, 1), (4, 2), (8, 3)] {
@@ -817,6 +818,159 @@ const STANDING_TERRAIN_MODEL_IDS: [&str; 4] = [
     "t_water_cube",
 ];
 
+/// B1+B2 prototype batch (2026-12-24, Joey D1 allowlist
+/// batches / D2 wall-adjacency orientation): card readers
+/// (18) + gate/elevator controls and intercom (12). Every
+/// id seats only with its shaped voxelizer builder in the
+/// same merge (seat-now-shape-never guard). Robofac ids
+/// seat the generic models their sprites literally are
+/// (t_card_robofac = science reader art;
+/// t_elevator_control_robofac_up/down = generic keypad
+/// art, byte-identical — D5 sprite sheet flagged, no
+/// invented distinction). t_card_artisans seats as the
+/// plain reader its sprite depicts (emblem missing in
+/// source art, flagged for Joey).
+const PANEL_TERRAIN_MODEL_IDS: [&str; 30] = [
+    // B1 card readers.
+    "t_card_science",
+    "t_card_reader_broken",
+    "t_card_military",
+    "t_card_science_maintenance_yellow",
+    "t_card_science_security_magenta",
+    "t_card_science_maintenance_green",
+    "t_card_science_security_black",
+    "t_card_science_maintenance_blue",
+    "t_card_industrial",
+    "t_card_science_mutagen_green",
+    "t_card_science_security_yellow",
+    "t_card_science_mutagen_cyan",
+    "t_card_science_transport_1",
+    "t_card_artisans",
+    "t_card_fp",
+    "t_card_robofac",
+    "t_card_science_medical_red",
+    "t_card_science_mutagen_pink",
+    // B2 controls / panels.
+    "t_gates_control_brick",
+    "t_gates_mech_control",
+    "t_gates_mech_control_lab",
+    "t_palisade_pulley",
+    "t_gates_control_concrete_lab",
+    "t_gates_control_concrete",
+    "t_gates_control_metal",
+    "t_elevator_control_robofac_down",
+    "t_elevator_control_robofac_up",
+    "t_gates_control_brick_lab",
+    "t_gates_control_metal_lab",
+    "t_intercom",
+];
+
+/// Panel-facing ids: the B1+B2 batch plus the elevator
+/// controls from the first fine lane (their button face
+/// pointed south unconditionally — the unresolved facing
+/// this prototype fixes). Paper (run-axis) and water
+/// (radial) keep their existing rules.
+fn is_panel_terrain_id(name: &str) -> bool {
+    PANEL_TERRAIN_MODEL_IDS.contains(&name)
+        || matches!(name, "t_elevator_control" | "t_elevator_control_off")
+}
+
+/// What a panel model does when its mounting wall is
+/// stubbed by the wall cutaway (Joey D6: prototype
+/// captures all three, he picks by eye). Switchable via
+/// `CDDA_VOXEL_PANEL_CUTAWAY=stub|full|drop` for the
+/// capture; default Stub is an ASSISTANT DEFAULT
+/// (consistent with windows/doors chopping with the run,
+/// and the cutaway's purpose is seeing into the room —
+/// a full-height panel next to a 1-block stub floats).
+/// Stub clips at y20: floor-standing cabinets truncate,
+/// wall plates mounted at y18 chop away with their wall.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PanelCutawayMode {
+    Stub,
+    Full,
+    Drop,
+}
+
+impl PanelCutawayMode {
+    fn from_env() -> Self {
+        match std::env::var("CDDA_VOXEL_PANEL_CUTAWAY")
+            .ok()
+            .as_deref()
+        {
+            Some("full") => Self::Full,
+            Some("drop") => Self::Drop,
+            _ => Self::Stub,
+        }
+    }
+}
+
+/// One neighbour tile's verdict for panel orientation
+/// inference, in direction order [N, E, S, W].
+#[derive(Debug, Clone, Copy, Default)]
+struct PanelNeighbour {
+    /// Opaque/boundary column (a mounting-wall candidate),
+    /// including a cutaway stub.
+    wall: bool,
+    /// The wall column was stubbed by the wall cutaway.
+    stub: bool,
+    /// Open floor (slab only, nothing above).
+    open: bool,
+    /// Inside the enclosed set (room side).
+    enclosed: bool,
+}
+
+/// Quarter turns for a panel model whose front face is
+/// +z (south) at turns 0 (fine stamper rotation:
+/// 1 = west, 2 = north, 3 = east). Wall-adjacency
+/// inference (Joey D2): face away from the mounting
+/// wall; enclosed/open room side breaks ties; fixed
+/// south fallback freestanding. Scoring: mounting wall
+/// opposite +4, facing open floor +2, facing enclosed
+/// +4, facing a wall -6; deterministic preference
+/// S > E > W > N on exact ties (south is the sprite
+/// convention and the freestanding fallback).
+fn panel_quarter_turns(n: [PanelNeighbour; 4]) -> u8 {
+    // Direction index -> quarter turns facing that way.
+    const TURNS: [u8; 4] = [2, 3, 0, 1]; // N, E, S, W
+    const PREF: [i32; 4] = [0, 2, 3, 1]; // S > E > W > N
+    let mut best = 2usize; // south
+    let mut best_key = (i32::MIN, i32::MIN);
+    for f in 0..4 {
+        let opp = (f + 2) % 4;
+        let mut score = 0;
+        if n[opp].wall {
+            score += 4;
+        }
+        if n[f].wall {
+            score -= 6;
+        }
+        if n[f].open {
+            score += 2;
+        }
+        if n[f].enclosed {
+            score += 4;
+        }
+        let key = (score, PREF[f]);
+        if key > best_key {
+            best_key = key;
+            best = f;
+        }
+    }
+    TURNS[best]
+}
+
+/// Facing direction index [N,E,S,W] for a quarter-turns
+/// value (inverse of panel_quarter_turns' TURNS).
+fn panel_facing_dir(quarter_turns: u8) -> usize {
+    match quarter_turns % 4 {
+        0 => 2, // south
+        1 => 3, // west
+        2 => 0, // north
+        _ => 1, // east
+    }
+}
+
 /// The wire world's form of
 /// [`extend_prop_scene_with_terrain`] (D3-A: fine props
 /// always on): fence terrain in a wire map seats as fine
@@ -845,6 +999,24 @@ pub(crate) fn extend_prop_scene_with_wire_terrain(
     scale: mesher::scale::WorldScale,
     props: &crate::frame::PropScene,
 ) -> Result<crate::frame::PropScene, String> {
+    extend_prop_scene_with_wire_terrain_mode(
+        map,
+        wire,
+        textures_dir,
+        scale,
+        props,
+        PanelCutawayMode::from_env(),
+    )
+}
+
+pub(crate) fn extend_prop_scene_with_wire_terrain_mode(
+    map: &mut mesher::chunk::ChunkMap,
+    wire: &crate::wire::WireScene,
+    textures_dir: &Path,
+    scale: mesher::scale::WorldScale,
+    props: &crate::frame::PropScene,
+    panel_cutaway: PanelCutawayMode,
+) -> Result<crate::frame::PropScene, String> {
     use std::collections::{BTreeMap, BTreeSet};
     let Some(ids) = &wire.material_ids else {
         return Ok(props.clone());
@@ -871,7 +1043,8 @@ pub(crate) fn extend_prop_scene_with_wire_terrain(
                         if matches!(mat.model_kind, materials::ModelKind::Fence) {
                             groups.entry(name.clone()).or_default().insert((x, y, level));
                         } else if matches!(mat.model_kind, materials::ModelKind::Standing)
-                            && STANDING_TERRAIN_MODEL_IDS.contains(&name.as_str())
+                            && (STANDING_TERRAIN_MODEL_IDS.contains(&name.as_str())
+                                || PANEL_TERRAIN_MODEL_IDS.contains(&name.as_str()))
                         {
                             standing
                                 .entry(name.clone())
@@ -955,12 +1128,61 @@ pub(crate) fn extend_prop_scene_with_wire_terrain(
                 .map(|(x, y, level)| (x, y, level, Some(grass_block))),
         );
     }
-    // Standing terrain models (the allowlist above): one
+    // Standing terrain models (the allowlists above): one
     // placement per tile, model seated slab-top by the
     // prop stamper like furniture. Paper walls rotate to
     // their run: a tile whose same-material neighbours
     // run N-S (and not E-W) gets a quarter turn, so the
-    // panel is never edge-on to its own wall line.
+    // panel is never edge-on to its own wall line. Panel
+    // ids (B1+B2 + elevator controls) face by
+    // wall-adjacency inference (Joey D2) and follow the
+    // panel cutaway mode when their mounting wall is
+    // stubbed (Joey D6).
+    // Neighbour classification reads the filtered map
+    // (cutaway already applied: a stubbed wall keeps its
+    // marked bottom block, so it still orients the panel)
+    // plus wall_inputs boundary/enclosed sets at the
+    // player's z when derived.
+    let panel_neighbours = |x: i32, y: i32, level: i32| -> [PanelNeighbour; 4] {
+        const DIRS: [(i32, i32); 4] = [(0, -1), (1, 0), (0, 1), (-1, 0)]; // N E S W
+        let base = level * per;
+        let inputs = wire.wall_inputs.as_ref().filter(|wi| {
+            level == wi.player[2] - wire.min_game_z
+        });
+        DIRS.map(|(dx, dy)| {
+            let (nx, ny) = (x + dx, y + dy);
+            let mut n = PanelNeighbour::default();
+            let slab = map.block_at(nx, ny, base);
+            if slab.is_cut_stub() {
+                n.wall = true;
+                n.stub = true;
+            }
+            let mut above_air = true;
+            for b in 1..per {
+                let blk = map.block_at(nx, ny, base + b);
+                if !blk.is_air() {
+                    above_air = false;
+                    if blk.pass == mesher::block::Pass::Opaque {
+                        n.wall = true;
+                    }
+                    if blk.is_cut_stub() {
+                        n.wall = true;
+                        n.stub = true;
+                    }
+                }
+            }
+            n.open = !slab.is_air() && above_air && !n.wall;
+            if let Some(wi) = inputs {
+                if wi.boundary.contains(&[nx, ny]) || wi.opaque.contains(&[nx, ny]) {
+                    n.wall = true;
+                }
+                if wi.enclosed.contains(&[nx, ny]) {
+                    n.enclosed = true;
+                }
+            }
+            n
+        })
+    };
     for (name, tiles) in &standing {
         let is_water = name == "t_water_cube";
         if !is_water && panel_ground.is_none() {
@@ -972,14 +1194,85 @@ pub(crate) fn extend_prop_scene_with_wire_terrain(
             .expect("standing group resolved to a model above");
         let id = next_id;
         next_id += 1;
-        out.models.push((id, model));
+        out.models.push((id, model.clone()));
+        // Lazily allocated cutaway-stub variant (same
+        // model truncated to stub height), shared per
+        // material within the call.
+        let mut stub_id: Option<u32> = None;
         for &(x, y, level) in tiles {
+            let mut furn_id = id;
             let quarter_turns = if name == "t_paper"
                 && (tiles.contains(&(x, y - 1, level)) || tiles.contains(&(x, y + 1, level)))
                 && !tiles.contains(&(x - 1, y, level))
                 && !tiles.contains(&(x + 1, y, level))
             {
                 1
+            } else if is_panel_terrain_id(name) {
+                let n = panel_neighbours(x, y, level);
+                let turns = panel_quarter_turns(n);
+                let mounting = (panel_facing_dir(turns) + 2) % 4;
+                let stubbed = n[mounting].stub
+                    || (!n.iter().any(|d| d.wall) && n.iter().any(|d| d.stub));
+                if stubbed {
+                    match panel_cutaway {
+                        PanelCutawayMode::Full => {}
+                        PanelCutawayMode::Drop => {
+                            // No placement; suppression below
+                            // still airs the coarse column so
+                            // the panel drops with its run.
+                            suppress.push((x, y, level, panel_ground));
+                            continue;
+                        }
+                        PanelCutawayMode::Stub => {
+                            // Stub height: 20 fine voxels above
+                            // the slab (the wall stub is one
+                            // coarse block; the panel stub
+                            // rises half a block past the slab
+                            // top so it reads as a chopped
+                            // panel, not floor). A wall plate
+                            // mounted at y18 (Panel A readers /
+                            // intercom) is essentially ABOVE
+                            // the stub: clipping would leave a
+                            // 2-voxel strip floating on the
+                            // stub top, so it chops away with
+                            // its wall (no placement, coarse
+                            // column still aired below).
+                            // Floor-standing cabinets / pulley /
+                            // elevator truncate to the stub.
+                            const STUB_H: u32 = 20;
+                            let (mw, mh, md) = (
+                                model.size[0],
+                                model.size[1],
+                                model.size[2],
+                            );
+                            let lowest = (0..mh).find(|&yy| {
+                                model.voxels[(yy * md * mw) as usize
+                                    ..((yy + 1) * md * mw) as usize]
+                                    .iter()
+                                    .any(|&v| v != materials::PropModelData::EMPTY)
+                            });
+                            if lowest.map_or(true, |lo| lo + 2 >= STUB_H) {
+                                suppress.push((x, y, level, panel_ground));
+                                continue;
+                            }
+                            furn_id = *stub_id.get_or_insert_with(|| {
+                                let mut stub = model.clone();
+                                // Voxels are y-major, so
+                                // truncating keeps y < 20.
+                                let h = stub.size[1].min(STUB_H);
+                                stub.voxels.truncate(
+                                    (stub.size[0] * h * stub.size[2]) as usize,
+                                );
+                                stub.size[1] = h;
+                                let sid = next_id;
+                                next_id += 1;
+                                out.models.push((sid, stub));
+                                sid
+                            });
+                        }
+                    }
+                }
+                turns
             } else {
                 0
             };
@@ -987,7 +1280,7 @@ pub(crate) fn extend_prop_scene_with_wire_terrain(
                 x,
                 y,
                 level: level as u32,
-                furn_id: id,
+                furn_id,
                 quarter_turns,
             });
             // The water cube keeps its own slab (the band
@@ -1312,15 +1605,20 @@ fn vehicle_quarter_turns(model: &vehicles::VehicleModel) -> u8 {
 /// palette form (first-seen colour order).
 fn prop_model_data(model: &voxelizer::PropModel) -> materials::PropModelData {
     let mut palette: Vec<[u8; 3]> = Vec::new();
+    let mut emissive_palette: Vec<u8> = Vec::new();
     let mut voxels = Vec::with_capacity(model.voxels.len());
-    for v in &model.voxels {
+    for (vi, v) in model.voxels.iter().enumerate() {
         match v {
             Some(c) => {
                 let rgb = [c[0], c[1], c[2]];
-                let idx = match palette.iter().position(|p| *p == rgb) {
+                let code = model.emissive.get(vi).copied().unwrap_or(0);
+                let idx = match palette.iter().enumerate().position(|(i, p)| {
+                    *p == rgb && emissive_palette.get(i).copied().unwrap_or(0) == code
+                }) {
                     Some(i) => i as u16,
                     None => {
                         palette.push(rgb);
+                        emissive_palette.push(code);
                         (palette.len() - 1) as u16
                     }
                 };
@@ -1332,6 +1630,7 @@ fn prop_model_data(model: &voxelizer::PropModel) -> materials::PropModelData {
     materials::PropModelData {
         size: model.size,
         palette,
+        emissive_palette,
         voxels,
     }
 }
@@ -2620,6 +2919,7 @@ pub fn apply_sky_exposure_alpha(
                     if b.is_air()
                         || b.pass == mesher::block::Pass::Transparent
                         || b.is_cut_stub()
+                        || b.emissive_code() != 0
                     {
                         continue;
                     }
@@ -2714,7 +3014,11 @@ pub fn refine_sky_factor_alpha(
             };
             // Cut-stub quads carry their marker in alpha;
             // refining would overwrite it with the factor.
-            if (mesh.colors[verts[0]][3] - mesher::block::CUT_STUB_ALPHA).abs() < 0.01 {
+            let marker_a = mesh.colors[verts[0]][3];
+            if (marker_a - mesher::block::CUT_STUB_ALPHA).abs() < 0.01
+                || (marker_a - mesher::block::EMISSIVE_ALPHA).abs() < 0.01
+                || (marker_a - mesher::block::EMISSIVE_SLOT_ALPHA).abs() < 0.01
+            {
                 continue;
             }
             let f = exposure.factor(sample_tile);
@@ -3180,6 +3484,7 @@ mod tree_top_gate {
         let model = crate::materials::PropModelData {
             size: [2, 4, 2],
             palette: vec![[40, 120, 40]],
+            emissive_palette: Vec::new(),
             voxels: vec![0; 2 * 4 * 2],
         };
         let placement = |x: i32| FurniturePlacement {
@@ -3374,6 +3679,8 @@ mod terrain_fine_gate {
             vehicles: None,
             roof_cuts: std::collections::HashSet::new(),
             roof_cut_player_z: None,
+            outside_present: false,
+            wall_inputs: None,
         };
         let scene = extend_prop_scene_with_wire_terrain(&mut map, &wire, &dir, scale, &empty)
             .expect("wire extend");
@@ -3398,6 +3705,286 @@ mod terrain_fine_gate {
             );
         }
         assert_eq!(map.block_at(15, 5, 2).id, 1006, "wall column untouched");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod panel_orientation_gate {
+    //! B1+B2 prototype gate (2026-12-24, Joey D1/D2/D6):
+    //! card readers + controls seat fine models on the wire
+    //! path and face away from their mounting wall
+    //! (wall-adjacency inference, room-side tiebreak, fixed
+    //! south fallback). Quarter-turn convention (fine
+    //! stamper): model front (+z, south) at turns 0, then
+    //! 1 = west, 2 = north, 3 = east.
+    use super::*;
+    use std::path::PathBuf;
+
+    fn fixture_table(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "engine_panel_orientation_gate_{}_{}",
+            std::process::id(),
+            tag
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("blocks.json"),
+            r#"{"format":"png-layers","tile_size":32,"layer_count":3}"#,
+        )
+        .unwrap();
+        let mats: [(&str, Option<(&str, [usize; 3])>); 8] = [
+            ("t_floor", None),
+            ("t_grass", None),
+            ("t_wall", Some(("standing", [32, 96, 32]))),
+            ("t_card_science", Some(("standing", [32, 48, 32]))),
+            ("t_card_science_security_magenta", Some(("standing", [32, 42, 32]))),
+            ("t_gates_control_brick", Some(("standing", [32, 34, 32]))),
+            ("t_intercom", Some(("standing", [32, 48, 32]))),
+            ("t_elevator_control", Some(("standing", [32, 42, 32]))),
+        ];
+        let mat_json: Vec<String> = mats
+            .iter()
+            .enumerate()
+            .map(|(i, (id, _))| {
+                format!(
+                    r#"{{"id":"{id}","resolved_id":"{id}","resolution":"exact","material_index":{i},"top_layer":0,"side_layer":1,"bottom_layer":2,"height_voxels":1,"transparency":"opaque","cutout":false,"transparent":false,"tint":[255,255,255],"sub_model":null,"multitile":false,"subtile_layers":{{}}}}"#
+                )
+            })
+            .collect();
+        let model_json: Vec<String> = mats
+            .iter()
+            .enumerate()
+            .filter_map(|(i, (_, m))| {
+                m.map(|(kind, [w, h, d])| {
+                    format!(
+                        r#"{{"material_index":{i},"kind":"{kind}","size":[{w},{h},{d}],"palette":[[120,120,120]],"voxels":"{}"}}"#,
+                        // Card reader fixture is a mounted
+                        // plate (Panel A: empty below y18),
+                        // so cutaway stub clipping is
+                        // exercised against the real mount.
+                        if mats[i].0 == "t_card_science" {
+                            let mut v = vec!["ffff"; w * h * d];
+                            for y in 18..h {
+                                for z in 4..10 {
+                                    for x in 1..31 {
+                                        v[(y * d + z) * w + x] = "0000";
+                                    }
+                                }
+                            }
+                            v.concat()
+                        } else {
+                            vec!["0000"; w * h * d].concat()
+                        }
+                    )
+                })
+            })
+            .collect();
+        std::fs::write(
+            dir.join("materials.json"),
+            format!(
+                r#"{{"version":2,"materials":[{}],"macros":[],"models":[{}]}}"#,
+                mat_json.join(","),
+                model_json.join(",")
+            ),
+        )
+        .unwrap();
+        dir
+    }
+
+    const FLOOR: u32 = 1000;
+    const WALL: u32 = 1002;
+    const CARD: u32 = 1003;
+    const CARD_MAGENTA: u32 = 1004;
+    const WINCH: u32 = 1005;
+    const INTERCOM: u32 = 1006;
+    const ELEVATOR: u32 = 1007;
+
+    fn block(id: u32) -> mesher::block::Block {
+        mesher::block::Block {
+            id,
+            ..mesher::block::block_for_tile(mesher::block::TILE_GROUND)
+        }
+    }
+
+    fn column(map: &mut mesher::chunk::ChunkMap, x: i32, y: i32, id: u32) {
+        for bz in 0..3 {
+            map.set_global_block(x, y, bz, block(id));
+        }
+    }
+
+    fn stub_wall(map: &mut mesher::chunk::ChunkMap, x: i32, y: i32) {
+        let mut stub = block(WALL);
+        stub.color[3] = mesher::block::CUT_STUB_ALPHA;
+        map.set_global_block(x, y, 0, stub);
+        map.set_global_block(x, y, 1, mesher::block::Block::AIR);
+        map.set_global_block(x, y, 2, mesher::block::Block::AIR);
+    }
+
+    fn build_map() -> mesher::chunk::ChunkMap {
+        let scale = mesher::scale::WorldScale::default();
+        let mut map = mesher::chunk::ChunkMap::new(scale);
+        for cx in 0..3 {
+            for cy in 0..2 {
+                map.add_chunk([cx, cy], 1);
+            }
+        }
+        for x in 0..28 {
+            for y in 0..16 {
+                map.set_global_block(x, y, 0, block(FLOOR));
+            }
+        }
+        // Four wall orientations (reader, wall): face away.
+        column(&mut map, 2, 2, CARD);
+        column(&mut map, 2, 1, WALL); // wall N -> face S (0)
+        column(&mut map, 6, 2, CARD_MAGENTA);
+        column(&mut map, 6, 3, WALL); // wall S -> face N (2)
+        column(&mut map, 10, 2, WINCH);
+        column(&mut map, 9, 2, WALL); // wall W -> face E (3)
+        column(&mut map, 14, 2, INTERCOM);
+        column(&mut map, 15, 2, WALL); // wall E -> face W (1)
+        // Corner: walls N+E -> face S (deterministic tiebreak).
+        column(&mut map, 18, 2, CARD);
+        column(&mut map, 18, 1, WALL);
+        column(&mut map, 19, 2, WALL);
+        // Freestanding: fixed south fallback.
+        column(&mut map, 22, 2, CARD);
+        // Corridor: walls N+S -> face E along the corridor.
+        column(&mut map, 25, 2, CARD);
+        column(&mut map, 25, 1, WALL);
+        column(&mut map, 25, 3, WALL);
+        // Elevator control joins panel inference: wall S -> N.
+        column(&mut map, 2, 6, ELEVATOR);
+        column(&mut map, 2, 7, WALL);
+        // Cutaway: reader whose mounting wall (N) is stubbed.
+        column(&mut map, 6, 6, CARD);
+        stub_wall(&mut map, 6, 5);
+        // Wall control: never seats.
+        column(&mut map, 10, 6, WALL);
+        map
+    }
+
+    fn wire() -> crate::wire::WireScene {
+        let scale = mesher::scale::WorldScale::default();
+        let names = [
+            "t_floor",
+            "t_grass",
+            "t_wall",
+            "t_card_science",
+            "t_card_science_security_magenta",
+            "t_gates_control_brick",
+            "t_intercom",
+            "t_elevator_control",
+        ];
+        crate::wire::WireScene {
+            map: std::sync::Arc::new(mesher::chunk::ChunkMap::new(scale)),
+            min_game_z: 0,
+            props: None,
+            environment: None,
+            lighting: None,
+            material_ids: Some(
+                names
+                    .iter()
+                    .enumerate()
+                    .map(|(i, n)| (1000 + i as u32, n.to_string()))
+                    .collect(),
+            ),
+            entities: Vec::new(),
+            trees: None,
+            tree_roof_ids: std::collections::HashSet::new(),
+            shrubs: None,
+            stairs: None,
+            vehicles: None,
+            roof_cuts: std::collections::HashSet::new(),
+            roof_cut_player_z: None,
+            outside_present: false,
+            wall_inputs: None,
+        }
+    }
+
+    #[test]
+    fn panels_seat_and_face_away_from_mounting_wall() {
+        let dir = fixture_table("orient");
+        let scale = mesher::scale::WorldScale::default();
+        let empty = crate::frame::PropScene {
+            models: Vec::new(),
+            placements: Vec::new(),
+        };
+        let mut map = build_map();
+        let scene = extend_prop_scene_with_wire_terrain(&mut map, &wire(), &dir, scale, &empty)
+            .expect("wire extend");
+        let turns_at = |x: i32, y: i32| {
+            scene
+                .placements
+                .iter()
+                .find(|p| p.x == x && p.y == y)
+                .map(|p| p.quarter_turns)
+        };
+        assert_eq!(turns_at(2, 2), Some(0), "wall N: reader faces south");
+        assert_eq!(turns_at(6, 2), Some(2), "wall S: reader faces north");
+        assert_eq!(turns_at(10, 2), Some(3), "wall W: winch faces east");
+        assert_eq!(turns_at(14, 2), Some(1), "wall E: intercom faces west");
+        assert_eq!(turns_at(18, 2), Some(0), "corner N+E: faces south");
+        assert_eq!(turns_at(22, 2), Some(0), "freestanding: fixed south");
+        assert_eq!(turns_at(25, 2), Some(3), "corridor N+S walls: faces east");
+        assert_eq!(turns_at(2, 6), Some(2), "elevator panel inference");
+        assert_eq!(turns_at(10, 6), None, "ordinary wall keeps coarse fill");
+        // Suppression: reader slab dressed as floor, fill aired.
+        assert_eq!(map.block_at(2, 2, 0).id, FLOOR, "reader slab is floor");
+        assert!(map.block_at(2, 2, 1).is_air(), "reader fill aired");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn panel_cutaway_modes_stub_full_drop() {
+        let dir = fixture_table("cutaway");
+        let scale = mesher::scale::WorldScale::default();
+        let empty = crate::frame::PropScene {
+            models: Vec::new(),
+            placements: Vec::new(),
+        };
+        // Reader at (6,6), mounting wall stubbed at (6,5).
+        // Panel A plate mounts at y18, stub clips at y20:
+        // the plate is essentially above the stub, so Stub
+        // chops it away entirely (no 2-voxel strip floating
+        // on the stub top). Floor-standing cabinets still
+        // truncate under Stub (their base is below y20).
+        for (mode, want_placement, want_max_h) in [
+            (PanelCutawayMode::Stub, false, None),
+            (PanelCutawayMode::Full, true, Some(48u32)),
+            (PanelCutawayMode::Drop, false, None),
+        ] {
+            let mut map = build_map();
+            let scene = extend_prop_scene_with_wire_terrain_mode(
+                &mut map,
+                &wire(),
+                &dir,
+                scale,
+                &empty,
+                mode,
+            )
+            .expect("wire extend");
+            let p = scene.placements.iter().find(|p| p.x == 6 && p.y == 6);
+            assert_eq!(p.is_some(), want_placement, "{mode:?}: placement presence");
+            if let (Some(p), Some(max_h)) = (p, want_max_h) {
+                let model = scene
+                    .models
+                    .iter()
+                    .find(|(id, _)| *id == p.furn_id)
+                    .map(|(_, m)| m)
+                    .expect("placement model");
+                assert!(
+                    model.size[1] <= max_h,
+                    "{mode:?}: model height {} > {max_h}",
+                    model.size[1]
+                );
+                assert_eq!(p.quarter_turns, 0, "{mode:?}: stub wall still orients");
+            }
+            // Every mode: no coarse reader column remains.
+            assert_eq!(map.block_at(6, 6, 0).id, FLOOR, "{mode:?}: slab floor");
+            assert!(map.block_at(6, 6, 1).is_air(), "{mode:?}: fill aired");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

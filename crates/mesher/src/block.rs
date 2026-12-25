@@ -67,6 +67,22 @@ pub const WATER_ALPHA: f32 = 0.35;
 /// stamping must skip these blocks or the marker is lost.
 pub const CUT_STUB_ALPHA: f32 = 0.55;
 
+/// Card-reader emissive markers (Joey 2026-12-25, B
+/// medium glow + true emissive): an opaque block whose
+/// colour alpha is exactly one of these is a powered
+/// badge-window (1.75) or slot-light (1.85) cell of a
+/// card-reader model. Both renderers add an emissive
+/// term (albedo x strength, ignoring tile light) so
+/// readers pop in dark labs; no halo/bloom. Same
+/// alpha-marker shape as `WATER_ALPHA`; sky-exposure
+/// alpha stamping must skip these blocks or the marker
+/// is lost. Raster shader tests ranges (0.70, 0.80) and
+/// (0.80, 0.90); keep in sync.
+// >1 so the sky-factor alpha (0..=1, stamped on plain
+// cells) can never collide with the marker.
+pub const EMISSIVE_ALPHA: f32 = 1.75;
+pub const EMISSIVE_SLOT_ALPHA: f32 = 1.85;
+
 impl Block {
     pub const AIR: Block = Block {
         id: AIR_ID,
@@ -83,6 +99,20 @@ impl Block {
     /// [`WATER_ALPHA`]).
     pub fn is_cut_stub(self) -> bool {
         self.pass == Pass::Opaque && (self.color[3] - CUT_STUB_ALPHA).abs() < 0.01
+    }
+
+    /// Emissive code: 0 none, 1 badge window, 2 slot
+    /// light (see [`EMISSIVE_ALPHA`]).
+    pub fn emissive_code(self) -> u8 {
+        if self.pass != Pass::Opaque {
+            0
+        } else if (self.color[3] - EMISSIVE_ALPHA).abs() < 0.01 {
+            1
+        } else if (self.color[3] - EMISSIVE_SLOT_ALPHA).abs() < 0.01 {
+            2
+        } else {
+            0
+        }
     }
 
     pub fn is_water_surface(self) -> bool {

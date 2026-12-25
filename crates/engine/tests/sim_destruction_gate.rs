@@ -114,6 +114,7 @@ fn t4_fine_prop_volume_dies_with_the_furniture() {
     let model = PropModelData {
         size: [16, 12, 16],
         palette: vec![[150, 110, 70]],
+        emissive_palette: Vec::new(),
         voxels: vec![0u16; 16 * 12 * 16],
     };
     let colors = PropColorSet::from_models([&model].into_iter());

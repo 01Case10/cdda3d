@@ -1078,8 +1078,13 @@ fn shade(ro: vec3<f32>, rd: vec3<f32>, h: Hit) -> vec3<f32> {
         let lum = dot(albedo, vec3<f32>(0.299, 0.587, 0.114));
         albedo = mix(albedo, vec3<f32>(lum, lum, lum), 0.6);
     }
+    if (e.flags & 512u) != 0u {
+        // Card-reader slot light: stronger emissive.
+        return albedo * 2.2;
+    }
     if (e.flags & 4u) != 0u {
         // Emissive: unlit, feeds the Phase 2b bloom pass downstream.
+        // Card-reader badge window (B medium x1.6, Joey 2026-12-25).
         return albedo * 1.6;
     }
     let n = fine_light_normal(h);

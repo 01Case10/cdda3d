@@ -309,7 +309,17 @@ impl ModelCells for PropModelCells<'_> {
     }
 
     fn cell(&self, x: u32, y: u32, z: u32) -> Option<Block> {
-        self.model.get(x, y, z).map(|rgb| (self.block_for)(rgb))
+        self.model.get(x, y, z).map(|rgb| {
+            let mut block = (self.block_for)(rgb);
+            // Card-reader emissive: stamp the alpha marker
+            // both renderers key on (window vs slot).
+            match self.model.emissive_code_at(x, y, z) {
+                1 => block.color[3] = mesher::block::EMISSIVE_ALPHA,
+                2 => block.color[3] = mesher::block::EMISSIVE_SLOT_ALPHA,
+                _ => {}
+            }
+            block
+        })
     }
 }
 
@@ -907,6 +917,7 @@ pub fn stamp_terrain<'m>(
                             let mut c = PropModelData {
                                 size: model.size,
                                 palette: model.palette.clone(),
+                                emissive_palette: Vec::new(),
                                 voxels: vec![PropModelData::EMPTY; model.voxels.len()],
                             };
                             for (bit, turns) in [(1u8, 0u8), (2, 1), (4, 2), (8, 3)] {

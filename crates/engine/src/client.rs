@@ -69,7 +69,7 @@ use proto::{
     VideoStateT,
 };
 
-use crate::capture::{CaptureArgs, CaptureError};
+use crate::capture::{CaptureArgs, CaptureError, RendererKind};
 use crate::wire::{apply_delta_to_snapshot, WireScene};
 
 fn now_ms(start: Instant) -> u64 {
@@ -338,6 +338,7 @@ impl LiveWorld {
         args.wire = Some(wire);
         args.out = out.to_path_buf();
         args.size = size;
+        args.renderer = caps.renderer;
         args.textures = caps.textures.clone();
         if let Some(d) = caps.distance {
             args.distance = d;
@@ -544,6 +545,9 @@ pub struct ConnectCaptures {
     /// `Some(mode)` forces that mode for the capture only.
     /// Live play has no toggle (D7).
     pub background: Option<lighting::BackgroundMode>,
+    /// Capture renderer (card-reader emissive parity
+    /// captures, 2026-12-25); default raster, as before.
+    pub renderer: RendererKind,
 }
 
 impl Default for ConnectCaptures {
@@ -557,6 +561,7 @@ impl Default for ConnectCaptures {
             yaw_deg: None,
             pitch_deg: None,
             background: None,
+            renderer: RendererKind::Raster,
         }
     }
 }

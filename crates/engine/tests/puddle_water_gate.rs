@@ -44,6 +44,7 @@ fn slab_model(h: u32, rgb: [u8; 3]) -> PropModelData {
     PropModelData {
         size: [32, h, 32],
         palette: vec![rgb],
+        emissive_palette: Vec::new(),
         voxels: vec![0; (32 * h * 32) as usize],
     }
 }

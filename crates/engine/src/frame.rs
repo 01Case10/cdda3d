@@ -1038,6 +1038,7 @@ fn fixture_prop_model(
     crate::materials::PropModelData {
         size,
         palette,
+        emissive_palette: Vec::new(),
         voxels,
     }
 }

@@ -409,6 +409,11 @@ fn closest_hit(
         let lum = dot(albedo, vec3<f32>(0.299, 0.587, 0.114));
         albedo = mix(albedo, vec3<f32>(lum), 0.6);
     }
+    if ((face.data.z & 512u) != 0u) {
+        incoming.color = vec4<f32>(albedo * 2.2, face.color.a);
+        incoming.depth = hit_t;
+        return;
+    }
     if ((face.data.z & 4u) != 0u) {
         incoming.color = vec4<f32>(albedo * 1.6, face.color.a);
         incoming.depth = hit_t;

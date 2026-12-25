@@ -446,6 +446,18 @@ fn shade_fragment(input: VsOut, cutout: bool, transparent: bool) -> vec4<f32> {
     // (mesher::block::CUT_STUB_ALPHA) on an up face darkens
     // the cut face so the stub reads as cut wall. Mirrors
     // the RT FLAG_CUT_STUB treatment; factor shared by hand.
+    // Card-reader emissive (Joey 2026-12-25, B medium):
+    // alpha markers (mesher::block::EMISSIVE_ALPHA /
+    // EMISSIVE_SLOT_ALPHA) shade unlit albedo x1.6
+    // (badge window) / x2.2 (slot light), mirroring RT
+    // FLAG_EMISSIVE / FLAG_EMISSIVE_SLOT exactly. No
+    // halo/bloom. Flat fallback colour is bake-dimmed
+    // (palette-capacity path only).
+    if input.color.a > 1.50 && !transparent {
+        let albedo = select(texel.rgb, input.color.rgb, flat);
+        let strength = select(1.6, 2.2, input.color.a > 1.80);
+        return vec4<f32>(albedo * strength, 1.0);
+    }
     let cut_stub = select(1.0, 0.6,
         input.color.a > 0.50 && input.color.a < 0.60 && n.y > 0.5);
     if input.color.a > 0.30 && input.color.a < 0.40 && n.y > 0.5 {

@@ -390,14 +390,19 @@ fn encode_prop_model(
 ) -> Option<serde_json::Value> {
     use std::collections::HashMap;
     let mut palette: Vec<[u8; 3]> = Vec::new();
-    let mut index_of: HashMap<[u8; 3], u16> = HashMap::new();
+    // Palette key includes the emissive code: the same
+    // RGB glowing and plain are distinct palette entries,
+    // so per-voxel emissive survives palette encoding.
+    let mut emissive_palette: Vec<u8> = Vec::new();
+    let mut index_of: HashMap<([u8; 3], u8), u16> = HashMap::new();
     let mut hex = String::with_capacity(model.voxels.len() * 4);
-    for v in &model.voxels {
+    for (vi, v) in model.voxels.iter().enumerate() {
         let idx = match v {
             None => u16::MAX,
             Some(px) => {
                 let rgb = [px[0], px[1], px[2]];
-                match index_of.get(&rgb) {
+                let code = model.emissive.get(vi).copied().unwrap_or(0);
+                match index_of.get(&(rgb, code)) {
                     Some(&i) => i,
                     None => {
                         if palette.len() >= u16::MAX as usize {
@@ -405,7 +410,8 @@ fn encode_prop_model(
                         }
                         let i = palette.len() as u16;
                         palette.push(rgb);
-                        index_of.insert(rgb, i);
+                        emissive_palette.push(code);
+                        index_of.insert((rgb, code), i);
                         i
                     }
                 }
@@ -434,6 +440,12 @@ fn encode_prop_model(
     // no treatment.
     if let Some(surface) = surface {
         entry["surface"] = serde_json::json!(surface.as_str());
+    }
+    // Per-voxel emissive (card readers): parallel to
+    // `palette`, omitted when all zero so plain models
+    // encode byte-identically to before.
+    if emissive_palette.iter().any(|&c| c != 0) {
+        entry["emissive_palette"] = serde_json::json!(emissive_palette);
     }
     Some(entry)
 }
@@ -915,7 +927,12 @@ pub fn run(ts: &Tileset, cfg: &VoxelizerConfig, out_dir: &Path) -> Result<RunRep
                         // ground: the builder needs the
                         // underlay sprite as well as the
                         // FG. Other terrain reads FG alone.
-                        let underlay = if id.starts_with("t_puddle") {
+                        // Card readers (B1): bg is the reader
+                        // housing, fg only the zone emblem —
+                        // the panel builder composites them.
+                        let underlay = if id.starts_with("t_puddle")
+                            || id.starts_with("t_card_")
+                        {
                             entry
                                 .bg
                                 .as_ref()

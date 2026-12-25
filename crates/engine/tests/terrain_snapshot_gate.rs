@@ -41,6 +41,7 @@ fn slab_model(h: u32, rgb: [u8; 3]) -> PropModelData {
     PropModelData {
         size: [32, h, 32],
         palette: vec![rgb],
+        emissive_palette: Vec::new(),
         voxels: vec![0; (32 * h * 32) as usize],
     }
 }
@@ -49,6 +50,7 @@ fn tree_model() -> PropModelData {
     let mut m = PropModelData {
         size: [32, 40, 32],
         palette: vec![[90, 60, 30], [40, 160, 40]],
+        emissive_palette: Vec::new(),
         voxels: vec![PropModelData::EMPTY; 32 * 40 * 32],
     };
     let set = |m: &mut PropModelData, x: u32, y: u32, z: u32, v: u16| {
@@ -71,6 +73,7 @@ fn fence_model() -> PropModelData {
     let mut m = PropModelData {
         size: [32, 28, 32],
         palette: vec![[180, 180, 180]],
+        emissive_palette: Vec::new(),
         voxels: vec![PropModelData::EMPTY; 32 * 28 * 32],
     };
     for y in 0..28 {
@@ -88,6 +91,7 @@ fn wall_model() -> PropModelData {
     let mut m = PropModelData {
         size: [32, 96, 32],
         palette: vec![[200, 200, 200]],
+        emissive_palette: Vec::new(),
         voxels: vec![PropModelData::EMPTY; 32 * 96 * 32],
     };
     m.voxels[0] = 0; // (0, 0, 0)
@@ -318,6 +322,7 @@ fn furniture_seats_on_measured_ground_top() {
     let mut furn = PropModelData {
         size: [32, 4, 32],
         palette: vec![[90, 60, 30]],
+        emissive_palette: Vec::new(),
         voxels: vec![PropModelData::EMPTY; 32 * 4 * 32],
     };
     furn.voxels[(0 * 32 + 5) * 32 + 5] = 0;
@@ -351,6 +356,7 @@ fn oversize_terrain_model_fails_before_any_stamp() {
     let wide = PropModelData {
         size: [33, 10, 32],
         palette: vec![[10, 200, 10]],
+        emissive_palette: Vec::new(),
         voxels: vec![0; 33 * 10 * 32],
     };
     let resolve = |id: &str| match id {
