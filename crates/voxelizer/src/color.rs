@@ -9,6 +9,62 @@
 //! tracks perceived color difference far better than sRGB distance, so
 //! "nearest palette centroid" is meaningful.
 
+/// Scale one colour's HSV (hexcone) saturation by `scale`,
+/// preserving hue and value exactly (Mockup C, Joey 2026-12-25:
+/// coloured walls at saturation x0.35). Desaturation is a mix
+/// toward the grey at the same value, which a multiplicative
+/// tint cannot express — hence a real HSV round trip.
+pub fn scale_saturation_hsv(rgb: [u8; 3], scale: f32) -> [u8; 3] {
+    let (r, g, b) = (
+        rgb[0] as f32 / 255.0,
+        rgb[1] as f32 / 255.0,
+        rgb[2] as f32 / 255.0,
+    );
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let d = max - min;
+    if d == 0.0 || max == 0.0 {
+        return rgb;
+    }
+    let h = if max == r {
+        ((g - b) / d).rem_euclid(6.0)
+    } else if max == g {
+        (b - r) / d + 2.0
+    } else {
+        (r - g) / d + 4.0
+    };
+    let s = (d / max) * scale;
+    let c = max * s;
+    let x = c * (1.0 - (h % 2.0 - 1.0).abs());
+    let m = max - c;
+    let (r1, g1, b1) = match h as u32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    [
+        ((r1 + m) * 255.0).round().clamp(0.0, 255.0) as u8,
+        ((g1 + m) * 255.0).round().clamp(0.0, 255.0) as u8,
+        ((b1 + m) * 255.0).round().clamp(0.0, 255.0) as u8,
+    ]
+}
+
+/// [`scale_saturation_hsv`] over every pixel of an image; alpha
+/// is untouched.
+pub fn scale_image_saturation(img: &image::RgbaImage, scale: f32) -> image::RgbaImage {
+    let mut out = img.clone();
+    for p in out.pixels_mut() {
+        let rgb = scale_saturation_hsv([p[0], p[1], p[2]], scale);
+        p[0] = rgb[0];
+        p[1] = rgb[1];
+        p[2] = rgb[2];
+    }
+    out
+}
+
 /// sRGB electro-optical transfer function: one channel, 0..=1 -> linear.
 pub fn srgb_to_linear(c: f32) -> f32 {
     if c <= 0.04045 {

@@ -575,13 +575,25 @@ pub fn run(ts: &Tileset, cfg: &VoxelizerConfig, out_dir: &Path) -> Result<RunRep
         }
         let entry = res.entry.unwrap().clone();
         let wall_like = is_wall_like(id, &entry);
-        let sprite = composite_entry(ts, &entry);
+        // Coloured-wall family (Mockup C): scale sprite
+        // saturation x0.35 before ANY baking from it — layers,
+        // wall cap, subtile variants, prop-model palette — so
+        // every surface of the material agrees. Non-family ids
+        // pass through untouched.
+        let sat_scale = coloured_wall_saturation_scale(id);
+        let recolour = |img: RgbaImage| -> RgbaImage {
+            match sat_scale {
+                Some(s) => scale_image_saturation(&img, s),
+                None => img,
+            }
+        };
+        let sprite = composite_entry(ts, &entry).map(&recolour);
         // Faces come from the face image (see-through
         // wall-like fg alone, everything else the composite);
         // `sprite` stays the composite for colour sampling
         // (palettes, macros, shores), where the bg is real
         // content.
-        let face = face_entry_image(ts, &entry, wall_like);
+        let face = face_entry_image(ts, &entry, wall_like).map(&recolour);
         let (sprite_top, alpha) = match &face {
             Some(img) => {
                 let t = make_top_face(img, ts, &entry, tile);
@@ -620,7 +632,10 @@ pub fn run(ts: &Tileset, cfg: &VoxelizerConfig, out_dir: &Path) -> Result<RunRep
         // top by the shore rule — render as its own separate
         // puddle. The alpha flags follow the face actually used.
         let (top_img, alpha) = if wall_like && !is_furniture && tile == TEXTURE_SIZE {
-            let family = family_sprites(ts, &entry);
+            let family: Vec<RgbaImage> = family_sprites(ts, &entry)
+                .into_iter()
+                .map(&recolour)
+                .collect();
             if family.is_empty() {
                 (sprite_top.clone(), alpha)
             } else {
@@ -636,7 +651,9 @@ pub fn run(ts: &Tileset, cfg: &VoxelizerConfig, out_dir: &Path) -> Result<RunRep
             }
         } else if entry.multitile && !wall_like && !is_furniture {
             match entry.additional_tiles.get("center").and_then(|sub| {
-                face_entry_image(ts, sub, wall_like).map(|img| make_top_face(&img, ts, sub, tile))
+                face_entry_image(ts, sub, wall_like)
+                    .map(&recolour)
+                    .map(|img| make_top_face(&img, ts, sub, tile))
             }) {
                 Some(t) => {
                     let a = analyze_alpha(&t);
@@ -691,6 +708,7 @@ pub fn run(ts: &Tileset, cfg: &VoxelizerConfig, out_dir: &Path) -> Result<RunRep
                         for variant in fg.variants() {
                             if let Some(img) =
                                 face_entry_image_fg(ts, sub, wall_like, Some(&variant))
+                                    .map(&recolour)
                             {
                                 let t = make_top_face(&img, ts, sub, tile);
                                 variant_layers.push(push_layer(&mut layers, t));
@@ -698,7 +716,9 @@ pub fn run(ts: &Tileset, cfg: &VoxelizerConfig, out_dir: &Path) -> Result<RunRep
                         }
                     }
                     None => {
-                        if let Some(img) = face_entry_image(ts, sub, wall_like) {
+                        if let Some(img) =
+                            face_entry_image(ts, sub, wall_like).map(&recolour)
+                        {
                             let t = make_top_face(&img, ts, sub, tile);
                             variant_layers.push(push_layer(&mut layers, t));
                         }
@@ -888,7 +908,7 @@ pub fn run(ts: &Tileset, cfg: &VoxelizerConfig, out_dir: &Path) -> Result<RunRep
                             .as_ref()
                             .and_then(|r| load_sprite_image(ts, &entry, r))
                     } else {
-                        terrain_fg_image(ts, &entry)
+                        terrain_fg_image(ts, &entry).map(&recolour)
                     };
                         // Puddles (terrain item 2) are an
                         // overlay on their entry's bg
@@ -1266,6 +1286,13 @@ fn build_atlas(ts: &Tileset) -> Result<(RgbaImage, Vec<SpriteUv>), String> {
         if let Some(path) = &g.png_path {
             if let Ok(img) = image::open(path) {
                 let img = img.to_rgba8();
+                // Coloured-wall family sprites desaturate in
+                // the atlas too (Mockup C), so menu/billboard
+                // surfaces agree with the voxel material.
+                let img = match coloured_wall_sprite_saturation_scale(name) {
+                    Some(s) => scale_image_saturation(&img, s),
+                    None => img,
+                };
                 image::imageops::replace(&mut atlas, &img, *px as i64, *py as i64);
             }
         }
