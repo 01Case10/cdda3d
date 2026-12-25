@@ -7880,7 +7880,7 @@ pub fn terrain_model_for(
     if s.contains("tarptent") || s.contains("improvised_shelter") {
         return Some((terrain_tent(sprite), TerrainModelKind::Standing, None));
     }
-    if s.contains("stairs") || s.contains("ladder") || s.starts_with("ramp") {
+    if s.contains("stairs") || s.contains("ladder") {
         return Some((terrain_stairs(sprite, s.contains("down")), TerrainModelKind::Standing, None));
     }
     // "water" objects are not liquid terrain: a water
@@ -7895,12 +7895,26 @@ pub fn terrain_model_for(
         || s.starts_with("pool")
         || s.contains("acid")
         || s.contains("ice");
+    // B10 (terrain fine programme, 2026-12-24): FLAT/ROAD/
+    // LIQUID ground ids the family list missed -- concrete
+    // and thconc floors (concrete_wall / concrete_railing
+    // route wall/fence above, before this check), the
+    // elevator floor tile (exact: elevator_control panels
+    // route above), road/railroad/concrete ramps (sidewalk
+    // ramps already landed here via the sidewalk prefix;
+    // ramps are ground-axis, not stairs), zebra crossing,
+    // mud/mulch/woodchips, lake bed, pontoon/river bridges,
+    // clay variants (clay_ prefix only: claymound is a B6
+    // organic object). utility_light / m_frame are exact
+    // singles: "light"/"frame" tokens would sweep lamps
+    // and door/window frames. contains("floor") subsumes
+    // the old floor-prefix/_floor pair and catches
+    // brownfloor; no standing id contains "floor".
     let ground = liquid
         || s.starts_with("grass")
         || s.starts_with("dirt")
         || s.starts_with("sand")
         || s.starts_with("pavement")
-        || s.starts_with("floor")
         || s.starts_with("soil")
         || s.starts_with("snow")
         || s.starts_with("road")
@@ -7910,13 +7924,13 @@ pub fn terrain_model_for(
         || s.starts_with("rubble")
         || s.starts_with("moss")
         || s.starts_with("puddle")
-        || s.contains("_floor")
+        || s.contains("floor")
         || s.contains("linoleum")
         || s.contains("carpet")
-        || s.starts_with("rock_floor")
         || s == "rock"
         || s.starts_with("slime")
         || s == "clay"
+        || s.starts_with("clay_")
         || s == "ash"
         || s.starts_with("pit")
         || s.contains("_pit")
@@ -7927,7 +7941,20 @@ pub fn terrain_model_for(
         || s.contains("railroad_tie")
         || s.contains("railroad_rubble")
         || s.contains("roof")
-        || s.contains("chasm");
+        || s.contains("chasm")
+        || s.starts_with("concrete")
+        || s.starts_with("thconc")
+        || s == "elevator"
+        || s.contains("ramp")
+        || s.starts_with("zebra")
+        || s.starts_with("mud")
+        || s.starts_with("rubber_mulch")
+        || s.starts_with("woodchips")
+        || s.starts_with("lake_bed")
+        || s.contains("pontoon")
+        || s.starts_with("riverbridge")
+        || s == "utility_light"
+        || s == "m_frame";
     if s.starts_with("puddle") {
         // Terrain item 2 (2026-11-23, Joey's call A):
         // a puddle is a blob ON its bg ground, not a
