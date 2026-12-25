@@ -2032,13 +2032,41 @@ pub struct RtRenderer {
 /// layers, above the WebGPU default `max_texture_array_layers`
 /// of 256, so seating it on a default-limits device panics in
 /// `create_texture` (raster `set_textures` and the RT image
-/// manager alike). 512 covers the city spec with headroom;
-/// lavapipe and the RX 9070 XT both report far larger adapter
-/// limits, so the request is satisfiable on both.
+/// manager alike). That fix sized the cap for the sim city spec
+/// (512); the all-scenarios capture sweep (2026-12-24/25) then
+/// panicked on material-rich *real* bubbles, which seat far more
+/// distinct materials than the sim spec: 659 layers observed.
+/// Every distinct material in the pack contributes exactly 3
+/// unique layers (top/side/bottom, no sharing across the
+/// 12,208-material pack), so 659 layers is ~220 materials; a
+/// denser city bubble seating ~680 materials is plausible, and
+/// the separate macro array's pack-wide worst case is
+/// 2 x 904 = 1,808 layers. 2048 covers all of that (3.1x the
+/// observed bubble) and is also the satisfiable ceiling:
+/// lavapipe reports exactly 2048 (measured 2026-12-25), as do
+/// D3D12/NVIDIA-class adapters, while the RX 9070 XT reports
+/// 8192 under RADV — requesting more would fail device creation
+/// on lavapipe, requesting less re-opens the panic.
+///
+/// The same sweep found the buffer twin: Crazy Party's largest
+/// pass mesh needed a 290,248,000-byte `chunk-vertices` buffer
+/// (5,183,000 vertices x the 56-byte raster vertex), above the
+/// WebGPU-default `max_buffer_size` of 256 MiB that this
+/// function never raised. 512 MiB is 1.85x that observed worst
+/// pass (~9.58M vertices, ~183 per tile over the 132x132x3
+/// bubble vs ~99 observed) and covers `chunk-indices` by the
+/// same cap; lavapipe reports ~2 GiB and the RX 9070 XT far
+/// more, so the request is satisfiable on both. It is a cap,
+/// not an allocation — nothing is reserved until a mesh that
+/// large is actually uploaded. (The 128 MiB
+/// `max_storage_buffer_binding_size` default is a separate,
+/// known contree gap: lavapipe's adapter maximum is itself
+/// 128 MiB, so it cannot be raised here.)
 pub fn rt_device_limits() -> wgpu::Limits {
     let mut limits = wgpu::Limits::default();
     limits.max_storage_buffers_per_shader_stage = 16;
-    limits.max_texture_array_layers = 512;
+    limits.max_texture_array_layers = 2048;
+    limits.max_buffer_size = 512 * 1024 * 1024;
     limits
 }
 
