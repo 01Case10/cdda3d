@@ -865,6 +865,33 @@ const PANEL_TERRAIN_MODEL_IDS: [&str; 30] = [
     "t_intercom",
 ];
 
+/// B5 posts/columns batch (2026-12-25, Joey D1
+/// allowlist): radial posts/columns seat shaped models
+/// with identity on every side; directional members
+/// (buffer stop, signal, crossbucks, pedestals) carry
+/// front+back identity, fixed south facing (no track
+/// inference this batch, flagged). Not panel ids: wall
+/// cutaway Full/Stub/Drop does not apply to them.
+const POST_TERRAIN_MODEL_IDS: [&str; 17] = [
+    "t_radio_tower",
+    "t_column",
+    "t_nl_obelisk_0",
+    "t_support_l",
+    "t_buffer_stop",
+    "t_little_column",
+    "t_bollard",
+    "t_column_halfway",
+    "t_support_s",
+    "t_nl_obelisk_1",
+    "t_nl_obelisk_2",
+    "t_nl_obelisk_3",
+    "t_pedestal_temple",
+    "t_pedestal_wyrm",
+    "t_railroad_crossing_signal",
+    "t_crossbuck_metal",
+    "t_crossbuck_wood",
+];
+
 /// Panel-facing ids: the B1+B2 batch plus the elevator
 /// controls from the first fine lane (their button face
 /// pointed south unconditionally — the unresolved facing
@@ -1044,7 +1071,8 @@ pub(crate) fn extend_prop_scene_with_wire_terrain_mode(
                             groups.entry(name.clone()).or_default().insert((x, y, level));
                         } else if matches!(mat.model_kind, materials::ModelKind::Standing)
                             && (STANDING_TERRAIN_MODEL_IDS.contains(&name.as_str())
-                                || PANEL_TERRAIN_MODEL_IDS.contains(&name.as_str()))
+                                || PANEL_TERRAIN_MODEL_IDS.contains(&name.as_str())
+                                || POST_TERRAIN_MODEL_IDS.contains(&name.as_str()))
                         {
                             standing
                                 .entry(name.clone())
@@ -3992,5 +4020,23 @@ mod panel_orientation_gate {
             assert!(map.block_at(6, 6, 1).is_air(), "{mode:?}: fill aired");
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+
+#[cfg(test)]
+mod b5_posts_gate {
+    use super::*;
+
+    #[test]
+    fn b5_allowlist_seats_and_is_not_panel() {
+        assert_eq!(POST_TERRAIN_MODEL_IDS.len(), 17);
+        for id in POST_TERRAIN_MODEL_IDS {
+            assert!(!is_panel_terrain_id(id), "{id} must not take panel cutaway");
+        }
+        // Neighbour batches stay out.
+        for id in ["t_wall", "t_gutter_downspout", "t_water_pump"] {
+            assert!(!POST_TERRAIN_MODEL_IDS.contains(&id));
+        }
     }
 }
