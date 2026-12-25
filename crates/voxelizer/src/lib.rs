@@ -895,7 +895,12 @@ pub fn run(ts: &Tileset, cfg: &VoxelizerConfig, out_dir: &Path) -> Result<RunRep
                         // ground: the builder needs the
                         // underlay sprite as well as the
                         // FG. Other terrain reads FG alone.
-                        let underlay = if id.starts_with("t_puddle") {
+                        // Card readers (B1): bg is the reader
+                        // housing, fg only the zone emblem —
+                        // the panel builder composites them.
+                        let underlay = if id.starts_with("t_puddle")
+                            || id.starts_with("t_card_")
+                        {
                             entry
                                 .bg
                                 .as_ref()

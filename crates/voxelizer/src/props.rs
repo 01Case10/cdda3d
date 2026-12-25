@@ -7757,6 +7757,82 @@ pub fn terrain_model_for(
     // every terrain id with a sprite gets a model; the
     // per-family batches then refine from the strips.
     let s = &id[2..];
+    // B1+B2 prototype batch (2026-12-24, Joey D1/D2):
+    // card readers + gate/elevator controls + intercom
+    // get shaped panel/cabinet builders, routed by exact
+    // id before the door family route (card readers used
+    // to build as h84 doors from the emblem fg alone).
+    // Card readers composite fg over the bg housing via
+    // `underlay` (export passes it for these ids).
+    match id {
+        "t_card_science"
+        | "t_card_reader_broken"
+        | "t_card_military"
+        | "t_card_science_maintenance_yellow"
+        | "t_card_science_security_magenta"
+        | "t_card_science_maintenance_green"
+        | "t_card_science_security_black"
+        | "t_card_science_maintenance_blue"
+        | "t_card_industrial"
+        | "t_card_science_mutagen_green"
+        | "t_card_science_security_yellow"
+        | "t_card_science_mutagen_cyan"
+        | "t_card_science_transport_1"
+        | "t_card_artisans"
+        | "t_card_fp"
+        | "t_card_robofac"
+        | "t_card_science_medical_red"
+        | "t_card_science_mutagen_pink"
+        | "t_intercom" => {
+            return Some((
+                terrain_wall_panel(sprite, underlay),
+                TerrainModelKind::Standing,
+                None,
+            ))
+        }
+        "t_gates_mech_control" => {
+            return Some((
+                terrain_gate_control(sprite, GateControlKind::Crank),
+                TerrainModelKind::Standing,
+                None,
+            ))
+        }
+        "t_gates_control_brick" | "t_gates_control_concrete" | "t_gates_control_metal" => {
+            return Some((
+                terrain_gate_control(sprite, GateControlKind::Lever),
+                TerrainModelKind::Standing,
+                None,
+            ))
+        }
+        "t_gates_mech_control_lab"
+        | "t_gates_control_concrete_lab"
+        | "t_gates_control_brick_lab"
+        | "t_gates_control_metal_lab" => {
+            return Some((
+                terrain_gate_control(sprite, GateControlKind::Digital),
+                TerrainModelKind::Standing,
+                None,
+            ))
+        }
+        // Robofac elevator controls are byte-identical to
+        // the generic keypad sprite (D5 sheet): same
+        // builder, no invented distinction.
+        "t_elevator_control_robofac_down" | "t_elevator_control_robofac_up" => {
+            return Some((
+                terrain_elevator_panel(sprite),
+                TerrainModelKind::Standing,
+                None,
+            ))
+        }
+        "t_palisade_pulley" => {
+            return Some((
+                terrain_palisade_pulley(sprite),
+                TerrainModelKind::Standing,
+                None,
+            ))
+        }
+        _ => {}
+    }
     if s.contains("fencegate") || s.contains("door") || s.starts_with("card_") {
         if s.contains("fencegate") && !s.contains("privacy") {
             // A gate in a fence line is a fence segment,
@@ -9422,6 +9498,324 @@ fn terrain_paper_wall(sprite: &RgbaImage) -> PropModel {
                     shade(modal, 0.8)
                 };
                 m.set(x as u32, y as u32, z as u32, Some(cc));
+            }
+        }
+    }
+    m
+}
+
+/// Composite an fg sprite over its bg (alpha over), the
+/// way the 2D tile draws. Card-reader identity is split
+/// across layers: bg `t_card` is the housing (slot column
+/// + dark badge window), fg is only the zone emblem in
+/// the window — building from fg alone (the terrain
+/// default) would model a floating emblem.
+fn composite_fg_over_bg(fg: &RgbaImage, bg: &RgbaImage) -> RgbaImage {
+    let mut out = bg.clone();
+    for (x, y, p) in fg.enumerate_pixels() {
+        if x >= out.width() || y >= out.height() {
+            continue;
+        }
+        let a = p[3] as u32;
+        if a == 0 {
+            continue;
+        }
+        let under = *out.get_pixel(x, y);
+        let mix = |f: u8, b: u8| ((f as u32 * a + b as u32 * (255 - a)) / 255) as u8;
+        out.put_pixel(
+            x,
+            y,
+            Rgba([
+                mix(p[0], under[0]),
+                mix(p[1], under[1]),
+                mix(p[2], under[2]),
+                255,
+            ]),
+        );
+    }
+    out
+}
+
+/// Sample a sprite face: model x in [x0..=x1] maps over
+/// sprite columns [sx0..sx1], model y in [0..h] maps over
+/// sprite rows bottom-up [sy1..sy0]. Transparent samples
+/// fall back to `modal`.
+fn panel_face_sample(
+    sprite: &RgbaImage,
+    sx0: i32,
+    sx1: i32,
+    sy0: i32,
+    sy1: i32,
+    x0: i32,
+    x1: i32,
+    h: i32,
+    modal: Rgba<u8>,
+) -> impl Fn(i32, i32) -> Rgba<u8> + '_ {
+    move |x: i32, y: i32| -> Rgba<u8> {
+        let sx = sx0 + ((x - x0) * (sx1 - sx0) / (x1 - x0).max(1)).clamp(0, sx1 - sx0);
+        let sy = sy1 - (y * (sy1 - sy0) / h.max(1)).clamp(0, sy1 - sy0);
+        let p = *sprite.get_pixel(
+            sx.clamp(0, sprite.width() as i32 - 1) as u32,
+            sy.clamp(0, sprite.height() as i32 - 1) as u32,
+        );
+        if p[3] >= 128 {
+            p
+        } else {
+            modal
+        }
+    }
+}
+
+/// A card reader / intercom wall panel (B1+B2 prototype,
+/// 2026-12-24). Sprite study: front-facing wall/doorway
+/// panel filling the tile — grey housing, white header,
+/// slot column left, badge window right carrying the
+/// zone emblem (the identity colour); intercom is the
+/// same housing language with speaker grille + red LED.
+/// The old route was the door builder (h84 frame+panel,
+/// emblem stretched over a door leaf, fg only so the
+/// housing was missing). This build: panel x 2..=29,
+/// z 4..=9 (6 thick, back toward the mounting wall on
+/// the north side; the engine rotates the placement so
+/// the front face points away from that wall), full
+/// band height 64, front face the fg-over-bg composite
+/// sampled whole (slot + emblem read), back face shaded
+/// composite, edges/top modal grey. Solid cross-section.
+fn terrain_wall_panel(fg: &RgbaImage, underlay: Option<&RgbaImage>) -> PropModel {
+    let sprite = match underlay {
+        Some(bg) => composite_fg_over_bg(fg, bg),
+        None => fg.clone(),
+    };
+    let (sw, sh) = (sprite.width() as i32, sprite.height() as i32);
+    let modal = modal_color(sprite.pixels().copied().filter(|p| p[3] >= 128))
+        .unwrap_or(rgb(150, 150, 150));
+    let face = panel_face_sample(&sprite, 0, sw - 1, 0, sh - 1, 2, 29, 64, modal);
+    let mut m = PropModel::new([32, 64, 32]);
+    for y in 0..64i32 {
+        for x in 2..=29i32 {
+            let c = face(x, y);
+            for z in 4..=9i32 {
+                let cc = if z == 9 {
+                    c
+                } else if z == 4 {
+                    // Back of the housing: plain grey panel
+                    // with a centre seam — never the emblem
+                    // mirrored through the tile.
+                    if x == 15 || x == 16 {
+                        shade(modal, 0.62)
+                    } else {
+                        shade(modal, 0.85)
+                    }
+                } else if x == 2 || x == 29 || y == 63 {
+                    shade(modal, 0.9)
+                } else {
+                    shade(modal, 0.75)
+                };
+                m.set(x as u32, y as u32, z as u32, Some(cc));
+            }
+        }
+    }
+    m
+}
+
+/// Gate-control cabinet variants (B2): the sprite family
+/// has exactly three drawings — freestanding winch
+/// cabinet + east crank, wall cabinet + east vertical
+/// lever, sealed digital box + red slot. Bg is the
+/// mounting wall/floor, never part of the object; the
+/// alpha-128 drop shadow east/south is omitted.
+#[derive(Clone, Copy, PartialEq)]
+enum GateControlKind {
+    Crank,
+    Lever,
+    Digital,
+}
+
+fn terrain_gate_control(sprite: &RgbaImage, kind: GateControlKind) -> PropModel {
+    let modal = modal_color(
+        sprite
+            .pixels()
+            .copied()
+            .filter(|p| p[3] >= 128 && (p[0] >= 28 || p[1] >= 28 || p[2] >= 28)),
+    )
+    .unwrap_or(rgb(95, 110, 118));
+    let dark = shade(modal, 0.45);
+    // Cabinet body. Digital is the narrower sealed box.
+    let (x0, x1, h) = match kind {
+        GateControlKind::Digital => (7, 20, 38),
+        _ => (5, 20, 42),
+    };
+    let (z0, z1) = (9, 20);
+    // Front face samples the cabinet region of the sprite
+    // (fg bbox x 5..20, y 3..26; crank/lever/shadow east
+    // of x20 excluded — geometry below rebuilds them).
+    let face = panel_face_sample(sprite, 5, 20, 2, 27, x0, x1, h, modal);
+    let mut m = PropModel::new([32, 48, 32]);
+    for y in 0..h {
+        for x in x0..=x1 {
+            let c = face(x, y);
+            for z in z0..=z1 {
+                let cc = if z == z1 {
+                    c
+                } else if z == z0 {
+                    shade(modal, 0.72)
+                } else if (x == x0 || x == x1) && y == h / 2 {
+                    shade(modal, 0.55) // cabinet door seam on the sides
+                } else if x == x0 || x == x1 || y == h - 1 {
+                    shade(modal, 0.92)
+                } else {
+                    shade(modal, 0.78)
+                };
+                m.set(x as u32, y as u32, z as u32, Some(cc));
+            }
+        }
+    }
+    // Plinth: cabinet stands on a slightly wider foot.
+    for x in (x0 - 1)..=(x1 + 1) {
+        for z in (z0 - 1)..=(z1 + 1) {
+            m.set(x as u32, 0, z as u32, Some(dark));
+            m.set(x as u32, 1, z as u32, Some(shade(modal, 0.6)));
+        }
+    }
+    match kind {
+        GateControlKind::Crank => {
+            // East crank: horizontal shaft out of the
+            // cabinet's east face, arm down, grip along z.
+            for x in 21..=27i32 {
+                for z in 14..=15i32 {
+                    m.set(x as u32, 26, z as u32, Some(dark));
+                    m.set(x as u32, 27, z as u32, Some(dark));
+                }
+            }
+            for y in 16..=27i32 {
+                for z in 14..=15i32 {
+                    m.set(27, y as u32, z as u32, Some(dark));
+                }
+            }
+            for z in 12..=17i32 {
+                m.set(27, 15, z as u32, Some(rgb(60, 48, 38)));
+                m.set(27, 16, z as u32, Some(rgb(60, 48, 38)));
+            }
+        }
+        GateControlKind::Lever => {
+            // East vertical lever: pivot boss on the east
+            // face, rod up, dark knob at the top.
+            for x in 21..=23i32 {
+                for y in 20..=25i32 {
+                    for z in 13..=16i32 {
+                        m.set(x as u32, y as u32, z as u32, Some(dark));
+                    }
+                }
+            }
+            for y in 25..=43i32 {
+                for z in 14..=15i32 {
+                    m.set(23, y as u32, z as u32, Some(shade(modal, 0.55)));
+                    m.set(24, y as u32, z as u32, Some(shade(modal, 0.55)));
+                }
+            }
+            for x in 22..=25i32 {
+                for y in 43..=46i32 {
+                    for z in 13..=16i32 {
+                        m.set(x as u32, y as u32, z as u32, Some(rgb(52, 44, 40)));
+                    }
+                }
+            }
+        }
+        GateControlKind::Digital => {
+            // The vertical red slot is the digital box's
+            // only identity detail: proud of the front
+            // face, saturated, two voxels wide so it reads
+            // at 1x. Recessed dark panel around it.
+            for x in 10..=17i32 {
+                for y in 10..=30i32 {
+                    m.set(x as u32, y as u32, 20, Some(shade(modal, 0.5)));
+                }
+            }
+            for x in 13..=14i32 {
+                for y in 14..=27i32 {
+                    m.set(x as u32, y as u32, 21, Some(rgb(208, 32, 32)));
+                }
+            }
+        }
+    }
+    m
+}
+
+/// Palisade pulley (B2): tall-sprite art (32x64, shared
+/// with t_barndoor) depicting a narrow wooden post with
+/// a round pulley wheel at mid-height and vertical rope
+/// runs, ~1.5 tiles tall. Freestanding in the palisade
+/// line. Post + wheel + ropes rebuilt as geometry;
+/// wood tones sampled from the sprite; east shadow
+/// mass omitted.
+fn terrain_palisade_pulley(sprite: &RgbaImage) -> PropModel {
+    let modal = modal_color(
+        sprite
+            .pixels()
+            .copied()
+            .filter(|p| p[3] >= 128 && p[0] > p[2]),
+    )
+    .unwrap_or(rgb(140, 105, 62));
+    let dark = shade(modal, 0.5);
+    let rope = shade(modal, 1.25);
+    let mut m = PropModel::new([32, 84, 32]);
+    // Post: x 14..=17, z 13..=17, full height, with a
+    // wider foot and a cap.
+    for y in 0..84i32 {
+        for x in 14..=17i32 {
+            for z in 13..=17i32 {
+                let c = if z == 17 {
+                    shade(modal, if x % 2 == 0 { 1.0 } else { 0.88 })
+                } else if z == 13 {
+                    shade(modal, 0.75)
+                } else {
+                    shade(modal, 0.85)
+                };
+                m.set(x as u32, y as u32, z as u32, Some(c));
+            }
+        }
+    }
+    for x in 12..=19i32 {
+        for z in 11..=19i32 {
+            m.set(x as u32, 0, z as u32, Some(dark));
+            m.set(x as u32, 1, z as u32, Some(shade(modal, 0.7)));
+        }
+    }
+    for x in 13..=18i32 {
+        for z in 12..=18i32 {
+            m.set(x as u32, 83, z as u32, Some(dark));
+        }
+    }
+    // Pulley wheel: disc in the x-y plane at z 15..=17,
+    // centre (16, 50), radius 8 — rim, hub, four spokes,
+    // open between spokes so it reads as a wheel.
+    let (cx, cy, r) = (16i32, 50i32, 8i32);
+    for dy in -r..=r {
+        for dx in -r..=r {
+            let d2 = dx * dx + dy * dy;
+            let rim = d2 <= r * r && d2 >= (r - 2) * (r - 2);
+            let hub = d2 <= 4;
+            let spoke = (dx.abs() <= 1 || dy.abs() <= 1 || (dx - dy).abs() <= 1 || (dx + dy).abs() <= 1)
+                && d2 <= r * r;
+            if rim || hub || spoke {
+                for z in 15..=17i32 {
+                    let c = if z == 17 { shade(modal, 0.72) } else { shade(modal, 0.55) };
+                    m.set((cx + dx) as u32, (cy + dy) as u32, z as u32, Some(c));
+                }
+            }
+        }
+    }
+    // Axle boss proud of the wheel front.
+    for x in 15..=17i32 {
+        for y in 49..=51i32 {
+            m.set(x as u32, y as u32, 18, Some(shade(modal, 0.65)));
+        }
+    }
+    // Rope runs tangent to the wheel, down both sides.
+    for y in 6..=50i32 {
+        for x in [8, 9, 23, 24] {
+            for z in 15..=16i32 {
+                m.set(x, y as u32, z as u32, Some(rope));
             }
         }
     }

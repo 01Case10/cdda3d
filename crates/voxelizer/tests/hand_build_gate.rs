@@ -26,7 +26,17 @@ fn model(id: &str) -> props::PropModel {
     let sprite = terrain_fg_image(&ts, entry)
         .or_else(|| composite_entry(&ts, entry))
         .expect("sprite");
-    let (m, kind, _) = props::terrain_model_for(id, &sprite, None).expect("terrain model");
+    // Card readers composite fg emblem over bg housing.
+    let underlay = if id.starts_with("t_card_") {
+        entry
+            .bg
+            .as_ref()
+            .and_then(|r| load_sprite_image(&ts, entry, r))
+    } else {
+        None
+    };
+    let (m, kind, _) =
+        props::terrain_model_for(id, &sprite, underlay.as_ref()).expect("terrain model");
     assert_eq!(kind, props::TerrainModelKind::Standing, "{id}: kind");
     m
 }
@@ -232,4 +242,88 @@ fn water_cube_shape() {
     assert_eq!(m.size[1], 64, "water cube fills its level");
     assert_eq!(x_extent(&m, 32), 32);
     assert_eq!(z_extent(&m, 32), 32);
+}
+
+
+#[test]
+fn card_reader_panel_shape() {
+    // B1: thin wall panel (z extent 6 at mid height),
+    // full band height, identity colour on the front
+    // face. The old door route was h84, z 13..=18 with a
+    // frame, built from the emblem fg alone (no housing).
+    for id in [
+        "t_card_science",
+        "t_card_reader_broken",
+        "t_card_science_security_magenta",
+        "t_card_robofac",
+        "t_intercom",
+    ] {
+        let m = model(id);
+        assert_eq!(m.size[1], 64, "{id}: panel height");
+        assert!(z_extent(&m, 32) <= 8, "{id}: panel depth {}", z_extent(&m, 32));
+        assert!(x_extent(&m, 32) >= 26, "{id}: panel width");
+        assert!(m.get(16, 32, 9).is_some(), "{id}: front face");
+        assert!(m.get(16, 32, 20).is_none(), "{id}: no column south of panel");
+        assert!(m.get(0, 32, 6).is_none() && m.get(31, 32, 6).is_none(), "{id}: margins");
+    }
+    // Zone colour identity: magenta fill on the front
+    // face window (right half), red LED/slot column left.
+    let m = model("t_card_science_security_magenta");
+    let mut magenta = false;
+    for x in 16..=28 {
+        for y in 20..=50 {
+            if let Some(c) = m.get(x, y, 9) {
+                if c[0] > 100 && c[1] < 60 && c[2] > 60 {
+                    magenta = true;
+                }
+            }
+        }
+    }
+    assert!(magenta, "magenta zone fill on front face");
+    // Intercom: red LED survives on the front face.
+    let m = model("t_intercom");
+    assert!(any_red(&m, 14, 29, 40, 63, 9, 9), "intercom red LED on front");
+}
+
+#[test]
+fn gate_control_cabinet_shapes() {
+    // B2: cabinets, not shell boxes (z/x extent 32).
+    // Crank: shaft + arm east of the cabinet.
+    let m = model("t_gates_mech_control");
+    assert!(x_extent(&m, 20) <= 24, "crank cabinet width {}", x_extent(&m, 20));
+    assert!(m.get(27, 20, 14).is_some(), "crank arm east");
+    assert!(m.get(24, 26, 14).is_some(), "crank shaft");
+    assert!(m.get(16, 20, 20).is_some() && m.get(16, 20, 28).is_none(), "cabinet depth");
+    // Lever: rod + knob east, rising above the cabinet.
+    let m = model("t_gates_control_brick");
+    assert!(m.get(23, 40, 14).is_some(), "lever rod");
+    assert!(m.get(23, 44, 14).is_some(), "lever knob");
+    assert!(m.get(27, 20, 14).is_none(), "no crank arm on lever variant");
+    // Digital: red slot proud of the front face, no lever.
+    let m = model("t_gates_mech_control_lab");
+    assert!(any_red(&m, 12, 15, 14, 27, 21, 21), "digital red slot");
+    assert!(m.get(23, 40, 14).is_none(), "no lever on digital variant");
+    assert!(x_extent(&m, 20) <= 16, "digital narrower {}", x_extent(&m, 20));
+    // Robofac elevator = generic keypad panel shape.
+    for id in ["t_elevator_control_robofac_up", "t_elevator_control_robofac_down"] {
+        let m = model(id);
+        assert_eq!(m.size[1], 42, "{id}: keypad height");
+        assert!(z_extent(&m, 25) <= 10, "{id}: keypad depth");
+    }
+}
+
+#[test]
+fn palisade_pulley_shape() {
+    // Tall post + wheel + ropes, not a shell box.
+    let m = model("t_palisade_pulley");
+    assert!(m.size[1] >= 76, "pulley height {:?}", m.size);
+    assert!(m.get(15, 10, 15).is_some(), "post low");
+    assert!(m.get(15, 78, 15).is_some(), "post high");
+    assert!(x_extent(&m, 10) <= 20, "post layer extent {}", x_extent(&m, 10));
+    // Wheel rim at centre height, open quadrant between spokes.
+    assert!(m.get(16, 58, 16).is_some(), "wheel rim top");
+    assert!(m.get(24, 50, 16).is_some(), "wheel rim east");
+    assert!(m.get(20, 54, 16).is_none() || m.get(21, 53, 16).is_none(), "wheel open quadrant");
+    // Rope runs down both sides.
+    assert!(m.get(8, 20, 15).is_some() && m.get(23, 20, 15).is_some(), "ropes");
 }
