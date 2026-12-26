@@ -56,8 +56,8 @@ fn b10_ground_ids_classify_ground() {
 
 #[test]
 fn b10_same_class_family_ids_classify_ground() {
-    // Season variants / sibling floors / railroad ramps (B11
-    // fold-in per plan note) / liquid lake-bed concrete: same
+    // Season variants / sibling floors / liquid lake-bed
+    // concrete: same
     // class as the 27, routed by the same family tokens.
     for id in [
         "t_concrete_season_winter",
@@ -66,8 +66,6 @@ fn b10_same_class_family_ids_classify_ground() {
         "t_clay_season_winter",
         "t_bullettrailer_nw_brownfloor",
         "t_lake_bed_concrete",
-        "t_railroad_ramp_up_low",
-        "t_railroad_ramp_down_high",
         "t_metal_pontoon_dp",
     ] {
         assert_eq!(kind(id), TerrainModelKind::Ground, "{id}: kind");
@@ -85,6 +83,11 @@ fn b10_controls_do_not_move() {
         "t_window_frame",
         "t_machinery_light",
         "t_stairs_up",
+        // B11 (2026-12-26): railroad ramps left the B10
+        // ground class for shaped Standing wedges seated
+        // by allowlist (b11_singles_gate pins the shape).
+        "t_railroad_ramp_up_low",
+        "t_railroad_ramp_down_high",
     ] {
         assert_eq!(kind(id), TerrainModelKind::Standing, "{id}: kind");
     }
