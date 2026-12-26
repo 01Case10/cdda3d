@@ -8888,6 +8888,585 @@ impl TerrainModelKind {
     }
 }
 
+/// B7 shelters/structures (2026-12-26, Joey start):
+/// shaped builders from sprite study
+/// (terrain-b7-shelters-2026-12-26/sprite-study-b7.png).
+/// Front is +z (south) at quarter_turns 0, as panels.
+/// Gutter family: the sprites are top-down roof fittings
+/// (grey sheet + seam; drop = drain plate with outlet
+/// hole) and a tall cream downspout pipe with a shoe —
+/// three different fittings, modelled as such. Identity
+/// on every side (B1/B2 readability lesson).
+
+fn b7_mottle(c: Rgba<u8>, x: u32, y: u32, z: u32, amt: f32) -> Rgba<u8> {
+    b6_shade(c, 1.0 + (hash01(x * 7 + y * 3, z * 5 + y) - 0.5) * amt)
+}
+
+/// Downspout: cream pipe roof-to-ground against the
+/// mounting wall (back, -z), coupling bands, elbow shoe
+/// kicking out front (+z) over a gravel splash pad.
+fn gutter_downspout_model(sprite: &RgbaImage) -> PropModel {
+    let pal = sprite_palette(sprite, 10);
+    let cream = pal
+        .iter()
+        .copied()
+        .find(|c| c[0] > 170 && c[1] > 160)
+        .unwrap_or(rgb(232, 224, 196));
+    let mut m = PropModel::new([32, 64, 32]);
+    // Splash pad gravel.
+    for x in 0..32i32 {
+        for z in 0..32i32 {
+            let (dx, dz) = (x as f32 - 15.5, z as f32 - 17.0);
+            if dx * dx + dz * dz <= 64.0 {
+                let c = b7_mottle(rgb(150, 138, 116), x as u32, 0, z as u32, 0.35);
+                m.set(x as u32, 0, z as u32, Some(c));
+                if dx * dx + dz * dz <= 36.0 {
+                    m.set(x as u32, 1, z as u32, Some(b6_shade(c, 0.92)));
+                }
+            }
+        }
+    }
+    // Pipe: centre walks from the shoe (z=17) back to
+    // the wall (z=7) over the elbow, then straight up.
+    for y in 2..64u32 {
+        let cz = if y < 10 {
+            17.0 - (y - 2) as f32 * 1.25
+        } else {
+            7.0
+        };
+        let band = matches!(y, 20 | 21 | 36 | 37 | 52 | 53);
+        let r = if band { 4.1 } else { 3.6 };
+        for x in 0..32i32 {
+            for z in 0..32i32 {
+                let (dx, dz) = (x as f32 - 15.5, z as f32 - cz);
+                if dx * dx + dz * dz > r * r {
+                    continue;
+                }
+                let mut c = cream;
+                if dz > 1.5 {
+                    c = b6_shade(c, 1.06); // lit front
+                } else if dz < -1.5 {
+                    c = b6_shade(c, 0.78); // wall side
+                }
+                if band {
+                    c = b6_shade(c, 0.82);
+                }
+                m.set(x as u32, y, z as u32, Some(b7_mottle(c, x as u32, y, z as u32, 0.08)));
+            }
+        }
+    }
+    // Shoe mouth: dark opening at the front of the elbow.
+    box_fill(&mut m, 13, 18, 2, 5, 19, 20, rgb(52, 48, 40));
+    // Wall straps tying pipe to the mounting wall.
+    for y in [16u32, 32, 48] {
+        box_fill(&mut m, 14, 17, y, y + 1, 2, 5, rgb(110, 104, 92));
+    }
+    m
+}
+
+/// Rain gutter: low metal trough spanning the tile run
+/// (x axis at turns 0), recessed channel with a centre
+/// seam between raised front/back lips, bracket straps
+/// underneath. A roof fitting, not a box.
+fn gutter_trough_model(sprite: &RgbaImage) -> PropModel {
+    let pal = sprite_palette(sprite, 8);
+    let metal = pal
+        .iter()
+        .copied()
+        .find(|c| (c[0] as i32 - c[2] as i32).abs() < 24 && c[0] > 90)
+        .unwrap_or(rgb(148, 150, 152));
+    let mut m = PropModel::new([32, 8, 32]);
+    for x in 0..32u32 {
+        for z in 5..=26u32 {
+            // Base sheet + channel floor (darker, wet).
+            let floor = if (10..=21).contains(&z) {
+                b6_shade(metal, 0.72)
+            } else {
+                b6_shade(metal, 0.88)
+            };
+            m.set(x, 1, z, Some(b7_mottle(floor, x, 1, z, 0.18)));
+            m.set(x, 2, z, Some(b7_mottle(floor, x, 2, z, 0.18)));
+            if z == 15 || z == 16 {
+                m.set(x, 3, z, Some(b6_shade(metal, 0.55))); // seam
+            }
+            // Sloped inner walls up to the lips.
+            if matches!(z, 8 | 9 | 22 | 23) {
+                m.set(x, 3, z, Some(b7_mottle(b6_shade(metal, 0.95), x, 3, z, 0.15)));
+            }
+            if matches!(z, 5 | 6 | 7 | 24 | 25 | 26) {
+                for y in 3..=5u32 {
+                    let c = if z >= 24 { b6_shade(metal, 1.08) } else { b6_shade(metal, 0.85) };
+                    m.set(x, y, z, Some(b7_mottle(c, x, y, z, 0.15)));
+                }
+            }
+        }
+    }
+    // Bracket straps under the trough.
+    for x in [4u32, 5, 26, 27] {
+        box_fill(&mut m, x, x, 0, 0, 6, 25, rgb(96, 98, 100));
+    }
+    m
+}
+
+/// Gutter drop: drain plate in the gutter run — flat
+/// grey sheet, raised rim, funnel creases stepping down
+/// to the dark outlet hole in the centre.
+fn gutter_drop_model(sprite: &RgbaImage) -> PropModel {
+    let pal = sprite_palette(sprite, 8);
+    let metal = pal
+        .iter()
+        .copied()
+        .find(|c| (c[0] as i32 - c[2] as i32).abs() < 24 && c[0] > 90)
+        .unwrap_or(rgb(150, 152, 154));
+    let mut m = PropModel::new([32, 8, 32]);
+    for x in 2..=29u32 {
+        for z in 2..=29u32 {
+            let edge = x <= 4 || x >= 27 || z <= 4 || z >= 27;
+            let mut c = b7_mottle(metal, x, 2, z, 0.18);
+            // Diagonal funnel creases (sprite X).
+            if (x as i32 - z as i32).abs() <= 1 || (x as i32 + z as i32 - 31).abs() <= 1 {
+                c = b6_shade(c, 0.68);
+            }
+            m.set(x, 0, z, Some(b6_shade(c, 0.85)));
+            m.set(x, 1, z, Some(c));
+            m.set(x, 2, z, Some(c));
+            if edge {
+                for y in 3..=5u32 {
+                    m.set(x, y, z, Some(b7_mottle(b6_shade(metal, 1.05), x, y, z, 0.15)));
+                }
+            }
+        }
+    }
+    // Funnel steps down to the outlet hole.
+    for (inset, y) in [(8u32, 3u32), (10, 3)] {
+        for x in inset..=(31 - inset) {
+            for z in inset..=(31 - inset) {
+                if x == inset || x == 31 - inset || z == inset || z == 31 - inset {
+                    m.set(x, y, z, Some(b6_shade(metal, 0.8)));
+                }
+            }
+        }
+    }
+    box_fill(&mut m, 12, 19, 2, 2, 12, 19, rgb(26, 26, 28)); // outlet hole
+    box_fill(&mut m, 13, 18, 3, 3, 13, 18, rgb(40, 40, 44));
+    m
+}
+
+/// Rebar wall cage: two rod rows (front/back) tied
+/// together — the early stages of a reinforced concrete
+/// wall with the concrete missing. Open lattice.
+fn reb_cage_model(sprite: &RgbaImage) -> PropModel {
+    let pal = sprite_palette(sprite, 10);
+    let steel = pal
+        .iter()
+        .copied()
+        .find(|c| (c[0] as i32 - c[2] as i32).abs() < 30 && c[0] > 70 && c[0] < 180)
+        .unwrap_or(rgb(112, 114, 118));
+    let rust = rgb(122, 84, 58);
+    let mut m = PropModel::new([32, 48, 32]);
+    let rod = |m: &mut PropModel, x0: u32, x1: u32, y0: u32, y1: u32, z0: u32, z1: u32, seed: u32| {
+        let c = if hash01(seed, 7) < 0.3 { rust } else { steel };
+        box_fill(m, x0, x1, y0, y1, z0, z1, c);
+    };
+    for (i, x) in [3u32, 9, 15, 21, 27].into_iter().enumerate() {
+        rod(&mut m, x, x + 1, 0, 47, 8, 9, i as u32);
+        rod(&mut m, x, x + 1, 0, 47, 23, 24, i as u32 + 20);
+    }
+    for (i, y) in [4u32, 12, 20, 28, 36, 44].into_iter().enumerate() {
+        rod(&mut m, 2, 29, y, y + 1, 8, 9, i as u32 + 40);
+        rod(&mut m, 2, 29, y, y + 1, 23, 24, i as u32 + 60);
+        // Cross ties between the rows.
+        for x in [3u32, 15, 27] {
+            rod(&mut m, x, x + 1, y, y, 10, 22, i as u32 + 80);
+        }
+    }
+    m
+}
+
+/// Rebar roof cage: lattice mat overhead on support
+/// posts, open underneath (SUPPORTS_ROOF floor/roof
+/// formwork). `small` = lower, finer grid.
+fn ov_reb_cage_model(sprite: &RgbaImage, small: bool) -> PropModel {
+    let pal = sprite_palette(sprite, 12);
+    let steel = pal
+        .iter()
+        .copied()
+        .find(|c| c[2] >= c[0] && c[0] > 60 && c[0] < 170)
+        .unwrap_or(rgb(104, 112, 124));
+    let form = pal
+        .iter()
+        .copied()
+        .find(|c| c[0] > c[2] + 30 && c[0] > 80)
+        .unwrap_or(rgb(128, 92, 60));
+    let (h, mat_y, step) = if small { (32u32, 26u32, 5u32) } else { (44, 38, 7) };
+    let mut m = PropModel::new([32, h, 32]);
+    // Support posts.
+    for (x, z) in [(4u32, 4u32), (26, 4), (4, 26), (26, 26), (15, 4), (15, 26)] {
+        box_fill(&mut m, x, x + 1, 0, mat_y - 1, z, z + 1, steel);
+    }
+    // Wood formwork strips under the mat.
+    let mut z = 3u32;
+    while z <= 28 {
+        box_fill(&mut m, 2, 29, mat_y, mat_y, z, z + 1, form);
+        z += step;
+    }
+    // Lattice mat: bars both directions, two layers.
+    let mut p = 3u32;
+    while p <= 28 {
+        box_fill(&mut m, 2, 29, mat_y + 1, mat_y + 2, p, p + 1, steel);
+        box_fill(&mut m, p, p + 1, mat_y + 3, mat_y + 4, 2, 29, b6_shade(steel, 1.1));
+        p += step;
+    }
+    // Perimeter edge bars at the two mat layers only,
+    // so the lattice gaps read from front/side too
+    // (a full-height edge beam read as a solid slab).
+    box_fill(&mut m, 2, 29, mat_y + 1, mat_y + 2, 2, 3, b6_shade(steel, 0.9));
+    box_fill(&mut m, 2, 29, mat_y + 1, mat_y + 2, 28, 29, b6_shade(steel, 0.9));
+    box_fill(&mut m, 2, 3, mat_y + 3, mat_y + 4, 2, 29, b6_shade(steel, 0.9));
+    box_fill(&mut m, 28, 29, mat_y + 3, mat_y + 4, 2, 29, b6_shade(steel, 0.9));
+    m
+}
+
+/// Stone well ring shared by both wells: cobble
+/// cylinder, darker rim course.
+fn well_stone_base(m: &mut PropModel, sprite: &RgbaImage, top: u32) {
+    let pal = sprite_palette(sprite, 12);
+    let greys: Vec<Rgba<u8>> = pal
+        .into_iter()
+        .filter(|c| (c[0] as i32 - c[2] as i32).abs() < 30 && c[0] > 55 && c[0] < 185)
+        .collect();
+    for y in 0..=top {
+        let r = if y == top { 13.6 } else { 13.0 };
+        for x in 0..32i32 {
+            for z in 0..32i32 {
+                let (dx, dz) = (x as f32 - 15.5, z as f32 - 15.5);
+                if dx * dx + dz * dz > r * r {
+                    continue;
+                }
+                let c = if greys.is_empty() {
+                    b7_mottle(rgb(122, 122, 124), x as u32, y, z as u32, 0.4)
+                } else {
+                    // Cobble cells: colour by coarse cell.
+                    pick(&greys, hash01((x / 3) as u32 + y * 9, (z / 3) as u32))
+                };
+                let c = if dz < -6.0 { b6_shade(c, 0.85) } else { c };
+                m.set(x as u32, y, z as u32, Some(c));
+            }
+        }
+    }
+}
+
+fn well_wood(sprite: &RgbaImage) -> Rgba<u8> {
+    sprite_palette(sprite, 12)
+        .into_iter()
+        .find(|c| c[0] > 130 && c[1] > 80 && c[2] < 120)
+        .unwrap_or(rgb(196, 148, 84))
+}
+
+/// Covered well: stone ring capped by a plank lid with
+/// battens and an iron strap. No drawing mechanism —
+/// that absence is the variant read vs the wooden well.
+fn covered_well_model(sprite: &RgbaImage) -> PropModel {
+    let wood = well_wood(sprite);
+    let mut m = PropModel::new([32, 22, 32]);
+    well_stone_base(&mut m, sprite, 13);
+    // Plank lid, slight overhang, plank shading bands.
+    for x in 3..=28u32 {
+        for z in 4..=27u32 {
+            let band = (z / 4) % 2 == 0;
+            let c = b6_shade(wood, if band { 1.0 } else { 0.88 });
+            for y in 14..=17u32 {
+                m.set(x, y, z, Some(b7_mottle(c, x, y, z, 0.12)));
+            }
+            m.set(x, 18, z, Some(b7_mottle(b6_shade(c, 1.08), x, 18, z, 0.12)));
+        }
+    }
+    // Battens + iron strap.
+    box_fill(&mut m, 6, 7, 19, 20, 4, 27, b6_shade(wood, 0.8));
+    box_fill(&mut m, 24, 25, 19, 20, 4, 27, b6_shade(wood, 0.8));
+    box_fill(&mut m, 15, 16, 19, 19, 4, 27, rgb(70, 70, 74));
+    box_fill(&mut m, 14, 17, 20, 21, 14, 17, rgb(70, 70, 74)); // hasp
+    m
+}
+
+/// Wooden well: stone ring, plank deck with dark mouth,
+/// two posts + crossbar, rope and hanging bucket.
+fn wooden_well_model(sprite: &RgbaImage) -> PropModel {
+    let wood = well_wood(sprite);
+    let post = b6_shade(wood, 0.78);
+    let mut m = PropModel::new([32, 50, 32]);
+    well_stone_base(&mut m, sprite, 11);
+    // Deck planks around the dark mouth.
+    for x in 4..=27u32 {
+        for z in 5..=26u32 {
+            if (12..=19).contains(&x) && (12..=19).contains(&z) {
+                continue;
+            }
+            let band = (z / 4) % 2 == 0;
+            let c = b6_shade(wood, if band { 1.0 } else { 0.88 });
+            for y in 12..=14u32 {
+                m.set(x, y, z, Some(b7_mottle(c, x, y, z, 0.12)));
+            }
+        }
+    }
+    box_fill(&mut m, 12, 19, 11, 11, 12, 19, rgb(24, 26, 30)); // mouth dark
+    // Posts + crossbar + braces.
+    box_fill(&mut m, 4, 6, 0, 46, 14, 16, post);
+    box_fill(&mut m, 25, 27, 0, 46, 14, 16, post);
+    box_fill(&mut m, 3, 28, 45, 47, 14, 16, b6_shade(post, 1.1));
+    box_fill(&mut m, 4, 6, 40, 42, 11, 13, post);
+    box_fill(&mut m, 25, 27, 40, 42, 18, 20, post);
+    // Rope + bucket.
+    box_fill(&mut m, 15, 16, 30, 44, 15, 15, rgb(206, 196, 170));
+    for y in 22..=29u32 {
+        let r = if y == 29 { 5.0 } else { 4.4 };
+        for x in 0..32i32 {
+            for z in 0..32i32 {
+                let (dx, dz) = (x as f32 - 15.5, z as f32 - 15.5);
+                if dx * dx + dz * dz <= r * r {
+                    let c = if dz > 2.0 { rgb(172, 176, 180) } else { rgb(138, 142, 146) };
+                    m.set(x as u32, y, z as u32, Some(b7_mottle(c, x as u32, y, z as u32, 0.15)));
+                }
+            }
+        }
+    }
+    cyl_y(&mut m, 16, 16, 3.6, 29, 29, rgb(52, 66, 78)); // water in bucket
+    box_fill(&mut m, 15, 16, 30, 31, 12, 12, rgb(120, 124, 128)); // bail
+    box_fill(&mut m, 15, 16, 30, 31, 19, 19, rgb(120, 124, 128));
+    m
+}
+
+/// Root cellar: low earthen mound capped by a slatted
+/// wooden hatch with frame, hinges and ring handle.
+fn rootcellar_model(sprite: &RgbaImage) -> PropModel {
+    let wood = well_wood(sprite);
+    let mut m = PropModel::new([32, 14, 32]);
+    for y in 0..=7u32 {
+        let r = 15.2 - y as f32 * 0.55;
+        for x in 0..32i32 {
+            for z in 0..32i32 {
+                let (dx, dz) = (x as f32 - 15.5, z as f32 - 15.5);
+                if dx * dx + dz * dz > r * r {
+                    continue;
+                }
+                let base = if hash01(x as u32, z as u32 + y) < 0.45 {
+                    rgb(96, 110, 62) // grassy earth
+                } else {
+                    rgb(112, 88, 60) // bare earth
+                };
+                m.set(x as u32, y, z as u32, Some(b7_mottle(base, x as u32, y, z as u32, 0.3)));
+            }
+        }
+    }
+    // Slatted hatch.
+    for x in 6..=25u32 {
+        for z in 7..=24u32 {
+            let band = (x / 3) % 2 == 0;
+            let c = b6_shade(wood, if band { 1.02 } else { 0.86 });
+            for y in 8..=10u32 {
+                m.set(x, y, z, Some(b7_mottle(c, x, y, z, 0.12)));
+            }
+        }
+    }
+    // Frame, cross battens, hinges, ring handle.
+    box_fill(&mut m, 6, 25, 11, 11, 7, 8, b6_shade(wood, 0.75));
+    box_fill(&mut m, 6, 25, 11, 11, 23, 24, b6_shade(wood, 0.75));
+    box_fill(&mut m, 6, 7, 11, 11, 7, 24, b6_shade(wood, 0.75));
+    box_fill(&mut m, 24, 25, 11, 11, 7, 24, b6_shade(wood, 0.75));
+    box_fill(&mut m, 9, 11, 11, 12, 7, 8, rgb(64, 64, 68));
+    box_fill(&mut m, 20, 22, 11, 12, 7, 8, rgb(64, 64, 68));
+    box_fill(&mut m, 14, 17, 11, 12, 14, 14, rgb(52, 52, 56));
+    box_fill(&mut m, 14, 17, 11, 12, 17, 17, rgb(52, 52, 56));
+    box_fill(&mut m, 14, 14, 11, 12, 15, 16, rgb(52, 52, 56));
+    box_fill(&mut m, 17, 17, 11, 12, 15, 16, rgb(52, 52, 56));
+    m
+}
+
+/// Monkey bars: overhead rung ladder on four legs with
+/// ladder rungs closing both ends (sprite front face).
+fn monkey_bars_model(sprite: &RgbaImage) -> PropModel {
+    let pal = sprite_palette(sprite, 10);
+    let steel = pal
+        .iter()
+        .copied()
+        .find(|c| (c[0] as i32 - c[2] as i32).abs() < 36 && c[0] > 90)
+        .unwrap_or(rgb(156, 162, 168));
+    let dark = b6_shade(steel, 0.66);
+    let mut m = PropModel::new([32, 44, 32]);
+    // Corner posts at the tile corners (Joey's call,
+    // hand_build_gate): (4,4) (27,4) (4,27) (27,27).
+    for (x, z) in [(4u32, 4u32), (26, 4), (4, 26), (26, 26)] {
+        box_fill(&mut m, x, x + 1, 0, 42, z, z + 1, steel);
+        box_fill(&mut m, x - 1, x + 2, 0, 1, z - 1, z + 2, dark); // feet
+    }
+    // Side rails + overhead rungs.
+    box_fill(&mut m, 4, 27, 41, 42, 4, 5, steel);
+    box_fill(&mut m, 4, 27, 41, 42, 26, 27, steel);
+    for x in [8u32, 12, 16, 20, 24] {
+        box_fill(&mut m, x, x + 1, 41, 42, 4, 27, b6_shade(steel, 1.08));
+    }
+    // End ladder rungs (front face reads as the sprite).
+    for y in [8u32, 16, 24, 32] {
+        box_fill(&mut m, 4, 27, y, y + 1, 26, 27, steel);
+        box_fill(&mut m, 4, 27, y, y + 1, 4, 5, dark);
+    }
+    m
+}
+
+/// Children's slide: platform block + ladder at the
+/// back, metal chute with side rails running out low
+/// at the front (+z).
+fn slide_model(sprite: &RgbaImage) -> PropModel {
+    let pal = sprite_palette(sprite, 10);
+    let chute = pal
+        .iter()
+        .copied()
+        .find(|c| (c[0] as i32 - c[2] as i32).abs() < 30 && c[0] > 100)
+        .unwrap_or(rgb(168, 172, 176));
+    let frame = b6_shade(chute, 0.62);
+    let mut m = PropModel::new([32, 38, 32]);
+    // Platform block at back + guard rails.
+    box_fill(&mut m, 9, 22, 26, 31, 4, 10, frame);
+    box_fill(&mut m, 9, 22, 32, 32, 4, 10, b6_shade(chute, 0.9));
+    box_fill(&mut m, 9, 10, 33, 37, 4, 10, frame);
+    box_fill(&mut m, 21, 22, 33, 37, 4, 10, frame);
+    box_fill(&mut m, 9, 22, 36, 37, 4, 5, frame);
+    // Ladder up the back face.
+    box_fill(&mut m, 11, 12, 0, 26, 2, 3, frame);
+    box_fill(&mut m, 19, 20, 0, 26, 2, 3, frame);
+    for y in [5u32, 11, 17, 23] {
+        box_fill(&mut m, 11, 20, y, y + 1, 2, 3, chute);
+    }
+    // Support legs under platform corners.
+    box_fill(&mut m, 9, 10, 0, 25, 9, 10, frame);
+    box_fill(&mut m, 21, 22, 0, 25, 9, 10, frame);
+    // Chute: steps down from platform to front runout.
+    for z in 10..=29u32 {
+        let y = if z >= 25 {
+            5
+        } else {
+            (30.0 - (z - 10) as f32 * 1.55) as u32
+        };
+        box_fill(&mut m, 11, 20, y, y + 1, z, z, chute);
+        box_fill(&mut m, 9, 10, y, y + 3, z, z, b6_shade(chute, 0.8));
+        box_fill(&mut m, 21, 22, y, y + 3, z, z, b6_shade(chute, 0.8));
+    }
+    // Front support legs.
+    box_fill(&mut m, 10, 11, 0, 7, 23, 24, frame);
+    box_fill(&mut m, 20, 21, 0, 7, 23, 24, frame);
+    m
+}
+
+/// Lean-to shelter shared frame: front posts + crossbar,
+/// sloped roof sheet high at front, back + side walls,
+/// dark interior. Foliage (improvised) or blue tarp.
+fn lean_to_model(sprite: &RgbaImage, tarp: bool, filled: bool) -> PropModel {
+    let pal = sprite_palette(sprite, 16);
+    let (roof, wall, dark_in): (Vec<Rgba<u8>>, Rgba<u8>, Rgba<u8>) = if tarp {
+        let blues: Vec<Rgba<u8>> = pal
+            .iter()
+            .copied()
+            .filter(|c| c[2] > c[0] + 50 && c[2] > 100 && c[0] < 110)
+            .collect();
+        (
+            if blues.is_empty() { vec![rgb(52, 104, 188), rgb(84, 140, 216)] } else { blues },
+            rgb(38, 82, 158),
+            rgb(20, 34, 58),
+        )
+    } else {
+        let greens: Vec<Rgba<u8>> = pal
+            .iter()
+            .copied()
+            .filter(|c| c[1] > c[0] + 14 && c[1] > c[2])
+            .collect();
+        (
+            if greens.is_empty() { vec![rgb(52, 104, 48), rgb(76, 132, 58)] } else { greens },
+            rgb(40, 84, 42),
+            rgb(24, 40, 26),
+        )
+    };
+    let post = rgb(146, 102, 58);
+    let h = if tarp { 42 } else { 44 };
+    let mut m = PropModel::new([32, h, 32]);
+    // Back wall + dark interior face. Walls are
+    // mottled with seam rows (tarp seams / foliage
+    // branch lines) — never flat slabs.
+    for x in 4..=27u32 {
+        for y in 0..=29u32 {
+            for z in 4..=6u32 {
+                let mut c = b7_mottle(wall, x, y, z, if tarp { 0.16 } else { 0.45 });
+                if y % 9 == 8 {
+                    c = b6_shade(c, 0.72);
+                }
+                m.set(x, y, z, Some(c));
+            }
+        }
+    }
+    box_fill(&mut m, 6, 25, 0, 26, 7, 7, dark_in);
+    // Side walls tapering toward the front.
+    for z in 4..=20u32 {
+        let top = 29 - (z - 4) / 3;
+        for y in 0..=top {
+            for x in [4u32, 5, 26, 27] {
+                let mut c = b7_mottle(b6_shade(wall, 0.92), x, y, z, if tarp { 0.16 } else { 0.45 });
+                if y % 9 == 8 {
+                    c = b6_shade(c, 0.72);
+                }
+                m.set(x, y, z, Some(c));
+            }
+        }
+    }
+    // Sloped roof: low at back, high at front mouth.
+    for z in 3..=26u32 {
+        let y = 30 + ((z - 3) as f32 * 0.5) as u32;
+        for x in 3..=28u32 {
+            let c = pick(&roof, hash01(x * 3 + z, z * 7));
+            let c = if tarp {
+                b7_mottle(c, x, y, z, 0.08)
+            } else {
+                b7_mottle(c, x, y, z, 0.4)
+            };
+            m.set(x, y.min(h - 2), z, Some(c));
+            m.set(x, (y + 1).min(h - 1), z, Some(b6_shade(c, 1.1)));
+            if !tarp && hash01(x, z * 11) < 0.3 {
+                // Foliage fringe under the roof edge.
+                m.set(x, y.saturating_sub(1), z, Some(b6_shade(c, 0.8)));
+            }
+        }
+    }
+    // Front posts + crossbar.
+    box_fill(&mut m, 5, 6, 0, 40, 24, 25, post);
+    box_fill(&mut m, 25, 26, 0, 40, 24, 25, post);
+    box_fill(&mut m, 5, 26, 36, 37, 24, 25, b6_shade(post, 1.08));
+    if tarp {
+        // Diagonal prop stick at the mouth (sprite).
+        for i in 0..34u32 {
+            let x = 20 - i / 12;
+            let z = 28 - i / 9;
+            box_fill(&mut m, x, x + 1, i, i, z, z, post);
+        }
+    }
+    if filled {
+        // Straw bedding pile spilling out of the mouth —
+        // the filled variant's identity (sprite).
+        let straw = rgb(226, 196, 120);
+        for (r, y0, y1) in [(10.5f32, 0u32, 2u32), (8.5, 3, 5), (5.5, 6, 7)] {
+            for x in 0..32i32 {
+                for z in 0..32i32 {
+                    let (dx, dz) = (x as f32 - 15.5, z as f32 - 23.0);
+                    if dx * dx + dz * dz <= r * r {
+                        for y in y0..=y1 {
+                            let c = b7_mottle(straw, x as u32, y, z as u32, 0.3);
+                            m.set(x as u32, y, z as u32, Some(c));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    m
+}
+
 pub fn terrain_model_for(
     id: &str,
     sprite: &RgbaImage,
@@ -9174,6 +9753,75 @@ pub fn terrain_model_for(
         }
         _ if id.starts_with("t_tree_young_season") => {
             return Some((vegetation_model(sprite, 62), TerrainModelKind::Standing, None))
+        }
+        _ => {}
+    }
+    // B7 shelters/structures (2026-12-26): exact ids +
+    // season variants get shaped builders before the
+    // family routes (gutter fittings were shell boxes,
+    // shelters full blocks, cages solid). Directional
+    // gutter materials build the same trough; seating
+    // orientation is the engine's call.
+    match id {
+        "t_gutter_downspout" => {
+            return Some((gutter_downspout_model(sprite), TerrainModelKind::Standing, None))
+        }
+        _ if id.starts_with("t_gutter_downspout_season") => {
+            return Some((gutter_downspout_model(sprite), TerrainModelKind::Standing, None))
+        }
+        "t_gutter_drop" => {
+            return Some((gutter_drop_model(sprite), TerrainModelKind::Standing, None))
+        }
+        "t_gutter" | "t_gutter_east" | "t_gutter_north" | "t_gutter_south" | "t_gutter_west" => {
+            return Some((gutter_trough_model(sprite), TerrainModelKind::Standing, None))
+        }
+        "t_reb_cage" => {
+            return Some((reb_cage_model(sprite), TerrainModelKind::Standing, None))
+        }
+        "t_ov_reb_cage" => {
+            return Some((ov_reb_cage_model(sprite, false), TerrainModelKind::Standing, None))
+        }
+        "t_ov_smreb_cage" => {
+            return Some((ov_reb_cage_model(sprite, true), TerrainModelKind::Standing, None))
+        }
+        "t_covered_well" => {
+            return Some((covered_well_model(sprite), TerrainModelKind::Standing, None))
+        }
+        _ if id.starts_with("t_covered_well_season") => {
+            return Some((covered_well_model(sprite), TerrainModelKind::Standing, None))
+        }
+        "t_wooden_well" => {
+            return Some((wooden_well_model(sprite), TerrainModelKind::Standing, None))
+        }
+        _ if id.starts_with("t_wooden_well_season") => {
+            return Some((wooden_well_model(sprite), TerrainModelKind::Standing, None))
+        }
+        "t_rootcellar" => {
+            return Some((rootcellar_model(sprite), TerrainModelKind::Standing, None))
+        }
+        "t_monkey_bars" => {
+            return Some((monkey_bars_model(sprite), TerrainModelKind::Standing, None))
+        }
+        _ if id.starts_with("t_monkey_bars_season") => {
+            return Some((monkey_bars_model(sprite), TerrainModelKind::Standing, None))
+        }
+        "t_slide" => {
+            return Some((slide_model(sprite), TerrainModelKind::Standing, None))
+        }
+        _ if id.starts_with("t_slide_season") => {
+            return Some((slide_model(sprite), TerrainModelKind::Standing, None))
+        }
+        "t_improvised_shelter" => {
+            return Some((lean_to_model(sprite, false, false), TerrainModelKind::Standing, None))
+        }
+        "t_improvised_shelter_filled" => {
+            return Some((lean_to_model(sprite, false, true), TerrainModelKind::Standing, None))
+        }
+        "t_tarptent" => {
+            return Some((lean_to_model(sprite, true, false), TerrainModelKind::Standing, None))
+        }
+        _ if id.starts_with("t_tarptent_season") => {
+            return Some((lean_to_model(sprite, true, false), TerrainModelKind::Standing, None))
         }
         _ => {}
     }
