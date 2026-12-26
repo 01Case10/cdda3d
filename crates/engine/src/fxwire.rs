@@ -167,21 +167,20 @@ pub fn transient_instances(
 /// not a voxel recolour of the lamp model (declared
 /// simplification; the pool transport is the real light).
 /// Emitters arrive in lighting game space (east, north, up;
-/// position in tiles/z-levels): world = (x, 1 + 3z, y) with
-/// the floor slab top at y=1 per level, matching
-/// `engine_center`'s scale (there tile y is south, here
-/// north already, so no negation). Height is compressed
-/// (0.2 + 1.7z, capture-verified 2026-12-26): prop models
-/// occupy the lower part of the 3-unit level, and the
-/// uncompressed 1 + 3z floated the glow a full tile above
-/// the street-light post.
+/// position in tiles/z-levels): world = (x, height, y) with
+/// height through `lighting::world_height_for_game_z` — the
+/// same slab-top mapping the transport conversions use, so
+/// the glow sits exactly at the light's origin (street-light
+/// head z=0.85 → y=2.7). The first form compressed height
+/// (0.2 + 1.7z → 1.65), seating the glow in the post's lower
+/// third: Joey 2026-12-26, light "emitting from the bottom".
 pub fn emitter_glow_instances(emitters: &[lighting::Emitter]) -> Vec<FieldInstGpu> {
     emitters
         .iter()
         .map(|e| FieldInstGpu {
             center: [
                 e.position[0],
-                0.2 + 1.7 * e.position[2],
+                lighting::world_height_for_game_z(e.position[2]),
                 e.position[1],
             ],
             size: 0.38,

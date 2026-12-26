@@ -550,7 +550,9 @@ fn closest_hit(
                 to_e / d,
             );
             traceRay(tlas, desc, &shadow_payload);
-            if (shadow_payload.occluded != 0u && shadow_payload.depth < d - 0.05) {
+            // 0.6 self-shadow guard, mirroring SW RT (lamp head
+            // voxels must not shadow their own pool).
+            if (shadow_payload.occluded != 0u && shadow_payload.depth < d - 0.6) {
                 vis = 0.0;
             }
         }

@@ -597,8 +597,12 @@ std::vector<EmitterVal> RealAdapter::emitters()
             const float pz = src.z() + 0.5f;
             if( vp.has_flag( VPFLAG_CONE_LIGHT ) || vp.has_flag( VPFLAG_WIDE_CONE_LIGHT ) ) {
                 if( veh_luminance <= lit_level::LIT ) { continue; }
-                EmitterVal e = make_emitter( px, py, pz, dx, dy, -0.12f,
-                                             vp.has_flag( VPFLAG_WIDE_CONE_LIGHT ) ? 45.0f : 22.5f,
+                // Cone floor 45 / dip -0.02: assistant defaults
+                // (Joey 2026-12-26 tree-crown miss). The game's
+                // arc width is horizontal truth; the renderer's
+                // circular cone needs the vertical coverage.
+                EmitterVal e = make_emitter( px, py, pz, dx, dy, -0.02f,
+                                             45.0f,
                                              veh_luminance, 1.0f, 0.85f, 0.62f, 1 );
                 // Headlight reach/intensity assistant defaults,
                 // matching the sim lane (bonus luminance is on
@@ -607,7 +611,7 @@ std::vector<EmitterVal> RealAdapter::emitters()
                 e.range = 14.0f;
                 out.push_back( e );
             } else if( vp.has_flag( VPFLAG_HALF_CIRCLE_LIGHT ) ) {
-                out.push_back( make_emitter( px, py, pz, dx, dy, -0.12f, 90.0f,
+                out.push_back( make_emitter( px, py, pz, dx, dy, -0.05f, 90.0f,
                                              static_cast<float>( vp.bonus ),
                                              1.0f, 0.9f, 0.75f, 1 ) );
             } else {

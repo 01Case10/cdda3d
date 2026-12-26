@@ -681,8 +681,10 @@ impl EmitterScene {
         let headlight = |north: f32| {
             lighting::Emitter::new(
                 [6.15, north, 0.5],
-                [1.0, 0.0, -0.12],
-                35.0,
+                // Cone/dip match the live headlight defaults
+                // (45 / -0.02, Joey 2026-12-26 crown fix).
+                [1.0, 0.0, -0.02],
+                45.0,
                 14.0,
                 2.2,
                 [1.0, 0.85, 0.62],

@@ -107,7 +107,12 @@ fn headlights_follow_lights_on_and_delta_carries_set() {
     let emitters = world.emitters_wire(&reg);
     assert_eq!(beams(&emitters), 1, "one headlight beam");
     let beam = emitters.iter().find(|e| e.kind == 1).unwrap();
-    assert_eq!(beam.half_angle_deg, 35.0);
+    assert_eq!(beam.half_angle_deg, 45.0);
+    // Beam origin at headlight part height, gentle dip (Joey
+    // 2026-12-26: tree crown in the beam got no light).
+    assert!((beam.pos.as_ref().unwrap().z - 0.5).abs() < 1e-6);
+    let bdir = beam.dir.as_ref().unwrap();
+    assert!(bdir.z > -0.03 && bdir.z < -0.01, "tilt {bdir:?}");
     assert_eq!(beam.range, 14.0);
     // A turn flush carries the changed set on the Delta and
     // the mirror converges to a fresh snapshot.
@@ -156,9 +161,30 @@ fn flashlight_transform_is_the_on_state() {
     let emitters = world.emitters_wire(&reg);
     let cones: Vec<_> = emitters.iter().filter(|e| e.kind == 2).collect();
     assert_eq!(cones.len(), 1, "lit flashlight declares one cone");
-    assert_eq!(cones[0].half_angle_deg, 35.0);
+    assert_eq!(cones[0].half_angle_deg, 40.0);
     assert_eq!(cones[0].range, 12.0);
     // Cone axis follows player_dir (default east).
     let dir = cones[0].dir.as_ref().unwrap();
     assert!(dir.x > 0.9, "beam east: {dir:?}");
+}
+
+#[test]
+fn emitter_heights_per_source_type() {
+    // Joey 2026-12-26: light must originate where the source
+    // physically is. Seated game-z fraction per source type.
+    let (reg, mut world) = build("street_block");
+    let lava = reg.id_of(Kind::Terrain, "t_lava");
+    assert!(lava != 0 && world.set_terrain([4, 4, 0], lava));
+    let fire = reg.id_of(Kind::Field, "fd_fire");
+    assert!(fire != 0 && world.set_field([5, 4, 0], fire, 1));
+    let lamp = reg.id_of(Kind::Furniture, "f_exodii_lamp");
+    assert!(lamp != 0 && world.set_furniture([6, 4, 0], lamp));
+    let emitters = world.emitters_wire(&reg);
+    let z_at = |tile: [i32; 3]| {
+        at_tile(&emitters, tile)[0].pos.as_ref().unwrap().z
+    };
+    assert!((z_at([12, 9, 0]) - 0.85).abs() < 1e-6, "scene street light head");
+    assert!((z_at([4, 4, 0]) - 0.15).abs() < 1e-6, "lava ground");
+    assert!((z_at([5, 4, 0]) - 0.4).abs() < 1e-6, "fire low");
+    assert!((z_at([6, 4, 0]) - 0.7).abs() < 1e-6, "furniture lamp head");
 }

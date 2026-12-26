@@ -289,18 +289,26 @@ impl EmitterUniforms {
     /// Convert the block **from game space** (the
     /// [`EmitterUniforms::from_emitters`] output space) to
     /// treebuild grid space (+X east, +Y south, +Z up, z in
-    /// blocks): negate Y (north→south) and scale Z by
-    /// `blocks_per_z_level`, for positions and (re-normalized)
-    /// directions. Range and colour/intensity pass through
-    /// (module doc: range is in the target space's units).
+    /// blocks): negate Y (north→south) and map Z through
+    /// [`world_height_for_game_z`], for positions and
+    /// (re-normalized) directions. Range and colour/intensity
+    /// pass through (module doc: range is in the target
+    /// space's units).
     ///
     /// This converts FROM game space only; applying it to an
     /// already-converted block double-converts.
     pub fn to_grid_space(self) -> Self {
-        let per = WorldScale::default().blocks_per_z_level as f32;
         self.map_emitters(|mut e| {
-            e.position = [e.position[0], -e.position[1], e.position[2] * per];
-            e.direction = normalize3([e.direction[0], -e.direction[1], e.direction[2] * per]);
+            e.position = [
+                e.position[0],
+                -e.position[1],
+                world_height_for_game_z(e.position[2]),
+            ];
+            e.direction = normalize3([
+                e.direction[0],
+                -e.direction[1],
+                e.direction[2] * headroom_blocks(),
+            ]);
             e
         })
     }
@@ -320,13 +328,50 @@ impl EmitterUniforms {
     /// already-converted block double-converts.
     pub fn to_mesher_world_space(self) -> Self {
         let s = WorldScale::default();
-        let z_scale = s.blocks_per_z_level as f32 * s.block_size;
         self.map_emitters(|mut e| {
-            e.position = [e.position[0], e.position[2] * z_scale, e.position[1]];
-            e.direction = normalize3([e.direction[0], e.direction[2] * z_scale, e.direction[1]]);
+            e.position = [
+                e.position[0],
+                world_height_for_game_z(e.position[2]) * s.block_size,
+                e.position[1],
+            ];
+            e.direction = normalize3([
+                e.direction[0],
+                e.direction[2] * headroom_blocks(),
+                e.direction[1],
+            ]);
             e
         })
     }
+}
+
+/// Vertical headroom above the floor slab within one z-level,
+/// in blocks (3-block level, 1-block slab → 2).
+fn headroom_blocks() -> f32 {
+    let s = WorldScale::default();
+    (s.blocks_per_z_level - s.floor_slab_blocks) as f32
+}
+
+/// World/grid height for a game-space emitter z (level +
+/// height fraction within the level).
+///
+/// The fraction is height above the level's floor SURFACE —
+/// where props seat (slab top) — not across the whole level:
+/// fraction 0 sits on the slab top, fraction 1 at the next
+/// level's slab top. The pre-fix mapping (`z * 3`) put low
+/// sources inside the floor slab (lava z=0.15 → y=0.45, below
+/// the slab top at y=1) and every source low (street-light
+/// head z=0.85 → 2.55 vs the model's head at ~2.7; Joey
+/// 2026-12-26: light "emitting from the bottom"). Beam tilt
+/// scales by the same headroom so an authored dip is not
+/// tripled by the level scale (the headlight tree-crown
+/// miss). The glow overlay seats through this same function
+/// so glow and transport origin coincide.
+pub fn world_height_for_game_z(z: f32) -> f32 {
+    let s = WorldScale::default();
+    let per = s.blocks_per_z_level as f32;
+    let level = z.floor();
+    let frac = z - level;
+    level * per + s.floor_slab_blocks as f32 + frac * headroom_blocks()
 }
 
 // ---------------------------------------------------------------------------
@@ -554,21 +599,51 @@ mod tests {
     #[test]
     fn space_conversions_move_position_and_tilt() {
         let u = EmitterUniforms::from_emitters(&[headlight()]);
-        // Grid space: (east, -north, up x 3 blocks/level).
+        // Grid space: (east, -north, slab-top height mapping:
+        // z=0.5 -> 1 + 0.5*2 = 2.0 blocks).
         let g = u.to_grid_space().emitter(0).expect("grid emitter");
-        assert_eq!(g.position, [6.15, 17.4, 1.5]);
+        assert_eq!(g.position, [6.15, 17.4, 2.0]);
         assert!(g.direction[2] < 0.0, "downward tilt survives: {:?}", g.direction);
         let gl = (g.direction[0].powi(2) + g.direction[1].powi(2) + g.direction[2].powi(2)).sqrt();
         assert!((gl - 1.0).abs() < 1e-6, "direction stays unit: {gl}");
-        // Mesher world space: (east, up x 3 world units, north) —
+        // Mesher world space: (east, slab-top height, north) —
         // north −17.4 stays −17.4 (world Z is north, unsigned).
         let w = u.to_mesher_world_space().emitter(0).expect("world emitter");
-        assert_eq!(w.position, [6.15, 1.5, -17.4]);
+        assert_eq!(w.position, [6.15, 2.0, -17.4]);
         assert!(w.direction[1] < 0.0, "tilt becomes -Y in world space: {:?}", w.direction);
         // Range / colour / intensity are space-invariant.
         assert_eq!(g.range, 14.0);
         assert_eq!(w.range, 14.0);
         assert_eq!(g.color_rgb, [1.0, 0.85, 0.62]);
+    }
+
+    #[test]
+    fn height_fraction_seats_above_floor_slab() {
+        // Regression (Joey 2026-12-26: light "emitting from the
+        // bottom"): game z fraction is height within the level
+        // above the floor surface. Props seat on the slab top
+        // (world y=1, 2 units of headroom per 3-block level), so
+        // z=0.85 (street-light head) must land at y=2.7, not
+        // 3*0.85=2.55, and z=0.15 (lava) at y=1.3, above the
+        // slab — not 0.45, inside it.
+        for (z, want) in [(0.15, 1.3), (0.4, 1.8), (0.5, 2.0), (0.85, 2.7), (1.85, 5.7)] {
+            let e = Emitter::new([0.0, 0.0, z], [0.0, 0.0, -1.0], 180.0, 5.0, 1.0, [1.0; 3]);
+            let u = EmitterUniforms::from_emitters(&[e]);
+            let w = u.to_mesher_world_space().emitter(0).unwrap();
+            assert!((w.position[1] - want).abs() < 1e-6, "z {z}: mesher y {}", w.position[1]);
+            let g = u.to_grid_space().emitter(0).unwrap();
+            assert!((g.position[2] - want).abs() < 1e-6, "z {z}: grid z {}", g.position[2]);
+            assert!((world_height_for_game_z(z) - want).abs() < 1e-6);
+        }
+        // Beam tilt scales by headroom (2), not the full level
+        // (3): authored -0.05 stays a gentle dip, not tripled.
+        let e = Emitter::new([0.0, 0.0, 0.5], [1.0, 0.0, -0.05], 40.0, 14.0, 2.2, [1.0; 3]);
+        let w = EmitterUniforms::from_emitters(&[e])
+            .to_mesher_world_space()
+            .emitter(0)
+            .unwrap();
+        let tilt = (w.direction[1] / w.direction[0]).atan().to_degrees();
+        assert!((tilt + 5.7).abs() < 0.2, "tilt {tilt} deg");
     }
 
     #[test]

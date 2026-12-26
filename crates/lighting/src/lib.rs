@@ -52,6 +52,7 @@ pub use bake::{
 };
 pub use emitters::{
     emitter_light_cpu, emitter_term_cpu, intensity_range_for_light_emitted, select_nearest,
+    world_height_for_game_z,
     Emitter, EmitterUniforms, CONE_INNER_FRACTION,
     EMITTER_UNIFORM_ROWS, EMITTER_WGSL, MAX_EMITTERS,
 };

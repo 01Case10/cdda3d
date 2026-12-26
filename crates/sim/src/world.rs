@@ -3245,9 +3245,11 @@ impl World {
         // the part is unbroken. Beam classes cone along the
         // hull facing (face_deg: 0 east, 90 south); overhead
         // classes point down. ASSISTANT DEFAULTS: headlight
-        // intensity/range = the Addendum 11 fixture's
-        // (2.2 / 14 tiles, 35°), wide 55°, overhead mapped
-        // from L=20.
+        // intensity/range 2.2 / 14 tiles, cone 45° dip -0.02
+        // (was 35° / -0.12: Joey 2026-12-26, tree crown in
+        // the beam got no light — the circular cone's
+        // vertical coverage at close range missed it), wide
+        // 55°, overhead mapped from L=20.
         for v in &self.vehicles {
             if !v.lights_on {
                 continue;
@@ -3277,8 +3279,8 @@ impl World {
                 if has("CONE_LIGHT") || has("WIDE_CONE_LIGHT") {
                     out.push(emitter(
                         v3f(pos[0], pos[1], pos[2]),
-                        v3f(fwd[0], fwd[1], -0.12),
-                        if has("WIDE_CONE_LIGHT") { 55.0 } else { 35.0 },
+                        v3f(fwd[0], fwd[1], -0.02),
+                        if has("WIDE_CONE_LIGHT") { 55.0 } else { 45.0 },
                         14.0,
                         2.2,
                         [1.0, 0.85, 0.62],
@@ -3324,13 +3326,15 @@ impl World {
                     .unwrap_or("");
                 let cone = wielded && (sid.contains("flashlight") || l >= 200.0);
                 if cone {
-                    // ASSISTANT DEFAULT: flashlight beam 35°,
-                    // range 12, intensity mapped from LIGHT_n/10.
+                    // ASSISTANT DEFAULT: flashlight beam 40°
+                    // dip -0.05 (same vertical-coverage fix as
+                    // headlights), range 12, intensity mapped
+                    // from LIGHT_n/10.
                     let (intensity, _r) = map_l(l / 10.0);
                     out.push(emitter(
                         v3f(p[0] as f32 + 0.5, p[1] as f32 + 0.5, p[2] as f32 + 0.6),
-                        v3f(self.player_dir.0 as f32, self.player_dir.1 as f32, -0.08),
-                        35.0,
+                        v3f(self.player_dir.0 as f32, self.player_dir.1 as f32, -0.05),
+                        40.0,
                         12.0,
                         intensity,
                         [1.0, 0.95, 0.85],
