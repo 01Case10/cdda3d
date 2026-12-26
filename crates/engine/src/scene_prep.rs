@@ -1067,6 +1067,65 @@ fn is_shelter_directional_id(name: &str) -> bool {
     )
 }
 
+/// B11 singles batch (2026-12-26, Joey D1 allowlist,
+/// all remaining batches in parallel): switch rosettes
+/// (radial, colour core), railroad ramp wedges
+/// (run-axis: partner/family neighbour inference,
+/// sprite axis NS), broken/half stairs (fixed north
+/// ascent like terrain_stairs), skylight frame and
+/// catwalk plate (keep their own slab — skylight
+/// centre is open void, catwalk spans a chasm; a
+/// ground-dressed slab would fill both). Not panel
+/// ids: wall cutaway Full/Stub/Drop does not apply.
+const SINGLES_TERRAIN_MODEL_IDS: [&str; 12] = [
+    "t_switch_even",
+    "t_switch_gb",
+    "t_switch_rb",
+    "t_switch_rg",
+    "t_railroad_ramp_up_low",
+    "t_railroad_ramp_up_high",
+    "t_railroad_ramp_down_low",
+    "t_railroad_ramp_down_high",
+    "t_wood_stairs_up_broken",
+    "t_wood_stairs_up_half",
+    "t_skylight_frame",
+    "t_nl_catwalk",
+];
+
+fn ramp_partner_id(name: &str) -> Option<&'static str> {
+    match name {
+        "t_railroad_ramp_up_low" => Some("t_railroad_ramp_up_high"),
+        "t_railroad_ramp_up_high" => Some("t_railroad_ramp_up_low"),
+        "t_railroad_ramp_down_low" => Some("t_railroad_ramp_down_high"),
+        "t_railroad_ramp_down_high" => Some("t_railroad_ramp_down_low"),
+        _ => None,
+    }
+}
+
+/// Quarter turns for a ramp wedge whose slope rises to
+/// model north at turns 0 (model north points N/E/S/W
+/// at turns 0/1/2/3). The pair partner sits toward
+/// model north for the low tiles and toward model
+/// south for the high tiles; partner direction, when
+/// present, fixes both axis and flip. Without a
+/// partner, an E-W family run rotates the axis;
+/// otherwise fixed sprite axis (NS).
+fn b11_ramp_quarter_turns(name: &str, partner: [bool; 4], family: [bool; 4]) -> u8 {
+    // Direction order [N, E, S, W].
+    if let Some(d) = partner.iter().position(|&p| p) {
+        return if name.ends_with("_low") {
+            d as u8
+        } else {
+            ((d + 2) % 4) as u8
+        };
+    }
+    if (family[1] || family[3]) && !family[0] && !family[2] {
+        1
+    } else {
+        0
+    }
+}
+
 /// Panel-facing ids: the B1+B2 batch plus the elevator
 /// controls from the first fine lane (their button face
 /// pointed south unconditionally — the unresolved facing
@@ -1265,7 +1324,8 @@ pub(crate) fn extend_prop_scene_with_wire_terrain_mode(
                                 || MACHINE_TERRAIN_MODEL_IDS.contains(&name.as_str())
                                 || VEG_TERRAIN_MODEL_IDS.contains(&name.as_str())
                                 || B3_STANDING_IDS.contains(&name.as_str())
-                                || SHELTER_TERRAIN_MODEL_IDS.contains(&name.as_str()))
+                                || SHELTER_TERRAIN_MODEL_IDS.contains(&name.as_str())
+                                || SINGLES_TERRAIN_MODEL_IDS.contains(&name.as_str()))
                         {
                             standing
                                 .entry(name.clone())
@@ -1441,7 +1501,13 @@ pub(crate) fn extend_prop_scene_with_wire_terrain_mode(
     };
     for (name, tiles) in &standing {
         let is_water = name == "t_water_cube";
-        if !is_water && panel_ground.is_none() {
+        // B11: skylight (open centre) and catwalk (over
+        // chasm) keep their own slab like the water
+        // cube; ground dressing would fill the void /
+        // floor the chasm, and a groundless scene must
+        // still seat them.
+        let keep_slab = is_water || matches!(name.as_str(), "t_skylight_frame" | "t_nl_catwalk");
+        if !keep_slab && panel_ground.is_none() {
             continue; // no ground to dress the slab with
         }
         let model = table
@@ -1471,6 +1537,25 @@ pub(crate) fn extend_prop_scene_with_wire_terrain_mode(
                 // mounting wall / toward open floor (panel
                 // inference; not a panel id, no cutaway).
                 panel_quarter_turns(panel_neighbours(x, y, level))
+            } else if let Some(partner_id) = ramp_partner_id(name) {
+                // B11 ramp run-axis: partner/family
+                // neighbour dirs [N, E, S, W] from the
+                // standing map (all ramp tiles seat).
+                const DIRS: [(i32, i32); 4] = [(0, -1), (1, 0), (0, 1), (-1, 0)];
+                let partner_tiles = standing.get(partner_id);
+                let partner = DIRS.map(|(dx, dy)| {
+                    partner_tiles
+                        .map_or(false, |t| t.contains(&(x + dx, y + dy, level)))
+                });
+                let family = DIRS.map(|(dx, dy)| {
+                    SINGLES_TERRAIN_MODEL_IDS.iter().any(|id| {
+                        ramp_partner_id(id).is_some()
+                            && standing
+                                .get(*id)
+                                .map_or(false, |t| t.contains(&(x + dx, y + dy, level)))
+                    })
+                });
+                b11_ramp_quarter_turns(name, partner, family)
             } else if name == "t_conveyor"
                 && (tiles.contains(&(x, y - 1, level)) || tiles.contains(&(x, y + 1, level)))
                 && !tiles.contains(&(x - 1, y, level))
@@ -1579,9 +1664,10 @@ pub(crate) fn extend_prop_scene_with_wire_terrain_mode(
                 quarter_turns,
             });
             // The water cube keeps its own slab (the band
-            // under the model reads as more water); panels
-            // dress theirs as ground.
-            suppress.push((x, y, level, if is_water { None } else { panel_ground }));
+            // under the model reads as more water), as do
+            // B11 skylight/catwalk; panels dress theirs
+            // as ground.
+            suppress.push((x, y, level, if keep_slab { None } else { panel_ground }));
         }
     }
     for (x, y, level, slab) in suppress {
@@ -4522,5 +4608,59 @@ mod b7_shelters_gate {
         // faces south or west, never into a wall.
         let t = panel_quarter_turns([wall, wall, open, open]);
         assert!(t == 0 || t == 1, "corner facing {t}");
+    }
+}
+
+#[cfg(test)]
+mod b11_singles_gate {
+    use super::*;
+
+    #[test]
+    fn b11_allowlist_seats_and_is_not_panel() {
+        assert_eq!(SINGLES_TERRAIN_MODEL_IDS.len(), 12);
+        for id in SINGLES_TERRAIN_MODEL_IDS {
+            assert!(!is_panel_terrain_id(id), "{id} must not take panel cutaway");
+            assert!(!VEG_TERRAIN_MODEL_IDS.contains(&id), "{id} not B6");
+            assert!(!MACHINE_TERRAIN_MODEL_IDS.contains(&id), "{id} not B4");
+        }
+        // B10 ground ramps and intact stairs stay out:
+        // intact stairs seat via the GOES_UP stair scene.
+        for id in ["t_ramp_up_low", "t_wood_stairs_up", "t_wall", "t_lake_bed"] {
+            assert!(!SINGLES_TERRAIN_MODEL_IDS.contains(&id), "{id} stays out");
+        }
+    }
+
+    #[test]
+    fn b11_ramp_orientation_partner_and_family() {
+        // Dirs [N, E, S, W]. Low tile: partner toward
+        // model north. Partner north -> 0, east -> 1
+        // (model north points east), south -> 2 (flip),
+        // west -> 3.
+        let none = [false; 4];
+        for (d, want) in [(0usize, 0u8), (1, 1), (2, 2), (3, 3)] {
+            let mut partner = none;
+            partner[d] = true;
+            assert_eq!(
+                b11_ramp_quarter_turns("t_railroad_ramp_up_low", partner, none),
+                want,
+                "low partner dir {d}"
+            );
+            // High tile: partner toward model south.
+            assert_eq!(
+                b11_ramp_quarter_turns("t_railroad_ramp_up_high", partner, none),
+                (want + 2) % 4,
+                "high partner dir {d}"
+            );
+        }
+        // No partner: E-W family run rotates, else NS.
+        assert_eq!(
+            b11_ramp_quarter_turns("t_railroad_ramp_down_low", none, [false, true, false, true]),
+            1
+        );
+        assert_eq!(
+            b11_ramp_quarter_turns("t_railroad_ramp_down_low", none, [true, false, true, false]),
+            0
+        );
+        assert_eq!(b11_ramp_quarter_turns("t_railroad_ramp_down_high", none, none), 0);
     }
 }

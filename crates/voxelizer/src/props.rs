@@ -5894,6 +5894,286 @@ fn beam(
 /// take a plan slab; the lotus adds its bud; the
 /// indoor plants get a real pot under the cross.
 
+/// B11 singles (2026-12-26, Joey: all remaining batches
+/// in parallel): shaped builders from sprite study
+/// (terrain-b11-singles-2026-12-26/sprite-study-b11.png).
+/// Switches are small dark rosette mechanisms with a
+/// coloured core (not checkered floor plates — the name
+/// is the puzzle colour code); railroad ramps are rail
+/// wedges with grass embankment caps; broken/half stairs
+/// ascend north like terrain_stairs but top out under
+/// the upper slab (slab-top seating, h<=64); skylight
+/// is an open frame ring; catwalk a grating plate.
+
+/// Floor switch: toothed dark ring, raised coloured
+/// core dome. Core colour sampled as the sprite's most
+/// saturated/bright pixel — variant identity (even =
+/// pale grey, gb cyan, rb purple, rg yellow). Paint,
+/// not glow: no emissive (sprite shows no lit source).
+fn switch_rosette(sprite: &RgbaImage) -> PropModel {
+    let dark = modal_color(sprite.pixels().copied().filter(|p| p[3] >= 128))
+        .unwrap_or(rgb(50, 48, 45));
+    let core = sprite
+        .pixels()
+        .copied()
+        .filter(|p| p[3] >= 128)
+        .max_by_key(|p| {
+            let (mx, mn) = (*p.0[..3].iter().max().unwrap(), *p.0[..3].iter().min().unwrap());
+            (mx - mn) as i32 * 2 + mx as i32
+        })
+        .unwrap_or(rgb(140, 140, 140));
+    let mut m = PropModel::new([32, 11, 32]);
+    // Base disc + 8 radial teeth (the sprite's gear rim).
+    cyl_y(&mut m, 16, 16, 8.5, 0, 2, dark);
+    cyl_y(&mut m, 16, 16, 7.0, 3, 3, b6_shade(dark, 1.25));
+    for i in 0..8 {
+        let a = i as f32 * std::f32::consts::FRAC_PI_4;
+        let (cx, cz) = (16.0 + a.cos() * 9.5, 16.0 + a.sin() * 9.5);
+        cyl_y(&mut m, cx as i32, cz as i32, 1.8, 0, 3, b6_shade(dark, 0.85));
+    }
+    // Inner ring and dish.
+    cyl_y(&mut m, 16, 16, 5.8, 4, 5, b6_shade(dark, 1.45));
+    cyl_y(&mut m, 16, 16, 4.6, 6, 6, b6_shade(dark, 0.8));
+    // Coloured core dome with a lit shoulder.
+    cyl_y(&mut m, 16, 16, 3.7, 6, 8, core);
+    cyl_y(&mut m, 16, 16, 2.5, 9, 9, b6_shade(core, 1.15));
+    cyl_y(&mut m, 15, 15, 1.4, 10, 10, b6_shade(core, 1.35));
+    m
+}
+
+/// Railroad ramp wedge: ballast embankment sloping up
+/// to the north end (sprite track runs NS), ties and
+/// twin steel rails riding the slope, grass cap where
+/// the sprite paints the embankment end green
+/// (up_high north top, down_low south foot). Low pair
+/// rises 3->30, high pair 30->60 above the slab, so
+/// the pair meets the upper level's slab top.
+fn railroad_ramp(sprite: &RgbaImage, low: bool, grass_north: bool, grass_south: bool) -> PropModel {
+    let greys: Vec<Rgba<u8>> = sprite_palette(sprite, 14)
+        .into_iter()
+        .filter(|c| c[1] <= c[0] + 18)
+        .collect();
+    let greens: Vec<Rgba<u8>> = sprite_palette(sprite, 14)
+        .into_iter()
+        .filter(|c| c[1] > c[0] + 30)
+        .collect();
+    let (h_north, h_south) = if low { (30.0f32, 3.0f32) } else { (60.0, 30.0) };
+    let size_y = if low { 34 } else { 64 };
+    let mut m = PropModel::new([32, size_y, 32]);
+    for z in 0..32i32 {
+        let t = z as f32 / 31.0;
+        let h = h_north + (h_south - h_north) * t;
+        let hw = 14.5 - h * 0.085;
+        for x in 0..32i32 {
+            let d = (x as f32 - 15.5).abs();
+            // Flat top inside hw, side slope over 4.
+            let col = if d <= hw {
+                h
+            } else if d <= hw + 4.0 {
+                h * (1.0 - (d - hw) / 4.0)
+            } else {
+                0.0
+            };
+            let col = col.round() as i32;
+            for y in 0..col {
+                let top = y >= col - 2;
+                let grass = top
+                    && ((grass_north && (z as f32 + d * 0.45) <= 7.5)
+                        || (grass_south && ((31 - z) as f32 + d * 0.45) <= 7.5));
+                let c = if grass && !greens.is_empty() {
+                    pick(&greens, hash01(x as u32 * 3 + z as u32, y as u32))
+                } else if top && z % 4 < 2 && d <= 6.5 {
+                    rgb(74, 56, 40) // tie
+                } else {
+                    let base = pick(&greys, hash01(x as u32 * 5 + y as u32, z as u32 * 7));
+                    if top {
+                        b6_shade(base, 1.08)
+                    } else if d > hw {
+                        b6_shade(base, 0.72) // embankment flank
+                    } else {
+                        b6_shade(base, 0.88)
+                    }
+                };
+                m.set(x as u32, y as u32, z as u32, Some(c));
+            }
+            // Rails: twin steel strips stepped up the slope.
+            if x == 11 || x == 20 {
+                let ry = h.round() as u32;
+                m.set(x as u32, ry, z as u32, Some(rgb(168, 172, 180)));
+                m.set(x as u32, ry + 1, z as u32, Some(rgb(205, 210, 218)));
+            }
+        }
+    }
+    m
+}
+
+/// Broken/half wooden stairs, ascending north like
+/// terrain_stairs. Broken: pale splintered treads with
+/// missing sections, sagging profile, debris at the
+/// foot. Half: golden stringer/riser frames, treads
+/// only on the lower steps, upper steps open frames.
+fn wood_stairs_partial(sprite: &RgbaImage, half: bool) -> PropModel {
+    let pal = sprite_palette(sprite, 12);
+    let mut m = PropModel::new([32, 64, 32]);
+    let heights: [i32; 6] = if half {
+        [60, 52, 44, 36, 28, 20]
+    } else {
+        [54, 50, 42, 34, 24, 15]
+    };
+    for k in 0..6i32 {
+        let h = heights[k as usize];
+        let (z0, z1) = (k * 5, k * 5 + 4);
+        // Stringers: solid side boards (broken) or
+        // diagonal board + front post (half frame).
+        for x in [4i32, 5, 6, 25, 26, 27] {
+            for z in z0..=z1 {
+                let y_lo = if half { (h - 7).max(0) } else { 0 };
+                for y in y_lo..h {
+                    let c = b6_shade(
+                        pick(&pal, hash01(x as u32 + z as u32, y as u32)),
+                        0.82,
+                    );
+                    m.set(x as u32, y as u32, z as u32, Some(c));
+                }
+            }
+            if half {
+                for y in 0..h {
+                    let c = b6_shade(pick(&pal, hash01(x as u32, y as u32 * 3)), 0.9);
+                    m.set(x as u32, y as u32, z1 as u32, Some(c));
+                }
+            }
+        }
+        // Treads / frames across the middle.
+        let missing = |x: i32| -> bool {
+            !half
+                && ((k == 0 && x < 16) || (k == 2 && (13..=20).contains(&x)) || (k == 4 && x > 17))
+        };
+        for x in 7..=24i32 {
+            if missing(x) {
+                continue;
+            }
+            if half && k < 3 {
+                // Open riser frame: border only.
+                for y in (h - 11)..h {
+                    if y == h - 11 || y == h - 1 || x == 7 || x == 24 {
+                        let c = pick(&pal, hash01(x as u32 * 7, y as u32));
+                        m.set(x as u32, y as u32, z1 as u32, Some(c));
+                    }
+                }
+                // Tread front edge strip.
+                for y in (h - 2)..h {
+                    let c = b6_shade(pick(&pal, hash01(x as u32, 31)), 1.1);
+                    m.set(x as u32, y as u32, z1 as u32, Some(c));
+                }
+            } else {
+                for z in z0..=z1 {
+                    for y in (h - 3)..h {
+                        let c = b6_shade(
+                            pick(&pal, hash01(x as u32 * 3 + z as u32, y as u32)),
+                            if y == h - 1 { 1.12 } else { 0.85 },
+                        );
+                        m.set(x as u32, y as u32, z as u32, Some(c));
+                    }
+                }
+                // Riser board under the tread front.
+                if !half {
+                    for y in (h - 9).max(0)..(h - 3) {
+                        let c = b6_shade(pick(&pal, hash01(x as u32, y as u32 * 5)), 0.7);
+                        m.set(x as u32, y as u32, z1 as u32, Some(c));
+                    }
+                }
+            }
+        }
+    }
+    if !half {
+        // Splinter posts jutting from the stringers and
+        // debris planks at the foot.
+        for i in 0..14u32 {
+            let x = if i % 2 == 0 { 5 } else { 26 };
+            let z = 2 + (hash01(i, 43) * 24.0) as i32;
+            let base = heights[(z / 5).min(5) as usize];
+            let tall = 3 + (hash01(i, 59) * 6.0) as i32;
+            for y in base..(base + tall).min(63) {
+                m.set(x, y as u32, z as u32, Some(rgb(216, 200, 172)));
+            }
+        }
+        for i in 0..7u32 {
+            let x = 6 + (hash01(i, 67) * 18.0) as u32;
+            let z = 26 + (hash01(i, 71) * 5.0) as u32;
+            box_fill(&mut m, x, x + 5, 0, 1, z, z + 1, pick(&pal, hash01(i, 73)));
+        }
+    }
+    m
+}
+
+/// Skylight frame: pale border ring with corner blocks
+/// and a darker inner bevel; centre stays OPEN (the
+/// multitile centre sprite is pure black void).
+fn skylight_frame(sprite: &RgbaImage) -> PropModel {
+    let pal: Vec<Rgba<u8>> = sprite_palette(sprite, 10)
+        .into_iter()
+        .filter(|c| c[0] > 90)
+        .collect();
+    let frame = if pal.is_empty() { rgb(150, 163, 162) } else { pal[0] };
+    let mut m = PropModel::new([32, 7, 32]);
+    for x in 0..32i32 {
+        for z in 0..32i32 {
+            let edge = x.min(z).min(31 - x).min(31 - z);
+            if edge >= 4 {
+                continue;
+            }
+            let h = if edge < 3 { 5 } else { 3 };
+            for y in 0..h {
+                let c = if edge == 3 {
+                    b6_shade(frame, 0.55) // inner bevel shadow
+                } else if y == h - 1 {
+                    b6_shade(frame, 1.12)
+                } else {
+                    b6_shade(frame, 0.85 + hash01(x as u32, z as u32) * 0.15)
+                };
+                m.set(x as u32, y, z as u32, Some(c));
+            }
+        }
+    }
+    // Corner blocks stand proud.
+    for (cx, cz) in [(1u32, 1u32), (28, 1), (1, 28), (28, 28)] {
+        box_fill(&mut m, cx, cx + 2, 5, 6, cz, cz + 2, b6_shade(frame, 0.95));
+    }
+    m
+}
+
+/// Catwalk: full-tile grating plate over the chasm —
+/// mottled purple-grey deck, dark groove grid, raised
+/// edge beams, rivets. Multitile forms share the plate
+/// (double beams in runs, named remainder).
+fn catwalk_plate(sprite: &RgbaImage) -> PropModel {
+    let pal = sprite_palette(sprite, 14);
+    let mut m = PropModel::new([32, 6, 32]);
+    for x in 0..32i32 {
+        for z in 0..32i32 {
+            let edge = x.min(z).min(31 - x).min(31 - z);
+            let h = if edge < 2 { 5 } else { 4 };
+            for y in 0..h {
+                let c = if y == h - 1 && edge >= 2 && (x % 4 == 0 || z % 4 == 0) {
+                    rgb(42, 40, 46) // grating groove
+                } else if edge < 2 {
+                    b6_shade(pick(&pal, hash01(x as u32, z as u32 * 3)), 0.78)
+                } else {
+                    pick(&pal, hash01(x as u32 * 3 + y as u32, z as u32 * 5))
+                };
+                m.set(x as u32, y, z as u32, Some(c));
+            }
+        }
+    }
+    for i in 0..4u32 {
+        let p = 4 + i * 8;
+        for (x, z) in [(p, 1), (p, 30), (1, p), (30, p)] {
+            m.set(x, 5, z, Some(rgb(150, 148, 155)));
+        }
+    }
+    m
+}
+
 /// Class A (the former exclusion pins), modeled on
 /// Joey's instruction: every furniture id gets a
 /// model.
@@ -9822,6 +10102,65 @@ pub fn terrain_model_for(
         }
         _ if id.starts_with("t_tarptent_season") => {
             return Some((lean_to_model(sprite, true, false), TerrainModelKind::Standing, None))
+        }
+        _ => {}
+    }
+    // B11 singles (2026-12-26): exact ids before the
+    // family routes (ramps were B10 Ground slabs,
+    // stairs h96 full blocks, skylight/catwalk/switches
+    // silhouette shell boxes). Catwalk corner variants
+    // share the plate builder.
+    match id {
+        "t_switch_even" | "t_switch_gb" | "t_switch_rb" | "t_switch_rg" => {
+            return Some((switch_rosette(sprite), TerrainModelKind::Standing, None))
+        }
+        "t_railroad_ramp_up_low" => {
+            return Some((
+                railroad_ramp(sprite, true, false, false),
+                TerrainModelKind::Standing,
+                None,
+            ))
+        }
+        "t_railroad_ramp_down_low" => {
+            return Some((
+                railroad_ramp(sprite, true, false, true),
+                TerrainModelKind::Standing,
+                None,
+            ))
+        }
+        "t_railroad_ramp_up_high" => {
+            return Some((
+                railroad_ramp(sprite, false, true, false),
+                TerrainModelKind::Standing,
+                None,
+            ))
+        }
+        "t_railroad_ramp_down_high" => {
+            return Some((
+                railroad_ramp(sprite, false, false, false),
+                TerrainModelKind::Standing,
+                None,
+            ))
+        }
+        "t_wood_stairs_up_broken" => {
+            return Some((
+                wood_stairs_partial(sprite, false),
+                TerrainModelKind::Standing,
+                None,
+            ))
+        }
+        "t_wood_stairs_up_half" => {
+            return Some((
+                wood_stairs_partial(sprite, true),
+                TerrainModelKind::Standing,
+                None,
+            ))
+        }
+        "t_skylight_frame" => {
+            return Some((skylight_frame(sprite), TerrainModelKind::Standing, None))
+        }
+        _ if id.starts_with("t_nl_catwalk") => {
+            return Some((catwalk_plate(sprite), TerrainModelKind::Standing, None))
         }
         _ => {}
     }
