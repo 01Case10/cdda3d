@@ -1126,6 +1126,64 @@ fn b11_ramp_quarter_turns(name: &str, partner: [bool; 4], family: [bool; 4]) -> 
     }
 }
 
+/// B8 LIXA/exotic batch (2026-12-26, Joey Q1-Q8):
+/// 10 shaped builders seat by resolved material id.
+/// Chamber trio composes along its run axis (rotate
+/// to a N-S run, family neighbours across states);
+/// compressors + laser face by wall-adjacency (Q5);
+/// resin portals seat wall-axis with door cutaway
+/// behaviour (Q8); brain radial block. t_nm_ichor_sh
+/// is NOT here: liquid ground kind (Q6).
+const B8_TERRAIN_MODEL_IDS: [&str; 10] = [
+    "t_LIXA_tube",
+    "t_LIXA_unfolded_tube",
+    "t_LIXA_unfolded_tube_broken",
+    "t_LIXA_laser",
+    "t_LIXA_portal_pulse",
+    "t_LIXA_unfolded_portal_pulse",
+    "t_resin_hole_c",
+    "t_resin_hole_o",
+    "t_resin_hole",
+    "t_nm_brain",
+];
+
+fn is_b8_chamber_id(name: &str) -> bool {
+    matches!(
+        name,
+        "t_LIXA_tube" | "t_LIXA_unfolded_tube" | "t_LIXA_unfolded_tube_broken"
+    )
+}
+
+fn is_b8_resin_id(name: &str) -> bool {
+    matches!(name, "t_resin_hole_c" | "t_resin_hole_o" | "t_resin_hole")
+}
+
+/// Chamber run-axis turns with front (red channel,
+/// +z at turns 0) facing the room: E-W run turns
+/// 0 (front S) / 2 (front N), N-S run turns 1
+/// (front W) / 3 (front E), chosen away from a
+/// mounting wall; fixed 0/1 freestanding.
+fn chamber_quarter_turns(ns_run: bool, n: [PanelNeighbour; 4]) -> u8 {
+    if ns_run {
+        if n[3].wall && !n[1].wall {
+            3 // wall west -> front east
+        } else {
+            1 // front west
+        }
+    } else if n[2].wall && !n[0].wall {
+        2 // wall south -> front north
+    } else {
+        0 // front south
+    }
+}
+
+fn is_b8_directional_id(name: &str) -> bool {
+    matches!(
+        name,
+        "t_LIXA_laser" | "t_LIXA_portal_pulse" | "t_LIXA_unfolded_portal_pulse"
+    )
+}
+
 /// Panel-facing ids: the B1+B2 batch plus the elevator
 /// controls from the first fine lane (their button face
 /// pointed south unconditionally — the unresolved facing
@@ -1325,7 +1383,8 @@ pub(crate) fn extend_prop_scene_with_wire_terrain_mode(
                                 || VEG_TERRAIN_MODEL_IDS.contains(&name.as_str())
                                 || B3_STANDING_IDS.contains(&name.as_str())
                                 || SHELTER_TERRAIN_MODEL_IDS.contains(&name.as_str())
-                                || SINGLES_TERRAIN_MODEL_IDS.contains(&name.as_str()))
+                                || SINGLES_TERRAIN_MODEL_IDS.contains(&name.as_str())
+                                || B8_TERRAIN_MODEL_IDS.contains(&name.as_str()))
                         {
                             standing
                                 .entry(name.clone())
@@ -1499,6 +1558,20 @@ pub(crate) fn extend_prop_scene_with_wire_terrain_mode(
                 B3_STANDING_IDS.contains(&n.as_str()) && t.contains(&(x, y, level))
             })
     };
+    // B8 family unions: a chamber run mixes states
+    // (folded -> unfolded -> broken), a resin run
+    // mixes closed/open/hole; run-axis reads the
+    // family, not the single material.
+    let chamber_tiles: BTreeSet<(i32, i32, i32)> = standing
+        .iter()
+        .filter(|(n, _)| is_b8_chamber_id(n))
+        .flat_map(|(_, t)| t.iter().copied())
+        .collect();
+    let resin_tiles: BTreeSet<(i32, i32, i32)> = standing
+        .iter()
+        .filter(|(n, _)| is_b8_resin_id(n))
+        .flat_map(|(_, t)| t.iter().copied())
+        .collect();
     for (name, tiles) in &standing {
         let is_water = name == "t_water_cube";
         // B11: skylight (open centre) and catwalk (over
@@ -1556,6 +1629,62 @@ pub(crate) fn extend_prop_scene_with_wire_terrain_mode(
                     })
                 });
                 b11_ramp_quarter_turns(name, partner, family)
+            } else if is_b8_chamber_id(name) {
+                // Tube axis is E-W at turns 0; a N-S
+                // family run rotates to the run.
+                let ns_run = (chamber_tiles.contains(&(x, y - 1, level))
+                    || chamber_tiles.contains(&(x, y + 1, level)))
+                    && !chamber_tiles.contains(&(x - 1, y, level))
+                    && !chamber_tiles.contains(&(x + 1, y, level));
+                chamber_quarter_turns(ns_run, panel_neighbours(x, y, level))
+            } else if is_b8_directional_id(name) {
+                // Q5: aperture/panel faces the room.
+                panel_quarter_turns(panel_neighbours(x, y, level))
+            } else if is_b8_resin_id(name) {
+                // Q8: wall-axis seating + door cutaway.
+                // Slab plane is E-W at turns 0; wall or
+                // resin neighbours running N-S rotate it
+                // into the wall line.
+                let n = panel_neighbours(x, y, level);
+                let ns = resin_tiles.contains(&(x, y - 1, level))
+                    || resin_tiles.contains(&(x, y + 1, level))
+                    || n[0].wall
+                    || n[2].wall;
+                let ew = resin_tiles.contains(&(x - 1, y, level))
+                    || resin_tiles.contains(&(x + 1, y, level))
+                    || n[1].wall
+                    || n[3].wall;
+                let turns = if ns && !ew { 1 } else { 0 };
+                // Door cutaway: a portal in a chopped
+                // run follows the panel mode (Full
+                // default keeps it whole like a door
+                // leaf in the stubbed run; Stub clips
+                // to stub height; Drop airs it).
+                if n.iter().any(|d| d.stub) {
+                    match panel_cutaway {
+                        PanelCutawayMode::Full => {}
+                        PanelCutawayMode::Drop => {
+                            suppress.push((x, y, level, panel_ground));
+                            continue;
+                        }
+                        PanelCutawayMode::Stub => {
+                            const STUB_H: u32 = 20;
+                            furn_id = *stub_id.get_or_insert_with(|| {
+                                let mut stub = model.clone();
+                                let h = stub.size[1].min(STUB_H);
+                                stub.voxels.truncate(
+                                    (stub.size[0] * h * stub.size[2]) as usize,
+                                );
+                                stub.size[1] = h;
+                                let sid = next_id;
+                                next_id += 1;
+                                out.models.push((sid, stub));
+                                sid
+                            });
+                        }
+                    }
+                }
+                turns
             } else if name == "t_conveyor"
                 && (tiles.contains(&(x, y - 1, level)) || tiles.contains(&(x, y + 1, level)))
                 && !tiles.contains(&(x - 1, y, level))
@@ -4662,5 +4791,45 @@ mod b11_singles_gate {
             0
         );
         assert_eq!(b11_ramp_quarter_turns("t_railroad_ramp_down_high", none, none), 0);
+    }
+}
+
+#[cfg(test)]
+mod b8_lixa_gate {
+    use super::*;
+
+    #[test]
+    fn b8_allowlist_and_orientation_classes() {
+        assert_eq!(B8_TERRAIN_MODEL_IDS.len(), 10);
+        for id in B8_TERRAIN_MODEL_IDS {
+            assert!(!is_panel_terrain_id(id), "{id} not B1/B2 panel");
+            assert!(!POST_TERRAIN_MODEL_IDS.contains(&id), "{id} not B5");
+            assert!(!MACHINE_TERRAIN_MODEL_IDS.contains(&id), "{id} not B4");
+            assert!(!VEG_TERRAIN_MODEL_IDS.contains(&id), "{id} not B6");
+        }
+        // Q6: ichor excluded from standing seating.
+        assert!(!B8_TERRAIN_MODEL_IDS.contains(&"t_nm_ichor_sh"));
+        // Orientation classes partition the batch:
+        // chamber run-axis, resin wall-axis, compressor
+        // + laser wall-adjacency, brain radial.
+        for id in ["t_LIXA_tube", "t_LIXA_unfolded_tube", "t_LIXA_unfolded_tube_broken"] {
+            assert!(is_b8_chamber_id(id), "{id} chamber");
+        }
+        for id in ["t_resin_hole_c", "t_resin_hole_o", "t_resin_hole"] {
+            assert!(is_b8_resin_id(id), "{id} resin");
+        }
+        for id in ["t_LIXA_laser", "t_LIXA_portal_pulse", "t_LIXA_unfolded_portal_pulse"] {
+            assert!(is_b8_directional_id(id), "{id} directional");
+        }
+        assert!(!is_b8_chamber_id("t_nm_brain"));
+        assert!(!is_b8_resin_id("t_nm_brain"));
+        assert!(!is_b8_directional_id("t_nm_brain"));
+        // Chamber front faces the room off its wall.
+        let wall = PanelNeighbour { wall: true, ..Default::default() };
+        let open = PanelNeighbour { open: true, ..Default::default() };
+        assert_eq!(chamber_quarter_turns(false, [open, open, wall, open]), 2);
+        assert_eq!(chamber_quarter_turns(false, [wall, open, open, open]), 0);
+        assert_eq!(chamber_quarter_turns(true, [open, open, open, wall]), 3);
+        assert_eq!(chamber_quarter_turns(true, [open, wall, open, open]), 1);
     }
 }
