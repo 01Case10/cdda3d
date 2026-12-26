@@ -1024,6 +1024,49 @@ const B3_STANDING_IDS: [&str; 5] = [
     "t_backboard_in",
 ];
 
+/// B7 shelters/structures batch (2026-12-26, Joey D1
+/// allowlist): shaped structure models seat by resolved
+/// material id. Directional members (downspout against
+/// its wall, wooden-well bucket face, lean-to mouths,
+/// slide runout, monkey-bars ladder face) face by the
+/// same wall-adjacency inference as panels (Joey D2)
+/// but are NOT panel ids: wall cutaway Full/Stub/Drop
+/// does not chop them — in a chopped run they stand
+/// full height like B5 posts / B6 vegetation (the
+/// downspout beside a stubbed wall is the capture
+/// case). Gutter trough rotates to its run/wall axis;
+/// gutter drop, covered well, rootcellar and the rebar
+/// cages are radial.
+const SHELTER_TERRAIN_MODEL_IDS: [&str; 14] = [
+    "t_gutter_downspout",
+    "t_gutter",
+    "t_gutter_drop",
+    "t_reb_cage",
+    "t_covered_well",
+    "t_rootcellar",
+    "t_monkey_bars",
+    "t_slide",
+    "t_improvised_shelter",
+    "t_ov_reb_cage",
+    "t_ov_smreb_cage",
+    "t_improvised_shelter_filled",
+    "t_tarptent",
+    "t_wooden_well",
+];
+
+fn is_shelter_directional_id(name: &str) -> bool {
+    matches!(
+        name,
+        "t_gutter_downspout"
+            | "t_wooden_well"
+            | "t_improvised_shelter"
+            | "t_improvised_shelter_filled"
+            | "t_tarptent"
+            | "t_slide"
+            | "t_monkey_bars"
+    )
+}
+
 /// Panel-facing ids: the B1+B2 batch plus the elevator
 /// controls from the first fine lane (their button face
 /// pointed south unconditionally — the unresolved facing
@@ -1221,7 +1264,8 @@ pub(crate) fn extend_prop_scene_with_wire_terrain_mode(
                                 || POST_TERRAIN_MODEL_IDS.contains(&name.as_str())
                                 || MACHINE_TERRAIN_MODEL_IDS.contains(&name.as_str())
                                 || VEG_TERRAIN_MODEL_IDS.contains(&name.as_str())
-                                || B3_STANDING_IDS.contains(&name.as_str()))
+                                || B3_STANDING_IDS.contains(&name.as_str())
+                                || SHELTER_TERRAIN_MODEL_IDS.contains(&name.as_str()))
                         {
                             standing
                                 .entry(name.clone())
@@ -1435,7 +1479,22 @@ pub(crate) fn extend_prop_scene_with_wire_terrain_mode(
                 // Bed travel is E-W at turns 0; a N-S run
                 // rotates so rollers stay across travel.
                 1
-            } else if is_machine_directional_id(name) {
+            } else if name == "t_gutter" {
+                // Trough long axis is E-W at turns 0:
+                // rotate for a N-S gutter run, else keep
+                // the axis parallel to the mounting wall
+                // (wall east/west -> N-S trough).
+                let n = panel_neighbours(x, y, level);
+                let run_ns = (tiles.contains(&(x, y - 1, level))
+                    || tiles.contains(&(x, y + 1, level)))
+                    && !tiles.contains(&(x - 1, y, level))
+                    && !tiles.contains(&(x + 1, y, level));
+                if run_ns || ((n[1].wall || n[3].wall) && !n[0].wall && !n[2].wall) {
+                    1
+                } else {
+                    0
+                }
+            } else if is_machine_directional_id(name) || is_shelter_directional_id(name) {
                 panel_quarter_turns(panel_neighbours(x, y, level))
             } else if name == "t_paper"
                 && (tiles.contains(&(x, y - 1, level)) || tiles.contains(&(x, y + 1, level)))
@@ -4401,5 +4460,67 @@ mod b3_gates_gate {
         for id in B3_GATE_LEAF_IDS {
             assert!(B3_FENCE_IDS.contains(&id));
         }
+    }
+}
+
+#[cfg(test)]
+mod b7_shelters_gate {
+    use super::*;
+
+    #[test]
+    fn b7_allowlist_seats_and_orientation() {
+        assert_eq!(SHELTER_TERRAIN_MODEL_IDS.len(), 14);
+        for id in SHELTER_TERRAIN_MODEL_IDS {
+            assert!(!is_panel_terrain_id(id), "{id} must not take panel cutaway");
+            assert!(!POST_TERRAIN_MODEL_IDS.contains(&id), "{id} not B5");
+            assert!(!MACHINE_TERRAIN_MODEL_IDS.contains(&id), "{id} not B4");
+            assert!(!VEG_TERRAIN_MODEL_IDS.contains(&id), "{id} not B6");
+        }
+        // Directional structures face away from their
+        // mounting wall / toward open floor (panel
+        // inference); radial ones fixed.
+        for id in [
+            "t_gutter_downspout",
+            "t_wooden_well",
+            "t_improvised_shelter",
+            "t_improvised_shelter_filled",
+            "t_tarptent",
+            "t_slide",
+            "t_monkey_bars",
+        ] {
+            assert!(is_shelter_directional_id(id), "{id} directional");
+        }
+        for id in [
+            "t_gutter",
+            "t_gutter_drop",
+            "t_reb_cage",
+            "t_covered_well",
+            "t_rootcellar",
+            "t_ov_reb_cage",
+            "t_ov_smreb_cage",
+        ] {
+            assert!(!is_shelter_directional_id(id), "{id} radial/run-axis");
+        }
+        // Gutter family + neighbour batches: B9/B10 and
+        // wall-line ids stay unseated by this batch.
+        for id in ["t_wall", "t_window", "t_clay", "t_concrete"] {
+            assert!(!SHELTER_TERRAIN_MODEL_IDS.contains(&id));
+        }
+        // Wall north -> downspout shoe / shelter mouth
+        // faces south (0); wall south -> north (2);
+        // wall east -> west (1); wall west -> east (3);
+        // freestanding -> fixed south fallback (0).
+        let wall = PanelNeighbour { wall: true, ..Default::default() };
+        let open = PanelNeighbour { open: true, enclosed: true, ..Default::default() };
+        let bare = PanelNeighbour::default();
+        assert_eq!(panel_quarter_turns([wall, open, open, open]), 0);
+        assert_eq!(panel_quarter_turns([open, open, wall, open]), 2);
+        assert_eq!(panel_quarter_turns([open, wall, open, open]), 1);
+        assert_eq!(panel_quarter_turns([open, open, open, wall]), 3);
+        assert_eq!(panel_quarter_turns([bare, bare, bare, bare]), 0);
+        // Corner: walls north+east, room south-west ->
+        // faces south or west, never into a wall.
+        let t = panel_quarter_turns([wall, wall, open, open]);
+        assert!(t == 0 || t == 1, "corner facing {t}");
     }
 }
