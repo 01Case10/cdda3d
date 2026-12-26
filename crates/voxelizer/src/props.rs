@@ -9028,6 +9028,61 @@ pub fn terrain_model_for(
         }
         _ => {}
     }
+    // B3 gates/barriers (2026-12-26): exact ids before the
+    // fencegate/door family route (privacy gate built as an
+    // h84 door slab; bars/guardrail/backboard/junk/retract-
+    // able as shell boxes). Run members are Fence-kind WEST
+    // HALVES the engine composes by connection mask (the
+    // chainfence mechanism); open gates and the backboard
+    // are Standing full tiles -- composing an open leaf by
+    // mask would fill the opening and read closed (D8).
+    // Heights match the run family: privacy fence h28,
+    // palisade/junk h48, wall-opening bars/shutter h84.
+    match id {
+        "t_privacy_fencegate_c" => {
+            return Some((gate_privacy_closed(sprite), TerrainModelKind::Fence, None))
+        }
+        "t_privacy_fencegate_o" => {
+            return Some((gate_privacy_open(sprite), TerrainModelKind::Standing, None))
+        }
+        "t_bars" => return Some((gate_bars(sprite), TerrainModelKind::Fence, None)),
+        "t_palisade_gate" => {
+            return Some((gate_palisade_closed(sprite), TerrainModelKind::Fence, None))
+        }
+        "t_palisade_gate_o" => {
+            return Some((gate_palisade_open(sprite), TerrainModelKind::Standing, None))
+        }
+        "t_guardrail" | "t_guardrail_bg_dp" | "t_guardrail_hw_air" => {
+            return Some((gate_guardrail(sprite), TerrainModelKind::Fence, None))
+        }
+        "t_junk_palisade" => {
+            return Some((gate_junk_palisade(sprite), TerrainModelKind::Fence, None))
+        }
+        "t_retractable_gate_c" => {
+            return Some((
+                gate_retractable_closed(sprite, false),
+                TerrainModelKind::Fence,
+                None,
+            ))
+        }
+        "t_retractable_gate_l" => {
+            return Some((
+                gate_retractable_closed(sprite, true),
+                TerrainModelKind::Fence,
+                None,
+            ))
+        }
+        "t_retractable_gate_o" => {
+            return Some((gate_retractable_open(sprite), TerrainModelKind::Standing, None))
+        }
+        // The backboard sprite is a basketball hoop (pole,
+        // red-bordered board, rim), NOT the chainfence its
+        // looks_like donor suggests; indoor shares the art.
+        "t_backboard" | "t_backboard_in" => {
+            return Some((gate_backboard(sprite), TerrainModelKind::Standing, None))
+        }
+        _ => {}
+    }
     if s.contains("fencegate") || s.contains("door") || s.starts_with("card_") {
         if s.contains("fencegate") && !s.contains("privacy") {
             // A gate in a fence line is a fence segment,
@@ -12144,6 +12199,594 @@ fn terrain_chainfence(sprite: &RgbaImage) -> PropModel {
             if wire_here {
                 for z in [15, 16] {
                     m.set(x, y, z, Some(wire));
+                }
+            }
+        }
+    }
+    m
+}
+
+// ---------------------------------------------------------------------
+// B3 gates/barriers builders (2026-12-26). Sprite study:
+// ~/workspace/your_files/terrain-b3-gates-barriers-2026-12-26/
+// sprite-study-b3.png. Run members are WEST HALVES (x 0..=16,
+// panel plane z 15..=16, posts proud z 13..=18) composed by
+// the engine's fence connection mask; open gates + backboard
+// are full tiles. Palettes sampled from each sprite.
+
+/// Percentile colour among sprite pixels passing `keep`,
+/// by luminance (p in 0..=1); fallback when none pass.
+fn sample_pct(
+    sprite: &RgbaImage,
+    keep: impl Fn(Rgba<u8>) -> bool,
+    p: f32,
+    fallback: Rgba<u8>,
+) -> Rgba<u8> {
+    let mut px: Vec<Rgba<u8>> = sprite
+        .pixels()
+        .copied()
+        .filter(|c| c[3] >= 128 && keep(*c))
+        .collect();
+    if px.is_empty() {
+        return fallback;
+    }
+    px.sort_by_key(|c| c[0] as u32 + c[1] as u32 + c[2] as u32);
+    px[((px.len() as f32 * p) as usize).min(px.len() - 1)]
+}
+
+fn warm_wood(sprite: &RgbaImage, p: f32) -> Rgba<u8> {
+    sample_pct(sprite, |c| c[0] > c[2].saturating_add(15), p, rgb(130, 90, 45))
+}
+
+fn grey_steel(sprite: &RgbaImage, p: f32) -> Rgba<u8> {
+    sample_pct(
+        sprite,
+        |c| (c[0] as i32 - c[2] as i32).abs() < 36 && c[0] > 60,
+        p,
+        rgb(150, 155, 160),
+    )
+}
+
+/// Privacy gate, closed: solid vertical planks at privacy-
+/// fence height (h28, matching the t_privacy_fence run it
+/// sits in -- the old door route built it h84, a tall slab
+/// in a waist-high fence line). Ledges + latch on the front
+/// face, plain plank identity on the back, hinge straps at
+/// the west edge. Composed E+W the latch halves meet at
+/// tile centre.
+fn gate_privacy_closed(sprite: &RgbaImage) -> PropModel {
+    let wood = warm_wood(sprite, 0.55);
+    let dark = warm_wood(sprite, 0.2);
+    let mut m = PropModel::new([32, 28, 32]);
+    for x in 0..=16u32 {
+        let plank = x / 4;
+        let tone = 0.82 + hash01(plank, 7) * 0.36;
+        for y in 0..28u32 {
+            let grain = if hash01(x * 31 + y, plank) < 0.12 { 0.78 } else { 1.0 };
+            let c = shade(wood, tone * grain);
+            m.set(x, y, 15, Some(shade(c, 0.88)));
+            m.set(x, y, 16, Some(c));
+        }
+        // Plank seams.
+        if x % 4 == 3 {
+            for y in 0..28u32 {
+                m.set(x, y, 16, Some(shade(dark, 0.9)));
+            }
+        }
+    }
+    // Front ledges (gate identity) + hinge straps west.
+    for y in [5u32, 6, 7, 20, 21, 22] {
+        for x in 0..=16u32 {
+            m.set(x, y, 17, Some(shade(dark, 1.05)));
+        }
+    }
+    let iron = rgb(52, 50, 54);
+    for y in [5u32, 6, 7, 20, 21, 22] {
+        for x in 0..=4u32 {
+            m.set(x, y, 18, Some(iron));
+        }
+    }
+    // Latch block at centre (meets its mirror composed).
+    for y in 13..=15u32 {
+        for x in 14..=16u32 {
+            m.set(x, y, 17, Some(iron));
+            m.set(x, y, 18, Some(shade(iron, 1.35)));
+        }
+    }
+    m
+}
+
+/// Privacy gate, open: posts at both edges and the leaf
+/// folded back perpendicular on the hinge (west) side, so
+/// the opening reads empty from the run axis and the leaf
+/// reads from the side/top (D8). Sprite: two posts, leaf
+/// swung out of the opening (drawn as shadow).
+fn gate_privacy_open(sprite: &RgbaImage) -> PropModel {
+    let wood = warm_wood(sprite, 0.55);
+    let dark = warm_wood(sprite, 0.2);
+    let mut m = PropModel::new([32, 28, 32]);
+    // Posts: hinge west, latch east, capped.
+    for x0 in [1u32, 27] {
+        for x in x0..=x0 + 3 {
+            for y in 0..28u32 {
+                for z in 14..=17u32 {
+                    let c = if z == 17 { wood } else { shade(wood, 0.85) };
+                    m.set(x, y, z, Some(c));
+                }
+            }
+        }
+        for x in x0 - 1..=x0 + 4 {
+            for z in 13..=18u32 {
+                m.set(x, 27, z, Some(shade(dark, 1.1)));
+            }
+        }
+    }
+    // Folded leaf: plank panel along +z from the hinge
+    // post, ledges on its outer (east) face.
+    for z in 18..=30u32 {
+        let plank = (z - 18) / 4;
+        let tone = 0.82 + hash01(plank, 11) * 0.36;
+        for y in 1..27u32 {
+            let c = shade(wood, tone);
+            m.set(2, y, z, Some(shade(c, 0.88)));
+            m.set(3, y, z, Some(c));
+            m.set(4, y, z, Some(shade(c, 0.94)));
+        }
+    }
+    for y in [5u32, 6, 7, 20, 21, 22] {
+        for z in 18..=30u32 {
+            m.set(5, y, z, Some(shade(dark, 1.05)));
+        }
+    }
+    // Latch stub on the east post, facing the opening.
+    let iron = rgb(52, 50, 54);
+    for y in 13..=15u32 {
+        for z in 15..=16u32 {
+            m.set(26, y, z, Some(iron));
+        }
+    }
+    m
+}
+
+/// Metal bars: vertical square bars under a header beam,
+/// filling a wall opening (h84). See-through gaps are the
+/// identity -- a shell box here read as a grey slab.
+fn gate_bars(sprite: &RgbaImage) -> PropModel {
+    let steel = grey_steel(sprite, 0.6);
+    let dark = grey_steel(sprite, 0.25);
+    let mut m = PropModel::new([32, 84, 32]);
+    // Header beam + bottom rail, proud of the bar plane.
+    for x in 0..=16u32 {
+        for y in 76..84u32 {
+            for z in 13..=18u32 {
+                let c = if y >= 82 { shade(steel, 1.12) } else { steel };
+                m.set(x, y, z, Some(if z == 13 { shade(c, 0.8) } else { c }));
+            }
+        }
+        for y in 0..=3u32 {
+            for z in 14..=17u32 {
+                m.set(x, y, z, Some(dark));
+            }
+        }
+    }
+    // West jamb post (frame edge; centre bar is a bar).
+    for y in 0..84u32 {
+        for z in 13..=18u32 {
+            m.set(0, y, z, Some(shade(dark, 1.1)));
+            m.set(1, y, z, Some(dark));
+        }
+    }
+    // Bars every 4 voxels, square section, light front
+    // arris so each bar reads at distance.
+    for bx in [4u32, 8, 12, 15] {
+        for x in bx..=bx + 1 {
+            for y in 4..76u32 {
+                for z in 14..=17u32 {
+                    let c = if z == 17 {
+                        shade(steel, 1.18)
+                    } else if z == 14 {
+                        shade(steel, 0.72)
+                    } else {
+                        steel
+                    };
+                    m.set(x, y, z, Some(c));
+                }
+            }
+        }
+    }
+    m
+}
+
+/// Palisade gate, closed: pointed log post at the west
+/// edge (h48, palisade height), lighter plank leaf with a
+/// horizontal rail front and back. The composed east half
+/// mirrors the post to the far edge.
+fn gate_palisade_closed(sprite: &RgbaImage) -> PropModel {
+    let log = warm_wood(sprite, 0.45);
+    let leaf = warm_wood(sprite, 0.78);
+    let mut m = PropModel::new([32, 48, 32]);
+    palisade_post(&mut m, 0, log);
+    palisade_leaf(&mut m, 5, 16, 3, 38, leaf);
+    m
+}
+
+/// One pointed palisade post, x0..=x0+4, z 13..=18.
+fn palisade_post(m: &mut PropModel, x0: u32, log: Rgba<u8>) {
+    for y in 0..48u32 {
+        // Point: taper over the top 6 rows.
+        let inset = if y >= 42 { (y - 41) / 2 } else { 0 };
+        for x in x0 + inset..=x0 + 4 - inset {
+            for z in 13 + inset..=18 - inset {
+                let edge = x == x0 + inset || x == x0 + 4 - inset;
+                let c = if z >= 17 {
+                    shade(log, if edge { 0.8 } else { 1.05 })
+                } else if z <= 13 {
+                    shade(log, 0.7)
+                } else {
+                    shade(log, 0.88)
+                };
+                m.set(x, y, z, Some(c));
+            }
+        }
+    }
+}
+
+/// Plank leaf x0..=x1, y0..=y1, rails front+back.
+fn palisade_leaf(m: &mut PropModel, x0: u32, x1: u32, y0: u32, y1: u32, leaf: Rgba<u8>) {
+    for x in x0..=x1 {
+        let tone = 0.85 + hash01(x / 3, 5) * 0.3;
+        for y in y0..=y1 {
+            let c = shade(leaf, tone);
+            m.set(x, y, 15, Some(shade(c, 0.86)));
+            m.set(x, y, 16, Some(c));
+        }
+        if x % 3 == 2 {
+            for y in y0..=y1 {
+                m.set(x, y, 16, Some(shade(leaf, 0.62)));
+            }
+        }
+    }
+    let rail_y = y0 + (y1 - y0) * 2 / 3;
+    for y in rail_y..=rail_y + 2 {
+        for x in x0..=x1 {
+            m.set(x, y, 17, Some(shade(leaf, 0.78)));
+            m.set(x, y, 14, Some(shade(leaf, 0.66)));
+        }
+    }
+}
+
+/// Palisade gate, open: the leaf is a portcullis raised
+/// by the pulley (sprite draws it high with the opening
+/// empty below). Posts stay h48; raised leaf above them,
+/// ropes to the post tops. Gap-under-leaf is the D8 read.
+fn gate_palisade_open(sprite: &RgbaImage) -> PropModel {
+    let log = warm_wood(sprite, 0.45);
+    let leaf = warm_wood(sprite, 0.78);
+    let mut m = PropModel::new([32, 62, 32]);
+    palisade_post(&mut m, 0, log);
+    palisade_post(&mut m, 27, log);
+    palisade_leaf(&mut m, 5, 26, 34, 58, leaf);
+    // Ropes from leaf top corners over the post tops.
+    let rope = shade(leaf, 1.25);
+    for y in 56..62u32 {
+        for x in [5u32, 26] {
+            for z in 15..=16u32 {
+                m.set(x, y, z, Some(rope));
+            }
+        }
+    }
+    m
+}
+
+/// Guardrail: W-beam on a centre post (SHORT; beam top
+/// y20). Half model: beam x 0..=16, post at centre so a
+/// composed run posts once per tile, matching the sprite
+/// segment. Open underneath -- the read at road distance.
+fn gate_guardrail(sprite: &RgbaImage) -> PropModel {
+    let beam = grey_steel(sprite, 0.72);
+    let post = grey_steel(sprite, 0.35);
+    let mut m = PropModel::new([32, 24, 32]);
+    // Centre post + blockout.
+    for y in 0..16u32 {
+        for x in 14..=16u32 {
+            for z in 14..=16u32 {
+                m.set(x, y, z, Some(if z == 16 { shade(post, 1.15) } else { post }));
+            }
+        }
+    }
+    // W-beam: two front ridges with a valley between,
+    // flat back; top edge highlight row.
+    for x in 0..=16u32 {
+        for y in 12..=20u32 {
+            m.set(x, y, 15, Some(shade(beam, 0.82)));
+            let ridge = matches!(y, 14 | 15 | 18 | 19);
+            m.set(x, y, 16, Some(if ridge { beam } else { shade(beam, 0.9) }));
+            if ridge {
+                m.set(x, y, 17, Some(shade(beam, 1.14)));
+            }
+        }
+        m.set(x, 20, 16, Some(shade(beam, 1.22)));
+        m.set(x, 12, 16, Some(shade(beam, 0.68)));
+    }
+    // Bolt heads at the post.
+    for y in [14u32, 18] {
+        m.set(15, y, 18, Some(shade(post, 0.8)));
+    }
+    m
+}
+
+/// Junk palisade: scrap sheet panel (h48 halfway family)
+/// with patch plates, rivets, uneven top edge, support
+/// posts behind and straps in front. Sprite t1 is a rusty
+/// sheet; variants t2-t4 are other scrap -- the pack keys
+/// one material, so the sheet carries mixed patch tones
+/// rather than one flat rust colour.
+fn gate_junk_palisade(sprite: &RgbaImage) -> PropModel {
+    let rust = sample_pct(sprite, |c| c[0] > c[2], 0.55, rgb(140, 95, 70));
+    let dark = sample_pct(sprite, |c| c[0] > c[2], 0.18, rgb(90, 62, 48));
+    let mut m = PropModel::new([32, 48, 32]);
+    // Sheet: one voxel thick with patch relief at z16.
+    for x in 0..=16u32 {
+        let top = 44 + (hash01(x, 3) * 4.0) as u32;
+        for y in 0..=top {
+            let patch = hash01(x / 5, y / 12);
+            let tone = 0.72 + patch * 0.55;
+            m.set(x, y, 15, Some(shade(rust, tone * 0.85)));
+            if patch > 0.55 {
+                m.set(x, y, 16, Some(shade(rust, tone)));
+            }
+        }
+    }
+    // Corrugation shadow lines every 4 columns (front).
+    for x in [3u32, 7, 11, 15] {
+        for y in 0..45u32 {
+            if m.get(x, y, 16).is_some() {
+                m.set(x, y, 16, Some(shade(dark, 1.05)));
+            }
+        }
+    }
+    // Support posts behind the sheet, west + centre.
+    for x0 in [0u32, 15] {
+        for x in x0..=x0 + 1 {
+            for y in 0..48u32 {
+                for z in 13..=14u32 {
+                    m.set(x, y, z, Some(if z == 13 { shade(dark, 0.8) } else { dark }));
+                }
+            }
+        }
+    }
+    // Front straps + rivets.
+    for y in [10u32, 11, 34, 35] {
+        for x in 0..=16u32 {
+            m.set(x, y, 17, Some(shade(dark, 1.25)));
+        }
+    }
+    for x in [1u32, 8, 15] {
+        for y in [10u32, 34] {
+            m.set(x, y, 18, Some(shade(rust, 1.35)));
+        }
+    }
+    m
+}
+
+/// Retractable gate (roller shutter), closed/locked:
+/// horizontal slat curtain with vertical stiles, side
+/// guide, header housing, bottom bar (h84 wall opening).
+/// Locked adds the sprite's yellow lock plate + hazard
+/// marks front AND back -- the only state difference in
+/// the art, so it must carry at 1x (D8).
+fn gate_retractable_closed(sprite: &RgbaImage, locked: bool) -> PropModel {
+    let steel = grey_steel(sprite, 0.62);
+    let dark = grey_steel(sprite, 0.28);
+    let mut m = PropModel::new([32, 84, 32]);
+    retractable_frame_half(&mut m, steel, dark);
+    // Slat curtain x 3..=16, bands of 4 with shadow seam.
+    for x in 3..=16u32 {
+        for y in 5..72u32 {
+            let band = (y - 5) / 4;
+            let seam = (y - 5) % 4 == 0;
+            let c = if seam {
+                shade(dark, 1.15)
+            } else if band % 2 == 0 {
+                steel
+            } else {
+                shade(steel, 0.88)
+            };
+            m.set(x, y, 15, Some(shade(c, 0.8)));
+            m.set(x, y, 16, Some(c));
+        }
+    }
+    // Vertical stiles proud of the curtain, both faces.
+    for x in [7u32, 11, 15] {
+        for y in 5..72u32 {
+            m.set(x, y, 17, Some(shade(dark, 1.3)));
+            m.set(x, y, 14, Some(shade(dark, 1.05)));
+        }
+    }
+    if locked {
+        let yellow = sample_pct(
+            sprite,
+            |c| c[0] > 150 && c[1] > 130 && c[2] < 110,
+            0.6,
+            rgb(222, 192, 42),
+        );
+        // Lock plate at centre (meets its mirror composed),
+        // hazard marks on header + bottom bar, both faces.
+        for y in 36..=47u32 {
+            for x in 13..=16u32 {
+                m.set(x, y, 17, Some(yellow));
+                m.set(x, y, 18, Some(shade(yellow, 1.08)));
+                m.set(x, y, 14, Some(yellow));
+                m.set(x, y, 13, Some(shade(yellow, 0.92)));
+            }
+        }
+        // Keyhole / hasp shadow at the plate's centre edge.
+        for y in 40..=43u32 {
+            m.set(16, y, 18, Some(rgb(40, 38, 36)));
+            m.set(16, y, 13, Some(rgb(40, 38, 36)));
+        }
+        for x in 9..=16u32 {
+            for y in 80..=82u32 {
+                m.set(x, y, 18, Some(yellow));
+                m.set(x, y, 13, Some(shade(yellow, 0.82)));
+            }
+            for y in 1..=3u32 {
+                m.set(x, y, 17, Some(yellow));
+                m.set(x, y, 14, Some(shade(yellow, 0.82)));
+            }
+        }
+    }
+    m
+}
+
+/// Guide + header + bottom bar, west half (x 0..=16).
+fn retractable_frame_half(m: &mut PropModel, steel: Rgba<u8>, dark: Rgba<u8>) {
+    // Side guide channel.
+    for y in 0..84u32 {
+        for x in 0..=2u32 {
+            for z in 13..=18u32 {
+                let c = if x == 2 { shade(dark, 1.25) } else { dark };
+                m.set(x, y, z, Some(if z == 13 { shade(c, 0.8) } else { c }));
+            }
+        }
+    }
+    // Header housing with rolled-curtain underside.
+    for x in 0..=16u32 {
+        for y in 72..84u32 {
+            for z in 13..=18u32 {
+                let c = if y >= 82 { shade(steel, 1.1) } else { steel };
+                m.set(x, y, z, Some(if z == 13 { shade(c, 0.78) } else { c }));
+            }
+        }
+        for z in 14..=17u32 {
+            m.set(x, 71, z, Some(shade(dark, 1.2)));
+        }
+        // Bottom bar.
+        for y in 0..=4u32 {
+            for z in 14..=17u32 {
+                m.set(x, y, z, Some(if y == 4 { steel } else { shade(dark, 1.2) }));
+            }
+        }
+    }
+}
+
+/// Retractable gate, open: shutter rolled into the header
+/// (sprite: header only). Guides + housing remain, opening
+/// empty -- the strongest D8 read in the batch.
+fn gate_retractable_open(sprite: &RgbaImage) -> PropModel {
+    let steel = grey_steel(sprite, 0.62);
+    let dark = grey_steel(sprite, 0.28);
+    let mut m = PropModel::new([32, 84, 32]);
+    // Guides both edges.
+    for x0 in [0u32, 29] {
+        for y in 0..84u32 {
+            for x in x0..=x0 + 2 {
+                for z in 13..=18u32 {
+                    let inner = x == x0 + 2 || x == x0;
+                    let c = if inner { shade(dark, 1.2) } else { dark };
+                    m.set(x, y, z, Some(if z == 13 { shade(c, 0.8) } else { c }));
+                }
+            }
+        }
+    }
+    // Header housing full width + visible roll beneath it
+    // (slat bands wrapped on the drum, front and back).
+    for x in 0..32u32 {
+        for y in 74..84u32 {
+            for z in 13..=18u32 {
+                let c = if y >= 82 { shade(steel, 1.1) } else { steel };
+                m.set(x, y, z, Some(if z == 13 { shade(c, 0.78) } else { c }));
+            }
+        }
+        for y in 68..74u32 {
+            let band = if (y - 68) % 2 == 0 { steel } else { shade(steel, 0.82) };
+            for z in 14..=17u32 {
+                m.set(x, y, z, Some(if z == 14 { shade(band, 0.78) } else { band }));
+            }
+        }
+    }
+    m
+}
+
+/// Basketball backboard: pole, white board with red border
+/// + shooter square on BOTH faces, rim ring proud of the
+/// front (+z), net strands. Rim faces the court by panel
+/// inference in the engine (assistant default, flagged).
+fn gate_backboard(sprite: &RgbaImage) -> PropModel {
+    let pole = grey_steel(sprite, 0.55);
+    let board = sample_pct(sprite, |c| c[0] > 150 && (c[0] as i32 - c[2] as i32).abs() < 30, 0.7, rgb(205, 208, 210));
+    let red = sample_pct(
+        sprite,
+        |c| c[0] > 150 && c[1] < 90 && c[2] < 90,
+        0.6,
+        rgb(205, 32, 32),
+    );
+    let mut m = PropModel::new([32, 72, 32]);
+    // Pole + foot + arm to board back.
+    for y in 0..64u32 {
+        for x in 14..=17u32 {
+            for z in 13..=16u32 {
+                let c = if z == 16 { shade(pole, 1.12) } else { pole };
+                m.set(x, y, z, Some(if z == 13 { shade(c, 0.78) } else { c }));
+            }
+        }
+    }
+    for x in 11..=20u32 {
+        for z in 10..=19u32 {
+            m.set(x, 0, z, Some(shade(pole, 0.72)));
+            m.set(x, 1, z, Some(shade(pole, 0.88)));
+        }
+    }
+    for y in 60..=63u32 {
+        for x in 14..=17u32 {
+            for z in 16..=19u32 {
+                m.set(x, y, z, Some(pole));
+            }
+        }
+    }
+    // Board x 2..=29, y 52..=69, z 15..=17; red border +
+    // shooter square on front (z18) and back (z14).
+    for x in 2..=29u32 {
+        for y in 52..=69u32 {
+            for z in 15..=17u32 {
+                m.set(x, y, z, Some(if z == 15 { shade(board, 0.86) } else { board }));
+            }
+            let border = x <= 3 || x >= 28 || y <= 53 || y >= 68;
+            let square = (11..=20).contains(&x)
+                && (54..=62).contains(&y)
+                && (x == 11 || x == 20 || y == 54 || y == 62);
+            if border || square {
+                m.set(x, y, 18, Some(red));
+                m.set(x, y, 14, Some(shade(red, 0.82)));
+            }
+        }
+    }
+    // Rim: horizontal ring centre (15.5, 51, 23), r 5,
+    // mount block to the board; net strands below.
+    for x in 14..=17u32 {
+        for y in 50..=52u32 {
+            for z in 18..=20u32 {
+                m.set(x, y, z, Some(shade(red, 0.9)));
+            }
+        }
+    }
+    let net = shade(board, 1.12);
+    for x in 10..=21i32 {
+        for z in 17..=29i32 {
+            let dx = x as f32 - 15.5;
+            let dz = z as f32 - 23.0;
+            let d = (dx * dx + dz * dz).sqrt();
+            if (4.2..=5.6).contains(&d) {
+                m.set(x as u32, 51, z as u32, Some(red));
+                m.set(x as u32, 50, z as u32, Some(shade(red, 0.85)));
+                // Net: strands at ring points, tapering in.
+                if (x + z) % 3 == 0 {
+                    for y in 43..50u32 {
+                        let t = (50 - y) as f32 / 7.0;
+                        let nx = (15.5 + dx * (1.0 - t * 0.45)) as u32;
+                        let nz = (23.0 + dz * (1.0 - t * 0.45)) as u32;
+                        m.set(nx, y, nz, Some(net));
+                    }
                 }
             }
         }

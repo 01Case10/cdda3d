@@ -696,6 +696,7 @@ pub(crate) fn extend_prop_scene_with_terrain(
                 &half,
                 &fence,
                 &fence,
+                ComposeMode::Legacy,
                 &mut next_id,
                 &mut out.models,
                 &mut out.placements,
@@ -734,10 +735,27 @@ pub(crate) fn extend_prop_scene_with_terrain(
 /// block. Composed models are shared per mask within the
 /// call. Appends to `out_models` / `out_placements` /
 /// `suppress`, allocating model ids from `next_id`.
+/// How a fence-kind group's tiles compose (B3,
+/// 2026-12-26). Legacy fences keep the original rule
+/// (isolated tile keeps its coarse block). B3 barriers
+/// (bars/guardrail/junk) seat isolated as a full E-W
+/// panel -- a lone guardrail segment or bars tile is a
+/// real object, not a fence fragment. B3 gate leaves
+/// additionally complete their axis: a closed gate at a
+/// run end is still a whole leaf, never a half leaf with
+/// a walk-through gap beside it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ComposeMode {
+    Legacy,
+    Barrier,
+    GateLeaf,
+}
+
 fn compose_fence_models(
     half: &materials::PropModelData,
     tiles: &std::collections::BTreeSet<(i32, i32, i32)>,
     connections: &std::collections::BTreeSet<(i32, i32, i32)>,
+    mode: ComposeMode,
     next_id: &mut u32,
     out_models: &mut Vec<(u32, materials::PropModelData)>,
     out_placements: &mut Vec<FurniturePlacement>,
@@ -766,7 +784,19 @@ fn compose_fence_models(
             mask |= 8;
         }
         if mask == 0 {
-            continue;
+            if mode == ComposeMode::Legacy {
+                continue;
+            }
+            // Isolated B3 tile: full E-W panel.
+            mask = 1 | 4;
+        } else if mode == ComposeMode::GateLeaf && mask.count_ones() == 1 {
+            // Closed gate at a run end: complete the leaf.
+            mask |= match mask {
+                1 => 4,
+                4 => 1,
+                2 => 8,
+                _ => 2,
+            };
         }
         let id = match by_mask.get(&mask) {
             Some(id) => *id,
@@ -958,6 +988,42 @@ const VEG_TERRAIN_MODEL_IDS: [&str; 16] = [
     "t_claymound_underground",
 ];
 
+/// B3 gates/barriers batch (2026-12-26, Joey D1/D8):
+/// run members seat as Fence-kind half models composed
+/// by connection mask; open gates + backboard seat as
+/// Standing full tiles (composing an open leaf by mask
+/// would fill the opening and read closed). B3 groups
+/// connect to barrier neighbours (walls, palisade line,
+/// open-gate tiles), not only the fence family -- bars
+/// in a wall opening and a palisade gate in its palisade
+/// line have no fence-kind neighbours. Not panel ids:
+/// wall cutaway does not chop them (D6 Full analogue --
+/// a gate in a chopped run stands whole, deliberate).
+const B3_FENCE_IDS: [&str; 9] = [
+    "t_privacy_fencegate_c",
+    "t_bars",
+    "t_palisade_gate",
+    "t_guardrail",
+    "t_guardrail_bg_dp",
+    "t_guardrail_hw_air",
+    "t_junk_palisade",
+    "t_retractable_gate_l",
+    "t_retractable_gate_c",
+];
+const B3_GATE_LEAF_IDS: [&str; 4] = [
+    "t_privacy_fencegate_c",
+    "t_palisade_gate",
+    "t_retractable_gate_l",
+    "t_retractable_gate_c",
+];
+const B3_STANDING_IDS: [&str; 5] = [
+    "t_privacy_fencegate_o",
+    "t_palisade_gate_o",
+    "t_retractable_gate_o",
+    "t_backboard",
+    "t_backboard_in",
+];
+
 /// Panel-facing ids: the B1+B2 batch plus the elevator
 /// controls from the first fine lane (their button face
 /// pointed south unconditionally — the unresolved facing
@@ -1119,13 +1185,27 @@ pub(crate) fn extend_prop_scene_with_wire_terrain_mode(
     let per = scale.blocks_per_z_level as i32;
     let mut groups: BTreeMap<String, BTreeSet<(i32, i32, i32)>> = BTreeMap::new();
     let mut standing: BTreeMap<String, BTreeSet<(i32, i32, i32)>> = BTreeMap::new();
+    // B3 connection targets beyond the fence family: any
+    // tile whose column rises opaque above its slab (wall,
+    // palisade, door, tree) or carries a cutaway stub.
+    let mut barrier: BTreeSet<(i32, i32, i32)> = BTreeSet::new();
     for (coord, chunk) in &map.chunks {
         for level in 0..chunk.levels as i32 {
             for b in 0..per {
                 let bz = level * per + b;
                 for ly in 0..mesher::chunk::CHUNK_H as i32 {
                     for lx in 0..mesher::chunk::CHUNK_W as i32 {
-                        let id = chunk.grid.get(lx, ly, bz).id;
+                        let blk = chunk.grid.get(lx, ly, bz);
+                        let id = blk.id;
+                        if (b >= 1 && blk.pass == mesher::block::Pass::Opaque)
+                            || blk.is_cut_stub()
+                        {
+                            barrier.insert((
+                                coord[0] * mesher::chunk::CHUNK_W as i32 + lx,
+                                coord[1] * mesher::chunk::CHUNK_H as i32 + ly,
+                                level,
+                            ));
+                        }
                         let Some(name) = ids.get(&id) else { continue };
                         let Some(mat) = table.get(name) else { continue };
                         if mat.model.is_none() {
@@ -1140,7 +1220,8 @@ pub(crate) fn extend_prop_scene_with_wire_terrain_mode(
                                 || PANEL_TERRAIN_MODEL_IDS.contains(&name.as_str())
                                 || POST_TERRAIN_MODEL_IDS.contains(&name.as_str())
                                 || MACHINE_TERRAIN_MODEL_IDS.contains(&name.as_str())
-                                || VEG_TERRAIN_MODEL_IDS.contains(&name.as_str()))
+                                || VEG_TERRAIN_MODEL_IDS.contains(&name.as_str())
+                                || B3_STANDING_IDS.contains(&name.as_str()))
                         {
                             standing
                                 .entry(name.clone())
@@ -1199,30 +1280,55 @@ pub(crate) fn extend_prop_scene_with_wire_terrain_mode(
     // to the fence row it sits in. No grass block = the
     // fences keep their coarse columns (never fabricate
     // ground), exactly as before.
-    if let Some(grass_block) = grass_block {
-        let connections: BTreeSet<(i32, i32, i32)> =
+    {
+        let fence_family: BTreeSet<(i32, i32, i32)> =
             groups.values().flat_map(|t| t.iter().copied()).collect();
-        let mut fence_suppress: Vec<(i32, i32, i32)> = Vec::new();
+        // B3 run connections: fence family + barrier tiles
+        // + B3 standing gate tiles (an open gate still
+        // joins the run it stands in).
+        let mut b3_connections = fence_family.clone();
+        b3_connections.extend(barrier.iter().copied());
+        for (name, tiles) in &standing {
+            if B3_STANDING_IDS.contains(&name.as_str()) {
+                b3_connections.extend(tiles.iter().copied());
+            }
+        }
         for (name, tiles) in &groups {
+            let is_b3 = B3_FENCE_IDS.contains(&name.as_str());
+            // Legacy fences keep the grass-only rule; B3
+            // barriers also seat indoors (bars in a prison
+            // have no grass to dress the slab with).
+            let slab = if is_b3 { panel_ground } else { grass_block };
+            let Some(slab) = slab else { continue };
             let half = table
                 .get(name)
                 .and_then(|m| m.model.clone())
                 .expect("fence group resolved to a model above");
+            let mode = if B3_GATE_LEAF_IDS.contains(&name.as_str()) {
+                ComposeMode::GateLeaf
+            } else if is_b3 {
+                ComposeMode::Barrier
+            } else {
+                ComposeMode::Legacy
+            };
+            let connections = if is_b3 { &b3_connections } else { &fence_family };
+            let mut fence_suppress: Vec<(i32, i32, i32)> = Vec::new();
             compose_fence_models(
                 &half,
                 tiles,
-                &connections,
+                connections,
+                mode,
                 &mut next_id,
                 &mut out.models,
                 &mut out.placements,
                 &mut fence_suppress,
             );
+            suppress.extend(
+                fence_suppress
+                    .into_iter()
+                    .map(|(x, y, level)| (x, y, level, Some(slab))),
+            );
         }
-        suppress.extend(
-            fence_suppress
-                .into_iter()
-                .map(|(x, y, level)| (x, y, level, Some(grass_block))),
-        );
     }
     // Standing terrain models (the allowlists above): one
     // placement per tile, model seated slab-top by the
@@ -1279,6 +1385,16 @@ pub(crate) fn extend_prop_scene_with_wire_terrain_mode(
             n
         })
     };
+    // B3 standing-gate run axis: connected neighbours are
+    // barrier tiles, fence-family tiles, or other B3
+    // standing tiles (the run the gate stands in).
+    let run_connected = |x: i32, y: i32, level: i32| -> bool {
+        barrier.contains(&(x, y, level))
+            || groups.values().any(|t| t.contains(&(x, y, level)))
+            || standing.iter().any(|(n, t)| {
+                B3_STANDING_IDS.contains(&n.as_str()) && t.contains(&(x, y, level))
+            })
+    };
     for (name, tiles) in &standing {
         let is_water = name == "t_water_cube";
         if !is_water && panel_ground.is_none() {
@@ -1297,7 +1413,21 @@ pub(crate) fn extend_prop_scene_with_wire_terrain_mode(
         let mut stub_id: Option<u32> = None;
         for &(x, y, level) in tiles {
             let mut furn_id = id;
-            let quarter_turns = if name == "t_conveyor"
+            let quarter_turns = if B3_STANDING_IDS.contains(&name.as_str())
+                && !matches!(name.as_str(), "t_backboard" | "t_backboard_in")
+            {
+                // Open gate: panel plane along its run
+                // (E-W at turns 0; N-S run rotates a
+                // quarter turn, the paper-wall rule).
+                let ns = run_connected(x, y - 1, level) || run_connected(x, y + 1, level);
+                let ew = run_connected(x - 1, y, level) || run_connected(x + 1, y, level);
+                if ns && !ew { 1 } else { 0 }
+            } else if matches!(name.as_str(), "t_backboard" | "t_backboard_in") {
+                // Hoop rim faces the court: away from its
+                // mounting wall / toward open floor (panel
+                // inference; not a panel id, no cutaway).
+                panel_quarter_turns(panel_neighbours(x, y, level))
+            } else if name == "t_conveyor"
                 && (tiles.contains(&(x, y - 1, level)) || tiles.contains(&(x, y + 1, level)))
                 && !tiles.contains(&(x - 1, y, level))
                 && !tiles.contains(&(x + 1, y, level))
@@ -4161,6 +4291,115 @@ mod b6_vegetation_gate {
         // B10 ground clay stays out; neighbour batches out.
         for id in ["t_clay", "t_wall", "t_water_pump"] {
             assert!(!VEG_TERRAIN_MODEL_IDS.contains(&id));
+        }
+    }
+}
+
+#[cfg(test)]
+mod b3_gates_gate {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    /// West-half panel: x 0..=16 at z15, y0.
+    fn half() -> materials::PropModelData {
+        let mut voxels = vec![materials::PropModelData::EMPTY; 32 * 4 * 32];
+        for x in 0..=16usize {
+            voxels[(0 * 32 + 15) * 32 + x] = 0;
+            voxels[(0 * 32 + 16) * 32 + x] = 0;
+        }
+        materials::PropModelData {
+            size: [32, 4, 32],
+            palette: vec![[200, 40, 40]],
+            emissive_palette: Vec::new(),
+            voxels,
+        }
+    }
+
+    fn compose(
+        tiles: &[(i32, i32, i32)],
+        conns: &[(i32, i32, i32)],
+        mode: ComposeMode,
+    ) -> (Vec<(u32, materials::PropModelData)>, Vec<FurniturePlacement>) {
+        let tiles: BTreeSet<_> = tiles.iter().copied().collect();
+        let conns: BTreeSet<_> = conns.iter().copied().collect();
+        let (mut models, mut placements, mut suppress) = (Vec::new(), Vec::new(), Vec::new());
+        let mut next = 0;
+        compose_fence_models(
+            &half(),
+            &tiles,
+            &conns,
+            mode,
+            &mut next,
+            &mut models,
+            &mut placements,
+            &mut suppress,
+        );
+        assert_eq!(placements.len(), suppress.len());
+        (models, placements)
+    }
+
+    fn solid(model: &materials::PropModelData, x: u32, z: u32) -> bool {
+        model.voxels[((0 * 32 + z) * 32 + x) as usize] != materials::PropModelData::EMPTY
+    }
+
+    #[test]
+    fn b3_compose_masks() {
+        // Straight E-W run: full panel both halves.
+        let (models, pl) = compose(&[(5, 5, 0)], &[(4, 5, 0), (6, 5, 0)], ComposeMode::Barrier);
+        assert_eq!(pl.len(), 1);
+        assert!(solid(&models[0].1, 2, 15) && solid(&models[0].1, 30, 15));
+        // Barrier end piece: west connection only, half panel.
+        let (models, pl) = compose(&[(5, 5, 0)], &[(4, 5, 0)], ComposeMode::Barrier);
+        assert_eq!(pl.len(), 1);
+        assert!(solid(&models[0].1, 2, 15) && !solid(&models[0].1, 30, 15));
+        // Corner W+N: arms west and north, no east/south.
+        let (models, _) = compose(&[(5, 5, 0)], &[(4, 5, 0), (5, 4, 0)], ComposeMode::Barrier);
+        assert!(solid(&models[0].1, 2, 15));
+        assert!(solid(&models[0].1, 15, 2) || solid(&models[0].1, 16, 2));
+        assert!(!solid(&models[0].1, 30, 15));
+        // T junction W+E+S: three arms.
+        let (models, _) = compose(
+            &[(5, 5, 0)],
+            &[(4, 5, 0), (6, 5, 0), (5, 6, 0)],
+            ComposeMode::Barrier,
+        );
+        assert!(solid(&models[0].1, 2, 15) && solid(&models[0].1, 30, 15));
+        assert!(solid(&models[0].1, 15, 30) || solid(&models[0].1, 16, 30));
+        // Isolated barrier seats full E-W; isolated legacy
+        // fence keeps its coarse block (no placement).
+        let (models, pl) = compose(&[(5, 5, 0)], &[], ComposeMode::Barrier);
+        assert_eq!(pl.len(), 1);
+        assert!(solid(&models[0].1, 2, 15) && solid(&models[0].1, 30, 15));
+        let (_, pl) = compose(&[(5, 5, 0)], &[], ComposeMode::Legacy);
+        assert_eq!(pl.len(), 0, "legacy isolated fence unchanged");
+        // Gate leaf at a run end completes its axis, both
+        // orientations; a corner gate stays mask-faithful.
+        let (models, _) = compose(&[(5, 5, 0)], &[(4, 5, 0)], ComposeMode::GateLeaf);
+        assert!(solid(&models[0].1, 2, 15) && solid(&models[0].1, 30, 15));
+        let (models, _) = compose(&[(5, 5, 0)], &[(5, 4, 0)], ComposeMode::GateLeaf);
+        assert!(solid(&models[0].1, 15, 2) || solid(&models[0].1, 16, 2));
+        assert!(solid(&models[0].1, 15, 30) || solid(&models[0].1, 16, 30));
+        let (models, _) = compose(&[(5, 5, 0)], &[(4, 5, 0), (5, 4, 0)], ComposeMode::GateLeaf);
+        assert!(!solid(&models[0].1, 30, 15), "corner gate not completed");
+    }
+
+    #[test]
+    fn b3_allowlists() {
+        assert_eq!(B3_FENCE_IDS.len(), 9);
+        assert_eq!(B3_STANDING_IDS.len(), 5);
+        for id in B3_FENCE_IDS.iter().chain(B3_STANDING_IDS.iter()) {
+            assert!(!is_panel_terrain_id(id), "{id} must not take panel cutaway");
+            assert!(!PANEL_TERRAIN_MODEL_IDS.contains(id));
+            assert!(!VEG_TERRAIN_MODEL_IDS.contains(id));
+            assert!(!POST_TERRAIN_MODEL_IDS.contains(id));
+            assert!(!MACHINE_TERRAIN_MODEL_IDS.contains(id));
+        }
+        // B9/B10/wall neighbours stay unseated by B3.
+        for id in ["t_wall", "t_concrete", "t_curtains", "t_palisade", "t_privacy_fence"] {
+            assert!(!B3_FENCE_IDS.contains(&id) && !B3_STANDING_IDS.contains(&id));
+        }
+        for id in B3_GATE_LEAF_IDS {
+            assert!(B3_FENCE_IDS.contains(&id));
         }
     }
 }
