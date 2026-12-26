@@ -5299,6 +5299,559 @@ fn terrain_ticket_machine(vendor: bool) -> PropModel {
     m
 }
 
+/// B8 LIXA/exotic (2026-12-26, Joey Q1-Q8): shaped
+/// builders from the D5 sprite sheets
+/// (terrain-b8-lixa-sheets-2026-12-26). Q1 literal
+/// sprite-as-oracle. Q2 chamber red is TRUE emissive
+/// (code 1, badge-window strength -- assistant default
+/// intensity, unratified). Q3 laser = end-piece capsule
+/// + panel. Q4 compressor gadgets = variant 1
+/// (red/blue boxes + black box + antenna; Joey overrode
+/// omit). Q7 brain relief block now, teal, purple
+/// unconnected ignored (Joey overrode defer). Q6 ichor
+/// has NO builder here: kind routing only (liquid
+/// ground, emissive proposal not shipped). Compressor
+/// back / chamber underside are consistency inventions
+/// (unseen in sprites), marked as such.
+
+/// Laser chamber segment, run axis along x at turns 0:
+/// horizontal half-cylinder tube on spring supports,
+/// dark riveted flange band along the back edge, dark
+/// support strut arching across the crown at centre.
+/// state 0 folded (plain grey), 1 unfolded (red
+/// interior channel along the front edge, emissive),
+/// 2 broken (channel + red gash/splatter/cracks on the
+/// crown, emissive). Red-band reading: side channel
+/// (the top-down sprite cannot settle channel vs
+/// split-open tube; channel keeps the tube silhouette
+/// and reads from the side -- flagged for Joey).
+fn terrain_lixa_chamber(state: u8) -> PropModel {
+    let mut m = PropModel::new([32, 28, 32]);
+    let tube_lt = rgb(226, 228, 228);
+    let tube = rgb(188, 192, 194);
+    let tube_dk = rgb(128, 134, 138);
+    let flange = rgb(66, 70, 76);
+    let flange_dk = rgb(44, 48, 54);
+    let rivet = rgb(168, 176, 180);
+    let red = rgb(238, 18, 22);
+    let red_dk = rgb(150, 26, 30);
+    let pink = rgb(244, 130, 130);
+    // Spring supports: paired legs + feet under the
+    // tube (underside unseen; consistency invention).
+    for x in [5u32, 25] {
+        for z in [9u32, 23] {
+            box_fill(&mut m, x, x + 1, 0, 7, z, z + 1, flange_dk);
+            box_fill(&mut m, x - 1, x + 2, 0, 1, z - 1, z + 2, flange);
+        }
+        box_fill(&mut m, x, x + 1, 3, 4, 10, 23, flange);
+    }
+    // Tube body: cylinder axis x, centre (y13, z17),
+    // r 12.5, underside flattened at y5 onto supports.
+    let (cy, cz, r) = (13i32, 17i32, 12.5f32);
+    for x in 0..32u32 {
+        for y in 5..28i32 {
+            for z in 0..32i32 {
+                let (dy, dz) = (y - cy, z - cz);
+                if (dy * dy + dz * dz) as f32 <= r * r {
+                    let c = if dy >= 8 {
+                        tube_lt
+                    } else if dy >= 2 {
+                        tube
+                    } else if dy >= -4 {
+                        tube_dk
+                    } else {
+                        shade(tube_dk, 0.8)
+                    };
+                    m.set(x, y as u32, z as u32, Some(c));
+                }
+            }
+        }
+    }
+    // Flange band along the back edge + rivet rows
+    // (front and back faces, top strip).
+    box_fill(&mut m, 0, 31, 7, 19, 1, 4, flange);
+    box_fill(&mut m, 0, 31, 19, 21, 1, 5, flange_dk);
+    for x in (3..32).step_by(6) {
+        for y in [10u32, 15] {
+            box_fill(&mut m, x, x + 1, y, y + 1, 0, 0, rivet);
+            box_fill(&mut m, x, x + 1, y, y + 1, 5, 5, rivet);
+        }
+    }
+    // Central support strut arching across the crown,
+    // with the sprite's collar bumps.
+    for z in 4..30i32 {
+        let dz = z - cz;
+        let top = cy + ((r * r - (dz * dz) as f32).max(0.0)).sqrt() as i32;
+        for x in 14..18u32 {
+            m.set(x, (top + 1) as u32, z as u32, Some(flange));
+            m.set(x, (top + 2) as u32, z as u32, Some(flange_dk));
+        }
+    }
+    box_fill(&mut m, 13, 18, 24, 27, 15, 19, flange_dk);
+    if state >= 1 {
+        // Red interior channel along the front edge:
+        // proud band with a pale-pink top lip (sprite
+        // gradient), emissive on the outer + top faces.
+        box_fill(&mut m, 0, 31, 7, 16, 27, 30, red_dk);
+        box_fill(&mut m, 0, 31, 8, 15, 30, 30, red);
+        box_fill(&mut m, 0, 31, 16, 17, 27, 30, pink);
+        for x in 0..32u32 {
+            for y in 8..=15u32 {
+                m.set_emissive(x, y, 30, 1);
+            }
+            for z in 27..=30u32 {
+                m.set_emissive(x, 17, z, 1);
+            }
+        }
+    }
+    if state == 2 {
+        // Gash splat across the crown: jagged red patch
+        // following the tube curvature, dark-red rim,
+        // emissive; crack lines radiating; splatter
+        // blobs on the flange; drips down the channel.
+        for x in 6..27i32 {
+            for z in 8..26i32 {
+                let ex = (x - 16) as f32 / 10.0;
+                let ez = (z - 16) as f32 / 7.5;
+                let jag = hash01(x as u32 * 7, z as u32 * 13) * 0.45;
+                if ex * ex + ez * ez < 0.75 + jag {
+                    let dz = z - cz;
+                    let top =
+                        cy + ((r * r - (dz * dz) as f32).max(0.0)).sqrt() as i32;
+                    let rim = ex * ex + ez * ez > 0.55;
+                    m.set(
+                        x as u32,
+                        (top + 1) as u32,
+                        z as u32,
+                        Some(if rim { red_dk } else { red }),
+                    );
+                    m.set_emissive(x as u32, (top + 1) as u32, z as u32, 1);
+                }
+            }
+        }
+        for (x0, z0, x1, z1) in [(8, 10, 4, 6), (24, 12, 29, 8), (12, 22, 8, 27), (22, 21, 27, 26)] {
+            beam(&mut m, x0, 24, z0, x1, 20, z1, flange_dk);
+        }
+        for (x, y) in [(5u32, 19u32), (14, 20), (23, 19), (28, 14), (9, 13)] {
+            box_fill(&mut m, x, x + 2, y, y + 1, 0, 0, red);
+            box_fill(&mut m, x, x + 2, y, y + 1, 5, 5, red);
+            for dx in 0..3u32 {
+                m.set_emissive(x + dx, y, 0, 1);
+                m.set_emissive(x + dx, y, 5, 1);
+            }
+        }
+        for x in [9u32, 17, 24] {
+            box_fill(&mut m, x, x + 1, 1, 6, 30, 30, red);
+            for y in 1..=6u32 {
+                m.set_emissive(x, y, 30, 1);
+            }
+        }
+    }
+    m
+}
+
+/// Precision laser emitter, Q3 end-piece reading:
+/// white capsule casing lying front-back on a dark
+/// checker base, control panel strip at the front
+/// (lever, switch row, red indicators emissive code 2
+/// -- assistant default intensity, unratified; red
+/// display code 1). Back: rear cap + vents + cable
+/// gland (consistency invention).
+fn terrain_lixa_laser() -> PropModel {
+    let mut m = PropModel::new([32, 24, 32]);
+    let white = rgb(232, 234, 236);
+    let white_dk = rgb(176, 182, 188);
+    let frame = rgb(96, 104, 110);
+    let dark = rgb(52, 56, 62);
+    let darker = rgb(34, 37, 42);
+    let red = rgb(232, 24, 28);
+    // Checker base plate.
+    for x in 3..29u32 {
+        for z in 2..30u32 {
+            let c = if (x / 3 + z / 3) % 2 == 0 { dark } else { darker };
+            box_fill(&mut m, x, x, 0, 2, z, z, c);
+        }
+    }
+    // Capsule casing: tube along z, centre (x16, y13),
+    // r 9, with shading bands; front + rear caps.
+    for z in 5..26u32 {
+        for x in 0..32i32 {
+            for y in 3..24i32 {
+                let (dx, dy) = (x - 16, y - 13);
+                if (dx * dx + dy * dy) as f32 <= 81.0 {
+                    let c = if dy >= 5 {
+                        white
+                    } else if dy >= -2 {
+                        shade(white, 0.92)
+                    } else {
+                        white_dk
+                    };
+                    m.set(x as u32, y as u32, z, Some(c));
+                }
+            }
+        }
+    }
+    for (z, r) in [(26u32, 7.5f32), (27, 6.0), (4, 7.5), (3, 6.0)] {
+        for x in 0..32i32 {
+            for y in 3..24i32 {
+                let (dx, dy) = (x - 16, y - 13);
+                if (dx * dx + dy * dy) as f32 <= r * r {
+                    m.set(x as u32, y as u32, z, Some(white_dk));
+                }
+            }
+        }
+    }
+    // Casing seam rings + side rails.
+    for z in [9u32, 21] {
+        for x in 6..27u32 {
+            for y in 4..23u32 {
+                if m.get(x, y, z).is_some()
+                    && (m.get(x, y + 1, z).is_none() || m.get(x + 1, y, z).is_none())
+                {
+                    m.set(x, y, z, Some(frame));
+                }
+            }
+        }
+    }
+    box_fill(&mut m, 5, 6, 3, 8, 5, 26, frame);
+    box_fill(&mut m, 25, 26, 3, 8, 5, 26, frame);
+    // Rear vents + cable gland (back identity).
+    for y in [10u32, 14, 18] {
+        box_fill(&mut m, 11, 21, y, y + 1, 2, 2, dark);
+    }
+    box_fill(&mut m, 14, 18, 4, 7, 1, 2, darker);
+    // Control panel strip at the front: pale frame,
+    // dark inset, lever, switch row, red indicators.
+    box_fill(&mut m, 5, 26, 3, 12, 28, 30, white_dk);
+    box_fill(&mut m, 6, 25, 4, 11, 30, 30, dark);
+    beam(&mut m, 9, 5, 31, 9, 10, 31, darker);
+    box_fill(&mut m, 8, 10, 10, 11, 31, 31, darker);
+    for x in [12u32, 14, 16] {
+        box_fill(&mut m, x, x, 6, 7, 31, 31, white);
+    }
+    for x in [18u32, 20] {
+        box_fill(&mut m, x, x + 1, 6, 8, 31, 31, red);
+        for dx in 0..2u32 {
+            for y in 6..=8u32 {
+                m.set_emissive(x + dx, y, 31, 2);
+            }
+        }
+    }
+    box_fill(&mut m, 22, 25, 8, 10, 31, 31, darker);
+    box_fill(&mut m, 23, 24, 9, 9, 31, 31, red);
+    m.set_emissive(23, 9, 31, 1);
+    m.set_emissive(24, 9, 31, 1);
+    m
+}
+
+/// Spatial / fractal compressor: pale frame (columns,
+/// top+bottom crossbars with red displays emissive
+/// code 2, red/blue cables), variant-1 top gadgets
+/// (Q4: red/blue boxes, black box, antenna), holding
+/// a white sphere with black aperture (spatial) or a
+/// grey octahedron diamond with black centre + red
+/// core and red base stripe (fractal, unfolded).
+/// Back displays mirrored (consistency invention).
+fn terrain_lixa_compressor(unfolded: bool) -> PropModel {
+    let mut m = PropModel::new([32, 58, 32]);
+    let frame = rgb(206, 200, 206);
+    let frame_dk = rgb(150, 146, 154);
+    let dark = rgb(38, 36, 42);
+    let red = rgb(230, 22, 28);
+    let blue = rgb(36, 64, 210);
+    let white = rgb(238, 238, 240);
+    // Plinth + bottom crossbar with displays.
+    box_fill(&mut m, 4, 27, 0, 2, 8, 24, frame_dk);
+    box_fill(&mut m, 3, 28, 3, 11, 9, 23, frame);
+    box_fill(&mut m, 3, 28, 3, 4, 9, 23, frame_dk);
+    // Top crossbar.
+    box_fill(&mut m, 3, 28, 44, 50, 9, 23, frame);
+    box_fill(&mut m, 3, 28, 50, 51, 8, 24, frame_dk);
+    // Displays on both crossbars, front and back.
+    for (y0, y1) in [(5u32, 9u32), (45, 49)] {
+        for z in [23u32, 9] {
+            box_fill(&mut m, 5, 11, y0, y1, z, z, dark);
+            box_fill(&mut m, 13, 19, y0, y1, z, z, dark);
+            box_fill(&mut m, 21, 26, y0, y1, z, z, dark);
+            for x in [6u32, 8, 14, 16, 18, 22, 24] {
+                box_fill(&mut m, x, x + 1, y0 + 1, y0 + 2, z, z, red);
+                m.set_emissive(x, y0 + 1, z, 2);
+                m.set_emissive(x + 1, y0 + 2, z, 2);
+            }
+        }
+    }
+    if unfolded {
+        // Vertical red stripe in the base (sprite).
+        box_fill(&mut m, 15, 16, 0, 10, 23, 23, red);
+        box_fill(&mut m, 15, 16, 0, 10, 9, 9, red);
+        for y in 0..=10u32 {
+            m.set_emissive(15, y, 23, 2);
+            m.set_emissive(15, y, 9, 2);
+        }
+    }
+    // Frame columns front+back, side braces.
+    for x in [4u32, 25] {
+        box_fill(&mut m, x, x + 2, 12, 43, 20, 22, frame);
+        box_fill(&mut m, x, x + 2, 12, 43, 10, 12, frame_dk);
+        beam(&mut m, x as i32 + 1, 14, 21, x as i32 + 1, 41, 11, frame_dk);
+        beam(&mut m, x as i32 + 1, 41, 21, x as i32 + 1, 14, 11, frame_dk);
+    }
+    // Red/blue cables hanging from the top crossbar.
+    for (x, c) in [(12u32, red), (14, blue), (18, red), (20, blue)] {
+        box_fill(&mut m, x, x, 38, 43, 22, 22, c);
+        box_fill(&mut m, x, x, 38, 43, 10, 10, c);
+    }
+    if !unfolded {
+        // White sphere, black aperture front, seam.
+        let (cx, cy, cz, r) = (16i32, 27i32, 16i32, 11.0f32);
+        for x in 0..32i32 {
+            for y in 12..44i32 {
+                for z in 0..32i32 {
+                    let (dx, dy, dz) = (x - cx, y - cy, z - cz);
+                    if (dx * dx + dy * dy + dz * dz) as f32 <= r * r {
+                        let mut c = if dy >= 4 {
+                            white
+                        } else if dy >= -4 {
+                            shade(white, 0.9)
+                        } else {
+                            shade(white, 0.72)
+                        };
+                        if dz >= 7 && dx * dx + dy * dy <= 18 {
+                            c = rgb(16, 16, 20); // aperture
+                        } else if dy == 0 && dz >= 6 {
+                            c = frame_dk; // horizontal seam
+                        }
+                        m.set(x as u32, y as u32, z as u32, Some(c));
+                    }
+                }
+            }
+        }
+        // Dark cradle shadow under the sphere.
+        box_fill(&mut m, 8, 23, 12, 14, 11, 21, dark);
+    } else {
+        // Grey octahedron diamond, concentric shading,
+        // black centre, red core (emissive code 1).
+        let (cx, cy, cz) = (16i32, 27i32, 16i32);
+        for x in 0..32i32 {
+            for y in 12..44i32 {
+                for z in 0..32i32 {
+                    let d = (x - cx).abs() + (y - cy).abs() + (z - cz).abs();
+                    if d <= 14 {
+                        let g = 205 - (d * 7) as u8;
+                        let mut c = rgb(g, g, g + 4);
+                        if z - cz >= 8 && (x - cx).abs() + (y - cy).abs() <= 4 {
+                            c = dark;
+                        }
+                        m.set(x as u32, y as u32, z as u32, Some(c));
+                    }
+                }
+            }
+        }
+        box_fill(&mut m, 15, 16, 26, 27, 27, 28, red);
+        for x in 15..=16u32 {
+            for y in 26..=27u32 {
+                m.set_emissive(x, y, 28, 1);
+            }
+        }
+        // Floating frame shards (broken/floating sprite
+        // members) beside the diamond.
+        for (x, y, z) in [(5u32, 20u32, 16u32), (26, 34, 16), (6, 38, 14), (25, 16, 18)] {
+            box_fill(&mut m, x, x + 1, y, y + 2, z, z + 1, frame_dk);
+        }
+        box_fill(&mut m, 8, 23, 12, 13, 11, 21, dark);
+    }
+    // Variant-1 top gadgets (Q4): red/blue box stack
+    // left, black box centre, antenna right.
+    box_fill(&mut m, 5, 11, 52, 55, 12, 19, rgb(196, 190, 196));
+    for x in [6u32, 9] {
+        box_fill(&mut m, x, x + 1, 53, 54, 19, 19, red);
+        box_fill(&mut m, x, x + 1, 53, 54, 12, 12, red);
+    }
+    beam(&mut m, 6, 56, 15, 10, 57, 15, blue);
+    box_fill(&mut m, 14, 19, 52, 56, 12, 19, dark);
+    box_fill(&mut m, 15, 15, 53, 55, 19, 19, frame);
+    box_fill(&mut m, 17, 17, 53, 55, 19, 19, frame);
+    box_fill(&mut m, 16, 16, 52, 54, 19, 19, frame);
+    box_fill(&mut m, 25, 25, 52, 57, 15, 15, frame_dk);
+    box_fill(&mut m, 22, 28, 56, 56, 15, 15, frame_dk);
+    box_fill(&mut m, 23, 23, 54, 56, 15, 15, frame_dk);
+    box_fill(&mut m, 27, 27, 54, 56, 15, 15, frame_dk);
+    m
+}
+
+/// Resin portal in a resin wall (Q8 wall-axis slab):
+/// pink-grey fleshy frame, lighter top band, wrinkle
+/// ridges both faces. state 0 closed (three raised
+/// lobes meeting centre), 1 open (recessed black
+/// triangular void, flap ridges), 2 hole (smaller
+/// irregular black void). No emissive: black is
+/// absence, not glow.
+fn terrain_resin_portal(state: u8) -> PropModel {
+    let mut m = PropModel::new([32, 64, 32]);
+    let base = rgb(156, 138, 140);
+    let light = rgb(196, 172, 174);
+    let pink = rgb(222, 188, 190);
+    let dark = rgb(96, 80, 84);
+    let void = rgb(12, 10, 12);
+    // Wall slab z11..20 with wrinkle variation.
+    for x in 0..32u32 {
+        for y in 0..64u32 {
+            let h = hash01(x * 3 + 1, y / 6);
+            let c = if y >= 58 {
+                light
+            } else if h > 0.72 {
+                shade(base, 1.12)
+            } else if h < 0.25 {
+                shade(base, 0.85)
+            } else {
+                base
+            };
+            box_fill(&mut m, x, x, y, y, 11, 20, c);
+        }
+    }
+    box_fill(&mut m, 0, 31, 60, 61, 10, 21, pink);
+    box_fill(&mut m, 0, 31, 2, 3, 10, 21, pink);
+    // Vertical wrinkle ridges, front and back.
+    for x in [2u32, 7, 12, 19, 24, 29] {
+        box_fill(&mut m, x, x + 1, 4, 57, 21, 21, shade(base, 1.08));
+        box_fill(&mut m, x, x + 1, 4, 57, 10, 10, shade(base, 0.92));
+        box_fill(&mut m, x + 2, x + 2, 4, 57, 21, 21, dark);
+    }
+    match state {
+        0 => {
+            // Three fleshy lobes meeting at centre.
+            for (cx, cy, rx, ry) in [(10i32, 38i32, 8i32, 13i32), (22, 38, 8, 13), (16, 20, 9, 11)] {
+                for x in 0..32i32 {
+                    for y in 0..64i32 {
+                        let ex = (x - cx) as f32 / rx as f32;
+                        let ey = (y - cy) as f32 / ry as f32;
+                        let d = ex * ex + ey * ey;
+                        if d < 1.0 {
+                            let depth = 21 + ((1.0 - d) * 2.5) as u32;
+                            let c = if d < 0.35 { light } else { base };
+                            box_fill(&mut m, x as u32, x as u32, y as u32, y as u32, 20, depth, c);
+                            box_fill(&mut m, x as u32, x as u32, y as u32, y as u32, 32 - depth, 11, shade(c, 0.92));
+                        }
+                    }
+                }
+            }
+            // Central seams between lobes (dark, not void).
+            beam(&mut m, 16, 50, 24, 16, 32, 24, dark);
+            beam(&mut m, 16, 32, 24, 8, 24, 23, dark);
+            beam(&mut m, 16, 32, 24, 24, 24, 23, dark);
+        }
+        1 => {
+            // Black triangular opening: apex top centre,
+            // wide base; recessed void + flap ridges.
+            for y in 18..50i32 {
+                let half = ((50 - y) as f32 * 0.42) as i32 + 1;
+                for x in (16 - half)..=(16 + half) {
+                    if (0..32).contains(&x) {
+                        box_fill(&mut m, x as u32, x as u32, y as u32, y as u32, 11, 20, void);
+                    }
+                }
+                // Flap ridges flanking the opening.
+                for x in [16 - half - 2, 16 + half + 1] {
+                    if (0..31).contains(&x) {
+                        box_fill(&mut m, x as u32, (x + 1) as u32, y as u32, y as u32, 20, 23, light);
+                        box_fill(&mut m, x as u32, (x + 1) as u32, y as u32, y as u32, 8, 11, light);
+                    }
+                }
+            }
+            box_fill(&mut m, 5, 27, 15, 17, 20, 22, dark);
+            box_fill(&mut m, 5, 27, 15, 17, 9, 11, dark);
+        }
+        _ => {
+            // Smaller irregular hole, recessed.
+            for x in 0..32i32 {
+                for y in 0..64i32 {
+                    let ex = (x - 17) as f32 / 7.0;
+                    let ey = (y - 34) as f32 / 9.0;
+                    let jag = hash01(x as u32 * 11, y as u32 * 5) * 0.5;
+                    if ex * ex + ey * ey < 0.8 + jag {
+                        box_fill(&mut m, x as u32, x as u32, y as u32, y as u32, 11, 20, void);
+                    } else if ex * ex + ey * ey < 1.5 {
+                        box_fill(&mut m, x as u32, x as u32, y as u32, y as u32, 20, 22, light);
+                        box_fill(&mut m, x as u32, x as u32, y as u32, y as u32, 9, 11, light);
+                    }
+                }
+            }
+        }
+    }
+    m
+}
+
+/// Nether brain (Q7 build now): full fleshy block,
+/// teal wrinkle relief on every side (grooves dark,
+/// ridges light), purple unconnected piece ignored.
+/// No silhouette in sprite; identity is the relief.
+fn terrain_nm_brain() -> PropModel {
+    let mut m = PropModel::new([32, 64, 32]);
+    let base = rgb(74, 152, 142);
+    let ridge = rgb(122, 192, 176);
+    let groove = rgb(36, 92, 86);
+    // Core block.
+    box_fill(&mut m, 2, 29, 0, 63, 2, 29, base);
+    // Wrinkle relief: meandering groove field from a
+    // deterministic wave+hash; ridges proud, grooves
+    // recessed and dark, on all four sides + top.
+    let wrinkle = |a: u32, b: u32| -> f32 {
+        let w = ((a as f32 * 0.55) + (b as f32 * 0.23)).sin()
+            + ((a as f32 * 0.21) - (b as f32 * 0.47)).cos();
+        w + hash01(a * 3, b * 7) * 0.8
+    };
+    for x in 1..31u32 {
+        for y in 0..64u32 {
+            for (zface, dir) in [(30u32, 1i32), (1, -1)] {
+                let w = wrinkle(x, y);
+                if w > 0.9 {
+                    let z = (zface as i32 + dir) as u32;
+                    m.set(x, y, zface, Some(ridge));
+                    m.set(x, y, z, Some(ridge));
+                } else if w < -0.9 {
+                    m.set(x, y, zface, None);
+                    m.set(x, y, (zface as i32 - dir) as u32, None);
+                    m.set(x, y, (zface as i32 - 2 * dir) as u32, Some(groove));
+                } else {
+                    m.set(x, y, zface, Some(base));
+                }
+            }
+        }
+    }
+    for z in 1..31u32 {
+        for y in 0..64u32 {
+            for (xface, dir) in [(30u32, 1i32), (1, -1)] {
+                let w = wrinkle(z + 40, y);
+                if w > 0.9 {
+                    let x = (xface as i32 + dir) as u32;
+                    m.set(xface, y, z, Some(ridge));
+                    m.set(x, y, z, Some(ridge));
+                } else if w < -0.9 {
+                    m.set(xface, y, z, None);
+                    m.set((xface as i32 - dir) as u32, y, z, None);
+                    m.set((xface as i32 - 2 * dir) as u32, y, z, Some(groove));
+                } else {
+                    m.set(xface, y, z, Some(base));
+                }
+            }
+        }
+    }
+    for x in 1..31u32 {
+        for z in 1..31u32 {
+            let w = wrinkle(x + 80, z);
+            let c = if w > 0.9 {
+                ridge
+            } else if w < -0.9 {
+                groove
+            } else {
+                base
+            };
+            m.set(x, 63, z, Some(c));
+        }
+    }
+    m
+}
+
 /// Floor lamp: round base, slim pole, a cylindrical
 /// paper shade with a dark grille cap and the warm bulb
 /// showing at its top (sprite tones: shade (183,183,183),
@@ -9023,6 +9576,71 @@ pub fn terrain_model_for(
             return Some((
                 terrain_palisade_pulley(sprite),
                 TerrainModelKind::Standing,
+                None,
+            ))
+        }
+        _ => {}
+    }
+    // B8 LIXA/exotic (2026-12-26, Joey Q1-Q8): exact
+    // ids before family routes. Chamber/laser/
+    // compressors/resin/brain shaped builders; ichor
+    // is liquid ground kind only (Q6, no builder, no
+    // shipped emissive).
+    match id {
+        "t_LIXA_tube" => {
+            return Some((terrain_lixa_chamber(0), TerrainModelKind::Standing, None))
+        }
+        "t_LIXA_unfolded_tube" => {
+            return Some((
+                terrain_lixa_chamber(1),
+                TerrainModelKind::Standing,
+                Some(TerrainSurface::Emissive),
+            ))
+        }
+        "t_LIXA_unfolded_tube_broken" => {
+            return Some((
+                terrain_lixa_chamber(2),
+                TerrainModelKind::Standing,
+                Some(TerrainSurface::Emissive),
+            ))
+        }
+        "t_LIXA_laser" => {
+            return Some((
+                terrain_lixa_laser(),
+                TerrainModelKind::Standing,
+                Some(TerrainSurface::Emissive),
+            ))
+        }
+        "t_LIXA_portal_pulse" => {
+            return Some((
+                terrain_lixa_compressor(false),
+                TerrainModelKind::Standing,
+                Some(TerrainSurface::Emissive),
+            ))
+        }
+        "t_LIXA_unfolded_portal_pulse" => {
+            return Some((
+                terrain_lixa_compressor(true),
+                TerrainModelKind::Standing,
+                Some(TerrainSurface::Emissive),
+            ))
+        }
+        "t_resin_hole_c" => {
+            return Some((terrain_resin_portal(0), TerrainModelKind::Standing, None))
+        }
+        "t_resin_hole_o" => {
+            return Some((terrain_resin_portal(1), TerrainModelKind::Standing, None))
+        }
+        "t_resin_hole" => {
+            return Some((terrain_resin_portal(2), TerrainModelKind::Standing, None))
+        }
+        "t_nm_brain" => {
+            return Some((terrain_nm_brain(), TerrainModelKind::Standing, None))
+        }
+        "t_nm_ichor_sh" => {
+            return Some((
+                terrain_ground(sprite, true, false),
+                TerrainModelKind::Ground,
                 None,
             ))
         }
