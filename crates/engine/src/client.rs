@@ -331,6 +331,11 @@ impl LiveWorld {
         // Black-unseen: seat the live Auto policy from the
         // actual player tile; a capture override replaces
         // only the mode, keeping the player facts.
+        args.live_emitters = wire.emitters.clone();
+        args.live_emitters_enabled = caps
+            .live_emitters
+            .or_else(crate::video::live_emitters_env_override)
+            .unwrap_or(false);
         args.background = wire.background_policy();
         if let Some(mode) = caps.background {
             args.background.mode = mode;
@@ -548,6 +553,9 @@ pub struct ConnectCaptures {
     /// Capture renderer (card-reader emissive parity
     /// captures, 2026-12-25); default raster, as before.
     pub renderer: RendererKind,
+    /// Live-emitters capture override (`--live-emitters`):
+    /// `None` = env/default (assistant default OFF).
+    pub live_emitters: Option<bool>,
 }
 
 impl Default for ConnectCaptures {
@@ -562,6 +570,7 @@ impl Default for ConnectCaptures {
             pitch_deg: None,
             background: None,
             renderer: RendererKind::Raster,
+            live_emitters: None,
         }
     }
 }

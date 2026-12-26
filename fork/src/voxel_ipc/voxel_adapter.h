@@ -59,6 +59,11 @@ class IGameAdapter
         //   get_weather() -> weather_manager + weather_type fields.
         virtual EnvVal environment() = 0;
 
+        // --- declared local light emitters (Addendum 11 live
+        // wiring): full set, re-derived per send boundary.
+        // Default empty (harness/mock adapters declare none).
+        virtual std::vector<EmitterVal> emitters() { return {}; }
+
         // True when the registries behind tile_defs() are populated.
         // The frontend completes its handshake (TileDefs) only then:
         // enable() happens before static data load, and an engine

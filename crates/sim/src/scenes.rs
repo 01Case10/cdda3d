@@ -178,6 +178,8 @@ pub struct VehicleSpec {
     /// The store pivot (S6): the tile mount (0,0,0) maps to.
     /// `None` = derive from the first vpart's declared `pos`.
     pub origin: Option<[i32; 3]>,
+    /// Headlights/lights start on (live emitters seed).
+    pub lights_on: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -226,6 +228,9 @@ pub struct Scene {
     pub weather_script: Vec<WeatherStep>,
     /// Items the player starts carrying (S4), in list order.
     pub carried: Vec<CarriedSpec>,
+    /// Item string id the player starts wielding (must also
+    /// be carried; live-emitters flashlight seed).
+    pub wielded: Option<String>,
     /// Initial UI state name (S4; `crate::ui::UiState::parse`
     /// validates it at world build). `None` = gameplay.
     pub ui_start: Option<String>,
@@ -859,6 +864,7 @@ impl RawDoc {
         let environment = opt_bool(top, "environment", "scene")?.unwrap_or(false);
         let emit_outside = opt_bool(top, "emit_outside", "scene")?.unwrap_or(false);
         let ui_start = opt_string(top, "ui_start", "scene")?;
+        let wielded = opt_string(top, "wielded", "scene")?;
         let place = opt_string(top, "place", "scene")?;
         let stats = opt_stats(top, "stats", "scene")?;
         let opt_ids = |key: &str| -> Result<Vec<String>, String> {
@@ -1019,6 +1025,7 @@ impl RawDoc {
                             None => 0.0,
                         },
                         origin: opt_pos(map, "origin", ctx)?,
+                        lights_on: opt_bool(map, "lights_on", ctx)?.unwrap_or(false),
                     });
                 }
                 "vpart" => {
@@ -1212,6 +1219,7 @@ impl RawDoc {
             lights,
             weather_script,
             carried,
+            wielded,
             ui_start,
             place,
             stats,

@@ -204,6 +204,26 @@ inline std::string resolve_overlay_id( bool male, const std::string &overlay,
     return out;
 }
 
+// One declared local light emitter (Addendum 11 live wiring,
+// schema LightEmitter): game tile space, y south.
+struct EmitterVal {
+    float px = 0, py = 0, pz = 0;
+    float dx = 0, dy = 0, dz = -1;
+    float half_angle_deg = 180.0f;
+    float range = 0;
+    float intensity = 0;
+    float color_r = 1, color_g = 1, color_b = 1;
+    uint8_t kind = 0; // 0 point, 1 headlight, 2 held, 3 fire field
+    bool operator==( const EmitterVal &o ) const {
+        return px == o.px && py == o.py && pz == o.pz && dx == o.dx &&
+               dy == o.dy && dz == o.dz &&
+               half_angle_deg == o.half_angle_deg && range == o.range &&
+               intensity == o.intensity && color_r == o.color_r &&
+               color_g == o.color_g && color_b == o.color_b && kind == o.kind;
+    }
+    bool operator!=( const EmitterVal &o ) const { return !( *this == o ); }
+};
+
 // A remembered tile (avatar map memory): terrain/furniture ONLY by contract.
 struct MemVal {
     int x = 0, y = 0, z = 0;

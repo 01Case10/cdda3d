@@ -203,6 +203,21 @@ VehicleT Exporter::veh_to_wire( const VehVal &v )
     return w;
 }
 
+LightEmitterT Exporter::emitter_to_wire( const EmitterVal &e )
+{
+    LightEmitterT w;
+    w.pos = std::make_unique<Vec3f>( e.px, e.py, e.pz );
+    w.dir = std::make_unique<Vec3f>( e.dx, e.dy, e.dz );
+    w.half_angle_deg = e.half_angle_deg;
+    w.range = e.range;
+    w.intensity = e.intensity;
+    w.color_r = e.color_r;
+    w.color_g = e.color_g;
+    w.color_b = e.color_b;
+    w.kind = e.kind;
+    return w;
+}
+
 SnapshotT Exporter::build_snapshot( const ViewSpec &view )
 {
     const auto t0 = std::chrono::steady_clock::now();
@@ -251,6 +266,10 @@ SnapshotT Exporter::build_snapshot( const ViewSpec &view )
     // Phase 10 piggyback: a Snapshot ALWAYS carries the current
     // environment, and sending it re-arms the send rule (§2.3).
     snap.environment = std::make_unique<EnvironmentUpdateT>( stamp_env( adapter_.environment() ) );
+    emitter_cache_ = adapter_.emitters();
+    for( const EmitterVal &e : emitter_cache_ ) {
+        snap.emitters.push_back( std::make_unique<LightEmitterT>( emitter_to_wire( e ) ) );
+    }
     has_snapshot_ = true;
     dirty_.clear();
     entities_dirty_ = vehicles_dirty_ = false;
@@ -344,6 +363,20 @@ DeltaT Exporter::build_delta()
     const EnvVal env = adapter_.environment();
     if( env_due( env ) ) {
         d.environment = std::make_unique<EnvironmentUpdateT>( stamp_env( env ) );
+    }
+    // Live emitters: full-set replace on change (present-but-
+    // empty = all off); unchanged = absent.
+    {
+        std::vector<EmitterVal> cur = adapter_.emitters();
+        if( cur != emitter_cache_ ) {
+            for( const EmitterVal &e : cur ) {
+                d.emitters.push_back( std::make_unique<LightEmitterT>( emitter_to_wire( e ) ) );
+            }
+            // The C++ object API packs an empty vector as
+            // absent, so all-off rides emitters_set alone.
+            d.emitters_set = true;
+            emitter_cache_ = std::move( cur );
+        }
     }
     d.seq = ++seq_;
     d.epoch = epoch_;

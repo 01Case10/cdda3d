@@ -333,6 +333,7 @@ pub fn sample_snapshot() -> SnapshotT {
         // Phase 10 piggyback: a snapshot always carries the current
         // environment (the C++ stub's BuildSnapshot does the same).
         environment: Some(Box::new(sample_environment())),
+        emitters: None,
     }
 }
 
@@ -553,6 +554,7 @@ fn roofed_snapshot(explicit_roof: bool) -> SnapshotT {
         seq: 1,
         epoch: 1,
         environment: None,
+        emitters: None,
     }
 }
 
@@ -669,6 +671,7 @@ pub fn sample_terrain_snapshot() -> SnapshotT {
         seq: 1,
         epoch: 1,
         environment: None,
+        emitters: None,
     }
 }
 
@@ -708,6 +711,8 @@ pub fn sample_delta() -> DeltaT {
         // Usually absent; present only when the environment changed
         // at this send boundary (Phase 10 §2.3).
         environment: None,
+        emitters: None,
+        emitters_set: false,
     }
 }
 

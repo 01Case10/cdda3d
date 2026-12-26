@@ -156,6 +156,17 @@ pub struct Def {
     /// other kinds and in a pre-slice-0 defs.json.
     #[serde(default)]
     pub vpart: Option<VPartInfo>,
+    /// Def light emission (live emitters, 2026-12-26):
+    /// terrain/furniture `light_emitted` on the game's scale
+    /// (sun peaks 125). 0 = emits nothing — f_street_light /
+    /// f_floor_lamp correctly carry none (dead without
+    /// electricity). Sim-internal, not on the wire.
+    #[serde(default)]
+    pub light_emitted: f32,
+    /// Field-type `light_emitted` per intensity level
+    /// (index = intensity-1). Empty for non-fields.
+    #[serde(default)]
+    pub light_emitted_levels: Vec<f32>,
 }
 
 /// One install/removal/repair requirement of a vehicle part
@@ -918,6 +929,11 @@ pub struct ItemInfo {
     /// object's `type`).
     #[serde(default)]
     pub use_actions: Vec<String>,
+    /// Transform use-action target item id (flashlight ->
+    /// flashlight_on). The transform is CDDA's on/off model
+    /// for held lights; `None` = no transform action.
+    #[serde(default)]
+    pub transform_target: Option<String>,
     #[serde(default)]
     pub armor: Vec<ArmorPortion>,
     /// Slice 2b: clothing warmth (root `warmth`).

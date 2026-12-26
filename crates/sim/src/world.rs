@@ -79,6 +79,17 @@ use crate::visibility::{self, BlockVis};
 
 pub const TILES: usize = SUBMAP * SUBMAP;
 
+/// An item def's LIGHT_n level (flashlight_on = 300), if it
+/// carries one — the held-light emission marker.
+pub fn item_light_level(reg: &DefRegistry, item: u32) -> Option<f32> {
+    let d = reg.def_by_id(Kind::Item, item)?;
+    let info = d.item.as_ref()?;
+    info.flags.iter().find_map(|f| {
+        f.strip_prefix("LIGHT_")
+            .and_then(|n| n.parse::<f32>().ok())
+    })
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct TileState {
     pub terrain: u32,
@@ -283,6 +294,14 @@ pub struct VehicleState {
     pub turn_dir_deg: f32,
     /// Engine running (S9; upstream `vehicle::engine_on`).
     pub engine_on: bool,
+    /// Vehicle lights on (live emitters): every light-class
+    /// part (CONE_LIGHT / WIDE_CONE_LIGHT / CIRCLE_LIGHT /
+    /// HALF_CIRCLE_LIGHT / DOME_LIGHT / AISLE_LIGHT /
+    /// ATOMIC_LIGHT) that is unbroken declares an emitter.
+    /// Upstream toggles per class from the electronics menu
+    /// (vehicle_use.cpp add_toggle); the sim's bounded state
+    /// is one switch for all classes (declared simplification).
+    pub lights_on: bool,
     /// Fractional displacement carry (S9; upstream's
     /// `of_turn_carry` in `vehicle::move`): the part of a
     /// second's travel budget not yet spent on whole tiles.
@@ -559,6 +578,14 @@ pub struct World {
     /// Vehicle wire forms as last sent — the vehicle-diff
     /// baseline (S6).
     last_vehicles: Vec<VehicleT>,
+    /// Declared emitters as last sent — the emitter-diff
+    /// baseline (live emitters).
+    last_emitters: Vec<proto::LightEmitterT>,
+    /// Player's last move direction (dx, dy), the flashlight
+    /// cone axis. CDDA facing is flip-only on the wire; the
+    /// sim tracks the compass step as real state for held
+    /// lights. Default east.
+    pub player_dir: (i32, i32),
     /// Submap index (x/12, y/12, z) the player was in at the last
     /// Snapshot; `None` until the first Snapshot is sent.
     last_snapshot_player_submap: Option<(i32, i32, i32)>,
@@ -1738,6 +1765,7 @@ impl World {
                 cruise_velocity: 0,
                 turn_dir_deg: v.face_deg,
                 engine_on: false,
+                lights_on: v.lights_on,
                 of_turn_carry: 0.0,
             });
         }
@@ -1790,6 +1818,19 @@ impl World {
             }
             carried.push((id, c.count));
         }
+        let wielded_seed = match &scene.wielded {
+            Some(sid) => {
+                let id = reg.id_of(Kind::Item, sid);
+                if id == 0 || !carried.iter().any(|(c, _)| *c == id) {
+                    return Err(format!(
+                        "scene '{}': wielded item '{sid}' is not carried",
+                        scene.name
+                    ));
+                }
+                Some(id)
+            }
+            None => None,
+        };
         // S4: the UI, in-process form (memory store at the
         // default size; the server attaches a file store at the
         // HelloAck screen size after the handshake).
@@ -1843,13 +1884,15 @@ impl World {
             last_blocks: Vec::new(),
             last_entities: Vec::new(),
             last_vehicles: Vec::new(),
+            last_emitters: Vec::new(),
+            player_dir: (1, 0),
             last_snapshot_player_submap: None,
             pending: None,
             pending_drop: Vec::new(),
             pending_drop_turns: 1,
             ui,
             carried,
-            wielded: None,
+            wielded: wielded_seed,
             selected_ammo: None,
             fire_burst: false,
             aim: crate::aim::AimState::default(),
@@ -1996,10 +2039,12 @@ impl World {
     pub fn recompute_visibility(&mut self, reg: &DefRegistry) {
         let viewpoint = self.player_pos();
         let spectator = [self.view_origin.x, self.view_origin.y, self.view_origin.z];
+        let mut lights = self.lights.clone();
+        lights.extend(self.emitter_light_specs(reg));
         let result = visibility::compute(
             reg,
             &self.blocks,
-            &self.lights,
+            &lights,
             viewpoint,
             spectator,
             self.game_turn,
@@ -2751,6 +2796,16 @@ impl World {
         self.wielded = id;
     }
 
+    /// Swap a worn designation to a transformed kind (live
+    /// emitters: worn headlamp turned on).
+    pub fn replace_worn(&mut self, from: u32, to: u32) {
+        for w in &mut self.worn {
+            if *w == from {
+                *w = to;
+            }
+        }
+    }
+
     /// Add the carried stack `id` to the worn set (Lane
     /// M2b); a no-op when it is already worn.
     pub fn set_worn(&mut self, id: u32, on: bool) {
@@ -3019,6 +3074,316 @@ impl World {
     pub fn vehicles_wire(&self) -> Vec<VehicleT> {
         self.vehicles.iter().map(|v| v.to_wire()).collect()
     }
+
+    /// Declared local light emitters (Addendum 11 live wiring,
+    /// Joey option C 2026-12-26): the game side declares what
+    /// is lit, the renderer transports it. Sources, in order:
+    /// scene [[light]] specs (mock street lights), terrain /
+    /// furniture def `light_emitted`, field def per-intensity
+    /// emission, vehicle light-class parts when `lights_on`,
+    /// and LIGHT_n items carried/worn/wielded or on the
+    /// ground (flashlight_on & friends — the transform IS
+    /// the on state). Dead lamps declare nothing: their defs
+    /// carry no light_emitted. Positions/directions are wire
+    /// game space (x east, y south, z up, tiles).
+    pub fn emitters_wire(&self, reg: &DefRegistry) -> Vec<proto::LightEmitterT> {
+        fn v3f(x: f32, y: f32, z: f32) -> Option<proto::Vec3fT> {
+            Some(proto::Vec3fT { x, y, z })
+        }
+        fn emitter(
+            pos: Option<proto::Vec3fT>,
+            dir: Option<proto::Vec3fT>,
+            half_angle_deg: f32,
+            range: f32,
+            intensity: f32,
+            color: [f32; 3],
+            kind: u8,
+        ) -> proto::LightEmitterT {
+            let mut e = proto::LightEmitterT::default();
+            e.pos = pos;
+            e.dir = dir;
+            e.half_angle_deg = half_angle_deg;
+            e.range = range;
+            e.intensity = intensity;
+            e.color_r = color[0];
+            e.color_g = color[1];
+            e.color_b = color[2];
+            e.kind = kind;
+            e
+        }
+        // Mirror of lighting::intensity_range_for_light_emitted
+        // (sim does not depend on the lighting crate; keep the
+        // two formulas in sync — ASSISTANT DEFAULTS, Joey's
+        // call: intensity clamp(0.55*sqrt(L),0.35,3.2), range
+        // clamp(2.2*ln(1+L),3,14)).
+        fn map_l(l: f32) -> (f32, f32) {
+            let l = l.max(0.0);
+            (
+                (0.55 * l.sqrt()).clamp(0.35, 3.2),
+                (2.2 * (1.0 + l).ln()).clamp(3.0, 14.0),
+            )
+        }
+        fn point(
+            pos: [f32; 3],
+            down: bool,
+            l: f32,
+            color: [f32; 3],
+            kind: u8,
+        ) -> proto::LightEmitterT {
+            let (intensity, range) = map_l(l);
+            emitter(
+                v3f(pos[0], pos[1], pos[2]),
+                v3f(0.0, 0.0, if down { -1.0 } else { 1.0 }),
+                180.0,
+                range,
+                intensity,
+                color,
+                kind,
+            )
+        }
+        // ASSISTANT DEFAULT colours (0.I-1 ter/furn defs carry
+        // no light_color): warm white for def/scene sources
+        // unless the scene spec says otherwise, lava orange.
+        const WARM: [f32; 3] = [1.0, 0.9, 0.75];
+        let mut out: Vec<proto::LightEmitterT> = Vec::new();
+        // (c) Scene [[light]] specs: lamp-head height, shining
+        // down (the mock street lights).
+        for light in &self.lights {
+            out.push(point(
+                [
+                    light.pos[0] as f32 + 0.5,
+                    light.pos[1] as f32 + 0.5,
+                    light.pos[2] as f32 + 0.85,
+                ],
+                true,
+                light.intensity,
+                light.color,
+                0,
+            ));
+        }
+        // (a)+(b) Def emission over every tile.
+        for block in &self.blocks {
+            let o = &block.origin;
+            for (i, tile) in block.tiles.iter().enumerate() {
+                let tx = o.x + (i % 12) as i32;
+                let ty = o.y + (i / 12) as i32;
+                let tz = o.z;
+                if let Some(d) = reg.def_by_id(Kind::Terrain, tile.terrain) {
+                    if d.light_emitted > 0.0 {
+                        let color = if d.string_id == "t_lava" {
+                            [1.0, 0.45, 0.12]
+                        } else {
+                            WARM
+                        };
+                        out.push(point(
+                            [tx as f32 + 0.5, ty as f32 + 0.5, tz as f32 + 0.15],
+                            false,
+                            d.light_emitted,
+                            color,
+                            0,
+                        ));
+                    }
+                }
+                if tile.furniture != 0 {
+                    if let Some(d) = reg.def_by_id(Kind::Furniture, tile.furniture) {
+                        if d.light_emitted > 0.0 {
+                            out.push(point(
+                                [tx as f32 + 0.5, ty as f32 + 0.5, tz as f32 + 0.7],
+                                true,
+                                d.light_emitted,
+                                WARM,
+                                0,
+                            ));
+                        }
+                    }
+                }
+                for &(fid, intensity) in &tile.fields {
+                    if let Some(d) = reg.def_by_id(Kind::Field, fid) {
+                        let lvl = (intensity.max(1) - 1) as usize;
+                        if let Some(&l) = d.light_emitted_levels.get(lvl) {
+                            if l > 0.0 {
+                                // Fire keeps its visibility-lane
+                                // colours; other fields warm.
+                                let color = if d.string_id.starts_with("fd_fire")
+                                    || d.string_id == "fd_incendiary"
+                                {
+                                    crate::visibility::FIRE_LIGHT_COLOR[lvl.min(2)]
+                                } else {
+                                    WARM
+                                };
+                                let is_fire = d.string_id.starts_with("fd_fire")
+                                    || d.string_id == "fd_incendiary";
+                                out.push(point(
+                                    [tx as f32 + 0.5, ty as f32 + 0.5, tz as f32 + 0.4],
+                                    false,
+                                    l,
+                                    color,
+                                    // kind 3 = fire field (visibility
+                                    // already injects fd_fire itself).
+                                    if is_fire { 3 } else { 0 },
+                                ));
+                            }
+                        }
+                    }
+                }
+                // Ground LIGHT_n items (a dropped lit flashlight
+                // / torch keeps shining where it lies).
+                for &(item, _count) in &tile.items {
+                    if let Some(l) = item_light_level(reg, item) {
+                        out.push(point(
+                            [tx as f32 + 0.5, ty as f32 + 0.5, tz as f32 + 0.25],
+                            false,
+                            l / 10.0,
+                            WARM,
+                            2,
+                        ));
+                    }
+                }
+            }
+        }
+        // Vehicle light-class parts, when the switch is on and
+        // the part is unbroken. Beam classes cone along the
+        // hull facing (face_deg: 0 east, 90 south); overhead
+        // classes point down. ASSISTANT DEFAULTS: headlight
+        // intensity/range = the Addendum 11 fixture's
+        // (2.2 / 14 tiles, 35°), wide 55°, overhead mapped
+        // from L=20.
+        for v in &self.vehicles {
+            if !v.lights_on {
+                continue;
+            }
+            let rad = v.face_deg.to_radians();
+            let fwd = [rad.cos(), rad.sin()];
+            for part in &v.parts {
+                if part.is_broken() {
+                    continue;
+                }
+                let Some(d) = reg.def_by_id(Kind::VehiclePart, part.vpart) else {
+                    continue;
+                };
+                let has = |f: &str| d.flags.iter().any(|x| x == f);
+                let abs = v.part_abs(part);
+                // Origin 0.9 forward of the part centre:
+                // outside the part's own voxel, else the RT
+                // shadow ray starts inside the car body and
+                // the beam is occluded everywhere (capture-
+                // verified 2026-12-26; raster is unshadowed
+                // and hid it).
+                let pos = [
+                    abs[0] as f32 + 0.5 + fwd[0] * 0.9,
+                    abs[1] as f32 + 0.5 + fwd[1] * 0.9,
+                    abs[2] as f32 + 0.5,
+                ];
+                if has("CONE_LIGHT") || has("WIDE_CONE_LIGHT") {
+                    out.push(emitter(
+                        v3f(pos[0], pos[1], pos[2]),
+                        v3f(fwd[0], fwd[1], -0.12),
+                        if has("WIDE_CONE_LIGHT") { 55.0 } else { 35.0 },
+                        14.0,
+                        2.2,
+                        [1.0, 0.85, 0.62],
+                        1,
+                    ));
+                } else if has("CIRCLE_LIGHT")
+                    || has("HALF_CIRCLE_LIGHT")
+                    || has("DOME_LIGHT")
+                    || has("AISLE_LIGHT")
+                    || has("ATOMIC_LIGHT")
+                {
+                    out.push(point(pos, true, 20.0, WARM, 1));
+                }
+            }
+        }
+        // Player-carried LIGHT_n items: wielded first (cone
+        // along player_dir for flashlight-class), then worn /
+        // carried as point sources at the player tile. One
+        // emitter per distinct item kind.
+        if let Some(p) = self.player_pos() {
+            let mut seen: Vec<u32> = Vec::new();
+            let mut held: Vec<(u32, bool)> = Vec::new();
+            if let Some(w) = self.wielded {
+                held.push((w, true));
+            }
+            for &id in &self.worn {
+                held.push((id, false));
+            }
+            for &(id, _n) in &self.carried {
+                held.push((id, false));
+            }
+            for (id, wielded) in held {
+                if seen.contains(&id) {
+                    continue;
+                }
+                seen.push(id);
+                let Some(l) = item_light_level(reg, id) else {
+                    continue;
+                };
+                let sid = reg
+                    .def_by_id(Kind::Item, id)
+                    .map(|d| d.string_id.as_str())
+                    .unwrap_or("");
+                let cone = wielded && (sid.contains("flashlight") || l >= 200.0);
+                if cone {
+                    // ASSISTANT DEFAULT: flashlight beam 35°,
+                    // range 12, intensity mapped from LIGHT_n/10.
+                    let (intensity, _r) = map_l(l / 10.0);
+                    out.push(emitter(
+                        v3f(p[0] as f32 + 0.5, p[1] as f32 + 0.5, p[2] as f32 + 0.6),
+                        v3f(self.player_dir.0 as f32, self.player_dir.1 as f32, -0.08),
+                        35.0,
+                        12.0,
+                        intensity,
+                        [1.0, 0.95, 0.85],
+                        2,
+                    ));
+                } else {
+                    out.push(point(
+                        [p[0] as f32 + 0.5, p[1] as f32 + 0.5, p[2] as f32 + 0.6],
+                        true,
+                        l / 10.0,
+                        WARM,
+                        2,
+                    ));
+                }
+            }
+        }
+        out
+    }
+
+    /// Point-approximation light specs for the visibility
+    /// recompute: def/vehicle/item emitters join scene lights
+    /// + fire in the sim's own lm, so a LIXA floor or a lit
+    /// flashlight lights tiles for lit/seen too (game truth),
+    /// not just the render. Cone shape is lost here (the
+    /// render transport keeps it); intensity is back-mapped
+    /// to the game scale the flood expects.
+    fn emitter_light_specs(&self, reg: &DefRegistry) -> Vec<LightSpec> {
+        self.emitters_wire(reg)
+            .iter()
+            .filter(|e| e.kind != 3)
+            .filter_map(|e| {
+                let pos = e.pos.as_ref()?;
+                // Scene specs already ride self.lights; skip
+                // kind-0 emitters at a scene-light tile to
+                // avoid double-counting the mock street lights.
+                let tile = [pos.x.floor() as i32, pos.y.floor() as i32, pos.z.floor() as i32];
+                if e.kind == 0
+                    && self.lights.iter().any(|l| l.pos == tile)
+                    && (pos.z.fract() - 0.85).abs() < 0.01
+                {
+                    return None;
+                }
+                Some(LightSpec {
+                    pos: tile,
+                    color: [e.color_r, e.color_g, e.color_b],
+                    // Inverse of map_l's intensity leg, floored
+                    // so weak sources still register.
+                    intensity: ((e.intensity / 0.55).powi(2)).max(1.0),
+                })
+            })
+            .collect()
+    }
+
 
     /// One vehicle in wire form.
     pub fn vehicle_wire(&self, id: u64) -> Option<VehicleT> {
@@ -6641,6 +7006,12 @@ impl World {
         } else {
             None
         };
+        let emitters = self.emitters_wire(reg);
+        snap.emitters = if emitters.is_empty() {
+            None
+        } else {
+            Some(emitters)
+        };
         snap
     }
 
@@ -6715,6 +7086,7 @@ impl World {
         self.last_blocks = snap.blocks.clone().unwrap_or_default();
         self.last_entities = snap.entities.clone().unwrap_or_default();
         self.last_vehicles = snap.vehicles.clone().unwrap_or_default();
+        self.last_emitters = snap.emitters.clone().unwrap_or_default();
         self.last_snapshot_player_submap = self.player_pos().map(submap_index);
         self.dirty.clear();
         if snap.environment.is_some() {
@@ -6898,6 +7270,12 @@ impl World {
     /// Move the player entity to `pos` (§3.2 facing rule, via
     /// `set_entity_pos`).
     pub fn set_player_pos(&mut self, pos: [i32; 3]) {
+        if let Some(old) = self.player_pos {
+            let d = (pos[0] - old[0], pos[1] - old[1]);
+            if d != (0, 0) {
+                self.player_dir = (d.0.signum(), d.1.signum());
+            }
+        }
         if let Some(id) = self.player_id {
             self.set_entity_pos(id, pos);
         }
@@ -8441,16 +8819,21 @@ impl World {
             .collect();
         let vehicle_changed = !vehicle_updates.is_empty() || !vehicle_removed.is_empty();
 
+        let cur_emitters = self.emitters_wire(reg);
+        let emitters_changed = cur_emitters != self.last_emitters;
+
         self.dirty.clear();
         self.last_blocks = cur_blocks;
         self.last_entities = cur_entities;
         self.last_vehicles = cur_vehicles;
+        self.last_emitters = cur_emitters.clone();
 
         let env_due = self.env_due();
         let mut msgs: Vec<MessageT> = Vec::new();
         if any_structural
             || entity_changed
             || vehicle_changed
+            || emitters_changed
             || (all_changes.is_empty() && emit_empty_delta)
         {
             self.seq += 1;
@@ -8462,6 +8845,10 @@ impl World {
             delta.entity_removed = Some(entity_removed);
             delta.vehicle_updates = Some(vehicle_updates);
             delta.vehicle_removed = Some(vehicle_removed);
+            if emitters_changed {
+                delta.emitters = Some(cur_emitters);
+                delta.emitters_set = true;
+            }
             if env_due {
                 delta.environment = Some(Box::new(self.environment_update(self.seq, self.epoch)));
                 self.last_env_turn = self.game_turn;

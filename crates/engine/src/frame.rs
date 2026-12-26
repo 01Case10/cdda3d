@@ -732,6 +732,30 @@ impl EmitterScene {
     }
 }
 
+/// The frame's full declared-emitter set (Addendum 11 live
+/// wiring): the `--emitters` fixture scene's emitters plus —
+/// only when the live toggle is on — the wire-declared live
+/// set, capped to the nearest [`lighting::MAX_EMITTERS`] of
+/// the camera target. Fixture-only and live-off frames return
+/// exactly the pre-live set (selection preserves order under
+/// the cap), so existing goldens cannot move.
+pub fn frame_emitters(args: &CaptureArgs) -> Vec<lighting::Emitter> {
+    let mut all: Vec<lighting::Emitter> = args
+        .emitters
+        .as_ref()
+        .map(|s| s.emitters.clone())
+        .unwrap_or_default();
+    if args.live_emitters_enabled {
+        all.extend_from_slice(&args.live_emitters);
+    }
+    let viewpoint = [
+        args.camera_target.0,
+        -args.camera_target.1,
+        args.cutaway_z as f32,
+    ];
+    lighting::select_nearest(&all, viewpoint)
+}
+
 /// Billboard input for one frame (Phase 2h.2): a sprite atlas
 /// (fixture or the voxelizer's real UltiCa output), the entities
 /// to draw (protocol `Entity` shape, via billboard's mirror type),
@@ -2077,7 +2101,14 @@ fn render_frame_inner(
         // call; with a sky only, the sky/emitters entry receives
         // `emitters: None`, which is `render_rt_frame_sky`'s own
         // inner path.
-        let emitter_uniforms = args.emitters.as_ref().map(|s| s.uniforms_grid_space());
+        let frame_emitters = frame_emitters(args);
+        let emitter_uniforms = if frame_emitters.is_empty() {
+            None
+        } else {
+            Some(
+                lighting::EmitterUniforms::from_emitters(&frame_emitters).to_grid_space(),
+            )
+        };
         let sky_grid_uniforms = args.sky.as_ref().map(|s| s.uniforms_grid_space());
         // Slice 2 (D2=A): the frame's frustum, built from the
         // same camera values the tracer uses
@@ -2624,11 +2655,9 @@ fn render_frame_inner(
     // converted to mesher world space — the empty block when no
     // emitter scene is seated, so group 3 is always current and
     // an emitter-less frame is byte-identical.
-    let emitter_uniforms = args
-        .emitters
-        .as_ref()
-        .map(|s| s.uniforms_mesher_space())
-        .unwrap_or_else(lighting::EmitterUniforms::empty);
+    let emitter_uniforms =
+        lighting::EmitterUniforms::from_emitters(&frame_emitters(args))
+            .to_mesher_world_space();
     renderer.set_emitters(queue, &emitter_uniforms);
     renderer.draw(device, queue, &gpu_meshes, &color_view, &depth_view);
     stats.passes.push(FramePass::World);
@@ -2827,6 +2856,14 @@ fn composite_world_overlays(
             let before = instances.len();
             instances.extend(crate::fxwire::transient_instances(&ts.emitters, ts.now_ms));
             stats.transients = instances.len() - before;
+        }
+        // Live emitters: emissive head glow keyed on declared
+        // emitter presence (toggle-gated via frame_emitters).
+        {
+            let heads = frame_emitters(args);
+            if !heads.is_empty() {
+                instances.extend(crate::fxwire::emitter_glow_instances(&heads));
+            }
         }
         // Slice 4 (plan D3=A): frustum-cull the field instances
         // (fields + transients share this pass) by the sphere

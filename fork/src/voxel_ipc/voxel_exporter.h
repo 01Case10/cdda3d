@@ -121,6 +121,7 @@ class Exporter
         std::vector<cdda::ipc::SubmapBlockT> build_memory_blocks() const;
         static cdda::ipc::EntityT ent_to_wire( const EntVal &e );
         static cdda::ipc::VehicleT veh_to_wire( const VehVal &v );
+        static cdda::ipc::LightEmitterT emitter_to_wire( const EmitterVal &e );
 
         // Environment send-rule state (Phase 10 §2.3 / gate 10.1b).
         // NOTE on the interval: gate 10.1b pins the observable rule —
@@ -150,6 +151,7 @@ class Exporter
         std::map<BlockKey, std::array<TileVal, kTilesPerBlock>> cache_;
         std::map<uint64_t, EntVal> ent_cache_;
         std::map<uint64_t, VehVal> veh_cache_;
+        std::vector<EmitterVal> emitter_cache_;
         ExportStats stats_;
 };
 

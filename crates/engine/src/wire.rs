@@ -692,6 +692,13 @@ pub struct WireScene {
     /// through the light grid alone — the presence fact has
     /// to travel with the scene.
     pub outside_present: bool,
+    /// Declared local light emitters from the snapshot
+    /// (Addendum 11 live wiring), converted to the lighting
+    /// crate's game space (east/north/up — wire y is south,
+    /// negated here). Empty when the peer declared none.
+    /// Consumers seat it into `CaptureArgs::live_emitters`
+    /// every publish; the toggle decides transport.
+    pub emitters: Vec<lighting::Emitter>,
 }
 
 impl WireScene {
@@ -848,6 +855,7 @@ impl WireScene {
             stairs: None,
             vehicles: None,
             outside_present,
+            emitters: emitters_from_snapshot(snapshot),
         }
     }
 
@@ -2063,6 +2071,42 @@ pub fn apply_delta_to_snapshot(snapshot: &mut proto::SnapshotT, delta: &proto::D
     if let Some(env) = &delta.environment {
         snapshot.environment = Some(env.clone());
     }
+    // Live emitters: present = full-set replace (empty = all
+    // off), absent = unchanged (old peers).
+    if delta.emitters_set {
+        snapshot.emitters = Some(delta.emitters.clone().unwrap_or_default());
+    } else if let Some(emitters) = &delta.emitters {
+        snapshot.emitters = Some(emitters.clone());
+    }
+}
+
+/// Convert the snapshot's declared emitters to lighting game
+/// space (east, NORTH, up): wire positions/directions carry
+/// y south (tile-row direction), so y negates. Malformed
+/// entries (missing pos/dir, non-positive range/intensity)
+/// are dropped, never panicked on — a peer bug must not take
+/// the frame down.
+pub fn emitters_from_snapshot(snapshot: &proto::SnapshotT) -> Vec<lighting::Emitter> {
+    let Some(list) = &snapshot.emitters else {
+        return Vec::new();
+    };
+    list.iter()
+        .filter_map(|e| {
+            let pos = e.pos.as_ref()?;
+            let dir = e.dir.as_ref()?;
+            if !(e.range > 0.0 && e.intensity > 0.0) {
+                return None;
+            }
+            Some(lighting::Emitter::new(
+                [pos.x, -pos.y, pos.z],
+                [dir.x, -dir.y, dir.z],
+                e.half_angle_deg,
+                e.range,
+                e.intensity,
+                [e.color_r, e.color_g, e.color_b],
+            ))
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -2296,5 +2340,38 @@ mod tests {
         assert_eq!(semantic_color("unset"), None);
         assert_eq!(semantic_color("not_a_game_colour"), None);
         assert_eq!(semantic_color(""), None);
+    }
+
+    /// Live emitters: wire y-south converts to lighting
+    /// north; delta present-but-empty clears the set, absent
+    /// leaves it.
+    #[test]
+    fn live_emitters_convert_and_delta_replaces() {
+        let mut snap = proto::SnapshotT::default();
+        let mut e = proto::LightEmitterT::default();
+        e.pos = Some(proto::Vec3fT { x: 12.5, y: 9.5, z: 0.85 });
+        e.dir = Some(proto::Vec3fT { x: 0.0, y: 1.0, z: 0.0 });
+        e.half_angle_deg = 35.0;
+        e.range = 14.0;
+        e.intensity = 2.2;
+        e.color_r = 1.0;
+        e.color_g = 0.85;
+        e.color_b = 0.62;
+        e.kind = 1;
+        snap.emitters = Some(vec![e]);
+        let emitters = super::emitters_from_snapshot(&snap);
+        assert_eq!(emitters.len(), 1);
+        assert_eq!(emitters[0].position, [12.5, -9.5, 0.85]);
+        assert!(emitters[0].direction[1] < -0.99, "south beam -> north-negative");
+        // Absent delta field: unchanged.
+        let delta = proto::DeltaT::default();
+        super::apply_delta_to_snapshot(&mut snap, &delta);
+        assert_eq!(snap.emitters.as_ref().map(|v| v.len()), Some(1));
+        // Present-but-empty: all off.
+        let mut delta = proto::DeltaT::default();
+        delta.emitters = Some(vec![]);
+        super::apply_delta_to_snapshot(&mut snap, &delta);
+        assert_eq!(snap.emitters, Some(vec![]));
+        assert!(super::emitters_from_snapshot(&snap).is_empty());
     }
 }

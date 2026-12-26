@@ -731,6 +731,33 @@ int main( int argc, char **argv )
                 "snapshot carries env; 9 quiet game-minutes none, 10th one; weather change and lightning flip each exactly one; delta piggybacks when due; outside[] matches adapter sky_exposed per tile" );
     }
 
+
+    // ---------- live emitters: snapshot seat + delta replace ----------
+    {
+        World w = make_house();
+        EmitterVal e;
+        e.px = 1.5f; e.py = 2.5f; e.pz = 0.85f;
+        e.dx = 0; e.dy = 0; e.dz = -1;
+        e.half_angle_deg = 180.0f; e.range = 4.3f; e.intensity = 1.35f;
+        e.color_r = 1.0f; e.color_g = 0.9f; e.color_b = 0.75f; e.kind = 0;
+        w.emitters = { e };
+        MockAdapter ad( w );
+        Exporter exp( ad );
+        ipc::SnapshotT s = exp.build_snapshot( small_view() );
+        bool snap_ok = s.emitters.size() == 1 && s.emitters[0]->kind == 0 &&
+                       s.emitters[0]->pos && s.emitters[0]->pos->x() == 1.5f;
+        // Unchanged set: delta carries no emitter update.
+        ipc::DeltaT d0 = exp.build_delta();
+        bool quiet_ok = !d0.emitters_set && d0.emitters.empty();
+        // All off: emitters_set rides alone (C++ object API
+        // packs an empty vector as absent).
+        w.emitters.clear();
+        ipc::DeltaT d1 = exp.build_delta();
+        bool off_ok = d1.emitters_set && d1.emitters.empty();
+        report( "EMIT", snap_ok && quiet_ok && off_ok,
+                "snapshot seats declared emitters; unchanged delta absent; all-off delta emitters_set with empty set" );
+    }
+
     // ---------- serialization proof: real schema round-trip ----------
     {
         World w = make_house();

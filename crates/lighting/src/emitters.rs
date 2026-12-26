@@ -27,7 +27,7 @@
 //! ## Contents
 //!
 //! - [`Emitter`]: one declared source, authored in game space.
-//! - [`EmitterUniforms`]: the packed uniform block (13 `vec4`
+//! - [`EmitterUniforms`]: the packed uniform block (49 `vec4`
 //!   rows: one header row + 3 rows per emitter, [`MAX_EMITTERS`]
 //!   emitters), with the per-renderer space conversions.
 //! - [`EMITTER_WGSL`]: the shared cone + distance falloff math.
@@ -69,11 +69,21 @@ use mesher::scale::WorldScale;
 
 /// Maximum declared emitters per frame (the uniform block is
 /// fixed-size; [`EmitterUniforms::from_emitters`] keeps the first
-/// [`MAX_EMITTERS`] of a longer list).
-pub const MAX_EMITTERS: usize = 4;
+/// [`MAX_EMITTERS`] of a longer list — callers with more sources
+/// run [`select_nearest`] first).
+///
+/// ASSISTANT DEFAULT (Joey's call, live-emitters lane
+/// 2026-12-26): 16, up from the prototype's 4. The mock city
+/// alone declares 24 street lights; 16 nearest-to-viewpoint
+/// covers every light that can visibly pool in frame while
+/// bounding the RT cost at 16 shadow rays per shaded hit
+/// (raster: 16 falloff terms per fragment, no rays). PC
+/// frame-time at 16 is unverified — the live-emitters toggle
+/// exists for exactly that measurement.
+pub const MAX_EMITTERS: usize = 16;
 
 /// Rows in the [`EmitterUniforms`] block: 1 header row + 3 rows
-/// per emitter. 13 rows × 16 B = 208 B.
+/// per emitter. 49 rows × 16 B = 784 B.
 pub const EMITTER_UNIFORM_ROWS: usize = 1 + 3 * MAX_EMITTERS;
 
 /// Cone edge softness: the cone falloff is a smoothstep from
@@ -121,6 +131,51 @@ impl Emitter {
             color_rgb,
         }
     }
+}
+
+/// Keep the [`MAX_EMITTERS`] emitters nearest `viewpoint`
+/// (game space), nearest first; ties keep declaration order
+/// (stable). Fewer than the cap passes through unchanged in
+/// order — selection must never reshuffle a set that fits, so
+/// existing fixture frames stay byte-identical.
+pub fn select_nearest(emitters: &[Emitter], viewpoint: [f32; 3]) -> Vec<Emitter> {
+    if emitters.len() <= MAX_EMITTERS {
+        return emitters.to_vec();
+    }
+    let mut keyed: Vec<(f32, usize, Emitter)> = emitters
+        .iter()
+        .enumerate()
+        .map(|(i, e)| {
+            let d = [
+                e.position[0] - viewpoint[0],
+                e.position[1] - viewpoint[1],
+                e.position[2] - viewpoint[2],
+            ];
+            (d[0] * d[0] + d[1] * d[1] + d[2] * d[2], i, *e)
+        })
+        .collect();
+    keyed.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    keyed.truncate(MAX_EMITTERS);
+    keyed.into_iter().map(|(_, _, e)| e).collect()
+}
+
+/// Map the game's `light_emitted` scale (sun peaks at 125,
+/// LIGHT_SOURCE_BRIGHT = 10; scene [[light]] intensity uses the
+/// same scale) into renderer emitter (intensity, range).
+///
+/// ASSISTANT DEFAULTS (Joey's call, live-emitters lane
+/// 2026-12-26): intensity = clamp(0.55·√L, 0.35, 3.2) — a
+/// street-light scene spec (6) lands at 1.35, a small fire
+/// (20) at 2.46, LIXA floors (120) saturate at 3.2 near the
+/// headlight fixture's 2.2; range = clamp(2.2·ln(1+L), 3, 14)
+/// tiles — 4.3 / 6.7 / 10.6 for those three. The lid (tile lit
+/// factor cap, option A) still bounds the result, so these
+/// shape the pool, never visibility.
+pub fn intensity_range_for_light_emitted(light_emitted: f32) -> (f32, f32) {
+    let l = light_emitted.max(0.0);
+    let intensity = (0.55 * l.sqrt()).clamp(0.35, 3.2);
+    let range = (2.2 * (1.0 + l).ln()).clamp(3.0, 14.0);
+    (intensity, range)
 }
 
 fn normalize3(v: [f32; 3]) -> [f32; 3] {
@@ -303,7 +358,7 @@ pub const EMITTER_WGSL: &str = r#"
 // crates/lighting/src/emitters.rs, EMITTER_WGSL). Do not copy-edit
 // elsewhere — include this string.
 struct EmitterUniforms {
-    rows: array<vec4<f32>, 13>,
+    rows: array<vec4<f32>, 49>,
 }
 
 // Mirror of lighting::emitters::CONE_INNER_FRACTION — keep in sync.
@@ -514,5 +569,27 @@ mod tests {
         assert_eq!(g.range, 14.0);
         assert_eq!(w.range, 14.0);
         assert_eq!(g.color_rgb, [1.0, 0.85, 0.62]);
+    }
+
+    #[test]
+    fn select_nearest_caps_and_preserves_small_sets() {
+        let mk = |x: f32| Emitter::new([x, 0.0, 0.0], [0.0, 0.0, -1.0], 180.0, 5.0, 1.0, [1.0; 3]);
+        let small: Vec<Emitter> = (0..3).map(|i| mk(i as f32)).collect();
+        assert_eq!(select_nearest(&small, [100.0, 0.0, 0.0]), small);
+        let many: Vec<Emitter> = (0..24).map(|i| mk(i as f32)).collect();
+        let sel = select_nearest(&many, [0.0, 0.0, 0.0]);
+        assert_eq!(sel.len(), MAX_EMITTERS);
+        assert_eq!(sel[0].position[0], 0.0);
+        assert_eq!(sel[MAX_EMITTERS - 1].position[0], (MAX_EMITTERS - 1) as f32);
+    }
+
+    #[test]
+    fn light_emitted_mapping_is_monotone_and_bounded() {
+        let (i6, r6) = intensity_range_for_light_emitted(6.0);
+        let (i20, r20) = intensity_range_for_light_emitted(20.0);
+        let (i120, r120) = intensity_range_for_light_emitted(120.0);
+        assert!(i6 < i20 && i20 < i120 && r6 < r20 && r20 < r120);
+        assert!((i6 - 1.35).abs() < 0.01 && (r6 - 4.28).abs() < 0.05);
+        assert_eq!(intensity_range_for_light_emitted(0.0).0, 0.35);
     }
 }

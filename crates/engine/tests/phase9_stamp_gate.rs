@@ -85,6 +85,7 @@ fn make_model(
         size,
         palette,
         voxels,
+        emissive_palette: Vec::new(),
     }
 }
 

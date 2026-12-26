@@ -210,6 +210,13 @@ pub struct VideoSettings {
     /// Wall cutaway toggle (Joey, 2026-12-24, D7=A):
     /// camera-facing room walls stub down. Default ON.
     pub wall_cutaway: bool,
+    /// Live emitters toggle (Addendum 11 live wiring, Joey
+    /// option C 2026-12-26): declared lamps/headlights/
+    /// flashlights transport real light. ASSISTANT DEFAULT
+    /// OFF (Joey's call): mechanism is capture-verified on
+    /// the VM, PC frame-time at MAX_EMITTERS shadow rays is
+    /// not — his rule ships that default-off behind a toggle.
+    pub live_emitters: bool,
 }
 
 impl Default for VideoSettings {
@@ -226,6 +233,7 @@ impl Default for VideoSettings {
             // Assistant default: Off (see AaMode docs).
             aa: AaMode::Off,
             wall_cutaway: true,
+            live_emitters: false,
         }
     }
 }
@@ -295,6 +303,10 @@ impl VideoSettings {
                 .get("wall_cutaway")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(default.wall_cutaway),
+            live_emitters: obj
+                .get("live_emitters")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(default.live_emitters),
         }
     }
 
@@ -308,6 +320,7 @@ impl VideoSettings {
             ao: AoMode,
             aa: AaMode,
             wall_cutaway: bool,
+            live_emitters: bool,
         }
         let file = SettingsFile {
             version: SETTINGS_VERSION,
@@ -317,6 +330,7 @@ impl VideoSettings {
             ao: self.ao,
             aa: self.aa,
             wall_cutaway: self.wall_cutaway,
+            live_emitters: self.live_emitters,
         };
         // Serializing this fixed shape cannot fail; the fallback
         // is unreachable and only avoids an unwrap in a save path.
@@ -662,6 +676,7 @@ pub fn validate_request(
         aa: aa.unwrap_or(current.aa),
         // Wall cutaway has no wire pick yet: keep current.
         wall_cutaway: current.wall_cutaway,
+        live_emitters: current.live_emitters,
     }
 }
 
@@ -852,6 +867,15 @@ pub fn wall_cutaway_env_override() -> Option<bool> {
     )
 }
 
+/// Live-emitters env override: `CDDA_VOXEL_LIVE_EMITTERS=1|on|true`
+/// enables, `0|off|false` disables, above the persisted setting
+/// (the wall-cutaway env shape). Invalid = ignored.
+pub fn live_emitters_env_override() -> Option<bool> {
+    wall_cutaway_env_override_from(
+        std::env::var("CDDA_VOXEL_LIVE_EMITTERS").ok().as_deref(),
+    )
+}
+
 /// Build the authoritative `VideoState` echo (slice 2) from
 /// the applied settings, the current monitor's modes and
 /// its native size (`None` = no monitor to ask; the native
@@ -1006,6 +1030,7 @@ mod tests {
             ao: AoMode::Gtao,
             aa: AaMode::Taa,
             wall_cutaway: false,
+            live_emitters: true,
         };
         save(&path, &settings).expect("save");
         assert_eq!(load(Some(&path)), settings);

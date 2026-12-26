@@ -289,6 +289,7 @@
    "bg_ref": 9314,
    "color": "light_gray",
    "description": "This space is infinite, and has no beginning or end.  But you can see both right here, in this churning mass of angles.",
+   "light_emitted": 120,
    "coverage": 50
   },
   {
@@ -367,6 +368,7 @@
    "bg_ref": 8143,
    "color": "light_gray",
    "description": "Gobbets of congealed light drip from the gash in the side of this chamber like hot marmalade.",
+   "light_emitted": 120,
    "coverage": 50
   },
   {
@@ -4046,6 +4048,7 @@
    "bg_ref": -1,
    "color": "green",
    "description": "Firm, low-pile, high-durability carpet in a green color, for laying down on bare concrete, with a still-functioning light attached to the ceiling above.",
+   "light_emitted": 120,
    "bash_items": [
     "glass_shard"
    ]
@@ -8189,6 +8192,7 @@
    "bg_ref": 9304,
    "color": "brown",
    "description": "A floor consisting of finely mixed earth that has been tamped down, with a still-functioning light attached to the ceiling above.",
+   "light_emitted": 120,
    "bash_items": [
     "glass_shard"
    ]
@@ -13963,6 +13967,7 @@
    "bg_ref": 9305,
    "color": "white",
    "description": "Interlocking wooden tiles that are more than likely treated against fire, with a still-functioning light attached to the ceiling above.",
+   "light_emitted": 120,
    "bash_items": [
     "glass_shard"
    ]
@@ -16791,7 +16796,8 @@
    "fg_ref": 6832,
    "bg_ref": 7336,
    "color": "red",
-   "description": "An extremely hot, glowing liquid, composed of molten rock and/or metal.  In some places, lava-grilled steak is a delicacy."
+   "description": "An extremely hot, glowing liquid, composed of molten rock and/or metal.  In some places, lava-grilled steak is a delicacy.",
+   "light_emitted": 50
   },
   {
    "id": 419,
@@ -16956,6 +16962,7 @@
    "bg_ref": 9309,
    "color": "white",
    "description": "Linoleum flooring with a still-functioning light attached to the ceiling above.",
+   "light_emitted": 120,
    "bash_items": [
     "glass_shard"
    ]
@@ -17112,6 +17119,7 @@
    "bg_ref": 9310,
    "color": "white",
    "description": "Linoleum flooring with a still-functioning light attached to the ceiling above.",
+   "light_emitted": 120,
    "bash_items": [
     "glass_shard"
    ]
@@ -17872,6 +17880,7 @@
    "bg_ref": 9311,
    "color": "light_cyan",
    "description": "High-quality and tough checkered metal flooring to reduce the risk of slips and falls, with a still-functioning light attached to the ceiling above.",
+   "light_emitted": 120,
    "bash_items": [
     "glass_shard"
    ]
@@ -19599,7 +19608,8 @@
    "fg_ref": 6974,
    "bg_ref": 6956,
    "color": "yellow",
-   "description": "A shallow stream of glowing yellow ichor streaks through the beast.  Peering into it, you can see dark shadows moving under the surface."
+   "description": "A shallow stream of glowing yellow ichor streaks through the beast.  Peering into it, you can see dark shadows moving under the surface.",
+   "light_emitted": 15
   },
   {
    "id": 496,
@@ -31726,6 +31736,7 @@
    "bg_ref": 9313,
    "color": "white",
    "description": "An extremely resilient floor made from carefully placed rebar and poured concrete, with a still-functioning light attached to the ceiling above.",
+   "light_emitted": 120,
    "bash_items": [
     "glass_shard"
    ]
@@ -34048,6 +34059,7 @@
    "bg_ref": 9314,
    "color": "white",
    "description": "A bare and cold concrete floor with a still-functioning light attached to the ceiling above.",
+   "light_emitted": 120,
    "bash_items": [
     "glass_shard"
    ]
@@ -34213,6 +34225,7 @@
    "bg_ref": 9315,
    "color": "yellow",
    "description": "A bare and cold concrete floor with a streak of yellow paint and a still-functioning light attached to the ceiling above, could still insulate from the outdoors but roof collapse is possible if supporting walls are broken down.",
+   "light_emitted": 120,
    "bash_items": [
     "glass_shard"
    ]
@@ -38319,6 +38332,7 @@
    "bg_ref": -1,
    "color": "white",
    "description": "An industrial floodlight set up to illuminate the surroundings.  Smashing it doesn't seem like it'd produce any worthwhile salvage.",
+   "light_emitted": 240,
    "bash_items": [
     "splinter",
     "nail"
@@ -45418,6 +45432,7 @@
    "bg_ref": -1,
    "color": "white",
    "description": "A fleshy white protuberance growing from the floor, with a cluster of tendrils protruding from it.  It looks almost exactly like a sea anemone, even waving gently as though underwater.",
+   "light_emitted": 3,
    "coverage": 30,
    "bash_items": [
     "fetid_goop"
@@ -45511,6 +45526,7 @@
    "bg_ref": -1,
    "color": "yellow",
    "description": "A translucent pod suspended on a thin stalk.  Inside you can see the dimly outlined shape of human organs, floating in some kind of preservative goo.",
+   "light_emitted": 3,
    "coverage": 40
   },
   {
@@ -45602,6 +45618,7 @@
    "bg_ref": -1,
    "color": "pink",
    "description": "This pulsing protuberance juts from the floor, its sides covered in scaled, oozing skin.  The surface is flat, but undulates softly.  A handful of unidentifiable appendages reach from the sides, suggesting a sort of nightmarish living Autodoc.",
+   "light_emitted": 12,
    "coverage": 40
   },
   {
@@ -45630,6 +45647,7 @@
    "bg_ref": -1,
    "color": "blue",
    "description": "A willowy tendril growing from the floor, gently waving back and forth.  A faint light spills from it.",
+   "light_emitted": 15,
    "coverage": 10,
    "bash_items": [
     "fetid_goop"
@@ -51014,6 +51032,7 @@
    "bg_ref": -1,
    "color": "blue",
    "description": "A standalone computer terminal, the screen glowing with dim artificial light.  If examined closely, you can read what's on the screen and perform any allowed functions.  It might even be possible to hack it, given the skills.",
+   "light_emitted": 10,
    "coverage": 50,
    "deconstruct_items": [
     "processor",
@@ -54061,6 +54080,7 @@
    "bg_ref": -1,
    "color": "light_gray",
    "description": "The bulbs emit an eerie greenish glow, and some parts of it have a curved appearance as though the metal were grown in a lab, but by and large this isn't a particularly unusual looking area light.",
+   "light_emitted": 90,
    "coverage": 30,
    "bash_items": [
     "scrap",
@@ -54601,6 +54621,7 @@
    "bg_ref": -1,
    "color": "light_green",
    "description": "While many survivors would have focused on trying to bring back electric lights, whoever lives here has apparently decided to make use of the changes wrought by the Cataclysm to provide light.  This vivarium contains soil, strange plants you don't recognize immediately, and most strikingly, a giant mutant firefly.",
+   "light_emitted": 25,
    "coverage": 30,
    "bash_items": [
     "glass_shard",
@@ -56739,6 +56760,7 @@
    "bg_ref": -1,
    "color": "brown",
    "description": "A small plant grows among the roots here, its green, onion-like bulb illuminating the area around it.",
+   "light_emitted": 15,
    "bash_items": [
     "splinter"
    ]
@@ -73357,7 +73379,12 @@
    "roof_result": null,
    "fg_ref": -1,
    "bg_ref": -1,
-   "color": null
+   "color": null,
+   "light_emitted_levels": [
+    5,
+    15,
+    30
+   ]
   },
   {
    "id": 2,
@@ -73645,7 +73672,12 @@
    "roof_result": null,
    "fg_ref": -1,
    "bg_ref": -1,
-   "color": "cyan"
+   "color": "cyan",
+   "light_emitted_levels": [
+    4,
+    9,
+    20
+   ]
   },
   {
    "id": 14,
@@ -74053,7 +74085,12 @@
    "roof_result": null,
    "fg_ref": 1964,
    "bg_ref": -1,
-   "color": "magenta"
+   "color": "magenta",
+   "light_emitted_levels": [
+    5,
+    15,
+    30
+   ]
   },
   {
    "id": 31,
@@ -74269,7 +74306,12 @@
    "roof_result": null,
    "fg_ref": 1800,
    "bg_ref": -1,
-   "color": "light_red_yellow"
+   "color": "light_red_yellow",
+   "light_emitted_levels": [
+    5,
+    0,
+    0
+   ]
   },
   {
    "id": 40,
@@ -74461,7 +74503,19 @@
    "roof_result": null,
    "fg_ref": 2018,
    "bg_ref": -1,
-   "color": null
+   "color": null,
+   "light_emitted_levels": [
+    0.01,
+    1,
+    2.5,
+    4,
+    7.5,
+    11,
+    14.5,
+    18,
+    21.5,
+    25
+   ]
   },
   {
    "id": 48,
@@ -74485,7 +74539,19 @@
    "roof_result": null,
    "fg_ref": -1,
    "bg_ref": -1,
-   "color": null
+   "color": null,
+   "light_emitted_levels": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    5,
+    0,
+    0,
+    0
+   ]
   },
   {
    "id": 49,
@@ -74629,7 +74695,12 @@
    "roof_result": null,
    "fg_ref": 1802,
    "bg_ref": -1,
-   "color": "yellow"
+   "color": "yellow",
+   "light_emitted_levels": [
+    20,
+    60,
+    160
+   ]
   },
   {
    "id": 55,
@@ -74653,7 +74724,12 @@
    "roof_result": null,
    "fg_ref": -1,
    "bg_ref": -1,
-   "color": "yellow"
+   "color": "yellow",
+   "light_emitted_levels": [
+    5,
+    15,
+    40
+   ]
   },
   {
    "id": 56,
@@ -74677,7 +74753,12 @@
    "roof_result": null,
    "fg_ref": -1,
    "bg_ref": -1,
-   "color": "yellow"
+   "color": "yellow",
+   "light_emitted_levels": [
+    20,
+    0,
+    0
+   ]
   },
   {
    "id": 57,
@@ -74749,7 +74830,12 @@
    "roof_result": null,
    "fg_ref": -1,
    "bg_ref": -1,
-   "color": "red"
+   "color": "red",
+   "light_emitted_levels": [
+    20,
+    0,
+    0
+   ]
   },
   {
    "id": 60,
@@ -75229,7 +75315,12 @@
    "roof_result": null,
    "fg_ref": -1,
    "bg_ref": -1,
-   "color": "light_red"
+   "color": "light_red",
+   "light_emitted_levels": [
+    20,
+    60,
+    160
+   ]
   },
   {
    "id": 80,
@@ -75637,7 +75728,12 @@
    "roof_result": null,
    "fg_ref": -1,
    "bg_ref": -1,
-   "color": null
+   "color": null,
+   "light_emitted_levels": [
+    10,
+    0,
+    0
+   ]
   },
   {
    "id": 97,
@@ -75661,7 +75757,12 @@
    "roof_result": null,
    "fg_ref": -1,
    "bg_ref": -1,
-   "color": null
+   "color": null,
+   "light_emitted_levels": [
+    10,
+    0,
+    0
+   ]
   },
   {
    "id": 98,
@@ -75901,7 +76002,12 @@
    "roof_result": null,
    "fg_ref": 1804,
    "bg_ref": -1,
-   "color": "magenta"
+   "color": "magenta",
+   "light_emitted_levels": [
+    0.01,
+    4,
+    20
+   ]
   },
   {
    "id": 108,
@@ -76261,7 +76367,10 @@
    "roof_result": null,
    "fg_ref": 13466,
    "bg_ref": -1,
-   "color": "blue"
+   "color": "blue",
+   "light_emitted_levels": [
+    80
+   ]
   },
   {
    "id": 123,
@@ -76381,7 +76490,12 @@
    "roof_result": null,
    "fg_ref": 2383,
    "bg_ref": -1,
-   "color": null
+   "color": null,
+   "light_emitted_levels": [
+    20,
+    0,
+    0
+   ]
   },
   {
    "id": 128,
@@ -76405,7 +76519,12 @@
    "roof_result": null,
    "fg_ref": -1,
    "bg_ref": -1,
-   "color": "light_gray"
+   "color": "light_gray",
+   "light_emitted_levels": [
+    160,
+    0,
+    160
+   ]
   },
   {
    "id": 129,
@@ -120300,6 +120419,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "EMPbomb_act",
     "flags": [
      "RADIO_MODABLE",
      "RADIO_INVOKE_PROC",
@@ -120749,7 +120869,8 @@
     "price_cents": 200000,
     "use_actions": [
      "transform"
-    ]
+    ],
+    "transform_target": "LAW"
    }
   },
   {
@@ -121153,6 +121274,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "PR24-retracted",
     "flags": [
      "DURABLE_MELEE",
      "BELT_CLIP",
@@ -121197,6 +121319,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "PR24-extended",
     "flags": [
      "DURABLE_MELEE",
      "BELT_CLIP",
@@ -121530,6 +121653,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "UPS_ON",
     "pockets": [
      {
       "pocket_type": "MAGAZINE_WELL"
@@ -121575,6 +121699,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "UPS_OFF",
     "flags": [
      "IS_UPS"
     ],
@@ -123692,6 +123817,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "advanced_gpnvg_on",
     "armor": [
      {
       "covers": [
@@ -123769,6 +123895,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "advanced_gpnvg",
     "armor": [
      {
       "covers": [
@@ -134505,7 +134632,8 @@
     "price_cents": 20000,
     "use_actions": [
      "transform"
-    ]
+    ],
+    "transform_target": "arisaka_monopod_deployed"
    }
   },
   {
@@ -134542,6 +134670,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "arisaka_monopod",
     "flags": [
      "BIPOD",
      "SLOW_WIELD"
@@ -147196,6 +147325,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "armor_nomad_advanced_on",
     "armor": [
      {
       "covers": [
@@ -147286,6 +147416,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "armor_nomad_advanced",
     "armor": [
      {
       "covers": [
@@ -147379,6 +147510,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "armor_nomad_chainmail_on",
     "armor": [
      {
       "covers": [
@@ -147534,6 +147666,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "armor_nomad_chainmail",
     "armor": [
      {
       "covers": [
@@ -147690,6 +147823,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "armor_nomad_heavyplate_on",
     "armor": [
      {
       "covers": [
@@ -147833,6 +147967,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "armor_nomad_heavyplate",
     "armor": [
      {
       "covers": [
@@ -148046,6 +148181,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "armor_nomad_lightplate_on",
     "armor": [
      {
       "covers": [
@@ -148189,6 +148325,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "armor_nomad_lightplate",
     "armor": [
      {
       "covers": [
@@ -148332,6 +148469,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "armor_nomad_plate_on",
     "armor": [
      {
       "covers": [
@@ -148475,6 +148613,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "armor_nomad_plate",
     "armor": [
      {
       "covers": [
@@ -152094,6 +152233,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "leg_small_bag",
     "armor": [
      {
       "covers": [
@@ -152506,6 +152646,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "arrow_flamming",
     "flags": [
      "NONCONDUCTIVE",
      "TRADER_AVOID"
@@ -155350,6 +155491,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "atomic_lamp_off",
     "flags": [
      "LIGHT_15",
      "LEAK_DAM",
@@ -155396,6 +155538,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "atomic_lamp",
     "flags": [
      "LEAK_DAM",
      "RADIOACTIVE",
@@ -155440,6 +155583,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "atomic_light_off",
     "flags": [
      "LIGHT_10",
      "LEAK_DAM",
@@ -155486,6 +155630,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "atomic_light",
     "flags": [
      "LEAK_DAM",
      "RADIOACTIVE",
@@ -155572,6 +155717,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "attachable_ear_muffs_on",
     "armor": [
      {
       "covers": [
@@ -155627,6 +155773,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "attachable_ear_muffs",
     "armor": [
      {
       "covers": [
@@ -155681,6 +155828,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "attached_ear_plugs_on",
     "flags": [
      "DEAF",
      "OVERSIZE",
@@ -155722,6 +155870,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "attached_ear_plugs_off",
     "flags": [
      "DEAF",
      "OVERSIZE",
@@ -160202,6 +160351,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "bandana_head",
     "armor": [
      {
       "covers": [
@@ -160255,6 +160405,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "bandana",
     "armor": [
      {
       "covers": [
@@ -161626,6 +161777,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "baton-extended",
     "flags": [
      "DURABLE_MELEE",
      "BELT_CLIP",
@@ -161666,6 +161818,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "baton",
     "flags": [
      "DURABLE_MELEE",
      "BELT_CLIP",
@@ -172173,7 +172326,8 @@
     "price_cents": 68000,
     "use_actions": [
      "transform"
-    ]
+    ],
+    "transform_target": "bipod_handguard_deployed"
    }
   },
   {
@@ -172210,6 +172364,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "bipod_handguard",
     "flags": [
      "BIPOD",
      "SLOW_WIELD"
@@ -173354,6 +173509,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "blindfold_up",
     "armor": [
      {
       "covers": [
@@ -173408,6 +173564,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "blindfold_duct_up",
     "armor": [
      {
       "covers": [
@@ -173463,6 +173620,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "blindfold_duct",
     "armor": [
      {
       "covers": [
@@ -173517,6 +173675,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "blindfold",
     "armor": [
      {
       "covers": [
@@ -176422,6 +176581,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "bondage_mask_zipped",
     "armor": [
      {
       "covers": [
@@ -176479,6 +176639,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "bondage_mask",
     "armor": [
      {
       "covers": [
@@ -188337,6 +188498,7 @@
      "deploy_furn",
      "transform"
     ],
+    "transform_target": "box_large_folded",
     "pockets": [
      {
       "pocket_type": "CONTAINER",
@@ -188593,6 +188755,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "box_medium_folded",
     "pockets": [
      {
       "pocket_type": "CONTAINER",
@@ -188760,6 +188923,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "box_oversize_folded",
     "pockets": [
      {
       "pocket_type": "CONTAINER",
@@ -189268,6 +189432,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "box_small_folded",
     "pockets": [
      {
       "pocket_type": "CONTAINER",
@@ -196631,6 +196796,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "broken_dimensional_anchor",
     "armor": [
      {
       "covers": [
@@ -202229,6 +202395,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "butterfly_net_collapsible_extended",
     "flags": [
      "FRAGILE_MELEE"
     ]
@@ -202266,6 +202433,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "butterfly_net_collapsible",
     "flags": [
      "FRAGILE_MELEE"
     ]
@@ -202925,6 +203093,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "c4armed",
     "flags": [
      "TRADER_AVOID",
      "BOMB",
@@ -205434,6 +205603,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "candle_lit",
     "flags": [
      "BURNOUT",
      "NO_RELOAD",
@@ -205485,6 +205655,7 @@
      "firestarter",
      "transform"
     ],
+    "transform_target": "candle",
     "flags": [
      "BURNOUT",
      "NO_RELOAD",
@@ -205540,6 +205711,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "candle_small_lit",
     "flags": [
      "BURNOUT",
      "NO_RELOAD",
@@ -205591,6 +205763,7 @@
      "firestarter",
      "transform"
     ],
+    "transform_target": "candle_small",
     "flags": [
      "BURNOUT",
      "NO_RELOAD",
@@ -207583,6 +207756,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "cardboard_crown_loose",
     "armor": [
      {
       "covers": [
@@ -207640,6 +207814,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "cardboard_crown",
     "armor": [
      {
       "covers": [
@@ -210258,6 +210433,7 @@
      "transform",
      "link_up"
     ],
+    "transform_target": "cell_phone_flashlight",
     "flags": [
      "NO_UNLOAD",
      "NO_RELOAD",
@@ -210308,6 +210484,7 @@
      "transform",
      "link_up"
     ],
+    "transform_target": "cell_phone",
     "flags": [
      "NO_UNLOAD",
      "NO_RELOAD",
@@ -214183,6 +214360,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "hc_heavyhelm_close_raised",
     "armor": [
      {
       "covers": [
@@ -214290,6 +214468,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "ch_heavyhelm_close",
     "armor": [
      {
       "covers": [
@@ -214355,6 +214534,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "ch_helm_close_raised",
     "armor": [
      {
       "covers": [
@@ -214462,6 +214642,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "ch_helm_close",
     "armor": [
      {
       "covers": [
@@ -215570,6 +215751,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "ch_lighthelm_close_raised",
     "armor": [
      {
       "covers": [
@@ -215677,6 +215859,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "ch_lighthelm_close",
     "armor": [
      {
       "covers": [
@@ -225688,6 +225871,7 @@
      "firestarter",
      "transform"
     ],
+    "transform_target": "cig_butt",
     "armor": [
      {
       "covers": [
@@ -225869,6 +226053,7 @@
      "firestarter",
      "transform"
     ],
+    "transform_target": "cigar_butt",
     "armor": [
      {
       "covers": [
@@ -228592,6 +228777,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "cloak_vampire_red",
     "armor": [
      {
       "covers": [
@@ -228663,6 +228849,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "cloak_vampire",
     "armor": [
      {
       "covers": [
@@ -235436,6 +235623,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "combat_exoskeleton_heavy_on",
     "armor": [
      {
       "covers": [
@@ -235694,6 +235882,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "combat_exoskeleton_heavy",
     "armor": [
      {
       "covers": [
@@ -235956,6 +236145,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "combat_exoskeleton_light_on",
     "armor": [
      {
       "covers": [
@@ -236214,6 +236404,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "combat_exoskeleton_light",
     "armor": [
      {
       "covers": [
@@ -236730,6 +236921,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "combat_exoskeleton_medium_on",
     "armor": [
      {
       "covers": [
@@ -236988,6 +237180,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "combat_exoskeleton_medium",
     "armor": [
      {
       "covers": [
@@ -237474,6 +237667,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "combo_cover",
     "armor": [
      {
       "covers": [
@@ -237608,6 +237802,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "compbow_high",
     "flags": [
      "FIRE_TWOHAND",
      "RELOAD_AND_SHOOT",
@@ -237667,6 +237862,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "compbow_low",
     "flags": [
      "FIRE_TWOHAND",
      "RELOAD_AND_SHOOT",
@@ -237726,6 +237922,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "compbow",
     "flags": [
      "FIRE_TWOHAND",
      "RELOAD_AND_SHOOT",
@@ -238579,6 +238776,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "condom",
     "flags": [
      "BANK_NOTE_SHAPED"
     ]
@@ -242051,6 +242249,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "corset_loose",
     "armor": [
      {
       "covers": [
@@ -242113,6 +242312,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "corset",
     "armor": [
      {
       "covers": [
@@ -242175,6 +242375,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "corset_waist_loose",
     "armor": [
      {
       "covers": [
@@ -242230,6 +242431,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "corset_waist",
     "armor": [
      {
       "covers": [
@@ -251392,6 +251594,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "dimensional_anchor_on",
     "armor": [
      {
       "covers": [
@@ -251456,6 +251659,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "dimensional_anchor",
     "armor": [
      {
       "covers": [
@@ -252401,6 +252605,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "diving_flashlight_small_on",
     "flags": [
      "BELT_CLIP",
      "HELMET_HEAD_ATTACHMENT",
@@ -252453,6 +252658,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "diving_flashlight_small_hipower_on",
     "flags": [
      "BELT_CLIP",
      "HELMET_HEAD_ATTACHMENT",
@@ -252505,6 +252711,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "diving_flashlight_small_hipower",
     "flags": [
      "LIGHT_450",
      "CHARGEDIM",
@@ -252559,6 +252766,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "diving_flashlight_small",
     "flags": [
      "LIGHT_170",
      "CHARGEDIM",
@@ -252613,6 +252821,7 @@
      "transform",
      "link_up"
     ],
+    "transform_target": "diving_flashlight_variable_on_hi",
     "flags": [
      "NO_UNLOAD",
      "NO_RELOAD",
@@ -252667,6 +252876,7 @@
      "transform",
      "link_up"
     ],
+    "transform_target": "diving_flashlight_variable_on_med",
     "flags": [
      "NO_UNLOAD",
      "NO_RELOAD",
@@ -252723,6 +252933,7 @@
      "transform",
      "link_up"
     ],
+    "transform_target": "diving_flashlight_variable",
     "flags": [
      "NO_UNLOAD",
      "NO_RELOAD",
@@ -252779,6 +252990,7 @@
      "transform",
      "link_up"
     ],
+    "transform_target": "diving_flashlight_variable_on_low",
     "flags": [
      "NO_UNLOAD",
      "NO_RELOAD",
@@ -258799,6 +259011,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "dynamite_act",
     "flags": [
      "RADIO_MODABLE",
      "RADIO_INVOKE_PROC",
@@ -258878,6 +259091,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "dynamite_bomb_act",
     "flags": [
      "RADIO_MODABLE",
      "RADIO_INVOKE_PROC",
@@ -266036,6 +266250,7 @@
      "transform",
      "link_up"
     ],
+    "transform_target": "eink_tablet_pc_on",
     "flags": [
      "NO_UNLOAD",
      "NO_RELOAD",
@@ -266093,6 +266308,7 @@
      "transform",
      "link_up"
     ],
+    "transform_target": "eink_tablet_pc",
     "flags": [
      "NO_UNLOAD",
      "NO_RELOAD",
@@ -266618,6 +266834,7 @@
      "transform",
      "link_up"
     ],
+    "transform_target": "electric_blanket_on",
     "armor": [
      {
       "covers": [
@@ -266692,6 +266909,7 @@
      "transform",
      "link_up"
     ],
+    "transform_target": "electric_blanket",
     "armor": [
      {
       "covers": [
@@ -266766,6 +266984,7 @@
      "transform",
      "link_up"
     ],
+    "transform_target": "electric_lantern_on",
     "flags": [
      "NO_UNLOAD",
      "NO_RELOAD",
@@ -266819,6 +267038,7 @@
      "transform",
      "link_up"
     ],
+    "transform_target": "electric_lantern",
     "flags": [
      "NO_UNLOAD",
      "NO_RELOAD",
@@ -266928,6 +267148,7 @@
      "transform",
      "link_up"
     ],
+    "transform_target": "electric_masonrysaw_on",
     "flags": [
      "NONCONDUCTIVE",
      "FRAGILE_MELEE",
@@ -268322,6 +268543,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "emf_detector_on",
     "flags": [
      "WATER_BREAK",
      "ELECTRONIC"
@@ -268371,6 +268593,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "emf_detector",
     "flags": [
      "TRADER_AVOID",
      "WATER_BREAK",
@@ -269122,6 +269345,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "enhanced_nvg_on",
     "armor": [
      {
       "covers": [
@@ -269199,6 +269423,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "enhanced_nvg",
     "armor": [
      {
       "covers": [
@@ -271280,6 +271505,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "exodii_plasma_projectile",
     "flags": [
      "NEVER_JAMS",
      "NON_FOULING",
@@ -271334,6 +271560,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "exodii_plasma_fan",
     "flags": [
      "NEVER_JAMS",
      "NON_FOULING",
@@ -274737,6 +274964,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "fedora",
     "armor": [
      {
       "covers": [
@@ -278036,6 +278264,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "fishing_rod_2pc_packed",
     "flags": [
      "SHEATH_SPEAR",
      "FRAGILE_MELEE",
@@ -278077,6 +278306,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "fishing_rod_2pc",
     "flags": [
      "SHEATH_SPEAR"
     ],
@@ -278210,6 +278440,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "fishing_rod_tele_packed",
     "flags": [
      "SHEATH_SPEAR",
      "FRAGILE_MELEE",
@@ -278250,6 +278481,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "fishing_rod_tele",
     "flags": [
      "BELT_CLIP"
     ],
@@ -278722,6 +278954,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "arrow_flamming",
     "flags": [
      "NONCONDUCTIVE"
     ],
@@ -278971,6 +279204,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "flashbang_act",
     "flags": [
      "RADIO_MODABLE",
      "RADIO_INVOKE_PROC",
@@ -279058,6 +279292,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "flashlight_on",
     "flags": [
      "BELT_CLIP",
      "WATER_BREAK_ACTIVE",
@@ -279185,6 +279420,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "flashlight",
     "flags": [
      "LIGHT_300",
      "CHARGEDIM",
@@ -279601,6 +279837,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "flight_helmet_on",
     "armor": [
      {
       "covers": [
@@ -279688,6 +279925,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "flight_helmet",
     "armor": [
      {
       "covers": [
@@ -281496,7 +281734,8 @@
     "price_cents": 42000,
     "use_actions": [
      "transform"
-    ]
+    ],
+    "transform_target": "folding_stock_folded"
    }
   },
   {
@@ -281534,6 +281773,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "folding_stock",
     "flags": [
      "FOLDED_STOCK"
     ]
@@ -281687,6 +281927,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "foodperson_mask_on",
     "armor": [
      {
       "covers": [
@@ -284711,6 +284952,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "full_barrel_bomb_act",
     "flags": [
      "RADIO_MODABLE",
      "RADIO_INVOKE_PROC",
@@ -284876,6 +285118,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "fungicidalbomb_act",
     "flags": [
      "RADIO_MODABLE",
      "RADIO_INVOKE_PROC",
@@ -284919,6 +285162,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "gasbomb_act",
     "flags": [
      "TRADER_AVOID",
      "DANGEROUS"
@@ -284960,6 +285204,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "fungicidalbomb_makeshift_act",
     "flags": [
      "RADIO_MODABLE",
      "RADIO_INVOKE_PROC",
@@ -285003,6 +285248,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "gasbomb_act",
     "flags": [
      "TRADER_AVOID",
      "DANGEROUS"
@@ -289469,6 +289715,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "gas_charger_on",
     "flags": [
      "IS_UPS",
      "ALLOWS_REMOTE_USE"
@@ -289518,6 +289765,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "gas_charger",
     "flags": [
      "IS_UPS",
      "ALLOWS_REMOTE_USE"
@@ -289808,6 +290056,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "gasbomb_act",
     "flags": [
      "RADIO_MODABLE",
      "RADIO_INVOKE_PROC",
@@ -289851,6 +290100,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "gasbomb_act",
     "flags": [
      "TRADER_AVOID",
      "DANGEROUS"
@@ -289892,6 +290142,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "gasbomb_makeshift_act",
     "flags": [
      "RADIO_MODABLE",
      "RADIO_INVOKE_PROC",
@@ -290442,6 +290693,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "gasoline_lantern_on",
     "flags": [
      "ALLOWS_REMOTE_USE"
     ],
@@ -290491,6 +290743,7 @@
      "transform",
      "firestarter"
     ],
+    "transform_target": "gasoline_lantern",
     "flags": [
      "LIGHT_15",
      "TRADER_AVOID",
@@ -291159,6 +291412,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "geiger_off",
     "flags": [
      "TRADER_AVOID",
      "WATER_BREAK"
@@ -298689,6 +298943,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "glowstick_lit",
     "flags": [
      "NO_UNLOAD",
      "NO_RELOAD"
@@ -299020,6 +299275,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "goggles_ir_on",
     "armor": [
      {
       "covers": [
@@ -299086,6 +299342,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "goggles_ir",
     "armor": [
      {
       "covers": [
@@ -299153,6 +299410,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "goggles_nv_on",
     "armor": [
      {
       "covers": [
@@ -299220,6 +299478,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "goggles_nv",
     "armor": [
      {
       "covers": [
@@ -301885,6 +302144,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "grenade_act",
     "flags": [
      "RADIO_MODABLE",
      "RADIO_INVOKE_PROC",
@@ -301974,6 +302234,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "grenade_emp_act",
     "flags": [
      "RADIO_MODABLE",
      "RADIO_INVOKE_PROC",
@@ -302062,6 +302323,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "grenade_inc_act",
     "flags": [
      "RADIO_MODABLE",
      "RADIO_INVOKE_PROC",
@@ -302371,6 +302633,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "grim_reaper_robe_faceless",
     "armor": [
      {
       "covers": [
@@ -302478,6 +302741,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "grim_reaper_robe",
     "armor": [
      {
       "covers": [
@@ -305137,6 +305401,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "half_barrel_bomb_act",
     "flags": [
      "RADIO_MODABLE",
      "RADIO_INVOKE_PROC",
@@ -306123,6 +306388,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "handflare_lit",
     "flags": [
      "NO_UNLOAD",
      "NO_RELOAD"
@@ -310513,6 +310779,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "hc_heavyhelm_close_raised",
     "armor": [
      {
       "covers": [
@@ -310620,6 +310887,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "hc_heavyhelm_close",
     "armor": [
      {
       "covers": [
@@ -310685,6 +310953,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "mc_helm_close_raised",
     "armor": [
      {
       "covers": [
@@ -310792,6 +311061,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "hc_helm_close",
     "armor": [
      {
       "covers": [
@@ -311515,6 +311785,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "hc_lighthelm_close_raised",
     "armor": [
      {
       "covers": [
@@ -311622,6 +311893,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "hc_lighthelm_close",
     "armor": [
      {
       "covers": [
@@ -313736,6 +314008,7 @@
      "transform",
      "link_up"
     ],
+    "transform_target": "heavy_flashlight_on",
     "armor": [
      {
       "covers": [
@@ -313800,6 +314073,7 @@
      "transform",
      "link_up"
     ],
+    "transform_target": "heavy_flashlight",
     "armor": [
      {
       "covers": [
@@ -314717,6 +314991,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "helmet_armet_raised",
     "armor": [
      {
       "covers": [
@@ -314792,6 +315067,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "helmet_armet",
     "armor": [
      {
       "covers": [
@@ -316223,6 +316499,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "helmet_eod_on",
     "armor": [
      {
       "covers": [
@@ -316341,6 +316618,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "helmet_eod",
     "armor": [
      {
       "covers": [
@@ -317273,6 +317551,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "helmet_motor_raised",
     "armor": [
      {
       "covers": [
@@ -317468,6 +317747,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "helmet_motor",
     "armor": [
      {
       "covers": [
@@ -318228,6 +318508,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "helmet_riot_raised",
     "armor": [
      {
       "covers": [
@@ -318343,6 +318624,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "helmet_riot",
     "armor": [
      {
       "covers": [
@@ -318411,6 +318693,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "helmet_sallet_raised",
     "armor": [
      {
       "covers": [
@@ -318477,6 +318760,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "helmet_sallet",
     "armor": [
      {
       "covers": [
@@ -319929,7 +320213,8 @@
     "price_cents": 42000,
     "use_actions": [
      "transform"
-    ]
+    ],
+    "transform_target": "high_end_folding_stock_folded"
    }
   },
   {
@@ -319967,6 +320252,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "high_end_folding_stock",
     "flags": [
      "FOLDED_STOCK"
     ]
@@ -326651,6 +326937,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "homemade_bomb_act",
     "flags": [
      "RADIO_MODABLE",
      "RADIO_INVOKE_PROC",
@@ -326783,6 +327070,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "homemade_demolition_charge_act",
     "flags": [
      "RADIO_MODABLE",
      "RADIO_INVOKE_PROC",
@@ -326869,6 +327157,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "homemade_grenade_act",
     "flags": [
      "RADIO_MODABLE",
      "RADIO_INVOKE_PROC",
@@ -332578,6 +332867,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "ice_utility_exoskeleton_on",
     "armor": [
      {
       "covers": [
@@ -332654,6 +332944,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "ice_utility_exoskeleton_off",
     "armor": [
      {
       "covers": [
@@ -335421,6 +335712,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "insecticidalbomb_act",
     "flags": [
      "RADIO_MODABLE",
      "RADIO_INVOKE_PROC",
@@ -335464,6 +335756,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "gasbomb_act",
     "flags": [
      "TRADER_AVOID",
      "DANGEROUS"
@@ -335505,6 +335798,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "insecticidalbomb_makeshift_act",
     "flags": [
      "RADIO_MODABLE",
      "RADIO_INVOKE_PROC",
@@ -335548,6 +335842,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "gasbomb_act",
     "flags": [
      "TRADER_AVOID",
      "DANGEROUS"
@@ -340274,6 +340569,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "inter_bayonet_folded",
     "flags": [
      "SLOW_WIELD",
      "IRREMOVABLE",
@@ -340330,6 +340626,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "inter_bayonet",
     "flags": [
      "IRREMOVABLE",
      "ALLOWS_REMOTE_USE"
@@ -344766,6 +345063,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "jackolantern_lit",
     "flags": [
      "BURNOUT",
      "NO_RELOAD",
@@ -344815,6 +345113,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "jackolantern",
     "flags": [
      "BURNOUT",
      "NO_RELOAD",
@@ -347190,6 +347489,7 @@
      "firestarter",
      "transform"
     ],
+    "transform_target": "joint_roach",
     "armor": [
      {
       "covers": [
@@ -348402,6 +348702,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "jumpsuit_skeleton_zipped",
     "armor": [
      {
       "covers": [
@@ -348492,6 +348793,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "jumpsuit_skeleton",
     "armor": [
      {
       "covers": [
@@ -352343,6 +352645,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "knit_scarf_loose",
     "armor": [
      {
       "covers": [
@@ -352399,6 +352702,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "knit_scarf",
     "armor": [
      {
       "covers": [
@@ -352456,6 +352760,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "knit_scarf_headwrap",
     "armor": [
      {
       "covers": [
@@ -354724,6 +355029,7 @@
      "transform",
      "link_up"
     ],
+    "transform_target": "laptop_screen_lit",
     "flags": [
      "NO_UNLOAD",
      "NO_RELOAD",
@@ -354785,6 +355091,7 @@
      "transform",
      "link_up"
     ],
+    "transform_target": "laptop_screen_lit",
     "flags": [
      "NO_UNLOAD",
      "NO_RELOAD",
@@ -354846,6 +355153,7 @@
      "transform",
      "link_up"
     ],
+    "transform_target": "laptop",
     "flags": [
      "NO_UNLOAD",
      "NO_RELOAD",
@@ -355455,6 +355763,7 @@
      "transform",
      "link_up"
     ],
+    "transform_target": "large_space_heater_on",
     "flags": [
      "ALLOWS_REMOTE_USE",
      "WATER_BREAK",
@@ -355503,6 +355812,7 @@
      "transform",
      "link_up"
     ],
+    "transform_target": "large_space_heater",
     "flags": [
      "ALLOWS_REMOTE_USE",
      "LIGHT_2"
@@ -358753,6 +359063,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "lc_heavyhelm_close_raised",
     "armor": [
      {
       "covers": [
@@ -358860,6 +359171,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "lc_heavyhelm_close",
     "armor": [
      {
       "covers": [
@@ -358925,6 +359237,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "lc_helm_close_raised",
     "armor": [
      {
       "covers": [
@@ -359032,6 +359345,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "lc_helm_close",
     "armor": [
      {
       "covers": [
@@ -359755,6 +360069,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "lc_lighthelm_close_raised",
     "armor": [
      {
       "covers": [
@@ -359862,6 +360177,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "lc_lighthelm_close",
     "armor": [
      {
       "covers": [
@@ -362395,6 +362711,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "armrig",
     "armor": [
      {
       "covers": [
@@ -366273,6 +366590,7 @@
      "transform",
      "link_up"
     ],
+    "transform_target": "lightstrip_inactive",
     "flags": [
      "LIGHT_200",
      "NO_UNLOAD",
@@ -366314,6 +366632,7 @@
      "transform",
      "link_up"
     ],
+    "transform_target": "lightstrip",
     "tool": {}
    }
   },
@@ -367807,6 +368126,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "long_knit_scarf_loose",
     "armor": [
      {
       "covers": [
@@ -367865,6 +368185,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "long_knit_scarf",
     "armor": [
      {
       "covers": [
@@ -367922,6 +368243,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "long_knit_scarf_headwrap",
     "armor": [
      {
       "covers": [
@@ -367981,6 +368303,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "long_patchwork_scarf_loose",
     "armor": [
      {
       "covers": [
@@ -368039,6 +368362,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "long_patchwork_scarf",
     "armor": [
      {
       "covers": [
@@ -368096,6 +368420,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "long_patchwork_scarf_headwrap",
     "armor": [
      {
       "covers": [
@@ -377050,6 +377375,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "makeshift_blindfold_up",
     "armor": [
      {
       "covers": [
@@ -377104,6 +377430,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "makeshift_blindfold",
     "armor": [
      {
       "covers": [
@@ -377425,6 +377752,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "makeshift_ear_plugs_on",
     "flags": [
      "DEAF",
      "OVERSIZE",
@@ -377467,6 +377795,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "makeshift_ear_plugs_off",
     "flags": [
      "DEAF",
      "OVERSIZE",
@@ -383516,6 +383845,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "mask_h20survivor_on",
     "armor": [
      {
       "covers": [
@@ -383624,6 +383954,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "mask_h20survivor",
     "armor": [
      {
       "covers": [
@@ -383733,6 +384064,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "mask_h20survivorxl_on",
     "armor": [
      {
       "covers": [
@@ -383843,6 +384175,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "mask_h20survivorxl",
     "armor": [
      {
       "covers": [
@@ -383955,6 +384288,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "mask_h20survivorxs_on",
     "armor": [
      {
       "covers": [
@@ -384065,6 +384399,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "mask_h20survivorxs",
     "armor": [
      {
       "covers": [
@@ -384859,6 +385194,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "mask_ski_loose",
     "armor": [
      {
       "covers": [
@@ -384925,6 +385261,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "mask_ski",
     "armor": [
      {
       "covers": [
@@ -387709,6 +388046,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "mbag_sided",
     "armor": [
      {
       "covers": [
@@ -387773,6 +388111,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "mbag",
     "armor": [
      {
       "covers": [
@@ -390395,6 +390734,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "mc_heavyhelm_close_raised",
     "armor": [
      {
       "covers": [
@@ -390502,6 +390842,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "mc_heavyhelm_close",
     "armor": [
      {
       "covers": [
@@ -390567,6 +390908,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "mc_helm_close_raised",
     "armor": [
      {
       "covers": [
@@ -390674,6 +391016,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "mc_helm_close",
     "armor": [
      {
       "covers": [
@@ -391397,6 +391740,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "mc_lighthelm_close_raised",
     "armor": [
      {
       "covers": [
@@ -391504,6 +391848,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "mc_lighthelm_close",
     "armor": [
      {
       "covers": [
@@ -396733,6 +397078,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "migo_skin_off",
     "armor": [
      {
       "covers": [
@@ -396866,6 +397212,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "migo_skin",
     "armor": [
      {
       "covers": [
@@ -397090,6 +397437,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "military_explosive_bomb_act",
     "flags": [
      "RADIO_MODABLE",
      "RADIO_INVOKE_PROC",
@@ -397177,6 +397525,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "military_explosive_full_barrel_bomb_act",
     "flags": [
      "RADIO_MODABLE",
      "RADIO_INVOKE_PROC",
@@ -397265,6 +397614,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "military_explosive_grenade_act",
     "flags": [
      "RADIO_MODABLE",
      "RADIO_INVOKE_PROC",
@@ -397354,6 +397704,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "military_explosive_half_barrel_bomb_act",
     "flags": [
      "RADIO_MODABLE",
      "RADIO_INVOKE_PROC",
@@ -397442,6 +397793,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "military_explosive_pipebomb_act",
     "flags": [
      "RADIO_MODABLE",
      "RADIO_INVOKE_PROC",
@@ -397531,6 +397883,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "military_explosive_small_grenade_act",
     "flags": [
      "RADIO_MODABLE",
      "RADIO_INVOKE_PROC",
@@ -397671,6 +398024,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "military_nvg_on",
     "armor": [
      {
       "covers": [
@@ -397748,6 +398102,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "military_nvg",
     "armor": [
      {
       "covers": [
@@ -401094,6 +401449,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "molotov_lit",
     "flags": [
      "NPC_ACTIVATE",
      "NO_REPAIR"
@@ -414458,6 +414814,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "noise_emitter_on",
     "flags": [
      "RADIO_MODABLE",
      "RADIO_INVOKE_PROC",
@@ -414508,6 +414865,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "noise_emitter",
     "flags": [
      "RADIO_MODABLE",
      "RADIO_INVOKE_PROC",
@@ -414561,6 +414919,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "noise_emitter_super_on",
     "flags": [
      "RADIO_MODABLE",
      "RADIO_INVOKE_PROC",
@@ -414613,6 +414972,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "noise_emitter_super",
     "flags": [
      "RADIO_MODABLE",
      "RADIO_INVOKE_PROC",
@@ -414856,6 +415216,7 @@
      "transform",
      "holster"
     ],
+    "transform_target": "nomad_rig_on",
     "armor": [
      {
       "covers": [
@@ -414996,6 +415357,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "nomad_rig",
     "armor": [
      {
       "covers": [
@@ -418784,6 +419146,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "oil_lamp_on",
     "flags": [
      "ALLOWS_REMOTE_USE"
     ],
@@ -418831,6 +419194,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "oil_lamp_clay_on",
     "flags": [
      "ALLOWS_REMOTE_USE"
     ],
@@ -418879,6 +419243,7 @@
      "transform",
      "firestarter"
     ],
+    "transform_target": "oil_lamp_clay",
     "flags": [
      "LIGHT_10",
      "TRADER_AVOID",
@@ -418934,6 +419299,7 @@
      "transform",
      "firestarter"
     ],
+    "transform_target": "oil_lamp",
     "flags": [
      "LIGHT_10",
      "TRADER_AVOID",
@@ -421133,6 +421499,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "optical_cloak_on",
     "armor": [
      {
       "covers": [
@@ -421209,6 +421576,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "optical_cloak",
     "armor": [
      {
       "covers": [
@@ -422353,6 +422721,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "oxylamp_on",
     "pockets": [
      {
       "pocket_type": "MAGAZINE_WELL"
@@ -422399,6 +422768,7 @@
      "transform",
      "firestarter"
     ],
+    "transform_target": "oxylamp",
     "flags": [
      "LIGHT_30",
      "FIRESTARTER",
@@ -426607,6 +426977,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "patchwork_scarf_loose",
     "armor": [
      {
       "covers": [
@@ -426663,6 +427034,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "patchwork_scarf",
     "armor": [
      {
       "covers": [
@@ -426720,6 +427092,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "patchwork_scarf_headwrap",
     "armor": [
      {
       "covers": [
@@ -430414,6 +430787,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "phase_immersion_suit_on",
     "armor": [
      {
       "covers": [
@@ -430650,6 +431024,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "phase_immersion_suit",
     "armor": [
      {
       "covers": [
@@ -433221,6 +433596,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "pipebomb_act",
     "flags": [
      "RADIO_MODABLE",
      "RADIO_INVOKE_PROC",
@@ -434900,6 +435276,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "plastic_jack_o_lantern_lit",
     "flags": [
      "WATER_BREAK"
     ],
@@ -434947,6 +435324,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "plastic_jack_o_lantern",
     "flags": [
      "WATER_BREAK",
      "LIGHT_6",
@@ -440495,6 +440873,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "powered_earmuffs_on",
     "armor": [
      {
       "covers": [
@@ -440563,6 +440942,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "powered_earmuffs",
     "armor": [
      {
       "covers": [
@@ -440631,6 +441011,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "powered_earplugs_on",
     "flags": [
      "DEAF",
      "OVERSIZE",
@@ -440683,6 +441064,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "powered_earplugs",
     "flags": [
      "OVERSIZE",
      "PARTIAL_DEAF",
@@ -442196,6 +442578,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "propane_lantern_on",
     "flags": [
      "ALLOWS_REMOTE_USE"
     ],
@@ -442245,6 +442628,7 @@
      "transform",
      "firestarter"
     ],
+    "transform_target": "propane_lantern",
     "flags": [
      "LIGHT_15",
      "TRADER_AVOID",
@@ -447350,6 +447734,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "qt_heavyhelm_close_raised",
     "armor": [
      {
       "covers": [
@@ -447457,6 +447842,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "qt_heavyhelm_close",
     "armor": [
      {
       "covers": [
@@ -447522,6 +447908,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "qt_helm_close_raised",
     "armor": [
      {
       "covers": [
@@ -447629,6 +448016,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "qt_helm_close",
     "armor": [
      {
       "covers": [
@@ -448352,6 +448740,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "qt_lighthelm_close_raised",
     "armor": [
      {
       "covers": [
@@ -448459,6 +448848,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "qt_lighthelm_close",
     "armor": [
      {
       "covers": [
@@ -450776,6 +451166,7 @@
      "link_up",
      "transform"
     ],
+    "transform_target": "radio",
     "flags": [
      "TRADER_AVOID",
      "WATER_BREAK",
@@ -452853,6 +453244,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "reading_light_on",
     "flags": [
      "NO_UNLOAD",
      "NO_RELOAD",
@@ -452903,6 +453295,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "reading_light",
     "flags": [
      "NO_UNLOAD",
      "NO_RELOAD",
@@ -453031,6 +453424,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "rebreather_on",
     "armor": [
      {
       "covers": [
@@ -453319,6 +453713,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "rebreather",
     "armor": [
      {
       "covers": [
@@ -453385,6 +453780,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "rebreather_xl_on",
     "armor": [
      {
       "covers": [
@@ -453451,6 +453847,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "rebreather_xl",
     "armor": [
      {
       "covers": [
@@ -453519,6 +453916,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "rebreather_xs_on",
     "armor": [
      {
       "covers": [
@@ -453585,6 +453983,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "rebreather_xs",
     "armor": [
      {
       "covers": [
@@ -455441,6 +455840,7 @@
      "transform",
      "firestarter"
     ],
+    "transform_target": "ref_lighter_on",
     "flags": [
      "FIRESTARTER"
     ],
@@ -455538,6 +455938,7 @@
      "firestarter",
      "transform"
     ],
+    "transform_target": "ref_lighter",
     "flags": [
      "FIRE",
      "FIRESTARTER",
@@ -464421,6 +464822,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "rm13_armor_on",
     "armor": [
      {
       "covers": [
@@ -464590,6 +464992,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "rm13_armor",
     "armor": [
      {
       "covers": [
@@ -465870,6 +466273,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "robofac_armor_anchor_on",
     "armor": [
      {
       "covers": [
@@ -466044,6 +466448,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "robofac_armor_anchor",
     "armor": [
      {
       "covers": [
@@ -466644,6 +467049,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "robofac_enviro_suit_casual",
     "armor": [
      {
       "covers": [
@@ -466946,6 +467352,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "robofac_enviro_suit",
     "armor": [
      {
       "covers": [
@@ -467801,6 +468208,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "robofac_head_rig_nv",
     "armor": [
      {
       "covers": [
@@ -467875,6 +468283,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "robofac_head_rig",
     "armor": [
      {
       "covers": [
@@ -469911,6 +470320,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "roller_shoes_on",
     "armor": [
      {
       "covers": [
@@ -470019,6 +470429,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "roller_shoes_off",
     "armor": [
      {
       "covers": [
@@ -480188,6 +480599,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "scarf_loose",
     "armor": [
      {
       "covers": [
@@ -480244,6 +480656,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "scarf_faux_fur_loose",
     "armor": [
      {
       "covers": [
@@ -480300,6 +480713,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "scarf_faux_fur",
     "armor": [
      {
       "covers": [
@@ -480357,6 +480771,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "scarf_faux_fur_long_loose",
     "armor": [
      {
       "covers": [
@@ -480415,6 +480830,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "scarf_faux_fur_long",
     "armor": [
      {
       "covers": [
@@ -480472,6 +480888,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "scarf_faux_fur_long_headwrap",
     "armor": [
      {
       "covers": [
@@ -480531,6 +480948,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "scarf_faux_fur_headwrap",
     "armor": [
      {
       "covers": [
@@ -480588,6 +481006,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "scarf_fur_loose",
     "armor": [
      {
       "covers": [
@@ -480644,6 +481063,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "scarf_fur",
     "armor": [
      {
       "covers": [
@@ -480701,6 +481121,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "scarf_fur_long_loose",
     "armor": [
      {
       "covers": [
@@ -480759,6 +481180,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "scarf_fur_long",
     "armor": [
      {
       "covers": [
@@ -480816,6 +481238,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "scarf_fur_long_headwrap",
     "armor": [
      {
       "covers": [
@@ -480875,6 +481298,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "scarf_fur_headwrap",
     "armor": [
      {
       "covers": [
@@ -480932,6 +481356,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "scarf",
     "armor": [
      {
       "covers": [
@@ -480989,6 +481414,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "scarf_long_loose",
     "armor": [
      {
       "covers": [
@@ -481047,6 +481473,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "scarf_long",
     "armor": [
      {
       "covers": [
@@ -481104,6 +481531,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "scarf_long_headwrap",
     "armor": [
      {
       "covers": [
@@ -481163,6 +481591,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "scarf_headwrap",
     "armor": [
      {
       "covers": [
@@ -482356,6 +482785,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "scout_bipod_deployed",
     "flags": [
      "IRREMOVABLE",
      "ZERO_WEIGHT"
@@ -482395,6 +482825,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "scout_bipod",
     "flags": [
      "BIPOD",
      "SLOW_WIELD",
@@ -482599,6 +483030,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "scrambler_act",
     "flags": [
      "RADIO_MODABLE",
      "RADIO_INVOKE_PROC",
@@ -493225,6 +493657,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "shoulder_strap_front",
     "armor": [
      {
       "covers": [
@@ -493280,6 +493713,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "shoulder_strap",
     "armor": [
      {
       "covers": [
@@ -497888,6 +498322,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "sleeping_bag_roll",
     "armor": [
      {
       "covers": [
@@ -497954,6 +498389,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "sleeping_bag_fur_roll",
     "armor": [
      {
       "covers": [
@@ -498020,6 +498456,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "sleeping_bag_fur",
     "armor": [
      {
       "covers": [
@@ -498137,6 +498574,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "sleeping_bag",
     "armor": [
      {
       "covers": [
@@ -499570,6 +500008,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "grenade_act",
     "flags": [
      "BOMB",
      "GRENADE"
@@ -499615,6 +500054,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "homemade_grenade_act",
     "flags": [
      "RADIO_MODABLE",
      "RADIO_INVOKE_PROC",
@@ -499662,6 +500102,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "military_explosive_grenade_act",
     "flags": [
      "RADIO_MODABLE",
      "RADIO_INVOKE_PROC",
@@ -499710,6 +500151,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "molotov_lit",
     "flags": [
      "NPC_ACTIVATE",
      "NO_REPAIR"
@@ -499755,6 +500197,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "small_homemade_grenade_act",
     "flags": [
      "RADIO_MODABLE",
      "RADIO_INVOKE_PROC",
@@ -499802,6 +500245,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "military_explosive_small_grenade_act",
     "flags": [
      "RADIO_MODABLE",
      "RADIO_INVOKE_PROC",
@@ -500408,6 +500852,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "small_homemade_grenade_act",
     "flags": [
      "RADIO_MODABLE",
      "RADIO_INVOKE_PROC",
@@ -501067,6 +501512,7 @@
      "transform",
      "link_up"
     ],
+    "transform_target": "small_space_heater_on",
     "flags": [
      "ALLOWS_REMOTE_USE",
      "WATER_BREAK"
@@ -501114,6 +501560,7 @@
      "transform",
      "link_up"
     ],
+    "transform_target": "small_space_heater",
     "flags": [
      "ALLOWS_REMOTE_USE",
      "LIGHT_2"
@@ -501376,6 +501823,7 @@
      "transform",
      "link_up"
     ],
+    "transform_target": "smart_lamp_on",
     "flags": [
      "NO_UNLOAD",
      "NO_RELOAD",
@@ -501432,6 +501880,7 @@
      "transform",
      "link_up"
     ],
+    "transform_target": "smart_lamp",
     "flags": [
      "NO_UNLOAD",
      "NO_RELOAD",
@@ -501492,6 +501941,7 @@
      "transform",
      "link_up"
     ],
+    "transform_target": "smart_phone_flashlight",
     "flags": [
      "WATCH",
      "WATER_BREAK",
@@ -501554,6 +502004,7 @@
      "transform",
      "link_up"
     ],
+    "transform_target": "smart_phone",
     "flags": [
      "WATCH",
      "WATER_BREAK",
@@ -501617,6 +502068,7 @@
      "link_up",
      "effect_on_conditions"
     ],
+    "transform_target": "smart_phone_locked_flashlight",
     "flags": [
      "WATCH",
      "WATER_BREAK",
@@ -501676,6 +502128,7 @@
      "transform",
      "link_up"
     ],
+    "transform_target": "smart_phone_locked",
     "flags": [
      "WATCH",
      "WATER_BREAK",
@@ -502239,6 +502692,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "smokebomb_act",
     "flags": [
      "RADIO_MODABLE",
      "RADIO_INVOKE_PROC",
@@ -502282,6 +502736,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "smokebomb_act",
     "flags": [
      "TRADER_AVOID"
     ]
@@ -513955,6 +514410,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "straw_fedora",
     "armor": [
      {
       "covers": [
@@ -514630,7 +515086,8 @@
     "price_cents": 0,
     "use_actions": [
      "transform"
-    ]
+    ],
+    "transform_target": "sub2000_folding_mechanism_folded"
    }
   },
   {
@@ -514667,7 +515124,8 @@
     "price_cents": 0,
     "use_actions": [
      "transform"
-    ]
+    ],
+    "transform_target": "sub2000_folding_mechanism"
    }
   },
   {
@@ -521881,6 +522339,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "takedown_recurbow_folded",
     "armor": [
      {
       "covers": [
@@ -521967,6 +522426,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "takedown_recurbow",
     "flags": [
      "FRAGILE_MELEE",
      "NO_TURRET"
@@ -523985,6 +524445,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "tear_gas_payload_act",
     "flags": [
      "TRADER_AVOID",
      "BOMB",
@@ -525434,6 +525895,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "teleumbrella-extended",
     "armor": [
      {
       "covers": [
@@ -525504,6 +525966,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "teleumbrella",
     "flags": [
      "RAIN_PROTECT",
      "SHEATH_SWORD",
@@ -527399,6 +527862,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "thermal_gloves_on",
     "armor": [
      {
       "covers": [
@@ -527462,6 +527926,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "thermal_gloves",
     "armor": [
      {
       "covers": [
@@ -527526,6 +527991,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "thermal_mask_on",
     "armor": [
      {
       "covers": [
@@ -527589,6 +528055,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "thermal_mask",
     "armor": [
      {
       "covers": [
@@ -527653,6 +528120,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "thermal_outfit_on",
     "armor": [
      {
       "covers": [
@@ -527726,6 +528194,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "thermal_outfit",
     "armor": [
      {
       "covers": [
@@ -527858,6 +528327,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "thermal_socks_on",
     "armor": [
      {
       "covers": [
@@ -527921,6 +528391,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "thermal_socks",
     "armor": [
      {
       "covers": [
@@ -527985,6 +528456,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "thermal_suit_on",
     "armor": [
      {
       "covers": [
@@ -528051,6 +528523,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "thermal_suit",
     "armor": [
      {
       "covers": [
@@ -529473,6 +529946,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "throw_extinguisher_act",
     "flags": [
      "ACT_IN_FIRE",
      "BOMB",
@@ -530281,6 +530755,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "tinderbox_on",
     "pockets": [
      {
       "pocket_type": "MAGAZINE"
@@ -530324,6 +530799,7 @@
      "firestarter",
      "transform"
     ],
+    "transform_target": "tinderbox",
     "flags": [
      "FIRESTARTER"
     ],
@@ -531601,6 +532077,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "toilet_travel_folded",
     "pockets": [
      {
       "pocket_type": "CONTAINER",
@@ -531647,6 +532124,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "toilet_travel",
     "tool": {}
    }
   },
@@ -532332,6 +532810,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "tool_rocket_candy_act",
     "flags": [
      "RADIO_MODABLE",
      "RADIO_INVOKE_PROC",
@@ -532746,6 +533225,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "torch_lit",
     "flags": [
      "BURNOUT"
     ],
@@ -532824,6 +533304,7 @@
      "firestarter",
      "transform"
     ],
+    "transform_target": "torch",
     "flags": [
      "FIRE",
      "LIGHT_60",
@@ -534114,6 +534595,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "tourniquet_lower_XL",
     "armor": [
      {
       "covers": [
@@ -534173,6 +534655,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "tourniquet_lower_XS",
     "armor": [
      {
       "covers": [
@@ -534234,6 +534717,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "tourniquet_upper",
     "armor": [
      {
       "covers": [
@@ -534295,6 +534779,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "tourniquet_upper_XL",
     "armor": [
      {
       "covers": [
@@ -534353,6 +534838,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "tourniquet_upper_XS",
     "armor": [
      {
       "covers": [
@@ -534413,6 +534899,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "tourniquet_lower",
     "armor": [
      {
       "covers": [
@@ -537455,6 +537942,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "turtleneck_rolled",
     "armor": [
      {
       "covers": [
@@ -537524,6 +538012,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "turtleneck",
     "armor": [
      {
       "covers": [
@@ -537592,6 +538081,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "turtleneck_shirt_rolled",
     "armor": [
      {
       "covers": [
@@ -537661,6 +538151,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "turtleneck_shirt",
     "armor": [
      {
       "covers": [
@@ -538623,7 +539114,8 @@
     "price_cents": 42000,
     "use_actions": [
      "transform"
-    ]
+    ],
+    "transform_target": "under_folding_stock_folded"
    }
   },
   {
@@ -538660,6 +539152,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "under_folding_stock",
     "flags": [
      "FOLDED_STOCK"
     ]
@@ -541220,6 +541713,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "utility_exoskeleton_on",
     "armor": [
      {
       "covers": [
@@ -541296,6 +541790,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "utility_exoskeleton_off",
     "armor": [
      {
       "covers": [
@@ -548561,6 +549056,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "wearable_atomic_light_off",
     "armor": [
      {
       "covers": [
@@ -548625,6 +549121,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "wearable_atomic_light",
     "armor": [
      {
       "covers": [
@@ -548687,6 +549184,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "wearable_big_light_on",
     "armor": [
      {
       "covers": [
@@ -548753,6 +549251,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "wearable_big_light",
     "armor": [
      {
       "covers": [
@@ -548973,6 +549472,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "wearable_light_on",
     "armor": [
      {
       "covers": [
@@ -549038,6 +549538,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "wearable_light",
     "armor": [
      {
       "covers": [
@@ -549850,6 +550351,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "welding_mask_raised",
     "armor": [
      {
       "covers": [
@@ -549930,6 +550432,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "welding_mask_crude_raised",
     "armor": [
      {
       "covers": [
@@ -550004,6 +550507,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "welding_mask_crude",
     "armor": [
      {
       "covers": [
@@ -550056,6 +550560,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "welding_mask",
     "armor": [
      {
       "covers": [
@@ -551338,6 +551843,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "wetsuit_shorts_technical_loose",
     "armor": [
      {
       "covers": [
@@ -551499,6 +552005,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "wetsuit_shorts_technical",
     "armor": [
      {
       "covers": [
@@ -555554,6 +556061,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "wire_stock_folded",
     "flags": [
      "IRREMOVABLE"
     ]
@@ -555593,6 +556101,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "wire_stock",
     "flags": [
      "COLLAPSED_STOCK",
      "IRREMOVABLE"
@@ -556007,6 +556516,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "wizard_cane_on",
     "flags": [
      "NONCONDUCTIVE",
      "CRUTCHES",
@@ -556057,6 +556567,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "wizard_cane_cheap_on",
     "flags": [
      "NONCONDUCTIVE",
      "CRUTCHES",
@@ -556108,6 +556619,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "wizard_cane_cheap",
     "flags": [
      "NONCONDUCTIVE",
      "CRUTCHES",
@@ -556164,6 +556676,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "wizard_cane",
     "flags": [
      "NONCONDUCTIVE",
      "CRUTCHES",
@@ -557445,6 +557958,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "rad_badge",
     "tool": {}
    }
   },
@@ -558721,6 +559235,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "xedra_enviro_suit_casual",
     "armor": [
      {
       "covers": [
@@ -559023,6 +559538,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "xedra_enviro_suit",
     "armor": [
      {
       "covers": [
@@ -573850,6 +574366,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "xl_ch_heavyhelm_close_raised",
     "armor": [
      {
       "covers": [
@@ -573959,6 +574476,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "xl_ch_heavyhelm_close",
     "armor": [
      {
       "covers": [
@@ -574026,6 +574544,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "xl_ch_helm_close_raised",
     "armor": [
      {
       "covers": [
@@ -574135,6 +574654,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "xl_ch_helm_close",
     "armor": [
      {
       "covers": [
@@ -574443,6 +574963,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "xl_ch_lighthelm_close_raised",
     "armor": [
      {
       "covers": [
@@ -574552,6 +575073,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "xl_ch_lighthelm_close",
     "armor": [
      {
       "covers": [
@@ -581885,6 +582407,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "xl_hc_heavyhelm_close_raised",
     "armor": [
      {
       "covers": [
@@ -581994,6 +582517,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "xl_hc_heavyhelm_close",
     "armor": [
      {
       "covers": [
@@ -582061,6 +582585,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "xl_hc_helm_close_raised",
     "armor": [
      {
       "covers": [
@@ -582170,6 +582695,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "xl_hc_helm_close",
     "armor": [
      {
       "covers": [
@@ -582478,6 +583004,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "xl_hc_lighthelm_close_raised",
     "armor": [
      {
       "covers": [
@@ -582587,6 +583114,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "xl_hc_lighthelm_close",
     "armor": [
      {
       "covers": [
@@ -586895,6 +587423,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "xl_lc_heavyhelm_close_raised",
     "armor": [
      {
       "covers": [
@@ -587004,6 +587533,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "xl_lc_heavyhelm_close",
     "armor": [
      {
       "covers": [
@@ -587071,6 +587601,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "xl_lc_helm_close_raised",
     "armor": [
      {
       "covers": [
@@ -587180,6 +587711,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "xl_lc_helm_close",
     "armor": [
      {
       "covers": [
@@ -587488,6 +588020,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "xl_lc_lighthelm_close_raised",
     "armor": [
      {
       "covers": [
@@ -587597,6 +588130,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "xl_lc_lighthelm_close",
     "armor": [
      {
       "covers": [
@@ -590853,6 +591387,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "xl_mc_heavyhelm_close_raised",
     "armor": [
      {
       "covers": [
@@ -590962,6 +591497,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "xl_mc_heavyhelm_close",
     "armor": [
      {
       "covers": [
@@ -591029,6 +591565,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "xl_mc_helm_close_raised",
     "armor": [
      {
       "covers": [
@@ -591138,6 +591675,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "xl_mc_helm_close",
     "armor": [
      {
       "covers": [
@@ -591446,6 +591984,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "xl_mc_lighthelm_close_raised",
     "armor": [
      {
       "covers": [
@@ -591555,6 +592094,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "xl_mc_lighthelm_close",
     "armor": [
      {
       "covers": [
@@ -593717,6 +594257,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "xl_qt_heavyhelm_close_raised",
     "armor": [
      {
       "covers": [
@@ -593826,6 +594367,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "xl_qt_heavyhelm_close",
     "armor": [
      {
       "covers": [
@@ -593893,6 +594435,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "xl_qt_helm_close_raised",
     "armor": [
      {
       "covers": [
@@ -594002,6 +594545,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "xl_qt_helm_close",
     "armor": [
      {
       "covers": [
@@ -594310,6 +594854,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "xl_qt_lighthelm_close_raised",
     "armor": [
      {
       "covers": [
@@ -594419,6 +594964,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "xl_qt_lighthelm_close",
     "armor": [
      {
       "covers": [
@@ -596373,6 +596919,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "xl_wetsuit_shorts_technical_loose",
     "armor": [
      {
       "covers": [
@@ -596536,6 +597083,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "xl_wetsuit_shorts_technical",
     "armor": [
      {
       "covers": [
@@ -616864,6 +617412,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "xs_wetsuit_shorts_technical_loose",
     "armor": [
      {
       "covers": [
@@ -617027,6 +617576,7 @@
     "use_actions": [
      "transform"
     ],
+    "transform_target": "xs_wetsuit_shorts_technical",
     "armor": [
      {
       "covers": [

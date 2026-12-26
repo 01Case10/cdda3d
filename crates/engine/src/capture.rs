@@ -133,6 +133,19 @@ pub struct CaptureArgs {
     /// grid space, at the upload site). `None` = the empty
     /// emitter set: byte-for-byte the pre-Addendum-11 frame.
     pub emitters: Option<crate::frame::EmitterScene>,
+    /// Addendum 11 live wiring (Joey option C, 2026-12-26):
+    /// emitters declared over the wire (Snapshot/Delta
+    /// `emitters`), converted to game space by the wire scene
+    /// and seated by the live consumers every publish. Empty
+    /// = none declared. Transported only when
+    /// `live_emitters_enabled` — the toggle gates the live
+    /// set, never the `--emitters` fixture above.
+    pub live_emitters: Vec<lighting::Emitter>,
+    /// Live-emitters toggle value for this frame (settings +
+    /// `CDDA_VOXEL_LIVE_EMITTERS` env above it; assistant
+    /// default OFF — see `video::VideoSettings::live_emitters`).
+    /// `render_frame` is pure in this field.
+    pub live_emitters_enabled: bool,
     /// Phase 2h.2: billboard scene drawn between the fields and
     /// the post. `None` = no billboard pass.
     pub billboards: Option<crate::frame::BillboardScene>,
@@ -275,6 +288,8 @@ impl Default for CaptureArgs {
             lighting: None,
             sky: None,
             emitters: None,
+            live_emitters: Vec::new(),
+            live_emitters_enabled: false,
             billboards: None,
             ui: None,
             blitz_ui: None,

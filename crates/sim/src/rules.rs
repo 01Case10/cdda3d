@@ -4842,6 +4842,15 @@ impl World {
             self.control_vehicle(reg);
             return self.flush_turn(reg);
         }
+        // Live emitters: 'F' toggles vehicle lights while
+        // boarded/controlling (ASSISTANT DEFAULT binding —
+        // upstream uses the electronics menu; Joey's call).
+        if key == 'F'
+            && (self.controlling_vehicle.is_some() || self.player_vehicle.is_some())
+        {
+            self.execute_toggle_vehicle_lights_action();
+            return self.flush_turn(reg);
+        }
 
         // S9 pldrive routing: while controlling a vehicle,
         // direction keys drive (pldrive) instead of stepping,
@@ -12130,6 +12139,15 @@ impl World {
         if let Some(heal) = heal {
             return self.execute_heal_action(reg, id, &heal);
         }
+        // Live emitters: transform items (flashlight ->
+        // flashlight_on) swap kind — CDDA's on/off model.
+        let transform_target = reg
+            .def_by_id(Kind::Item, id)
+            .and_then(|d| d.item.as_ref())
+            .and_then(|it| it.transform_target.clone());
+        if let Some(target) = transform_target {
+            return self.execute_transform_action(reg, id, &target);
+        }
         let pos = self.player_pos();
         if is_repair_tool {
             if self.repair_candidates(reg, id).is_empty() {
@@ -12150,6 +12168,61 @@ impl World {
             msgs
         } else {
             self.ui_flush(reg)
+        }
+    }
+
+    /// Transform one carried unit of `id` into its target
+    /// kind (live emitters): wielded/worn designations follow
+    /// the transformed unit. Charges/fire requirements are
+    /// not modelled (bounded: the sim has no per-instance
+    /// charge state) — declared, not hidden.
+    fn execute_transform_action(
+        &mut self,
+        reg: &DefRegistry,
+        id: u32,
+        target: &str,
+    ) -> Vec<MessageT> {
+        let pos = self.player_pos();
+        self.ui.open(UiState::Gameplay, pos);
+        let target_id = reg.id_of(Kind::Item, target);
+        if target_id == 0 || !self.carried_remove_one(id) {
+            self.log("Nothing happens.");
+            return self.ui_flush(reg);
+        }
+        self.carried_add(target_id);
+        if self.wielded_item() == Some(id) {
+            self.set_wielded(Some(target_id));
+        }
+        // Worn designation follows (headlamp worn on).
+        self.replace_worn(id, target_id);
+        self.log(format!(
+            "You use the {}.",
+            Self::item_display_name(reg, id)
+        ));
+        let mut msgs = self.flush_turn(reg);
+        msgs.extend(self.ui_flush(reg));
+        msgs
+    }
+
+    /// Toggle the boarded/controlling vehicle's lights (live
+    /// emitters; upstream electronics-menu TOGGLE_HEADLIGHT
+    /// family, one bounded switch for all light classes).
+    pub fn execute_toggle_vehicle_lights_action(&mut self) -> bool {
+        let vid = self.controlling_vehicle.or(self.player_vehicle);
+        let Some(vid) = vid else {
+            return false;
+        };
+        if let Some(v) = self.vehicles.iter_mut().find(|v| v.id == vid) {
+            v.lights_on = !v.lights_on;
+            let on = v.lights_on;
+            self.log(if on {
+                "You turn the vehicle lights on."
+            } else {
+                "You turn the vehicle lights off."
+            });
+            true
+        } else {
+            false
         }
     }
 
