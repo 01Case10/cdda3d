@@ -931,6 +931,33 @@ fn is_machine_directional_id(name: &str) -> bool {
     )
 }
 
+/// B6 vegetation/organic batch (2026-12-25, Joey D1
+/// allowlist): radial organic objects seat shaped
+/// models with identity on every side. Not panel ids:
+/// wall cutaway Full/Stub/Drop does not apply (they
+/// are not wall-mounted; in a chopped run they stand
+/// full height like B5 posts). t_trunk is the fallen
+/// log in its sprite's NS multitile form, fixed axis
+/// (no connection inference this batch, flagged).
+const VEG_TERRAIN_MODEL_IDS: [&str; 16] = [
+    "t_tree_young",
+    "t_fungus",
+    "t_trunk",
+    "t_fungus_mound",
+    "t_stump",
+    "t_bamboo_long",
+    "t_bamboo_tall",
+    "t_tree_fungal_young",
+    "t_apiary_empty",
+    "t_claymound",
+    "t_apiary",
+    "t_bamboo",
+    "t_bamboo_harvested",
+    "t_triffid_leaves",
+    "t_bamboo_dead",
+    "t_claymound_underground",
+];
+
 /// Panel-facing ids: the B1+B2 batch plus the elevator
 /// controls from the first fine lane (their button face
 /// pointed south unconditionally — the unresolved facing
@@ -1112,7 +1139,8 @@ pub(crate) fn extend_prop_scene_with_wire_terrain_mode(
                             && (STANDING_TERRAIN_MODEL_IDS.contains(&name.as_str())
                                 || PANEL_TERRAIN_MODEL_IDS.contains(&name.as_str())
                                 || POST_TERRAIN_MODEL_IDS.contains(&name.as_str())
-                                || MACHINE_TERRAIN_MODEL_IDS.contains(&name.as_str()))
+                                || MACHINE_TERRAIN_MODEL_IDS.contains(&name.as_str())
+                                || VEG_TERRAIN_MODEL_IDS.contains(&name.as_str()))
                         {
                             standing
                                 .entry(name.clone())
@@ -4116,5 +4144,23 @@ mod b4_machines_gate {
         let open = PanelNeighbour { open: true, enclosed: true, ..Default::default() };
         assert_eq!(panel_quarter_turns([wall, open, open, open]), 0);
         assert_eq!(panel_quarter_turns([open, open, wall, open]), 2);
+    }
+}
+
+#[cfg(test)]
+mod b6_vegetation_gate {
+    use super::*;
+
+    #[test]
+    fn b6_allowlist_seats_and_is_not_panel() {
+        assert_eq!(VEG_TERRAIN_MODEL_IDS.len(), 16);
+        for id in VEG_TERRAIN_MODEL_IDS {
+            assert!(!is_panel_terrain_id(id), "{id} must not take panel cutaway");
+            assert!(!POST_TERRAIN_MODEL_IDS.contains(&id), "{id} not B5");
+        }
+        // B10 ground clay stays out; neighbour batches out.
+        for id in ["t_clay", "t_wall", "t_water_pump"] {
+            assert!(!VEG_TERRAIN_MODEL_IDS.contains(&id));
+        }
     }
 }
