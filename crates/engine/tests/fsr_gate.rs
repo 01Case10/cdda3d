@@ -166,8 +166,8 @@ fn fsr_quality_frame_builds_inputs_and_upscales() {
 
     let mut cache = None;
     let mut scratch = FrameScratch::new();
-    // Ring: prime (reset), duplicate (reset), then steady
-    // state. Three frames at a static camera.
+    // First frame resets, then steady state (no ring
+    // duplicate since Step 3). Three frames, static camera.
     let mut outcome = None;
     let mut img = None;
     for i in 0..3 {
@@ -182,8 +182,8 @@ fn fsr_quality_frame_builds_inputs_and_upscales() {
         );
         assert_eq!(out.size, DISPLAY, "output is display size");
         assert_eq!(im.dimensions(), DISPLAY);
-        if i < 2 {
-            assert!(info.reset, "frame {i} (prime/duplicate) must reset");
+        if i == 0 {
+            assert!(info.reset, "first frame must reset");
         } else {
             assert!(!info.reset, "steady-state frame keeps history");
         }

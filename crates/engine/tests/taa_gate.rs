@@ -388,7 +388,7 @@ fn taa_hw_rt_motion_vectors_drive_resolve() {
     let mut a = args(RendererKind::Rt, AaMode::Taa, &hw_context);
     a.size = (160, 90);
     let mut cache = None;
-    let mut last_motion = Vec::new();
+    let mut last_out = None;
     for i in 0..4 {
         let jitter = engine::taa::jitter_offset(i);
         let out = engine::rt::render_rt_frame_cached_live_jittered(
@@ -401,26 +401,26 @@ fn taa_hw_rt_motion_vectors_drive_resolve() {
             jitter,
         )
         .expect("rt frame");
-        last_motion = out.motion_vectors;
+        last_out = Some(out);
     }
-    if last_motion.is_empty() {
+    let out = last_out.expect("frames rendered");
+    if out.motion.is_none() {
         assert!(
             !hwrt::require_hw_rt(),
-            "CDDA_VOXEL_REQUIRE_HW_RT=1 but the HW path emitted no motion vectors (SW fallback)"
+            "CDDA_VOXEL_REQUIRE_HW_RT=1 but the HW path emitted no motion texture (SW fallback)"
         );
         eprintln!(
-            "taa hw gate: no motion vectors (SW fallback on this adapter) — \
+            "taa hw gate: no motion texture (SW fallback on this adapter) — \
              HW MV path NOT RUN"
         );
         return;
     }
+    assert!(out.hw_traced, "motion texture implies HW trace");
+    let motion = out.motion.as_ref().expect("motion texture");
     assert_eq!(
-        last_motion.len(),
-        160 * 90,
+        (motion.width(), motion.height()),
+        (160, 90),
         "one motion vector per pixel from the HW path"
     );
-    assert!(
-        last_motion.iter().all(|mv| mv[0].is_finite() && mv[1].is_finite()),
-        "motion vectors finite"
-    );
+    assert_eq!(motion.format(), wgpu::TextureFormat::Rg32Float);
 }

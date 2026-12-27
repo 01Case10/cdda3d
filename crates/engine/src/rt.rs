@@ -861,18 +861,23 @@ pub struct RtFrameOut {
     pub max_dist: f32,
     pub camera: RtCamera,
     pub size: (u32, u32),
-    /// FSR inputs (dispatch plan slice 1) and the TAA
-    /// resolve's motion vectors, carried from the
-    /// hwrt frame: per-pixel jitter-free motion vectors
-    /// (render-res pixels, prev - curr), transparent-overlay
-    /// reactive alpha, the sub-pixel jitter applied, the mode
-    /// traced for, and the history-reset flag. The software
-    /// tracer produces none of these: empty vectors, zero
-    /// jitter, `FsrMode::Off`, reset — which is how the frame
+    /// FSR inputs and the TAA resolve's motion vectors,
+    /// carried from the hwrt frame as GPU textures (Step 3
+    /// handover): Rg32Float jitter-free motion vectors
+    /// (render-res pixels, prev - curr) and R32Float
+    /// transparent-overlay reactive alpha, plus the
+    /// sub-pixel jitter applied, the mode traced for, and
+    /// the history-reset flag. The software tracer produces
+    /// none of these: `None` textures, zero jitter,
+    /// `FsrMode::Off`, reset — which is how the frame
     /// composition knows to force the native path (FSR is
     /// hw-RT-only in v1).
-    pub motion_vectors: Vec<[f32; 2]>,
-    pub reactive_alpha: Vec<f32>,
+    pub motion: Option<wgpu::Texture>,
+    pub reactive: Option<wgpu::Texture>,
+    /// This frame came from the HW pipeline (vs software
+    /// fallback). Gates assert it under
+    /// CDDA_VOXEL_REQUIRE_HW_RT=1.
+    pub hw_traced: bool,
     pub jitter: [f32; 2],
     pub fsr_mode: hwrt::FsrMode,
     pub reset: bool,
@@ -1139,59 +1144,12 @@ fn try_render_hw_rt(
         }
     };
     let (width, height) = (frame.width, frame.height);
-    let color = device.create_texture(&wgpu::TextureDescriptor {
-        texture_binding_view_dimension: None,
-        label: Some("hwrt-color"),
-        size: wgpu::Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8Unorm,
-        usage: wgpu::TextureUsages::STORAGE_BINDING
-            | wgpu::TextureUsages::COPY_SRC
-            | wgpu::TextureUsages::COPY_DST
-            | wgpu::TextureUsages::TEXTURE_BINDING,
-        view_formats: &[],
-    });
-    queue.write_texture(
-        wgpu::TexelCopyTextureInfo {
-            texture: &color,
-            mip_level: 0,
-            origin: wgpu::Origin3d::ZERO,
-            aspect: wgpu::TextureAspect::All,
-        },
-        &frame.rgba,
-        wgpu::TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: Some(width * 4),
-            rows_per_image: Some(height),
-        },
-        wgpu::Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        },
-    );
-    let depth = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("hwrt-depth"),
-        size: (width * height * 4) as u64,
-        usage: wgpu::BufferUsages::STORAGE
-            | wgpu::BufferUsages::COPY_SRC
-            | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    });
-    queue.write_buffer(&depth, 0, bytemuck::cast_slice(&frame.depth));
+    // GPU handover (Step 3): the hwrt outputs already live
+    // on this device; composition consumes them directly.
     Ok(RtFrameOut {
-        color,
-        depth,
+        color: frame.color,
+        depth: frame.depth,
         max_dist: config.max_distance,
-        // The async ring returns the previous submitted frame;
-        // its camera (not this frame's) is the one depth was
-        // traced with.
         camera: RtCamera {
             eye: glam::Vec3::from_array(frame.camera.eye),
             target: glam::Vec3::from_array(frame.camera.target),
@@ -1199,8 +1157,9 @@ fn try_render_hw_rt(
             aspect: frame.camera.aspect,
         },
         size: (width, height),
-        motion_vectors: frame.motion_vectors,
-        reactive_alpha: frame.reactive_alpha,
+        motion: frame.motion,
+        reactive: frame.reactive,
+        hw_traced: true,
         jitter: frame.jitter,
         fsr_mode: frame.fsr_mode,
         reset: frame.reset,
@@ -1279,7 +1238,16 @@ fn render_built_rt(
             &bg_grid,
         ) {
             Ok(out) => return out,
-            Err(error) => log_hw_rt_fallback_once(&error),
+            Err(error) => {
+                log_hw_rt_fallback_once(&error);
+                // A software frame presents instead: the next
+                // HW frame must reset temporal history.
+                if let Ok(mut hw) = built.hw.lock() {
+                    if let HwState::Ready { renderer, .. } = &mut *hw {
+                        renderer.note_software_fallback();
+                    }
+                }
+            }
         }
     }
     let trace_t0 = Instant::now();
@@ -1334,8 +1302,9 @@ fn render_built_rt(
         camera,
         size: (width, height),
         // Software tracer: no FSR inputs (see RtFrameOut docs).
-        motion_vectors: Vec::new(),
-        reactive_alpha: Vec::new(),
+        motion: None,
+        reactive: None,
+        hw_traced: false,
         jitter: [0.0, 0.0],
         fsr_mode: hwrt::FsrMode::Off,
         reset: true,

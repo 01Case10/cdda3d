@@ -2361,46 +2361,15 @@ fn render_frame_inner(
                 .collect();
             stats.vehicle_tiles = tiles.len();
         }
-        // TAA lane: HW RT motion vectors, uploaded for
-        // the resolve (the SW path leaves them empty and
-        // the resolve reprojects by depth instead).
-        let motion = if taa_plan.is_some() && !frame.motion_vectors.is_empty() {
-            let texture = device.create_texture(&wgpu::TextureDescriptor {
-                texture_binding_view_dimension: None,
-                label: Some("frame-taa-motion"),
-                size: wgpu::Extent3d {
-                    width,
-                    height,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Rg32Float,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING
-                    | wgpu::TextureUsages::COPY_DST,
-                view_formats: &[],
-            });
-            queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: &texture,
-                    mip_level: 0,
-                    origin: wgpu::Origin3d::ZERO,
-                    aspect: wgpu::TextureAspect::All,
-                },
-                bytemuck::cast_slice(&frame.motion_vectors),
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(width * 8),
-                    rows_per_image: Some(height),
-                },
-                wgpu::Extent3d {
-                    width,
-                    height,
-                    depth_or_array_layers: 1,
-                },
-            );
-            Some(texture.create_view(&Default::default()))
+        // TAA lane: HW RT motion vectors, read directly
+        // from the trace's Rg32Float texture (Step 3
+        // handover; the SW path leaves it None and the
+        // resolve reprojects by depth instead).
+        let motion = if taa_plan.is_some() {
+            frame
+                .motion
+                .as_ref()
+                .map(|texture| texture.create_view(&Default::default()))
         } else {
             None
         };
@@ -2411,7 +2380,7 @@ fn render_frame_inner(
         // frame (fsr_mode Off, no MVs) signals fell_back; the
         // caller re-renders native and latches.
         if let Some(display_size) = fsr_display {
-            if !frame.fsr_mode.is_on() || frame.motion_vectors.is_empty() {
+            if !frame.fsr_mode.is_on() || frame.motion.is_none() {
                 crate::fsr::log_native_fallback_once(
                     "FSR requested but the software tracer produced the frame \
                      (hardware RT unavailable or forced off)",
@@ -3315,15 +3284,14 @@ fn composite_post_ui(
     // no-op, byte-for-byte.
     let modern_blitz = args.blitz_hud.is_some() || args.blitz_ui.is_some();
     if (args.ui.is_some() && !modern_blitz) || modern_blitz {
-        // Drain the world passes' queued work first: gate 4.12
-        // budgets the UI *stage* (upload + composite), and timing
-        // a poll over an undrained queue would charge the whole
-        // frame's GPU time to the UI — on a software adapter that
-        // is ~100 ms of world/fx work wearing the UI's name. With
-        // the queue drained, the stage time below is the stage's
-        // own cost, the in-loop equivalent of Phase 4's harness
-        // segment.
-        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        // No queue drain around the UI stage (Step 3 of the
+        // readback-removal plan): the two wait_indefinitely
+        // polls that used to bracket this block forced the
+        // whole frame's GPU work to finish mid-composition.
+        // ui_stage is now the CPU submit cost of the stage
+        // (upload + composite encode), which is what gate
+        // 4.12 budgets; GPU completion is the present's wait,
+        // not the UI stage's.
         let t0 = Instant::now();
         let mut pass = ui_share::UiPass::new(device, CAPTURE_FORMAT);
         if !modern_blitz {
@@ -3363,9 +3331,6 @@ fn composite_post_ui(
                 ui_share::ScalingMode::StretchNearest,
             );
         }
-        // The in-loop cost includes the GPU finishing the
-        // composite (what a presented frame would wait on).
-        let _ = device.poll(wgpu::PollType::wait_indefinitely());
         stats.ui_stage = t0.elapsed();
         stats.passes.push(FramePass::Ui);
     }

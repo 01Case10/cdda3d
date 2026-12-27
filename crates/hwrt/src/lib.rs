@@ -50,6 +50,9 @@ pub use caps::{caps_from_inputs, fsr_dll_path, CapsInputs, FsrSupport, HwCaps};
 pub use fsr::FsrMode;
 pub use geometry::{geometry_from_world, geometry_from_worlds, FaceRecord, HwChunk, HwGeometry};
 pub use pipeline::{own_device_context, probe_caps, union_limits, HwContext, HwRtRenderer, REQUIRED_FEATURES};
+/// The wgpu version this crate's GPU handles belong to
+/// (the whole engine is on wgpu 31 since Step 1).
+pub use wgpu;
 
 /// `CDDA_VOXEL_REQUIRE_HW_RT=1` (readback-removal plan,
 /// Step 0): the GPU gates' graceful `Unsupported` skips
@@ -214,38 +217,48 @@ pub struct HwRtStats {
     pub max_recursion_depth: u32,
 }
 
-/// One rendered frame, read back to CPU memory. `rgba` is
-/// row-major RGBA8; `depth` is linear ray distance per pixel
-/// (`max_distance` on miss), the same contract the software
-/// tracer's depth buffer carries.
-#[derive(Debug, Clone, PartialEq)]
+/// One rendered frame as GPU handles on the context's
+/// device (Step 3 GPU handover): the trace already
+/// submitted on the shared queue ahead of composition, so
+/// queue order is the only synchronization. Outputs are
+/// allocated fresh per frame and owned by this frame —
+/// valid while the caller holds them, no ring slot to
+/// overwrite. There is no CPU pixel data; gates read back
+/// through a test-only helper.
 pub struct HwRtFrame {
     pub width: u32,
     pub height: u32,
-    pub rgba: Vec<u8>,
-    pub depth: Vec<f32>,
-    /// The camera this frame was traced with. The persistent
-    /// renderer's async ring returns the previous submitted
-    /// frame, so this can lag the caller's latest camera by
-    /// one frame — depth consumers must use this, not theirs.
+    /// Device/queue the outputs live on (the shared engine
+    /// device in production; clones are cheap handles).
+    pub device: wgpu::Device,
+    pub queue: wgpu::Queue,
+    /// Rgba8Unorm storage texture, row-major pixels.
+    pub color: wgpu::Texture,
+    /// Linear ray distance per pixel (`max_distance` on
+    /// miss) in a storage buffer — the same contract the
+    /// software tracer's depth buffer carries, so the
+    /// existing depth converters consume it unchanged.
+    pub depth: wgpu::Buffer,
+    /// The camera this frame was traced with — the current
+    /// camera (the async ring and its one-frame lag are
+    /// gone).
     pub camera: HwRtCamera,
-    /// Per-pixel motion vectors in render-resolution pixels,
-    /// `prev_pixel - curr_pixel` (camera reprojection from
-    /// depth; sky pixels reproject by rotation at max depth).
-    /// Jitter-free (FSR slice 0): the current frame's sub-pixel
-    /// jitter is subtracted in raygen, so a static camera
-    /// yields MVs of ~0, not ~jitter — the convention FSR
-    /// expects unless its jitter-cancellation flag is set.
-    /// Camera motion only; moving objects rely on the reactive
-    /// mask in v1. Empty when neither FSR nor temporal
-    /// (TAA) jitter is on — no MV buffer is read back then.
-    pub motion_vectors: Vec<[f32; 2]>,
-    /// Per-pixel transparent-overlay alpha (the nearer
-    /// transparent surface's coverage, 0 where the opaque/
-    /// cutout hit won) — the hwrt contribution to FSR's
-    /// reactive mask, clamped to 0.9 by the engine when it
-    /// writes the mask texture. Empty when FSR is off.
-    pub reactive_alpha: Vec<f32>,
+    /// Per-pixel motion vectors in render-resolution
+    /// pixels, `prev_pixel - curr_pixel` (Rg32Float
+    /// texture; camera reprojection from depth, sky pixels
+    /// reproject by rotation at max depth). Jitter-free
+    /// (FSR slice 0): the current frame's sub-pixel jitter
+    /// is subtracted in raygen, so a static camera yields
+    /// MVs of ~0. Camera motion only; moving objects rely
+    /// on the reactive mask in v1. `None` when neither FSR
+    /// nor temporal (TAA) jitter is on.
+    pub motion: Option<wgpu::Texture>,
+    /// Per-pixel transparent-overlay alpha (R32Float
+    /// texture; the nearer transparent surface's coverage,
+    /// 0 where the opaque/cutout hit won) — the hwrt
+    /// contribution to FSR's reactive mask, clamped to 0.9
+    /// by the engine's convert pass. `None` with `motion`.
+    pub reactive: Option<wgpu::Texture>,
     /// Sub-pixel jitter applied to this frame, in
     /// render-resolution pixels. `[0, 0]` when neither
     /// FSR nor temporal jitter is on.
@@ -253,13 +266,28 @@ pub struct HwRtFrame {
     /// FSR mode this frame was traced for.
     pub fsr_mode: FsrMode,
     /// Temporal history must be discarded for this frame
-    /// (FSR `reset`): first frame of a renderer, resize, FSR
-    /// mode change, no previous camera, or the ring's prime
-    /// duplicate (identical content to the frame before it —
-    /// dispatching both into FSR history would double-count
-    /// one temporal sample).
+    /// (FSR/TAA `reset`): first frame of a renderer,
+    /// resize, background flip, FSR mode change, or a
+    /// software fallback frame presented in between
+    /// (`HwRtRenderer::note_software_fallback`).
     pub reset: bool,
     pub stats: HwRtStats,
+}
+
+impl fmt::Debug for HwRtFrame {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HwRtFrame")
+            .field("width", &self.width)
+            .field("height", &self.height)
+            .field("camera", &self.camera)
+            .field("motion", &self.motion.is_some())
+            .field("reactive", &self.reactive.is_some())
+            .field("jitter", &self.jitter)
+            .field("fsr_mode", &self.fsr_mode)
+            .field("reset", &self.reset)
+            .field("stats", &self.stats)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

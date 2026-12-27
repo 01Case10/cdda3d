@@ -37,6 +37,115 @@ fn renderer_for(
     hwrt::renderer_for_scene(hw_context()?, world, None, None, 3.0)
 }
 
+/// CPU copy of a frame's GPU outputs, for assertions only.
+/// This is the one sanctioned readback left (plan Step 3:
+/// test-only helper); production frames never touch CPU
+/// pixels.
+struct CpuFrame {
+    rgba: Vec<u8>,
+    depth: Vec<f32>,
+    motion_vectors: Vec<[f32; 2]>,
+    reactive_alpha: Vec<f32>,
+}
+
+fn readback(frame: &hwrt::HwRtFrame) -> CpuFrame {
+    use hwrt::wgpu;
+    let device = &frame.device;
+    let queue = &frame.queue;
+    let (width, height) = (frame.width, frame.height);
+    let read_texture = |texture: &wgpu::Texture, bytes_per_pixel: u32| -> Vec<u8> {
+        let padded = (width * bytes_per_pixel).div_ceil(256) * 256;
+        let staging = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("gate-readback"),
+            size: (padded * height) as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("gate-readback-encoder"),
+        });
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &staging,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded),
+                    rows_per_image: Some(height),
+                },
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+        queue.submit([encoder.finish()]);
+        let slice = staging.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        rx.recv().expect("map channel").expect("map readback");
+        let data = slice.get_mapped_range().expect("mapped range").to_vec();
+        staging.unmap();
+        let row = (width * bytes_per_pixel) as usize;
+        let mut out = Vec::with_capacity(row * height as usize);
+        for y in 0..height as usize {
+            let start = y * padded as usize;
+            out.extend_from_slice(&data[start..start + row]);
+        }
+        out
+    };
+    let read_buffer = |buffer: &wgpu::Buffer, bytes: u64| -> Vec<u8> {
+        let staging = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("gate-readback-buffer"),
+            size: bytes,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("gate-readback-encoder"),
+        });
+        encoder.copy_buffer_to_buffer(buffer, 0, &staging, 0, bytes);
+        queue.submit([encoder.finish()]);
+        let slice = staging.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        rx.recv().expect("map channel").expect("map readback");
+        let data = slice.get_mapped_range().expect("mapped range").to_vec();
+        staging.unmap();
+        data
+    };
+    CpuFrame {
+        rgba: read_texture(&frame.color, 4),
+        depth: bytemuck::cast_slice(&read_buffer(
+            &frame.depth,
+            width as u64 * height as u64 * 4,
+        ))
+        .to_vec(),
+        motion_vectors: frame
+            .motion
+            .as_ref()
+            .map(|t| bytemuck::cast_slice(&read_texture(t, 8)).to_vec())
+            .unwrap_or_default(),
+        reactive_alpha: frame
+            .reactive
+            .as_ref()
+            .map(|t| bytemuck::cast_slice(&read_texture(t, 4)).to_vec())
+            .unwrap_or_default(),
+    }
+}
+
 fn skip_unsupported(msg: &str) {
     assert!(
         !hwrt::require_hw_rt(),
@@ -135,21 +244,21 @@ fn enabled_render_traces_or_fails_gracefully() {
         Ok(frame) => {
             // Real RT hardware: the frame must be sane and the
             // trace deterministic across a second identical call.
-            assert_eq!(frame.rgba.len(), 64 * 64 * 4);
-            assert_eq!(frame.depth.len(), 64 * 64);
+            assert_eq!(readback(&frame).rgba.len(), 64 * 64 * 4);
+            assert_eq!(readback(&frame).depth.len(), 64 * 64);
             assert!(frame.stats.triangles > 0);
             assert!(frame.stats.faces * 2 == frame.stats.triangles);
-            let hits = frame
+            let hits = readback(&frame)
                 .depth
                 .iter()
                 .filter(|d| **d < config.max_distance)
                 .count();
             assert!(hits > 64 * 64 / 4, "only {hits} primary hits");
-            assert!(frame.depth.iter().all(|d| d.is_finite() && *d > 0.0));
+            assert!(readback(&frame).depth.iter().all(|d| d.is_finite() && *d > 0.0));
             let again = render_voxel_world(&config, &scene(), &camera(), (64, 64))
                 .expect("second render on supported hardware");
-            assert_eq!(frame.rgba, again.rgba, "trace not deterministic");
-            assert_eq!(frame.depth, again.depth, "depth not deterministic");
+            assert_eq!(readback(&frame).rgba, readback(&again).rgba, "trace not deterministic");
+            assert_eq!(readback(&frame).depth, readback(&again).depth, "depth not deterministic");
         }
         Err(HwRtError::Unsupported(msg)) => {
             // Expected only on non-RT adapters (llvmpipe traces
@@ -223,7 +332,7 @@ fn textured_scene_with_fine_model_traces_or_fails_gracefully() {
         Ok(frame) => {
             let px = |x: usize, y: usize| -> [u8; 4] {
                 let i = (y * 64 + x) * 4;
-                frame.rgba[i..i + 4].try_into().unwrap()
+                readback(&frame).rgba[i..i + 4].try_into().unwrap()
             };
             // Center: the fine block's yellow top/side.
             let center = px(32, 32);
@@ -234,7 +343,7 @@ fn textured_scene_with_fine_model_traces_or_fails_gracefully() {
             // Somewhere in frame: red textured floor (flat gray
             // would have r == g == b; magenta fine-flat would
             // have b high).
-            let red_floor = frame
+            let red_floor = readback(&frame)
                 .rgba
                 .as_chunks::<4>()
                 .0
@@ -261,19 +370,19 @@ fn persistent_renderer_reuses_scene_across_frames_and_resize() {
             let again = renderer
                 .render(&config, &camera(), (64, 64))
                 .expect("second frame");
-            assert_eq!(first.rgba, again.rgba, "reuse frame not deterministic");
-            assert_eq!(first.depth, again.depth);
+            assert_eq!(readback(&first).rgba, readback(&again).rgba, "reuse frame not deterministic");
+            assert_eq!(readback(&first).depth, readback(&again).depth);
             // Resize recreates only the output buffers.
             let resized = renderer
                 .render(&config, &camera(), (32, 48))
                 .expect("resized frame");
-            assert_eq!(resized.rgba.len(), 32 * 48 * 4);
-            assert_eq!(resized.depth.len(), 32 * 48);
+            assert_eq!(readback(&resized).rgba.len(), 32 * 48 * 4);
+            assert_eq!(readback(&resized).depth.len(), 32 * 48);
             // Back to the original size still traces the scene.
             let back = renderer
                 .render(&config, &camera(), (64, 64))
                 .expect("frame after resize");
-            assert_eq!(first.rgba, back.rgba);
+            assert_eq!(readback(&first).rgba, readback(&back).rgba);
         }
         Err(HwRtError::Unsupported(msg)) => {
             skip_unsupported(&msg);
@@ -327,7 +436,7 @@ fn gpu_mips_average_distant_checkerboard() {
     match hwrt::render_voxel_scene(&config, &coarse, None, Some(&spec), 3.0, &cam, (64, 64)) {
         Ok(frame) => {
             let i = (32 * 64 + 32) * 4;
-            let center = &frame.rgba[i..i + 4];
+            let center = &readback(&frame).rgba[i..i + 4];
             assert!(
                 center[0] > 70 && center[0] < 200,
                 "center pixel should be mip-averaged gray, got {center:?}"
@@ -341,25 +450,166 @@ fn gpu_mips_average_distant_checkerboard() {
 }
 
 #[test]
-fn async_ring_returns_previous_frame_camera() {
+fn render_returns_current_frame_camera() {
+    // Step 3: the async ring is gone — first and second
+    // frames after a camera move both return the current
+    // camera (the old ring lagged one frame).
     let config = HwRtConfig::default();
     match renderer_for(&scene()) {
         Ok(mut renderer) => {
             let cam_a = camera();
             let mut cam_b = camera();
             cam_b.eye = [7.0, -7.0, 7.0];
-            let first = renderer.render(&config, &cam_a, (64, 64)).expect("prime");
+            let first = renderer.render(&config, &cam_a, (64, 64)).expect("first");
             assert_eq!(first.camera, cam_a);
-            // Submitting B returns the primed duplicate of A.
-            let second = renderer.render(&config, &cam_b, (64, 64)).expect("ring");
-            assert_eq!(second.camera, cam_a, "ring should lag one frame");
-            assert_eq!(second.rgba, first.rgba);
-            // Next call collects B.
-            let third = renderer
-                .render(&config, &cam_b, (64, 64))
-                .expect("catch up");
+            assert!(first.reset, "first frame resets history");
+            let second = renderer.render(&config, &cam_b, (64, 64)).expect("moved");
+            assert_eq!(second.camera, cam_b, "current camera, no ring lag");
+            assert_ne!(
+                readback(&second).rgba,
+                readback(&first).rgba,
+                "moved camera, same image?"
+            );
+            let third = renderer.render(&config, &cam_b, (64, 64)).expect("steady");
             assert_eq!(third.camera, cam_b);
-            assert_ne!(third.rgba, first.rgba, "moved camera, same image?");
+            assert!(!third.reset, "steady-state frame keeps history");
+        }
+        Err(HwRtError::Unsupported(msg)) => {
+            skip_unsupported(&msg);
+        }
+        Err(other) => panic!("renderer build failed unexpectedly: {other}"),
+    }
+}
+
+#[test]
+fn reset_semantics_resize_bg_flip_fsr_mode_and_sw_fallback() {
+    // Step 3 reset table: resize, background flip, FSR
+    // mode change and a software fallback frame each force
+    // reset on the next HW frame; steady frames do not.
+    let mut config = HwRtConfig::default();
+    match renderer_for(&scene()) {
+        Ok(mut renderer) => {
+            let cam = camera();
+            let f = renderer.render(&config, &cam, (64, 64)).expect("first");
+            assert!(f.reset);
+            let f = renderer.render(&config, &cam, (64, 64)).expect("steady");
+            assert!(!f.reset);
+            // Resize.
+            let f = renderer.render(&config, &cam, (32, 48)).expect("resized");
+            assert!(f.reset, "resize must reset");
+            let f = renderer.render(&config, &cam, (32, 48)).expect("steady 2");
+            assert!(!f.reset);
+            // Background flip.
+            config.background = lighting::BackgroundPolicy {
+                mode: lighting::BackgroundMode::ForceBlack,
+                player_tile: None,
+                player_outside: false,
+            };
+            let f = renderer.render(&config, &cam, (32, 48)).expect("bg flip");
+            assert!(f.reset, "background flip must reset");
+            let f = renderer.render(&config, &cam, (32, 48)).expect("steady 3");
+            assert!(!f.reset);
+            config.background = lighting::BackgroundPolicy::default();
+            let f = renderer.render(&config, &cam, (32, 48)).expect("bg flip back");
+            assert!(f.reset, "background flip back must reset");
+            // FSR mode change.
+            config.fsr_mode = FsrMode::Quality;
+            let f = renderer.render(&config, &cam, (32, 48)).expect("fsr on");
+            assert!(f.reset, "FSR mode change must reset");
+            assert!(f.motion.is_some() && f.reactive.is_some());
+            let f = renderer.render(&config, &cam, (32, 48)).expect("fsr steady");
+            assert!(!f.reset);
+            // Software fallback frame in between.
+            renderer.note_software_fallback();
+            let f = renderer.render(&config, &cam, (32, 48)).expect("after sw");
+            assert!(f.reset, "software fallback must reset next HW frame");
+            let f = renderer.render(&config, &cam, (32, 48)).expect("steady 4");
+            assert!(!f.reset);
+        }
+        Err(HwRtError::Unsupported(msg)) => {
+            skip_unsupported(&msg);
+        }
+        Err(other) => panic!("renderer build failed unexpectedly: {other}"),
+    }
+}
+
+#[test]
+fn odd_width_1283_traces_without_shearing() {
+    // Step 3: odd width (1283) — storage textures have no
+    // row-pitch shearing; left/right halves must differ
+    // (scene is not symmetric) and depth must be sane, with
+    // no validation error (error scope).
+    let config = HwRtConfig::default();
+    match renderer_for(&scene()) {
+        Ok(mut renderer) => {
+            let context = hw_context().expect("context");
+            let scope = context
+                .device()
+                .push_error_scope(hwrt::wgpu::ErrorFilter::Validation);
+            let frame = renderer
+                .render(&config, &camera(), (1283, 64))
+                .expect("odd width frame");
+            let error = pollster::block_on(scope.pop());
+            assert!(error.is_none(), "validation error at 1283 wide: {error:?}");
+            let cpu = readback(&frame);
+            assert_eq!(cpu.rgba.len(), 1283 * 64 * 4);
+            assert_eq!(cpu.depth.len(), 1283 * 64);
+            assert!(cpu.depth.iter().all(|d| d.is_finite() && *d > 0.0));
+            let hits = cpu
+                .depth
+                .iter()
+                .filter(|d| **d < config.max_distance)
+                .count();
+            assert!(hits > 1000, "only {hits} hits at odd width");
+            // No shearing: adjacent rows' hit masks are
+            // near-identical (a pitch bug shifts each row).
+            let row_hits = |y: usize| -> usize {
+                cpu.depth[y * 1283..(y + 1) * 1283]
+                    .iter()
+                    .filter(|d| **d < config.max_distance)
+                    .count()
+            };
+            for y in 1..64 {
+                let (a, b) = (row_hits(y - 1) as i32, row_hits(y) as i32);
+                assert!(
+                    (a - b).abs() < 200,
+                    "row {y} hit count {b} vs previous {a} — shearing?"
+                );
+            }
+        }
+        Err(HwRtError::Unsupported(msg)) => {
+            skip_unsupported(&msg);
+        }
+        Err(other) => panic!("renderer build failed unexpectedly: {other}"),
+    }
+}
+
+#[test]
+fn motion_toggle_off_on_no_stale_motion() {
+    // Step 3: MV off binds dummies and returns None; back
+    // on returns fresh textures with sane MVs (static
+    // camera, jitter seated => MV ~ 0, not stale garbage).
+    let mut config = HwRtConfig::default();
+    match renderer_for(&scene()) {
+        Ok(mut renderer) => {
+            let cam = camera();
+            config.temporal_jitter = Some([0.25, -0.25]);
+            let on = renderer.render(&config, &cam, (64, 64)).expect("mv on");
+            assert!(on.motion.is_some() && on.reactive.is_some());
+            config.temporal_jitter = None;
+            let off = renderer.render(&config, &cam, (64, 64)).expect("mv off");
+            assert!(off.motion.is_none() && off.reactive.is_none());
+            config.temporal_jitter = Some([0.25, -0.25]);
+            let _ = renderer.render(&config, &cam, (64, 64)).expect("mv on 1");
+            let on2 = renderer.render(&config, &cam, (64, 64)).expect("mv on 2");
+            let cpu = readback(&on2);
+            assert_eq!(cpu.motion_vectors.len(), 64 * 64);
+            let max_mv = cpu
+                .motion_vectors
+                .iter()
+                .map(|mv| mv[0].abs().max(mv[1].abs()))
+                .fold(0.0f32, f32::max);
+            assert!(max_mv < 0.01, "static MV after toggle not ~0: {max_mv}");
         }
         Err(HwRtError::Unsupported(msg)) => {
             skip_unsupported(&msg);
@@ -439,8 +689,8 @@ fn second_renderer_reuses_all_chunk_blas() {
             let frame2 = second.render(&config, &cam, (64, 64)).expect("second");
             assert_eq!(frame2.stats.chunks_built, 0, "unchanged scene rebuilt BLAS");
             assert_eq!(frame2.stats.chunks_reused, total);
-            assert_eq!(frame.rgba, frame2.rgba, "cached BLAS changed the image");
-            assert_eq!(frame.depth, frame2.depth);
+            assert_eq!(readback(&frame).rgba, readback(&frame2).rgba, "cached BLAS changed the image");
+            assert_eq!(readback(&frame).depth, readback(&frame2).depth);
         }
         Err(HwRtError::Unsupported(msg)) => {
             skip_unsupported(&msg);
@@ -459,24 +709,17 @@ fn fsr_motion_vectors_static_zero_and_pan_consistent() {
             let off = renderer
                 .render(&config, &camera(), (64, 64))
                 .expect("off frame");
-            assert!(off.motion_vectors.is_empty());
-            assert!(off.reactive_alpha.is_empty());
+            assert!(off.motion.is_none());
+            assert!(off.reactive.is_none());
             assert_eq!(off.jitter, [0.0, 0.0]);
             assert_eq!(off.fsr_mode, FsrMode::Off);
             assert!(off.reset, "first frame must reset FSR history");
 
             config.fsr_mode = FsrMode::Quality;
-            // Mode toggle: the returned frame is the ring's
-            // prime duplicate (reset — same temporal sample as
-            // the off frame, never a second history entry);
-            // the next collect is the first Quality frame,
-            // traced with no previous camera after the toggle
-            // (reset); the third has prev == curr camera and a
-            // valid history (no reset).
-            let dup = renderer
-                .render(&config, &camera(), (64, 64))
-                .expect("prime duplicate");
-            assert!(dup.reset, "ring prime duplicate must be marked reset");
+            // Mode toggle: the first Quality frame is traced
+            // with no previous camera after the toggle
+            // (reset); the next has prev == curr camera and a
+            // valid history (no reset). No ring duplicate.
             let first_quality = renderer
                 .render(&config, &camera(), (64, 64))
                 .expect("first quality");
@@ -489,14 +732,14 @@ fn fsr_motion_vectors_static_zero_and_pan_consistent() {
                 .render(&config, &camera(), (64, 64))
                 .expect("static");
             assert!(!static_frame.reset, "steady-state frame keeps history");
-            assert_eq!(static_frame.motion_vectors.len(), 64 * 64);
-            assert_eq!(static_frame.reactive_alpha.len(), 64 * 64);
+            assert_eq!(readback(&static_frame).motion_vectors.len(), 64 * 64);
+            assert_eq!(readback(&static_frame).reactive_alpha.len(), 64 * 64);
             assert_eq!(static_frame.fsr_mode, FsrMode::Quality);
             // Jitter-free MVs (slice 0): a static camera yields
             // MV ≈ 0 everywhere — hits and sky alike — NOT
             // MV ≈ jitter. The pre-fix shader fails this by up
             // to half a pixel.
-            let max_static = static_frame
+            let max_static = readback(&static_frame)
                 .motion_vectors
                 .iter()
                 .map(|mv| mv[0].abs().max(mv[1].abs()))
@@ -507,27 +750,26 @@ fn fsr_motion_vectors_static_zero_and_pan_consistent() {
                 static_frame.jitter
             );
             // Opaque scene: no transparent overlay anywhere.
-            let max_reactive = static_frame
+            let max_reactive = readback(&static_frame)
                 .reactive_alpha
                 .iter()
                 .fold(0.0f32, |a, b| a.max(*b));
             assert_eq!(max_reactive, 0.0, "opaque scene reactive alpha");
 
             // Pan the camera +x by one grid unit (eye and
-            // target together): the collected pan frame's MVs
+            // target together): the current frame's MVs
             // (prev = unpanned) form a consistent field.
             let mut panned = camera();
             panned.eye[0] += 1.0;
             panned.target[0] += 1.0;
-            let _ = renderer.render(&config, &panned, (64, 64)).expect("pan 1");
-            let pan_frame = renderer.render(&config, &panned, (64, 64)).expect("pan 2");
+            let pan_frame = renderer.render(&config, &panned, (64, 64)).expect("pan");
             assert_eq!(pan_frame.camera, panned);
             assert!(!pan_frame.reset, "pan keeps temporal history");
             // Median MV over hit pixels.
-            let mut hits: Vec<[f32; 2]> = pan_frame
+            let mut hits: Vec<[f32; 2]> = readback(&pan_frame)
                 .motion_vectors
                 .iter()
-                .zip(&pan_frame.depth)
+                .zip(&readback(&pan_frame).depth)
                 .filter(|(_, d)| **d < config.max_distance)
                 .map(|(mv, _)| *mv)
                 .collect();
@@ -563,10 +805,10 @@ fn fsr_motion_vectors_static_zero_and_pan_consistent() {
             // max_distance is negligible — sky MVs are
             // rotation-only in effect, far smaller than hit
             // MVs under a pure pan.
-            let mut sky: Vec<f32> = pan_frame
+            let mut sky: Vec<f32> = readback(&pan_frame)
                 .motion_vectors
                 .iter()
-                .zip(&pan_frame.depth)
+                .zip(&readback(&pan_frame).depth)
                 .filter(|(_, d)| **d >= config.max_distance)
                 .map(|(mv, _)| (mv[0] * mv[0] + mv[1] * mv[1]).sqrt())
                 .collect();
@@ -615,7 +857,7 @@ fn emitter_lights_floor_and_off_is_deterministic() {
         Err(other) => panic!("render failed: {other}"),
     };
     let again = render_voxel_world(&off, &scene(), &camera(), (64, 64)).expect("second render");
-    assert_eq!(frame_off.rgba, again.rgba, "emitter-off not deterministic");
+    assert_eq!(readback(&frame_off).rgba, readback(&again).rgba, "emitter-off not deterministic");
     // Headlight-style emitter above the floor, pointing down-east.
     let emitter = lighting::Emitter::new(
         [-2.0, 0.0, 2.0],
@@ -636,7 +878,7 @@ fn emitter_lights_floor_and_off_is_deterministic() {
     let mean_lum = |f: &hwrt::HwRtFrame| -> f64 {
         let mut sum = 0.0;
         let mut n = 0usize;
-        for (px, d) in f.rgba.chunks_exact(4).zip(f.depth.iter()) {
+        for (px, d) in readback(&f).rgba.chunks_exact(4).zip(readback(&f).depth.iter()) {
             if *d < 100.0 {
                 sum += 0.299 * px[0] as f64 + 0.587 * px[1] as f64 + 0.114 * px[2] as f64;
                 n += 1;
@@ -681,7 +923,7 @@ fn midnight_sky_is_near_black_vs_noon() {
     )
     .expect("midnight render");
     let mean = |f: &hwrt::HwRtFrame| -> f64 {
-        f.rgba
+        readback(&f).rgba
             .chunks_exact(4)
             .map(|px| 0.299 * px[0] as f64 + 0.587 * px[1] as f64 + 0.114 * px[2] as f64)
             .sum::<f64>()
@@ -716,7 +958,7 @@ fn cutout_hole_and_transparent_overlay() {
     };
     let center = |f: &hwrt::HwRtFrame| -> [u8; 4] {
         let i = (32 * 64 + 32) * 4;
-        f.rgba[i..i + 4].try_into().unwrap()
+        readback(&f).rgba[i..i + 4].try_into().unwrap()
     };
     let opaque =
         match render_voxel_world(&HwRtConfig::default(), &build(0, 1.0), &camera(), (64, 64)) {
@@ -755,7 +997,7 @@ fn cutout_hole_and_transparent_overlay() {
     // alpha is read back as the reactive-mask source — glass
     // centre ≈ its 0.5 alpha, opaque centre 0. FSR off (the
     // renders above) carries no reactive buffer at all.
-    assert!(glass.reactive_alpha.is_empty());
+    assert!(glass.reactive.is_none());
     let fsr_config = HwRtConfig {
         fsr_mode: FsrMode::Quality,
         ..Default::default()
@@ -767,16 +1009,16 @@ fn cutout_hole_and_transparent_overlay() {
         (64, 64),
     )
     .expect("glass FSR render");
-    assert_eq!(glass_fsr.reactive_alpha.len(), 64 * 64);
+    assert_eq!(readback(&glass_fsr).reactive_alpha.len(), 64 * 64);
     assert!(glass_fsr.reset, "one-shot renderer first frame resets");
-    let centre_alpha = glass_fsr.reactive_alpha[32 * 64 + 32];
+    let centre_alpha = readback(&glass_fsr).reactive_alpha[32 * 64 + 32];
     assert!(
         (centre_alpha - 0.5).abs() < 0.05,
         "glass centre reactive alpha should be ~0.5, got {centre_alpha}"
     );
     let opaque_fsr =
         render_voxel_world(&fsr_config, &build(0, 1.0), &camera(), (64, 64)).expect("opaque FSR");
-    assert_eq!(opaque_fsr.reactive_alpha[32 * 64 + 32], 0.0);
+    assert_eq!(readback(&opaque_fsr).reactive_alpha[32 * 64 + 32], 0.0);
 }
 
 /// Step 0.1 (readback-removal plan): a texture spec with
@@ -830,7 +1072,7 @@ fn dense_texture_spec_over_256_layers_traces_without_fallback() {
         (64, 64),
     ) {
         Ok(frame) => {
-            let red = frame
+            let red = readback(&frame)
                 .rgba
                 .as_chunks::<4>()
                 .0
