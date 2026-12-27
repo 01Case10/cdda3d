@@ -3739,6 +3739,7 @@ mod fence_composition_gate {
             props: Some(empty.clone()),
             environment: None,
             lighting: None,
+            fields: Vec::new(),
             emitters: Vec::new(),
             material_ids: Some(
                 [(1000u32, "t_grass".to_string()), (1001, "t_chainfence".to_string())]
@@ -3849,6 +3850,7 @@ mod tree_top_gate {
             props: None,
             environment: None,
             lighting: None,
+            fields: Vec::new(),
             emitters: Vec::new(),
             material_ids: Some(
                 [(1000u32, "t_grass".to_string())].into_iter().collect(),
@@ -4047,6 +4049,7 @@ mod terrain_fine_gate {
             props: Some(empty.clone()),
             environment: None,
             lighting: None,
+            fields: Vec::new(),
             emitters: Vec::new(),
             material_ids: Some(
                 names
@@ -4267,6 +4270,7 @@ mod panel_orientation_gate {
             props: None,
             environment: None,
             lighting: None,
+            fields: Vec::new(),
             emitters: Vec::new(),
             material_ids: Some(
                 names

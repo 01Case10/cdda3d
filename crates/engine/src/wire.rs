@@ -71,6 +71,7 @@ pub fn wire_entity_to_billboard(e: &proto::EntityT) -> FakeEntity {
         bob_phase: e.id as f32 * 0.7,
         last_hit_s: -100.0,
         lift: 0.0,
+        held_glow: None,
     }
 }
 
@@ -530,6 +531,80 @@ fn los_clear(
 /// frame in the windowed loop, and rebuilding wire columns per
 /// frame would be waste. Rebuild on state change instead —
 /// a session publishes a fresh `WireScene` per applied flush.
+/// One live field on one tile, derived from the snapshot's
+/// sparse `fields` lists with the def string id resolved
+/// (live fields, 2026-12-26): the frame's field-volume pass
+/// seats these through `fxwire::placed_wire_fields`. Only
+/// currently-visible tiles derive (the `seen_tiles` rule:
+/// BLANK/MEMORIZED tiles carry no field volume, exactly as
+/// they carry no entity); a snapshot with no seen data at
+/// all fails open, as entities do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WireField {
+    /// Game tile (x east, y south, z-level).
+    pub tile: [i32; 3],
+    /// Field def string id (`fd_fire`, `fd_smoke`, ...).
+    pub field_id: String,
+    pub intensity: u8,
+}
+
+/// Derive the snapshot's live fields: every sparse
+/// `FieldOnTile` entry on a visible tile, def id resolved
+/// through `defs`. Entries whose type id has no def, or
+/// intensity 0, are dropped. Order is block/entry order
+/// (the frame sorts back-to-front for compositing).
+pub fn wire_fields(defs: &proto::TileDefsT, snapshot: &proto::SnapshotT) -> Vec<WireField> {
+    let Some(blocks) = &snapshot.blocks else {
+        return Vec::new();
+    };
+    // Def ids are PER-KIND indices: field type 7 is the 7th
+    // field def, not def id 7 overall (an unfiltered map
+    // resolved fd_fire to a solar-panel terrain def in the
+    // first connect capture). Filter to Field kind.
+    let id_of: std::collections::HashMap<u32, &str> = defs
+        .defs
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .filter(|d| d.kind == proto::TileKind::Field)
+        .filter_map(|d| d.string_id.as_deref().map(|sid| (d.id, sid)))
+        .collect();
+    let seen = seen_tiles(snapshot);
+    let mut out = Vec::new();
+    for b in blocks {
+        let Some(fields) = &b.fields else { continue };
+        let o = b
+            .origin
+            .as_ref()
+            .map(|v| [v.x, v.y, v.z])
+            .unwrap_or([0, 0, 0]);
+        for f in fields {
+            if f.intensity == 0 {
+                continue;
+            }
+            let idx = f.tile_index as i32;
+            if !(0..144).contains(&idx) {
+                continue;
+            }
+            let tile = [o[0] + idx % 12, o[1] + idx / 12, o[2]];
+            if let Some(seen) = &seen {
+                if !seen.contains(&tile) {
+                    continue;
+                }
+            }
+            let Some(sid) = id_of.get(&f.type_) else {
+                continue;
+            };
+            out.push(WireField {
+                tile,
+                field_id: sid.to_string(),
+                intensity: f.intensity,
+            });
+        }
+    }
+    out
+}
+
 #[derive(Debug, Clone)]
 pub struct WireScene {
     pub map: Arc<ChunkMap>,
@@ -692,6 +767,11 @@ pub struct WireScene {
     /// through the light grid alone — the presence fact has
     /// to travel with the scene.
     pub outside_present: bool,
+    /// Live fields derived from the snapshot (see
+    /// [`WireField`]); empty when no visible tile carries
+    /// one. Derived in [`WireScene::from_wire`] (needs the
+    /// def table); `from_map` scenes carry none.
+    pub fields: Vec<WireField>,
     /// Declared local light emitters from the snapshot
     /// (Addendum 11 live wiring), converted to the lighting
     /// crate's game space (east/north/up — wire y is south,
@@ -766,6 +846,7 @@ impl WireScene {
         }
         scene.tree_roof_ids = tree_roof_ids_for(defs);
         scene.vehicles = vehicle_scene_for_wire(defs, snapshot);
+        scene.fields = wire_fields(defs, snapshot);
         // Seated-player lift (Lane V, Joey's call 2026-11-30):
         // while the player entity's tile is one of a vehicle's
         // part tiles — boarded, by the same test the roof rule
@@ -830,7 +911,32 @@ impl WireScene {
                     .unwrap_or(0)
             })
             .unwrap_or(0);
-        let entities = billboard_entities(snapshot);
+        let mut entities = billboard_entities(snapshot);
+        // Held-item lens glow (2026-12-26): an entity whose
+        // wielded overlay depicts a lit item — a kind-2
+        // (held/worn) emitter declared at its tile — carries
+        // the emitter colour for the compositor's lens
+        // recolour. Seated here so every consumer of
+        // `entities` (live sync, captures) agrees; the
+        // frame's live-emitters toggle strips it at draw
+        // time when off. A carried-but-not-wielded light
+        // emits spill with no depiction, as before.
+        {
+            let emitters = emitters_from_snapshot(snapshot);
+            for e in &mut entities {
+                if !e.overlays.iter().any(|o| o.contains("_wielded_")) {
+                    continue;
+                }
+                if let Some(em) = emitters.iter().find(|em| {
+                    em.kind == 2
+                        && em.position[0].floor() as i32 == e.pos[0]
+                        && (-em.position[1]).floor() as i32 == e.pos[1]
+                        && em.position[2].floor() as i32 == e.pos[2]
+                }) {
+                    e.held_glow = Some(em.color_rgb);
+                }
+            }
+        }
         let outside_present = snapshot
             .blocks
             .as_ref()
@@ -855,6 +961,7 @@ impl WireScene {
             stairs: None,
             vehicles: None,
             outside_present,
+            fields: Vec::new(),
             emitters: emitters_from_snapshot(snapshot),
         }
     }
@@ -2374,5 +2481,66 @@ mod tests {
         super::apply_delta_to_snapshot(&mut snap, &delta);
         assert_eq!(snap.emitters, Some(vec![]));
         assert!(super::emitters_from_snapshot(&snap).is_empty());
+    }
+
+    /// Live fields (2026-12-26): snapshot field entries derive
+    /// to wire fields with def string ids, unseen (BLANK)
+    /// tiles excluded, and a delta that clears a tile's fields
+    /// removes the derived field on rebuild.
+    #[test]
+    fn wire_fields_derive_visible_only_and_delta_removes() {
+        fn def(id: u32, sid: &str, kind: proto::TileKind) -> proto::TileDefT {
+            let mut d = proto::TileDefT::default();
+            d.id = id;
+            d.string_id = Some(sid.to_string());
+            d.kind = kind;
+            d
+        }
+        let mut defs = proto::TileDefsT::default();
+        defs.defs = Some(vec![
+            def(1, "t_floor", proto::TileKind::Terrain),
+            def(7, "fd_fire", proto::TileKind::Field),
+            def(8, "fd_smoke", proto::TileKind::Field),
+            // Per-kind id collision: terrain id 7 must not
+            // shadow field id 7.
+            def(7, "ap_ground_solar_panel_v2", proto::TileKind::Terrain),
+        ]);
+        let mut block = proto::SubmapBlockT::default();
+        block.origin = Some(proto::Vec3iT { x: 12, y: 0, z: 0 });
+        block.terrain = Some(vec![1; 144]);
+        let field = |tile_index: u16, type_: u32, intensity: u8| {
+            let mut f = proto::FieldOnTileT::default();
+            f.tile_index = tile_index;
+            f.type_ = type_;
+            f.intensity = intensity;
+            f
+        };
+        // Tile (17,5) idx 65: fire int3 + smoke; tile (20,5)
+        // idx 68: fire int1 but BLANK/unseen.
+        block.fields = Some(vec![field(65, 7, 3), field(65, 8, 2), field(68, 7, 1)]);
+        let mut seen = vec![255u8; 144];
+        seen[68] = 0;
+        block.seen = Some(seen);
+        let mut lit = vec![proto::LitLevel::LIT; 144];
+        lit[68] = proto::LitLevel::BLANK;
+        block.lit = Some(lit);
+        let mut snap = proto::SnapshotT::default();
+        snap.blocks = Some(vec![block]);
+        let fields = super::wire_fields(&defs, &snap);
+        assert_eq!(
+            fields,
+            vec![
+                super::WireField { tile: [17, 5, 0], field_id: "fd_fire".into(), intensity: 3 },
+                super::WireField { tile: [17, 5, 0], field_id: "fd_smoke".into(), intensity: 2 },
+            ]
+        );
+        // Delta clears the tile's fields: derivation empties.
+        let mut tc = proto::TileChangeT::default();
+        tc.pos = Some(proto::Vec3iT { x: 17, y: 5, z: 0 });
+        tc.fields = Some(vec![]);
+        let mut delta = proto::DeltaT::default();
+        delta.tile_changes = Some(vec![tc]);
+        super::apply_delta_to_snapshot(&mut snap, &delta);
+        assert!(super::wire_fields(&defs, &snap).is_empty());
     }
 }

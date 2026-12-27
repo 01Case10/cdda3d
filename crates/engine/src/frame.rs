@@ -1586,12 +1586,30 @@ pub(crate) fn fx_defs(
     if let Some(defs) = &args.effects_defs {
         return Ok(Some(defs.clone()));
     }
-    match &args.effects {
-        Some(path) => Ok(Some(
+    if let Some(path) = &args.effects {
+        return Ok(Some(
             crate::fxwire::load_defs(path).map_err(CaptureError::Device)?,
-        )),
-        None => Ok(None),
+        ));
     }
+    // Live wire world (2026-12-26): the launchers seat the
+    // texture pack but never `--effects`, so live fields had
+    // no defs and fire rendered spill-only. A wire frame with
+    // a textures dir loads the pack's own `effects.json` —
+    // the same file the explicit flag names. Fixture frames
+    // are untouched (no wire = no auto-load, goldens keep
+    // their exact seating), and a pack without the file
+    // stays defs-less rather than erroring.
+    if args.wire.is_some() {
+        if let Some(dir) = &args.textures {
+            let path = dir.join("effects.json");
+            if path.exists() {
+                return Ok(Some(
+                    crate::fxwire::load_defs(&path).map_err(CaptureError::Device)?,
+                ));
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// The frame's orbit camera (shared framing for both renderers —
@@ -2863,10 +2881,34 @@ fn composite_world_overlays(
         let mut fields_ran = false;
         if let Some(defs) = defs {
             if args.fx_fields {
-                let fields =
-                    crate::fxwire::fake_house_fields(defs).map_err(CaptureError::Device)?;
-                instances.extend(crate::fxwire::sorted_instances(&fields, camera.eye()));
-                fields_ran = true;
+                if let Some(wire) = &args.wire {
+                    // Live fields (2026-12-26): the snapshot's
+                    // own field entries as volumes — fire is
+                    // visibly fire, smoke/gas/liquid seat
+                    // through the same general path. Unresolved
+                    // ids log once per frame set, never invent.
+                    let (fields, missing) =
+                        crate::fxwire::placed_wire_fields(&wire.fields, defs);
+                    if !missing.is_empty() {
+                        static LOGGED: std::sync::atomic::AtomicBool =
+                            std::sync::atomic::AtomicBool::new(false);
+                        if !LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                            eprintln!(
+                                "[fx] no effect def for live fields {missing:?}; volumes skipped"
+                            );
+                        }
+                    }
+                    if !fields.is_empty() {
+                        instances
+                            .extend(crate::fxwire::sorted_instances(&fields, camera.eye()));
+                        fields_ran = true;
+                    }
+                } else {
+                    let fields =
+                        crate::fxwire::fake_house_fields(defs).map_err(CaptureError::Device)?;
+                    instances.extend(crate::fxwire::sorted_instances(&fields, camera.eye()));
+                    fields_ran = true;
+                }
             }
         }
         if let Some(ts) = &args.transients {
@@ -2982,6 +3024,7 @@ fn composite_world_overlays(
             atlas_cache,
             taa_jitter,
             reactive,
+            args.live_emitters_enabled,
         )?;
         stats.passes.push(FramePass::Billboards);
     }
@@ -3080,7 +3123,11 @@ fn composite_post_ui(
 
     // -- Post (HD-2D stack; the final world pass) ----------------
     if let Some(_defs) = defs {
-        if args.fx_post {
+        // Post runs only when effects were seated explicitly
+        // (`--effects` / test defs): the live auto-load above
+        // exists for field volumes, and silently grading the
+        // live world would change its look unasked.
+        if args.fx_post && (args.effects.is_some() || args.effects_defs.is_some()) {
             let depth_view = depth_view.expect("post requires world depth");
             let out_tex = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("frame-post-out"),
@@ -3392,6 +3439,7 @@ fn draw_billboards(
     atlas_cache: Option<&mut billboard::render::AtlasTextureCache>,
     jitter: Option<[f32; 2]>,
     reactive: Option<&wgpu::TextureView>,
+    held_glow_enabled: bool,
 ) -> Result<usize, CaptureError> {
     // Instance generation (sorting, bob, shadows) reads the eye
     // through billboard's camera type; the projection the pass
@@ -3407,7 +3455,16 @@ fn draw_billboards(
     // frustum filter is its own predicate, separate from the
     // seen / 60-tile filter in wire::billboard_entities that built
     // scene.entities — both run, neither replaces the other.
-    let visible = filter_billboard_entities(scene, frustum, camera.eye());
+    let mut visible = filter_billboard_entities(scene, frustum, camera.eye());
+    // Held-item lens glow follows the live-emitters toggle:
+    // off = the item depicts dark, exactly as the spill
+    // transport stops. Stripped on the cloned visible set,
+    // never on the seated scene.
+    if !held_glow_enabled {
+        for e in &mut visible {
+            e.held_glow = None;
+        }
+    }
     let mut built = match pack {
         Some(pack) => billboard::scene::build_frame_cached(
             pack,

@@ -57,7 +57,7 @@ fn build_frame_with_cache(
     let mut composites = Vec::new();
     let mut per_entity = Vec::new();
     for e in entities {
-        let (comp, _missing) = cache.get_or_compose(atlas, &e.sprite_id, &e.overlays, e.facing);
+        let (comp, _missing) = cache.get_or_compose_with_glow(atlas, &e.sprite_id, &e.overlays, e.facing, e.held_glow);
         per_entity.push(comp.clone());
     }
     for c in &per_entity {
@@ -124,6 +124,13 @@ pub fn build_frame_cached(
         .map(|e| Signature {
             sprite_ids: game_draw_order(&e.sprite_id, &e.overlays),
             facing: e.facing,
+            glow: e.held_glow.map(|g| {
+                [
+                    (g[0].clamp(0.0, 1.0) * 255.0).round() as u8,
+                    (g[1].clamp(0.0, 1.0) * 255.0).round() as u8,
+                    (g[2].clamp(0.0, 1.0) * 255.0).round() as u8,
+                ]
+            }),
         })
         .collect();
     if let Some((packed, rects, cached_sigs)) = &pack.packed {
@@ -137,7 +144,13 @@ pub fn build_frame_cached(
             for (e, rect) in entities.iter().zip(rects.iter()) {
                 let (comp, _missing) =
                     pack.cache
-                        .get_or_compose(atlas, &e.sprite_id, &e.overlays, e.facing);
+                        .get_or_compose_with_glow(
+                            atlas,
+                            &e.sprite_id,
+                            &e.overlays,
+                            e.facing,
+                            e.held_glow,
+                        );
                 instances.push(entity_instance(e, &comp, *rect, eye, time_s, TILE_PIXEL_SIZE));
                 if let Some(s) = shadow_for(e, &comp, TILE_PIXEL_SIZE) {
                     shadows.push(s);

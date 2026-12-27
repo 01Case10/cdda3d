@@ -161,6 +161,21 @@ impl SpriteAtlas {
                 }
             }
         }
+        // Active-form fallback (live emitters, 2026-12-26):
+        // transform-pair items (`flashlight_on`) may carry no
+        // overlay entry and no `looks_like` in the game data,
+        // while the base form's overlay exists
+        // (`overlay_wielded_flashlight`). Strip the `_on`
+        // suffix from every candidate form, last in order.
+        let forms: Vec<String> = std::iter::once(id.to_string())
+            .chain(genderless.iter().cloned())
+            .chain(candidates.iter().cloned())
+            .collect();
+        for form in forms {
+            if let Some(base) = form.strip_suffix("_on") {
+                candidates.push(base.to_string());
+            }
+        }
         for cand in &candidates {
             if let Some(found) = self.resolve_exact(cand) {
                 // The returned name borrows the atlas (uv key or
@@ -504,5 +519,34 @@ mod tests {
         );
         // Nothing anywhere: still missing, never invented.
         assert_eq!(atlas.resolve("overlay_male_worn_nope"), None);
+    }
+
+    /// Live-emitters regression (2026-12-26): an active-form
+    /// item (`flashlight_on`, `heavy_flashlight_on`) has no
+    /// overlay entry of its own in UltiCa and no `looks_like`
+    /// in the game data, so the wielded layer dropped whole
+    /// and the player held nothing. The pack carries the
+    /// base form's overlay (`overlay_wielded_flashlight`);
+    /// resolution falls back to it by stripping the active
+    /// `_on` suffix — the transform-pair convention — after
+    /// the gender/variant candidates.
+    #[test]
+    fn resolve_overlay_active_form_falls_back_to_base() {
+        let atlas = atlas_with(&[("overlay_wielded_flashlight", "flashlight_wielded")]);
+        assert_eq!(
+            atlas.resolve("overlay_male_wielded_flashlight_on"),
+            Some("flashlight_wielded")
+        );
+        assert_eq!(
+            atlas.resolve("overlay_female_wielded_flashlight_on"),
+            Some("flashlight_wielded")
+        );
+        // The off form still resolves to itself, and an active
+        // form with no base overlay anywhere stays missing.
+        assert_eq!(
+            atlas.resolve("overlay_male_wielded_flashlight"),
+            Some("flashlight_wielded")
+        );
+        assert_eq!(atlas.resolve("overlay_male_wielded_nope_on"), None);
     }
 }
