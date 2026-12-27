@@ -18,6 +18,8 @@ namespace ipc {
 
 struct Vec3i;
 
+struct Vec3f;
+
 struct Hello;
 struct HelloBuilder;
 struct HelloT;
@@ -67,6 +69,10 @@ struct VehicleT;
 struct EnvironmentUpdate;
 struct EnvironmentUpdateBuilder;
 struct EnvironmentUpdateT;
+
+struct LightEmitter;
+struct LightEmitterBuilder;
+struct LightEmitterT;
 
 struct Snapshot;
 struct SnapshotBuilder;
@@ -1318,6 +1324,38 @@ FLATBUFFERS_MANUALLY_ALIGNED_STRUCT(4) Vec3i FLATBUFFERS_FINAL_CLASS {
   }
 };
 FLATBUFFERS_STRUCT_END(Vec3i, 12);
+
+/// Float position/direction in game tile space: x east, y SOUTH
+/// (tile-row direction, like every Vec3i on this wire), z up.
+/// The engine converts y to its north-positive emitter space.
+FLATBUFFERS_MANUALLY_ALIGNED_STRUCT(4) Vec3f FLATBUFFERS_FINAL_CLASS {
+ private:
+  float x_;
+  float y_;
+  float z_;
+
+ public:
+  Vec3f()
+      : x_(0),
+        y_(0),
+        z_(0) {
+  }
+  Vec3f(float _x, float _y, float _z)
+      : x_(::flatbuffers::EndianScalar(_x)),
+        y_(::flatbuffers::EndianScalar(_y)),
+        z_(::flatbuffers::EndianScalar(_z)) {
+  }
+  float x() const {
+    return ::flatbuffers::EndianScalar(x_);
+  }
+  float y() const {
+    return ::flatbuffers::EndianScalar(y_);
+  }
+  float z() const {
+    return ::flatbuffers::EndianScalar(z_);
+  }
+};
+FLATBUFFERS_STRUCT_END(Vec3f, 12);
 
 /// The field the game itself would draw for a tile (cheap path), with its
 /// intensity. field_type = 0 means "no displayed field".
@@ -2626,7 +2664,13 @@ struct Entity FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   cdda::ipc::Facing facing() const {
     return static_cast<cdda::ipc::Facing>(GetField<uint8_t>(VT_FACING, 0));
   }
-  /// Overlay ids in the game's own order (get_overlay_ids). Do NOT re-sort.
+  /// Overlay TILESET ENTRY ids in the game's own order:
+  /// get_overlay_ids() pairs resolved as
+  /// cata_tiles::find_overlay_looks_like constructs them
+  /// (overlay_male_worn_<item>, _var_<variant> appended when
+  /// present). Do NOT re-sort. Raw pair ids (worn_<item>) and
+  /// bare variant strings are NOT valid here: no tileset entry
+  /// carries them (2026-12-24 lab capture).
   const ::flatbuffers::Vector<::flatbuffers::Offset<::flatbuffers::String>> *overlays() const {
     return GetPointer<const ::flatbuffers::Vector<::flatbuffers::Offset<::flatbuffers::String>> *>(VT_OVERLAYS);
   }
@@ -3374,6 +3418,157 @@ inline ::flatbuffers::Offset<EnvironmentUpdate> CreateEnvironmentUpdateDirect(
 
 ::flatbuffers::Offset<EnvironmentUpdate> CreateEnvironmentUpdate(::flatbuffers::FlatBufferBuilder &_fbb, const EnvironmentUpdateT *_o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
 
+struct LightEmitterT : public ::flatbuffers::NativeTable {
+  typedef LightEmitter TableType;
+  std::unique_ptr<cdda::ipc::Vec3f> pos{};
+  std::unique_ptr<cdda::ipc::Vec3f> dir{};
+  float half_angle_deg = 0.0f;
+  float range = 0.0f;
+  float intensity = 0.0f;
+  float color_r = 0.0f;
+  float color_g = 0.0f;
+  float color_b = 0.0f;
+  uint8_t kind = 0;
+  LightEmitterT() = default;
+  LightEmitterT(const LightEmitterT &o);
+  LightEmitterT(LightEmitterT&&) FLATBUFFERS_NOEXCEPT = default;
+  LightEmitterT &operator=(LightEmitterT o) FLATBUFFERS_NOEXCEPT;
+};
+
+/// One declared local light emitter (Addendum 11 live wiring,
+/// Joey option C 2026-12-26): the game side declares what is
+/// lit; the renderer transports it (cone + falloff, RT shadow
+/// ray), capped by the tile lit factor (lid option A ratified
+/// 2026-11-23). `kind`: 0 point (def/scene/field), 1 vehicle
+/// headlight, 2 flashlight/held, 3 fire field. Positions/directions in game
+/// tile space (Vec3f: y south); range in tiles.
+struct LightEmitter FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
+  typedef LightEmitterT NativeTableType;
+  typedef LightEmitterBuilder Builder;
+  enum FlatBuffersVTableOffset FLATBUFFERS_VTABLE_UNDERLYING_TYPE {
+    VT_POS = 4,
+    VT_DIR = 6,
+    VT_HALF_ANGLE_DEG = 8,
+    VT_RANGE = 10,
+    VT_INTENSITY = 12,
+    VT_COLOR_R = 14,
+    VT_COLOR_G = 16,
+    VT_COLOR_B = 18,
+    VT_KIND = 20
+  };
+  const cdda::ipc::Vec3f *pos() const {
+    return GetStruct<const cdda::ipc::Vec3f *>(VT_POS);
+  }
+  const cdda::ipc::Vec3f *dir() const {
+    return GetStruct<const cdda::ipc::Vec3f *>(VT_DIR);
+  }
+  float half_angle_deg() const {
+    return GetField<float>(VT_HALF_ANGLE_DEG, 0.0f);
+  }
+  float range() const {
+    return GetField<float>(VT_RANGE, 0.0f);
+  }
+  float intensity() const {
+    return GetField<float>(VT_INTENSITY, 0.0f);
+  }
+  float color_r() const {
+    return GetField<float>(VT_COLOR_R, 0.0f);
+  }
+  float color_g() const {
+    return GetField<float>(VT_COLOR_G, 0.0f);
+  }
+  float color_b() const {
+    return GetField<float>(VT_COLOR_B, 0.0f);
+  }
+  uint8_t kind() const {
+    return GetField<uint8_t>(VT_KIND, 0);
+  }
+  bool Verify(::flatbuffers::Verifier &verifier) const {
+    return VerifyTableStart(verifier) &&
+           VerifyField<cdda::ipc::Vec3f>(verifier, VT_POS, 4) &&
+           VerifyField<cdda::ipc::Vec3f>(verifier, VT_DIR, 4) &&
+           VerifyField<float>(verifier, VT_HALF_ANGLE_DEG, 4) &&
+           VerifyField<float>(verifier, VT_RANGE, 4) &&
+           VerifyField<float>(verifier, VT_INTENSITY, 4) &&
+           VerifyField<float>(verifier, VT_COLOR_R, 4) &&
+           VerifyField<float>(verifier, VT_COLOR_G, 4) &&
+           VerifyField<float>(verifier, VT_COLOR_B, 4) &&
+           VerifyField<uint8_t>(verifier, VT_KIND, 1) &&
+           verifier.EndTable();
+  }
+  LightEmitterT *UnPack(const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
+  void UnPackTo(LightEmitterT *_o, const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
+  static ::flatbuffers::Offset<LightEmitter> Pack(::flatbuffers::FlatBufferBuilder &_fbb, const LightEmitterT* _o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
+};
+
+struct LightEmitterBuilder {
+  typedef LightEmitter Table;
+  ::flatbuffers::FlatBufferBuilder &fbb_;
+  ::flatbuffers::uoffset_t start_;
+  void add_pos(const cdda::ipc::Vec3f *pos) {
+    fbb_.AddStruct(LightEmitter::VT_POS, pos);
+  }
+  void add_dir(const cdda::ipc::Vec3f *dir) {
+    fbb_.AddStruct(LightEmitter::VT_DIR, dir);
+  }
+  void add_half_angle_deg(float half_angle_deg) {
+    fbb_.AddElement<float>(LightEmitter::VT_HALF_ANGLE_DEG, half_angle_deg, 0.0f);
+  }
+  void add_range(float range) {
+    fbb_.AddElement<float>(LightEmitter::VT_RANGE, range, 0.0f);
+  }
+  void add_intensity(float intensity) {
+    fbb_.AddElement<float>(LightEmitter::VT_INTENSITY, intensity, 0.0f);
+  }
+  void add_color_r(float color_r) {
+    fbb_.AddElement<float>(LightEmitter::VT_COLOR_R, color_r, 0.0f);
+  }
+  void add_color_g(float color_g) {
+    fbb_.AddElement<float>(LightEmitter::VT_COLOR_G, color_g, 0.0f);
+  }
+  void add_color_b(float color_b) {
+    fbb_.AddElement<float>(LightEmitter::VT_COLOR_B, color_b, 0.0f);
+  }
+  void add_kind(uint8_t kind) {
+    fbb_.AddElement<uint8_t>(LightEmitter::VT_KIND, kind, 0);
+  }
+  explicit LightEmitterBuilder(::flatbuffers::FlatBufferBuilder &_fbb)
+        : fbb_(_fbb) {
+    start_ = fbb_.StartTable();
+  }
+  ::flatbuffers::Offset<LightEmitter> Finish() {
+    const auto end = fbb_.EndTable(start_);
+    auto o = ::flatbuffers::Offset<LightEmitter>(end);
+    return o;
+  }
+};
+
+inline ::flatbuffers::Offset<LightEmitter> CreateLightEmitter(
+    ::flatbuffers::FlatBufferBuilder &_fbb,
+    const cdda::ipc::Vec3f *pos = nullptr,
+    const cdda::ipc::Vec3f *dir = nullptr,
+    float half_angle_deg = 0.0f,
+    float range = 0.0f,
+    float intensity = 0.0f,
+    float color_r = 0.0f,
+    float color_g = 0.0f,
+    float color_b = 0.0f,
+    uint8_t kind = 0) {
+  LightEmitterBuilder builder_(_fbb);
+  builder_.add_color_b(color_b);
+  builder_.add_color_g(color_g);
+  builder_.add_color_r(color_r);
+  builder_.add_intensity(intensity);
+  builder_.add_range(range);
+  builder_.add_half_angle_deg(half_angle_deg);
+  builder_.add_dir(dir);
+  builder_.add_pos(pos);
+  builder_.add_kind(kind);
+  return builder_.Finish();
+}
+
+::flatbuffers::Offset<LightEmitter> CreateLightEmitter(::flatbuffers::FlatBufferBuilder &_fbb, const LightEmitterT *_o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
+
 struct SnapshotT : public ::flatbuffers::NativeTable {
   typedef Snapshot TableType;
   std::unique_ptr<cdda::ipc::Vec3i> view_origin{};
@@ -3385,6 +3580,7 @@ struct SnapshotT : public ::flatbuffers::NativeTable {
   uint64_t seq = 0;
   uint64_t epoch = 0;
   std::unique_ptr<cdda::ipc::EnvironmentUpdateT> environment{};
+  std::vector<std::unique_ptr<cdda::ipc::LightEmitterT>> emitters{};
   SnapshotT() = default;
   SnapshotT(const SnapshotT &o);
   SnapshotT(SnapshotT&&) FLATBUFFERS_NOEXCEPT = default;
@@ -3403,7 +3599,8 @@ struct Snapshot FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
     VT_VEHICLES = 14,
     VT_SEQ = 16,
     VT_EPOCH = 18,
-    VT_ENVIRONMENT = 20
+    VT_ENVIRONMENT = 20,
+    VT_EMITTERS = 22
   };
   const cdda::ipc::Vec3i *view_origin() const {
     return GetStruct<const cdda::ipc::Vec3i *>(VT_VIEW_ORIGIN);
@@ -3437,6 +3634,12 @@ struct Snapshot FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   const cdda::ipc::EnvironmentUpdate *environment() const {
     return GetPointer<const cdda::ipc::EnvironmentUpdate *>(VT_ENVIRONMENT);
   }
+  /// Declared local light emitters, full set (Addendum 11 live
+  /// wiring). Appended last: additive/non-breaking; absent =
+  /// no emitters, rendering byte-identical to pre-emitter.
+  const ::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::LightEmitter>> *emitters() const {
+    return GetPointer<const ::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::LightEmitter>> *>(VT_EMITTERS);
+  }
   bool Verify(::flatbuffers::Verifier &verifier) const {
     return VerifyTableStart(verifier) &&
            VerifyField<cdda::ipc::Vec3i>(verifier, VT_VIEW_ORIGIN, 4) &&
@@ -3457,6 +3660,9 @@ struct Snapshot FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
            VerifyField<uint64_t>(verifier, VT_EPOCH, 8) &&
            VerifyOffset(verifier, VT_ENVIRONMENT) &&
            verifier.VerifyTable(environment()) &&
+           VerifyOffset(verifier, VT_EMITTERS) &&
+           verifier.VerifyVector(emitters()) &&
+           verifier.VerifyVectorOfTables(emitters()) &&
            verifier.EndTable();
   }
   SnapshotT *UnPack(const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
@@ -3495,6 +3701,9 @@ struct SnapshotBuilder {
   void add_environment(::flatbuffers::Offset<cdda::ipc::EnvironmentUpdate> environment) {
     fbb_.AddOffset(Snapshot::VT_ENVIRONMENT, environment);
   }
+  void add_emitters(::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::LightEmitter>>> emitters) {
+    fbb_.AddOffset(Snapshot::VT_EMITTERS, emitters);
+  }
   explicit SnapshotBuilder(::flatbuffers::FlatBufferBuilder &_fbb)
         : fbb_(_fbb) {
     start_ = fbb_.StartTable();
@@ -3516,10 +3725,12 @@ inline ::flatbuffers::Offset<Snapshot> CreateSnapshot(
     ::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::Vehicle>>> vehicles = 0,
     uint64_t seq = 0,
     uint64_t epoch = 0,
-    ::flatbuffers::Offset<cdda::ipc::EnvironmentUpdate> environment = 0) {
+    ::flatbuffers::Offset<cdda::ipc::EnvironmentUpdate> environment = 0,
+    ::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::LightEmitter>>> emitters = 0) {
   SnapshotBuilder builder_(_fbb);
   builder_.add_epoch(epoch);
   builder_.add_seq(seq);
+  builder_.add_emitters(emitters);
   builder_.add_environment(environment);
   builder_.add_vehicles(vehicles);
   builder_.add_entities(entities);
@@ -3540,11 +3751,13 @@ inline ::flatbuffers::Offset<Snapshot> CreateSnapshotDirect(
     const std::vector<::flatbuffers::Offset<cdda::ipc::Vehicle>> *vehicles = nullptr,
     uint64_t seq = 0,
     uint64_t epoch = 0,
-    ::flatbuffers::Offset<cdda::ipc::EnvironmentUpdate> environment = 0) {
+    ::flatbuffers::Offset<cdda::ipc::EnvironmentUpdate> environment = 0,
+    const std::vector<::flatbuffers::Offset<cdda::ipc::LightEmitter>> *emitters = nullptr) {
   auto blocks__ = blocks ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::SubmapBlock>>(*blocks) : 0;
   auto memory_blocks__ = memory_blocks ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::SubmapBlock>>(*memory_blocks) : 0;
   auto entities__ = entities ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::Entity>>(*entities) : 0;
   auto vehicles__ = vehicles ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::Vehicle>>(*vehicles) : 0;
+  auto emitters__ = emitters ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::LightEmitter>>(*emitters) : 0;
   return cdda::ipc::CreateSnapshot(
       _fbb,
       view_origin,
@@ -3555,7 +3768,8 @@ inline ::flatbuffers::Offset<Snapshot> CreateSnapshotDirect(
       vehicles__,
       seq,
       epoch,
-      environment);
+      environment,
+      emitters__);
 }
 
 ::flatbuffers::Offset<Snapshot> CreateSnapshot(::flatbuffers::FlatBufferBuilder &_fbb, const SnapshotT *_o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
@@ -3872,6 +4086,8 @@ struct DeltaT : public ::flatbuffers::NativeTable {
   std::vector<std::unique_ptr<cdda::ipc::VehicleT>> vehicle_updates{};
   std::vector<uint64_t> vehicle_removed{};
   std::unique_ptr<cdda::ipc::EnvironmentUpdateT> environment{};
+  std::vector<std::unique_ptr<cdda::ipc::LightEmitterT>> emitters{};
+  bool emitters_set = false;
   DeltaT() = default;
   DeltaT(const DeltaT &o);
   DeltaT(DeltaT&&) FLATBUFFERS_NOEXCEPT = default;
@@ -3889,7 +4105,9 @@ struct Delta FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
     VT_ENTITY_REMOVED = 12,
     VT_VEHICLE_UPDATES = 14,
     VT_VEHICLE_REMOVED = 16,
-    VT_ENVIRONMENT = 18
+    VT_ENVIRONMENT = 18,
+    VT_EMITTERS = 20,
+    VT_EMITTERS_SET = 22
   };
   uint64_t seq() const {
     return GetField<uint64_t>(VT_SEQ, 0);
@@ -3917,6 +4135,21 @@ struct Delta FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   const cdda::ipc::EnvironmentUpdate *environment() const {
     return GetPointer<const cdda::ipc::EnvironmentUpdate *>(VT_ENVIRONMENT);
   }
+  /// Declared emitters after this delta, FULL set replacing the
+  /// snapshot's (atomic with the vehicle/entity updates above,
+  /// so a headlight beam never lags its car's facing).
+  /// Present-but-empty = all emitters off. Absent = unchanged
+  /// (old peers). Appended last: additive/non-breaking.
+  const ::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::LightEmitter>> *emitters() const {
+    return GetPointer<const ::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::LightEmitter>> *>(VT_EMITTERS);
+  }
+  /// True when `emitters` carries the full set this delta
+  /// (including empty = all off). Needed because the C++
+  /// object API packs an empty vector as absent, so the fork
+  /// cannot signal all-off with the vector alone.
+  bool emitters_set() const {
+    return GetField<uint8_t>(VT_EMITTERS_SET, 0) != 0;
+  }
   bool Verify(::flatbuffers::Verifier &verifier) const {
     return VerifyTableStart(verifier) &&
            VerifyField<uint64_t>(verifier, VT_SEQ, 8) &&
@@ -3936,6 +4169,10 @@ struct Delta FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
            verifier.VerifyVector(vehicle_removed()) &&
            VerifyOffset(verifier, VT_ENVIRONMENT) &&
            verifier.VerifyTable(environment()) &&
+           VerifyOffset(verifier, VT_EMITTERS) &&
+           verifier.VerifyVector(emitters()) &&
+           verifier.VerifyVectorOfTables(emitters()) &&
+           VerifyField<uint8_t>(verifier, VT_EMITTERS_SET, 1) &&
            verifier.EndTable();
   }
   DeltaT *UnPack(const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
@@ -3971,6 +4208,12 @@ struct DeltaBuilder {
   void add_environment(::flatbuffers::Offset<cdda::ipc::EnvironmentUpdate> environment) {
     fbb_.AddOffset(Delta::VT_ENVIRONMENT, environment);
   }
+  void add_emitters(::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::LightEmitter>>> emitters) {
+    fbb_.AddOffset(Delta::VT_EMITTERS, emitters);
+  }
+  void add_emitters_set(bool emitters_set) {
+    fbb_.AddElement<uint8_t>(Delta::VT_EMITTERS_SET, static_cast<uint8_t>(emitters_set), 0);
+  }
   explicit DeltaBuilder(::flatbuffers::FlatBufferBuilder &_fbb)
         : fbb_(_fbb) {
     start_ = fbb_.StartTable();
@@ -3991,16 +4234,20 @@ inline ::flatbuffers::Offset<Delta> CreateDelta(
     ::flatbuffers::Offset<::flatbuffers::Vector<uint64_t>> entity_removed = 0,
     ::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::Vehicle>>> vehicle_updates = 0,
     ::flatbuffers::Offset<::flatbuffers::Vector<uint64_t>> vehicle_removed = 0,
-    ::flatbuffers::Offset<cdda::ipc::EnvironmentUpdate> environment = 0) {
+    ::flatbuffers::Offset<cdda::ipc::EnvironmentUpdate> environment = 0,
+    ::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::LightEmitter>>> emitters = 0,
+    bool emitters_set = false) {
   DeltaBuilder builder_(_fbb);
   builder_.add_epoch(epoch);
   builder_.add_seq(seq);
+  builder_.add_emitters(emitters);
   builder_.add_environment(environment);
   builder_.add_vehicle_removed(vehicle_removed);
   builder_.add_vehicle_updates(vehicle_updates);
   builder_.add_entity_removed(entity_removed);
   builder_.add_entity_updates(entity_updates);
   builder_.add_tile_changes(tile_changes);
+  builder_.add_emitters_set(emitters_set);
   return builder_.Finish();
 }
 
@@ -4013,12 +4260,15 @@ inline ::flatbuffers::Offset<Delta> CreateDeltaDirect(
     const std::vector<uint64_t> *entity_removed = nullptr,
     const std::vector<::flatbuffers::Offset<cdda::ipc::Vehicle>> *vehicle_updates = nullptr,
     const std::vector<uint64_t> *vehicle_removed = nullptr,
-    ::flatbuffers::Offset<cdda::ipc::EnvironmentUpdate> environment = 0) {
+    ::flatbuffers::Offset<cdda::ipc::EnvironmentUpdate> environment = 0,
+    const std::vector<::flatbuffers::Offset<cdda::ipc::LightEmitter>> *emitters = nullptr,
+    bool emitters_set = false) {
   auto tile_changes__ = tile_changes ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::TileChange>>(*tile_changes) : 0;
   auto entity_updates__ = entity_updates ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::Entity>>(*entity_updates) : 0;
   auto entity_removed__ = entity_removed ? _fbb.CreateVector<uint64_t>(*entity_removed) : 0;
   auto vehicle_updates__ = vehicle_updates ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::Vehicle>>(*vehicle_updates) : 0;
   auto vehicle_removed__ = vehicle_removed ? _fbb.CreateVector<uint64_t>(*vehicle_removed) : 0;
+  auto emitters__ = emitters ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::LightEmitter>>(*emitters) : 0;
   return cdda::ipc::CreateDelta(
       _fbb,
       seq,
@@ -4028,7 +4278,9 @@ inline ::flatbuffers::Offset<Delta> CreateDeltaDirect(
       entity_removed__,
       vehicle_updates__,
       vehicle_removed__,
-      environment);
+      environment,
+      emitters__,
+      emitters_set);
 }
 
 ::flatbuffers::Offset<Delta> CreateDelta(::flatbuffers::FlatBufferBuilder &_fbb, const DeltaT *_o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
@@ -8923,6 +9175,81 @@ inline ::flatbuffers::Offset<EnvironmentUpdate> CreateEnvironmentUpdate(::flatbu
       _lightning_active);
 }
 
+inline LightEmitterT::LightEmitterT(const LightEmitterT &o)
+      : pos((o.pos) ? new cdda::ipc::Vec3f(*o.pos) : nullptr),
+        dir((o.dir) ? new cdda::ipc::Vec3f(*o.dir) : nullptr),
+        half_angle_deg(o.half_angle_deg),
+        range(o.range),
+        intensity(o.intensity),
+        color_r(o.color_r),
+        color_g(o.color_g),
+        color_b(o.color_b),
+        kind(o.kind) {
+}
+
+inline LightEmitterT &LightEmitterT::operator=(LightEmitterT o) FLATBUFFERS_NOEXCEPT {
+  std::swap(pos, o.pos);
+  std::swap(dir, o.dir);
+  std::swap(half_angle_deg, o.half_angle_deg);
+  std::swap(range, o.range);
+  std::swap(intensity, o.intensity);
+  std::swap(color_r, o.color_r);
+  std::swap(color_g, o.color_g);
+  std::swap(color_b, o.color_b);
+  std::swap(kind, o.kind);
+  return *this;
+}
+
+inline LightEmitterT *LightEmitter::UnPack(const ::flatbuffers::resolver_function_t *_resolver) const {
+  auto _o = std::unique_ptr<LightEmitterT>(new LightEmitterT());
+  UnPackTo(_o.get(), _resolver);
+  return _o.release();
+}
+
+inline void LightEmitter::UnPackTo(LightEmitterT *_o, const ::flatbuffers::resolver_function_t *_resolver) const {
+  (void)_o;
+  (void)_resolver;
+  { auto _e = pos(); if (_e) _o->pos = std::unique_ptr<cdda::ipc::Vec3f>(new cdda::ipc::Vec3f(*_e)); }
+  { auto _e = dir(); if (_e) _o->dir = std::unique_ptr<cdda::ipc::Vec3f>(new cdda::ipc::Vec3f(*_e)); }
+  { auto _e = half_angle_deg(); _o->half_angle_deg = _e; }
+  { auto _e = range(); _o->range = _e; }
+  { auto _e = intensity(); _o->intensity = _e; }
+  { auto _e = color_r(); _o->color_r = _e; }
+  { auto _e = color_g(); _o->color_g = _e; }
+  { auto _e = color_b(); _o->color_b = _e; }
+  { auto _e = kind(); _o->kind = _e; }
+}
+
+inline ::flatbuffers::Offset<LightEmitter> LightEmitter::Pack(::flatbuffers::FlatBufferBuilder &_fbb, const LightEmitterT* _o, const ::flatbuffers::rehasher_function_t *_rehasher) {
+  return CreateLightEmitter(_fbb, _o, _rehasher);
+}
+
+inline ::flatbuffers::Offset<LightEmitter> CreateLightEmitter(::flatbuffers::FlatBufferBuilder &_fbb, const LightEmitterT *_o, const ::flatbuffers::rehasher_function_t *_rehasher) {
+  (void)_rehasher;
+  (void)_o;
+  struct _VectorArgs { ::flatbuffers::FlatBufferBuilder *__fbb; const LightEmitterT* __o; const ::flatbuffers::rehasher_function_t *__rehasher; } _va = { &_fbb, _o, _rehasher}; (void)_va;
+  auto _pos = _o->pos ? _o->pos.get() : nullptr;
+  auto _dir = _o->dir ? _o->dir.get() : nullptr;
+  auto _half_angle_deg = _o->half_angle_deg;
+  auto _range = _o->range;
+  auto _intensity = _o->intensity;
+  auto _color_r = _o->color_r;
+  auto _color_g = _o->color_g;
+  auto _color_b = _o->color_b;
+  auto _kind = _o->kind;
+  return cdda::ipc::CreateLightEmitter(
+      _fbb,
+      _pos,
+      _dir,
+      _half_angle_deg,
+      _range,
+      _intensity,
+      _color_r,
+      _color_g,
+      _color_b,
+      _kind);
+}
+
 inline SnapshotT::SnapshotT(const SnapshotT &o)
       : view_origin((o.view_origin) ? new cdda::ipc::Vec3i(*o.view_origin) : nullptr),
         view_radius(o.view_radius),
@@ -8937,6 +9264,8 @@ inline SnapshotT::SnapshotT(const SnapshotT &o)
   for (const auto &entities_ : o.entities) { entities.emplace_back((entities_) ? new cdda::ipc::EntityT(*entities_) : nullptr); }
   vehicles.reserve(o.vehicles.size());
   for (const auto &vehicles_ : o.vehicles) { vehicles.emplace_back((vehicles_) ? new cdda::ipc::VehicleT(*vehicles_) : nullptr); }
+  emitters.reserve(o.emitters.size());
+  for (const auto &emitters_ : o.emitters) { emitters.emplace_back((emitters_) ? new cdda::ipc::LightEmitterT(*emitters_) : nullptr); }
 }
 
 inline SnapshotT &SnapshotT::operator=(SnapshotT o) FLATBUFFERS_NOEXCEPT {
@@ -8949,6 +9278,7 @@ inline SnapshotT &SnapshotT::operator=(SnapshotT o) FLATBUFFERS_NOEXCEPT {
   std::swap(seq, o.seq);
   std::swap(epoch, o.epoch);
   std::swap(environment, o.environment);
+  std::swap(emitters, o.emitters);
   return *this;
 }
 
@@ -8970,6 +9300,7 @@ inline void Snapshot::UnPackTo(SnapshotT *_o, const ::flatbuffers::resolver_func
   { auto _e = seq(); _o->seq = _e; }
   { auto _e = epoch(); _o->epoch = _e; }
   { auto _e = environment(); if (_e) { if(_o->environment) { _e->UnPackTo(_o->environment.get(), _resolver); } else { _o->environment = std::unique_ptr<cdda::ipc::EnvironmentUpdateT>(_e->UnPack(_resolver)); } } else if (_o->environment) { _o->environment.reset(); } }
+  { auto _e = emitters(); if (_e) { _o->emitters.resize(_e->size()); for (::flatbuffers::uoffset_t _i = 0; _i < _e->size(); _i++) { if(_o->emitters[_i]) { _e->Get(_i)->UnPackTo(_o->emitters[_i].get(), _resolver); } else { _o->emitters[_i] = std::unique_ptr<cdda::ipc::LightEmitterT>(_e->Get(_i)->UnPack(_resolver)); }; } } else { _o->emitters.resize(0); } }
 }
 
 inline ::flatbuffers::Offset<Snapshot> Snapshot::Pack(::flatbuffers::FlatBufferBuilder &_fbb, const SnapshotT* _o, const ::flatbuffers::rehasher_function_t *_rehasher) {
@@ -8989,6 +9320,7 @@ inline ::flatbuffers::Offset<Snapshot> CreateSnapshot(::flatbuffers::FlatBufferB
   auto _seq = _o->seq;
   auto _epoch = _o->epoch;
   auto _environment = _o->environment ? CreateEnvironmentUpdate(_fbb, _o->environment.get(), _rehasher) : 0;
+  auto _emitters = _o->emitters.size() ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::LightEmitter>> (_o->emitters.size(), [](size_t i, _VectorArgs *__va) { return CreateLightEmitter(*__va->__fbb, __va->__o->emitters[i].get(), __va->__rehasher); }, &_va ) : 0;
   return cdda::ipc::CreateSnapshot(
       _fbb,
       _view_origin,
@@ -8999,7 +9331,8 @@ inline ::flatbuffers::Offset<Snapshot> CreateSnapshot(::flatbuffers::FlatBufferB
       _vehicles,
       _seq,
       _epoch,
-      _environment);
+      _environment,
+      _emitters);
 }
 
 inline TileChangeT::TileChangeT(const TileChangeT &o)
@@ -9124,13 +9457,16 @@ inline DeltaT::DeltaT(const DeltaT &o)
         epoch(o.epoch),
         entity_removed(o.entity_removed),
         vehicle_removed(o.vehicle_removed),
-        environment((o.environment) ? new cdda::ipc::EnvironmentUpdateT(*o.environment) : nullptr) {
+        environment((o.environment) ? new cdda::ipc::EnvironmentUpdateT(*o.environment) : nullptr),
+        emitters_set(o.emitters_set) {
   tile_changes.reserve(o.tile_changes.size());
   for (const auto &tile_changes_ : o.tile_changes) { tile_changes.emplace_back((tile_changes_) ? new cdda::ipc::TileChangeT(*tile_changes_) : nullptr); }
   entity_updates.reserve(o.entity_updates.size());
   for (const auto &entity_updates_ : o.entity_updates) { entity_updates.emplace_back((entity_updates_) ? new cdda::ipc::EntityT(*entity_updates_) : nullptr); }
   vehicle_updates.reserve(o.vehicle_updates.size());
   for (const auto &vehicle_updates_ : o.vehicle_updates) { vehicle_updates.emplace_back((vehicle_updates_) ? new cdda::ipc::VehicleT(*vehicle_updates_) : nullptr); }
+  emitters.reserve(o.emitters.size());
+  for (const auto &emitters_ : o.emitters) { emitters.emplace_back((emitters_) ? new cdda::ipc::LightEmitterT(*emitters_) : nullptr); }
 }
 
 inline DeltaT &DeltaT::operator=(DeltaT o) FLATBUFFERS_NOEXCEPT {
@@ -9142,6 +9478,8 @@ inline DeltaT &DeltaT::operator=(DeltaT o) FLATBUFFERS_NOEXCEPT {
   std::swap(vehicle_updates, o.vehicle_updates);
   std::swap(vehicle_removed, o.vehicle_removed);
   std::swap(environment, o.environment);
+  std::swap(emitters, o.emitters);
+  std::swap(emitters_set, o.emitters_set);
   return *this;
 }
 
@@ -9162,6 +9500,8 @@ inline void Delta::UnPackTo(DeltaT *_o, const ::flatbuffers::resolver_function_t
   { auto _e = vehicle_updates(); if (_e) { _o->vehicle_updates.resize(_e->size()); for (::flatbuffers::uoffset_t _i = 0; _i < _e->size(); _i++) { if(_o->vehicle_updates[_i]) { _e->Get(_i)->UnPackTo(_o->vehicle_updates[_i].get(), _resolver); } else { _o->vehicle_updates[_i] = std::unique_ptr<cdda::ipc::VehicleT>(_e->Get(_i)->UnPack(_resolver)); }; } } else { _o->vehicle_updates.resize(0); } }
   { auto _e = vehicle_removed(); if (_e) { _o->vehicle_removed.resize(_e->size()); for (::flatbuffers::uoffset_t _i = 0; _i < _e->size(); _i++) { _o->vehicle_removed[_i] = _e->Get(_i); } } else { _o->vehicle_removed.resize(0); } }
   { auto _e = environment(); if (_e) { if(_o->environment) { _e->UnPackTo(_o->environment.get(), _resolver); } else { _o->environment = std::unique_ptr<cdda::ipc::EnvironmentUpdateT>(_e->UnPack(_resolver)); } } else if (_o->environment) { _o->environment.reset(); } }
+  { auto _e = emitters(); if (_e) { _o->emitters.resize(_e->size()); for (::flatbuffers::uoffset_t _i = 0; _i < _e->size(); _i++) { if(_o->emitters[_i]) { _e->Get(_i)->UnPackTo(_o->emitters[_i].get(), _resolver); } else { _o->emitters[_i] = std::unique_ptr<cdda::ipc::LightEmitterT>(_e->Get(_i)->UnPack(_resolver)); }; } } else { _o->emitters.resize(0); } }
+  { auto _e = emitters_set(); _o->emitters_set = _e; }
 }
 
 inline ::flatbuffers::Offset<Delta> Delta::Pack(::flatbuffers::FlatBufferBuilder &_fbb, const DeltaT* _o, const ::flatbuffers::rehasher_function_t *_rehasher) {
@@ -9180,6 +9520,8 @@ inline ::flatbuffers::Offset<Delta> CreateDelta(::flatbuffers::FlatBufferBuilder
   auto _vehicle_updates = _o->vehicle_updates.size() ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::Vehicle>> (_o->vehicle_updates.size(), [](size_t i, _VectorArgs *__va) { return CreateVehicle(*__va->__fbb, __va->__o->vehicle_updates[i].get(), __va->__rehasher); }, &_va ) : 0;
   auto _vehicle_removed = _o->vehicle_removed.size() ? _fbb.CreateVector(_o->vehicle_removed) : 0;
   auto _environment = _o->environment ? CreateEnvironmentUpdate(_fbb, _o->environment.get(), _rehasher) : 0;
+  auto _emitters = _o->emitters.size() ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::LightEmitter>> (_o->emitters.size(), [](size_t i, _VectorArgs *__va) { return CreateLightEmitter(*__va->__fbb, __va->__o->emitters[i].get(), __va->__rehasher); }, &_va ) : 0;
+  auto _emitters_set = _o->emitters_set;
   return cdda::ipc::CreateDelta(
       _fbb,
       _seq,
@@ -9189,7 +9531,9 @@ inline ::flatbuffers::Offset<Delta> CreateDelta(::flatbuffers::FlatBufferBuilder
       _entity_removed,
       _vehicle_updates,
       _vehicle_removed,
-      _environment);
+      _environment,
+      _emitters,
+      _emitters_set);
 }
 
 inline LightUpdateT::LightUpdateT(const LightUpdateT &o)

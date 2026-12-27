@@ -53,6 +53,10 @@ impl Facing {
 pub struct Signature {
     pub sprite_ids: Vec<String>,
     pub facing: Facing,
+    /// Held-item lens glow colour (quantized 0..255), seated
+    /// when a live held-item emitter is on at the entity's
+    /// tile. `None` = ordinary composite, byte-identical.
+    pub glow: Option<[u8; 3]>,
 }
 
 /// One composited creature image plus its placement in tile-pixel
@@ -134,6 +138,32 @@ pub fn compose(
     sprite_ids: &[String],
     facing: Facing,
 ) -> (Composite, Vec<String>) {
+    compose_with_glow(atlas, sprite_ids, facing, None)
+}
+
+/// [`compose`] with a held-item lens glow: when `glow` is
+/// seated, the brightest pixels of the LAST layer (the
+/// wielded item, last in game draw order — its depicted lens /
+/// flame) recolour to the emitter colour at the source-glow
+/// strength (x2.2, clipping toward white), and mid-bright
+/// pixels of that layer warm toward it. Only the item's own
+/// sprite pixels change — no overlay geometry, no halo square
+/// (Joey, 2026-12-26). The caller seats glow only when a live
+/// held-item emitter is on AND a wielded overlay is present;
+/// `None` is byte-identical to [`compose`].
+pub fn compose_with_glow(
+    atlas: &SpriteAtlas,
+    sprite_ids: &[String],
+    facing: Facing,
+    glow: Option<[f32; 3]>,
+) -> (Composite, Vec<String>) {
+    let glow_key = glow.map(|g| {
+        [
+            (g[0].clamp(0.0, 1.0) * 255.0).round() as u8,
+            (g[1].clamp(0.0, 1.0) * 255.0).round() as u8,
+            (g[2].clamp(0.0, 1.0) * 255.0).round() as u8,
+        ]
+    });
     let mut missing = Vec::new();
     let mut layers: Vec<(RgbaImage, i32, i32)> = Vec::new();
     for id in sprite_ids {
@@ -157,6 +187,7 @@ pub fn compose(
                 signature: Signature {
                     sprite_ids: sprite_ids.to_vec(),
                     facing,
+                    glow: glow_key,
                 },
             },
             missing,
@@ -210,6 +241,9 @@ pub fn compose(
             }
         }
     }
+    if let Some(glow) = glow {
+        apply_held_glow(&mut canvas, &layers, min_x, min_y, glow);
+    }
     if facing.mirrored() {
         canvas = image::imageops::flip_horizontal(&canvas);
         // Mirroring flips the canvas in tile-pixel space too: the
@@ -226,6 +260,7 @@ pub fn compose(
                 signature: Signature {
                     sprite_ids: sprite_ids.to_vec(),
                     facing,
+                    glow: glow_key,
                 },
             },
             missing,
@@ -240,10 +275,80 @@ pub fn compose(
             signature: Signature {
                 sprite_ids: sprite_ids.to_vec(),
                 facing,
+                glow: glow_key,
             },
         },
         missing,
     )
+}
+
+/// Recolour the last layer's brightest pixels (the depicted
+/// lens/flame of the wielded item) to `glow` x2.2 and warm
+/// its mid-bright pixels toward the glow colour. Thresholds
+/// are relative to the layer's own brightest opaque pixel, so
+/// a dark item body never recolours wholesale; a layer whose
+/// brightest pixel is dim (< 96 luminance) is left alone —
+/// nothing depicted there reads as a light source.
+fn apply_held_glow(
+    canvas: &mut RgbaImage,
+    layers: &[(RgbaImage, i32, i32)],
+    min_x: i32,
+    min_y: i32,
+    glow: [f32; 3],
+) {
+    let Some((img, ox, oy)) = layers.last() else {
+        return;
+    };
+    let lum = |p: [u8; 4]| 0.2126 * p[0] as f32 + 0.7152 * p[1] as f32 + 0.0722 * p[2] as f32;
+    let mut max_lum = 0.0f32;
+    for y in 0..img.height() {
+        for x in 0..img.width() {
+            let p = img.get_pixel(x, y).0;
+            if p[3] > 127 {
+                max_lum = max_lum.max(lum(p));
+            }
+        }
+    }
+    if max_lum < 96.0 {
+        return;
+    }
+    for y in 0..img.height() {
+        for x in 0..img.width() {
+            let p = img.get_pixel(x, y).0;
+            if p[3] <= 127 {
+                continue;
+            }
+            let l = lum(p);
+            let cx = (ox - min_x) as u32 + x;
+            let cy = (oy - min_y) as u32 + y;
+            if cx >= canvas.width() || cy >= canvas.height() {
+                continue;
+            }
+            let dst = canvas.get_pixel(cx, cy).0;
+            if l >= 0.8 * max_lum {
+                // Lens/flame pixel: emitter colour at the
+                // source-glow strength, alpha kept.
+                canvas.put_pixel(
+                    cx,
+                    cy,
+                    image::Rgba([
+                        (glow[0] * 2.2 * 255.0).min(255.0) as u8,
+                        (glow[1] * 2.2 * 255.0).min(255.0) as u8,
+                        (glow[2] * 2.2 * 255.0).min(255.0) as u8,
+                        dst[3],
+                    ]),
+                );
+            } else if l >= 0.45 * max_lum {
+                // Mid-bright item pixels warm toward the glow.
+                let mut out = dst;
+                for c in 0..3 {
+                    let warmed = (dst[c] as f32 * 0.5 + glow[c] * 255.0 * 0.8).min(255.0);
+                    out[c] = warmed as u8;
+                }
+                canvas.put_pixel(cx, cy, image::Rgba(out));
+            }
+        }
+    }
 }
 
 /// Composite sprite names (already resolved, draw
@@ -315,10 +420,31 @@ impl CompositeCache {
         overlays_in_game_order: &[String],
         facing: Facing,
     ) -> (Rc<Composite>, Vec<String>) {
+        self.get_or_compose_with_glow(atlas, base, overlays_in_game_order, facing, None)
+    }
+
+    /// [`Self::get_or_compose`] with a held-item lens glow
+    /// (see [`compose_with_glow`]); the glow colour is part
+    /// of the signature, so on/off are distinct composites.
+    pub fn get_or_compose_with_glow(
+        &mut self,
+        atlas: &SpriteAtlas,
+        base: &str,
+        overlays_in_game_order: &[String],
+        facing: Facing,
+        glow: Option<[f32; 3]>,
+    ) -> (Rc<Composite>, Vec<String>) {
         let ids = game_draw_order(base, overlays_in_game_order);
         let sig = Signature {
             sprite_ids: ids.clone(),
             facing,
+            glow: glow.map(|g| {
+                [
+                    (g[0].clamp(0.0, 1.0) * 255.0).round() as u8,
+                    (g[1].clamp(0.0, 1.0) * 255.0).round() as u8,
+                    (g[2].clamp(0.0, 1.0) * 255.0).round() as u8,
+                ]
+            }),
         };
         if let Some(c) = self.map.get(&sig) {
             self.hits += 1;
@@ -326,7 +452,7 @@ impl CompositeCache {
         }
         self.misses += 1;
         self.created += 1;
-        let (comp, missing) = compose(atlas, &ids, facing);
+        let (comp, missing) = compose_with_glow(atlas, &ids, facing, glow);
         let rc = Rc::new(comp);
         self.map.insert(sig, rc.clone());
         (rc, missing)
@@ -397,5 +523,61 @@ pub fn hit_flash(now_s: f32, hit_time_s: f32) -> f32 {
         0.0
     } else {
         (-dt * 6.0).exp()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::atlas::SpriteUv;
+
+    /// Atlas with a body sprite and a wielded-item overlay whose
+    /// brightest pixel is a pale lens at (20, 16), body pixels
+    /// red/dark like the real `flashlight_wielded`.
+    fn atlas() -> SpriteAtlas {
+        let mut img = RgbaImage::new(64, 64);
+        // body at (0,0) 32x32 mid grey
+        for y in 0..32 {
+            for x in 0..32 {
+                img.put_pixel(x, y, image::Rgba([120, 120, 120, 255]));
+            }
+        }
+        // wielded overlay at (32,0) 32x32: red body + pale lens
+        for (x, y) in [(18u32, 16u32), (19, 16), (19, 17), (18, 17)] {
+            img.put_pixel(32 + x, y, image::Rgba([164, 44, 44, 255]));
+        }
+        img.put_pixel(32 + 20, 16, image::Rgba([182, 208, 234, 255]));
+        let uv = |name: &str, x: u32| SpriteUv {
+            name: name.into(),
+            x,
+            y: 0,
+            width: 32,
+            height: 32,
+            offset_x: 0,
+            offset_y: 0,
+            sheet: "test.png".into(),
+        };
+        SpriteAtlas::from_parts(img, vec![uv("body", 0), uv("torch_wielded", 32)])
+    }
+
+    #[test]
+    fn held_glow_recolours_lens_pixels_only() {
+        let atlas = atlas();
+        // Wielded item last, per game draw order.
+        let ids = vec!["body".to_string(), "torch_wielded".to_string()];
+        let (off, _) = compose(&atlas, &ids, Facing::None);
+        let (on, _) = compose_with_glow(&atlas, &ids, Facing::None, Some([1.0, 0.95, 0.85]));
+        // Lens pixel (20,16): pale blue off, white-hot on.
+        assert_eq!(off.image.get_pixel(20, 16).0, [182, 208, 234, 255]);
+        let lens = on.image.get_pixel(20, 16).0;
+        assert!(lens[0] > 240 && lens[1] > 230, "lens glows: {lens:?}");
+        // Body pixels of the item and the creature are untouched
+        // or only warm-tinted, never recoloured to the glow.
+        assert_eq!(on.image.get_pixel(5, 5).0, [120, 120, 120, 255]);
+        // No glow seated = byte-identical to compose.
+        let (none, _) = compose_with_glow(&atlas, &ids, Facing::None, None);
+        assert_eq!(none.image.as_raw(), off.image.as_raw());
+        // Glow is part of the cache signature.
+        assert_ne!(on.signature, off.signature);
     }
 }

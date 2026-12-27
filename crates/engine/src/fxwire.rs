@@ -91,6 +91,61 @@ pub fn fake_house_fields(defs: &[EffectDef]) -> Result<Vec<PlacedField>, String>
     ])
 }
 
+/// Resolve one live field id + intensity to an effect def.
+/// The voxelizer extraction splits some fields per intensity
+/// (`fd_fire` -> `fd_fire_int1/2/3`), so try the exact id,
+/// then the per-intensity form, then the base of an
+/// already-suffixed id. `None` = the pack carries no def for
+/// this field (reported by the caller, never invented).
+pub fn resolve_effect_def<'a>(
+    defs: &'a [EffectDef],
+    field_id: &str,
+    intensity: u8,
+) -> Option<&'a EffectDef> {
+    if let Some(d) = defs.iter().find(|d| d.field_id == field_id) {
+        return Some(d);
+    }
+    let per_intensity = format!("{field_id}_int{intensity}");
+    if let Some(d) = defs.iter().find(|d| d.field_id == per_intensity) {
+        return Some(d);
+    }
+    if let Some((base, _)) = field_id.rsplit_once("_int") {
+        if let Some(d) = defs.iter().find(|d| d.field_id == base) {
+            return Some(d);
+        }
+    }
+    None
+}
+
+/// Live wire fields as placed field volumes (2026-12-26):
+/// every derived field whose id resolves to an effect def,
+/// in derivation order; unresolved ids are returned as the
+/// missing list (deduped, first-seen order) for the caller's
+/// log/gate. This is the general path — fire, smoke, gas,
+/// liquid all seat through it; fire is the acceptance case.
+pub fn placed_wire_fields(
+    fields: &[crate::wire::WireField],
+    defs: &[EffectDef],
+) -> (Vec<PlacedField>, Vec<String>) {
+    let mut placed = Vec::new();
+    let mut missing: Vec<String> = Vec::new();
+    for f in fields {
+        match resolve_effect_def(defs, &f.field_id, f.intensity) {
+            Some(def) => placed.push(PlacedField {
+                tile: f.tile,
+                def: def.clone(),
+                intensity: f.intensity,
+            }),
+            None => {
+                if !missing.contains(&f.field_id) {
+                    missing.push(f.field_id.clone());
+                }
+            }
+        }
+    }
+    (placed, missing)
+}
+
 /// GPU instances for `fields`, sorted back-to-front from `eye`
 /// (alpha compositing order), with heat/link coupling computed
 /// by fx from the full field list.
@@ -479,5 +534,59 @@ impl RtDepthConvert {
             rpass.draw(0..3, 0..1);
         }
         queue.submit([encoder.finish()]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::wire::WireField;
+
+    fn def(id: &str, class: RenderClass) -> EffectDef {
+        EffectDef {
+            field_id: id.into(),
+            render_class: class,
+            base_color: [0.9, 0.4, 0.1],
+            emissive_color: [1.0, 0.6, 0.2],
+            emissive_strength: 2.7,
+            density_scale: 0.5,
+            noise_scale: 3.0,
+            noise_speed: 1.5,
+            buoyancy: [0.0, 0.0, 0.9],
+            alpha_coverage: 0.7,
+            fallback: false,
+        }
+    }
+
+    /// Live fields resolve to effect defs the way the pack
+    /// names them: `fd_fire` at intensity N is the per-intensity
+    /// def `fd_fire_intN` (the voxelizer extraction split), a
+    /// plain id resolves exactly, and an id with no def is
+    /// skipped and reported, never invented.
+    #[test]
+    fn placed_wire_fields_resolve_intensity_defs() {
+        let defs = vec![
+            def("fd_fire_int1", RenderClass::Flame),
+            def("fd_fire_int3", RenderClass::Flame),
+            def("fd_smoke_overlay", RenderClass::Smoke),
+        ];
+        let fields = vec![
+            WireField { tile: [17, 5, 0], field_id: "fd_fire".into(), intensity: 1 },
+            WireField { tile: [20, 5, 0], field_id: "fd_fire".into(), intensity: 3 },
+            WireField { tile: [20, 5, 1], field_id: "fd_smoke_overlay".into(), intensity: 2 },
+            WireField { tile: [1, 1, 0], field_id: "fd_nope".into(), intensity: 1 },
+        ];
+        let (placed, missing) = placed_wire_fields(&fields, &defs);
+        assert_eq!(placed.len(), 3);
+        assert_eq!(placed[0].def.field_id, "fd_fire_int1");
+        assert_eq!(placed[0].tile, [17, 5, 0]);
+        assert_eq!(placed[1].def.field_id, "fd_fire_int3");
+        assert_eq!(placed[2].def.field_id, "fd_smoke_overlay");
+        assert_eq!(missing, vec!["fd_nope".to_string()]);
+        // Intensity levels are distinct defs, so size/brightness
+        // differ by construction; instances carry the seating.
+        let inst = sorted_instances(&placed, Vec3::new(18.0, 6.0, -12.0));
+        assert_eq!(inst.len(), 3);
+        assert!(inst.iter().all(|i| i.class_id == 1 || i.class_id == 0));
     }
 }

@@ -1054,6 +1054,16 @@ fn shade(ro: vec3<f32>, rd: vec3<f32>, h: Hit) -> vec3<f32> {
         e = side[h.node];
     }
     let hitp = ro + rd * h.dist;
+    if (e.flags & 1024u) != 0u {
+        // Active depicted light source: flat emitter
+        // colour (node.color), not the palette texel.
+        var src = node.color;
+        if (e.flags & 8u) != 0u {
+            let lum = dot(src, vec3<f32>(0.299, 0.587, 0.114));
+            src = mix(src, vec3<f32>(lum, lum, lum), 0.6);
+        }
+        return src * 2.2;
+    }
     // One cone LOD per hit, from this hit's own distance — the
     // transparent overlay hit is the same primary ray continued, so
     // it re-enters here with its own (farther) distance. Fine hits
@@ -1260,7 +1270,12 @@ fn shade(ro: vec3<f32>, rd: vec3<f32>, h: Hit) -> vec3<f32> {
     // two-tree traversal the sun shadows use (skip_transparent,
     // origin nudged along the normal by the sun path's 0.01);
     // blocked by any voxel strictly between hit and emitter
-    // (hit distance < emitter distance - 0.05) => visibility 0.
+    // (hit distance < emitter distance - 0.6) => visibility 0.
+    // The 0.6 self-shadow guard: the origin sits inside the
+    // source's own fixture voxels (lamp head), which must not
+    // shadow its own pool into a black disc (Joey 2026-12-26
+    // RT retake); real occluders stand farther from the
+    // source than its own fixture.
     // Emitter positions arrive in grid space; `hitp` is tree
     // space, so the falloff is evaluated at the grid-space point
     // and the shadow ray at the tree-space emitter. Count 0 (the
@@ -1274,7 +1289,7 @@ fn shade(ro: vec3<f32>, rd: vec3<f32>, h: Hit) -> vec3<f32> {
             var vis = 1.0;
             if u.shadows != 0u && d > 1e-3 {
                 let sh = trace_two(hitp + n * 0.01, to_e / d, true);
-                vis = select(1.0, 0.0, sh.hit && sh.dist < d - 0.05);
+                vis = select(1.0, 0.0, sh.hit && sh.dist < d - 0.6);
             }
             direct = direct + emitter_term(emitters_u, i, hitp + u.tree_origin, vis);
         }

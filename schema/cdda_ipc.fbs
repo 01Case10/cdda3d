@@ -22,6 +22,15 @@ struct Vec3i {
   z: int;
 }
 
+/// Float position/direction in game tile space: x east, y SOUTH
+/// (tile-row direction, like every Vec3i on this wire), z up.
+/// The engine converts y to its north-positive emitter space.
+struct Vec3f {
+  x: float;
+  y: float;
+  z: float;
+}
+
 /// What a TileDef describes (plan §5 Phase 3 TileDefs export).
 enum TileKind : ubyte {
   Terrain = 0,
@@ -309,6 +318,25 @@ table EnvironmentUpdate {
   lightning_active: bool;
 }
 
+/// One declared local light emitter (Addendum 11 live wiring,
+/// Joey option C 2026-12-26): the game side declares what is
+/// lit; the renderer transports it (cone + falloff, RT shadow
+/// ray), capped by the tile lit factor (lid option A ratified
+/// 2026-11-23). `kind`: 0 point (def/scene/field), 1 vehicle
+/// headlight, 2 flashlight/held, 3 fire field. Positions/directions in game
+/// tile space (Vec3f: y south); range in tiles.
+table LightEmitter {
+  pos: Vec3f;
+  dir: Vec3f;
+  half_angle_deg: float;
+  range: float;
+  intensity: float;
+  color_r: float;
+  color_g: float;
+  color_b: float;
+  kind: ubyte;
+}
+
 table Snapshot {
   view_origin: Vec3i;
   view_radius: uint32;
@@ -324,6 +352,10 @@ table Snapshot {
   /// environment-blind before the first EnvironmentUpdate (Phase 10
   /// §2.2). Appended last: additive/non-breaking.
   environment: EnvironmentUpdate;
+  /// Declared local light emitters, full set (Addendum 11 live
+  /// wiring). Appended last: additive/non-breaking; absent =
+  /// no emitters, rendering byte-identical to pre-emitter.
+  emitters: [LightEmitter];
 }
 
 /// A single tile's new state inside a Delta (absolute position).
@@ -381,6 +413,17 @@ table Delta {
   /// Environment when it changed at this send boundary (Phase 10
   /// §2.3); usually absent. Appended last: additive/non-breaking.
   environment: EnvironmentUpdate;
+  /// Declared emitters after this delta, FULL set replacing the
+  /// snapshot's (atomic with the vehicle/entity updates above,
+  /// so a headlight beam never lags its car's facing).
+  /// Present-but-empty = all emitters off. Absent = unchanged
+  /// (old peers). Appended last: additive/non-breaking.
+  emitters: [LightEmitter];
+  /// True when `emitters` carries the full set this delta
+  /// (including empty = all off). Needed because the C++
+  /// object API packs an empty vector as absent, so the fork
+  /// cannot signal all-off with the vector alone.
+  emitters_set: bool;
 }
 
 /// Standalone light/visibility refresh (folded into Delta when small).

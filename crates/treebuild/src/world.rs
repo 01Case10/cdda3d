@@ -73,6 +73,13 @@ pub const FLAG_CUT_STUB: u32 = 1 << 8;
 /// WGSL tests bit 9 (512u) -- keep in sync across
 /// treebuild render + hwrt shader.
 pub const FLAG_EMISSIVE_SLOT: u32 = 1 << 9;
+/// Active depicted light source (Joey 2026-12-26): the
+/// model's own source voxels recoloured to the emitter
+/// colour. Shades flat cell colour x2.2 unlit, bypassing
+/// the palette texel (depicted glass != light colour).
+/// WGSL tests bit 10 (1024u) -- keep in sync across
+/// treebuild render + hwrt shader.
+pub const FLAG_EMISSIVE_SOURCE: u32 = 1 << 10;
 
 /// One occupied voxel.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -219,13 +226,14 @@ impl VoxelWorld {
                         match b.emissive_code() {
                             1 => flags |= FLAG_EMISSIVE,
                             2 => flags |= FLAG_EMISSIVE_SLOT,
+                            4 => flags |= FLAG_EMISSIVE_SOURCE,
                             _ => {}
                         }
                         out.set(
                             [origin[0] + x, origin[1] + y, origin[2] + z],
                             VoxelCell {
                                 color: [b.color[0], b.color[1], b.color[2]],
-                                alpha: if flags & (FLAG_WATER | FLAG_CUT_STUB | FLAG_EMISSIVE | FLAG_EMISSIVE_SLOT) != 0 { 1.0 } else { b.color[3] },
+                                alpha: if flags & (FLAG_WATER | FLAG_CUT_STUB | FLAG_EMISSIVE | FLAG_EMISSIVE_SLOT) != 0 || matches!(b.emissive_code(), 3 | 4) { 1.0 } else { b.color[3] },
                                 material_id: b.id,
                                 lit: LIT_LIT,
                                 flags,
@@ -284,13 +292,14 @@ impl VoxelWorld {
                             match b.emissive_code() {
                                 1 => flags |= FLAG_EMISSIVE,
                                 2 => flags |= FLAG_EMISSIVE_SLOT,
+                            4 => flags |= FLAG_EMISSIVE_SOURCE,
                                 _ => {}
                             }
                             out.set(
                                 [tile.0 * FINE + lx, tile.1 * FINE + ly, fz],
                                 VoxelCell {
                                     color: [b.color[0], b.color[1], b.color[2]],
-                                    alpha: if flags & (FLAG_WATER | FLAG_CUT_STUB | FLAG_EMISSIVE | FLAG_EMISSIVE_SLOT) != 0 { 1.0 } else { b.color[3] },
+                                    alpha: if flags & (FLAG_WATER | FLAG_CUT_STUB | FLAG_EMISSIVE | FLAG_EMISSIVE_SLOT) != 0 || matches!(b.emissive_code(), 3 | 4) { 1.0 } else { b.color[3] },
                                     material_id: b.id,
                                     lit: LIT_LIT,
                                     flags,

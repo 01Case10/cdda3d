@@ -13,6 +13,7 @@
 #include "voxel_real_adapter.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>             // std::getenv (CDDA_VOXEL_FG_REFS)
 
 #include "avatar.h"            // avatar::get_memorized_tile (avatar.h:165)
@@ -93,6 +94,34 @@ void fill_common( DefVal &out, const map_data_common_t &d )
     const std::string color_name = get_all_colors().get_name( d.color() );
     if( !color_name.empty() && color_name != "c_unset" ) { out.color = color_name; }
     out.name = d.name();
+}
+
+
+// Live emitters (Addendum 11): same assistant-default mapping
+// as crates/lighting/src/emitters.rs
+// intensity_range_for_light_emitted -- keep in sync.
+std::pair<float, float> emitter_intensity_range( float light_emitted )
+{
+    const float l = std::max( light_emitted, 0.0f );
+    return { std::clamp( 0.55f * std::sqrt( l ), 0.35f, 3.2f ),
+             std::clamp( 2.2f * std::log( 1.0f + l ), 3.0f, 14.0f ) };
+}
+
+EmitterVal make_emitter( float px, float py, float pz,
+                         float dx, float dy, float dz,
+                         float half_angle_deg, float light_emitted,
+                         float r, float g, float b, uint8_t kind )
+{
+    EmitterVal e;
+    e.px = px; e.py = py; e.pz = pz;
+    e.dx = dx; e.dy = dy; e.dz = dz;
+    e.half_angle_deg = half_angle_deg;
+    const auto [intensity, range] = emitter_intensity_range( light_emitted );
+    e.intensity = intensity;
+    e.range = range;
+    e.color_r = r; e.color_g = g; e.color_b = b;
+    e.kind = kind;
+    return e;
 }
 
 } // namespace
@@ -475,6 +504,139 @@ EnvVal RealAdapter::environment()
     e.wind_dir_deg = static_cast<float>( wm.winddirection ); // weather.h:222 (degrees upstream)
     e.lightning_active = wm.lightning_active;                // weather.h:219
     return e;
+}
+
+std::vector<EmitterVal> RealAdapter::emitters()
+{
+    // Declared local light sources, mirroring the sources
+    // map::build_lightmap_cache floods (lightmap.cpp): terrain/
+    // furniture def light_emitted, field intensity light_emitted,
+    // ground items via item::getlight, enabled vehicle light
+    // parts via vehicle::lights(), and the avatar's
+    // Character::active_light(). Dead defs (f_street_light,
+    // f_floor_lamp: light_emitted 0) declare nothing.
+    // Scan window matches the snapshot view (radius 60,
+    // avatar z +/- 1); the engine selects nearest 16.
+    std::vector<EmitterVal> out;
+    avatar &u = get_avatar();
+    const tripoint_bub_ms upos = u.pos_bub( here_ );
+    const int zlo = std::max( kZMin, upos.z() - 1 );
+    const int zhi = std::min( kZMax, upos.z() + 1 );
+    for( int z = zlo; z <= zhi; ++z ) {
+        for( int y = upos.y() - 60; y <= upos.y() + 60; ++y ) {
+            for( int x = upos.x() - 60; x <= upos.x() + 60; ++x ) {
+                const tripoint_bub_ms p = P( x, y, z );
+                if( !here_.inbounds( p ) ) { continue; }
+                const float cx = x + 0.5f, cy = y + 0.5f;
+                if( here_.ter( p )->light_emitted > 0 ) {
+                    const bool lava = here_.ter( p ).id().str() == "t_lava";
+                    out.push_back( make_emitter( cx, cy, z + 0.15f, 0, 0, 1, 180.0f,
+                                                 static_cast<float>( here_.ter( p )->light_emitted ),
+                                                 1.0f, lava ? 0.45f : 0.9f, lava ? 0.12f : 0.75f, 0 ) );
+                }
+                if( here_.furn( p )->light_emitted > 0 ) {
+                    out.push_back( make_emitter( cx, cy, z + 0.7f, 0, 0, -1, 180.0f,
+                                                 static_cast<float>( here_.furn( p )->light_emitted ),
+                                                 1.0f, 0.9f, 0.75f, 0 ) );
+                }
+                for( const auto &[type_id, entry] : here_.field_at( p ) ) {
+                    if( !entry.is_field_alive() ) { continue; }
+                    const float le = entry.get_intensity_level().light_emitted;
+                    if( le <= 0 ) { continue; }
+                    const std::string id = type_id.id().str();
+                    const bool fire = id == "fd_fire" || id == "fd_incendiary";
+                    out.push_back( make_emitter( cx, cy, z + 0.4f, 0, 0, 1, 180.0f, le,
+                                                 1.0f, fire ? 0.55f : 0.9f, fire ? 0.25f : 0.75f,
+                                                 fire ? 3 : 0 ) );
+                }
+                for( const item &it : here_.i_at( p ) ) {
+                    float lum = 0;
+                    units::angle width = 0_degrees, dir = 0_degrees;
+                    if( !it.getlight( lum, width, dir ) || lum <= 0 ) { continue; }
+                    if( width > 0_degrees ) {
+                        const double rad = units::to_radians( dir );
+                        out.push_back( make_emitter( cx, cy, z + 0.25f,
+                                                     static_cast<float>( std::cos( rad ) ),
+                                                     static_cast<float>( std::sin( rad ) ), -0.08f,
+                                                     static_cast<float>( units::to_degrees( width ) ) * 0.5f,
+                                                     lum, 1.0f, 0.95f, 0.85f, 2 ) );
+                    } else {
+                        out.push_back( make_emitter( cx, cy, z + 0.25f, 0, 0, 1, 180.0f,
+                                                     lum, 1.0f, 0.9f, 0.75f, 2 ) );
+                    }
+                }
+            }
+        }
+    }
+    // Vehicle lights: vehicle::lights() is enabled + available
+    // + is_light parts only (vehicle.cpp), so toggled-off or
+    // broken headlights declare nothing. Cone widths are the
+    // game's apply_light_arc widths (lightmap.cpp), halved.
+    for( wrapped_vehicle &wv : here_.get_vehicles() ) {
+        vehicle *veh = wv.v;
+        if( veh == nullptr ) { continue; }
+        auto lights = veh->lights();
+        float veh_luminance = 0.0f;
+        float iteration = 1.0f;
+        for( const vehicle_part *pt : lights ) {
+            const vpart_info &vp = pt->info();
+            if( vp.has_flag( VPFLAG_CONE_LIGHT ) || vp.has_flag( VPFLAG_WIDE_CONE_LIGHT ) ) {
+                veh_luminance += vp.bonus / iteration;
+                iteration *= 1.1f;
+            }
+        }
+        for( const vehicle_part *pt : lights ) {
+            const vpart_info &vp = pt->info();
+            const tripoint_bub_ms src = veh->bub_part_pos( here_, *pt );
+            if( !here_.inbounds( src ) ) { continue; }
+            const double rad = units::to_radians( veh->face.dir() + pt->direction );
+            const float dx = static_cast<float>( std::cos( rad ) );
+            const float dy = static_cast<float>( std::sin( rad ) );
+            const float px = src.x() + 0.5f + dx * 0.9f; // outside own voxel: RT shadow origin
+            const float py = src.y() + 0.5f + dy * 0.9f;
+            const float pz = src.z() + 0.5f;
+            if( vp.has_flag( VPFLAG_CONE_LIGHT ) || vp.has_flag( VPFLAG_WIDE_CONE_LIGHT ) ) {
+                if( veh_luminance <= lit_level::LIT ) { continue; }
+                // Cone floor 45 / dip -0.02: assistant defaults
+                // (Joey 2026-12-26 tree-crown miss). The game's
+                // arc width is horizontal truth; the renderer's
+                // circular cone needs the vertical coverage.
+                EmitterVal e = make_emitter( px, py, pz, dx, dy, -0.02f,
+                                             45.0f,
+                                             veh_luminance, 1.0f, 0.85f, 0.62f, 1 );
+                // Headlight reach/intensity assistant defaults,
+                // matching the sim lane (bonus luminance is on
+                // the lightmap scale, not a beam throw).
+                e.intensity = 2.2f;
+                e.range = 14.0f;
+                out.push_back( e );
+            } else if( vp.has_flag( VPFLAG_HALF_CIRCLE_LIGHT ) ) {
+                out.push_back( make_emitter( px, py, pz, dx, dy, -0.05f, 90.0f,
+                                             static_cast<float>( vp.bonus ),
+                                             1.0f, 0.9f, 0.75f, 1 ) );
+            } else {
+                out.push_back( make_emitter( src.x() + 0.5f, src.y() + 0.5f, pz,
+                                             0, 0, -1, 180.0f,
+                                             static_cast<float>( vp.bonus ),
+                                             1.0f, 0.9f, 0.75f, 1 ) );
+            }
+        }
+    }
+    // Avatar held/worn light: Character::active_light() is the
+    // brightest emissive carried item (getlight_emit, so an
+    // off flashlight contributes 0), mutation, or enchantment.
+    // The game floods it as a point source
+    // (map::apply_character_light) and carries no compass
+    // facing (Creature::facing is a sprite flip), so the fork
+    // declares a point emitter; the sim lane's flashlight cone
+    // uses sim player_dir state the real game does not have.
+    const float held = u.active_light();
+    if( held > 0 ) {
+        out.push_back( make_emitter( upos.x() + 0.5f, upos.y() + 0.5f, upos.z() + 0.6f,
+                                     0, 0, -1, 180.0f, held,
+                                     1.0f, 0.95f, 0.85f, 2 ) );
+    }
+    return out;
 }
 
 std::string RealAdapter::game_version() const { return "CDDA-fork"; } // fork stamps its git describe here

@@ -76,12 +76,37 @@ pub const CUT_STUB_ALPHA: f32 = 0.55;
 /// readers pop in dark labs; no halo/bloom. Same
 /// alpha-marker shape as `WATER_ALPHA`; sky-exposure
 /// alpha stamping must skip these blocks or the marker
-/// is lost. Raster shader tests ranges (0.70, 0.80) and
-/// (0.80, 0.90); keep in sync.
+/// is lost. Raster shader tests the range (1.70, 1.90)
+/// with strength split at 1.80; keep in sync.
 // >1 so the sky-factor alpha (0..=1, stamped on plain
 // cells) can never collide with the marker.
 pub const EMISSIVE_ALPHA: f32 = 1.75;
 pub const EMISSIVE_SLOT_ALPHA: f32 = 1.85;
+
+/// Dormant light-source marker (Joey 2026-12-26, live
+/// emitters: "It should be emitted from the model. We
+/// shouldn't just have a random square"): an opaque
+/// block whose colour alpha is exactly this is a
+/// depicted light-source voxel (lamp head, shade, lens;
+/// voxelizer emissive code 3) whose source is OFF — it
+/// shades as ordinary paint in both renderers. When a
+/// live emitter seats at its tile, the engine recolours
+/// exactly these blocks to the emitter colour at
+/// [`SOURCE_ACTIVE_ALPHA`] (x2.2 unlit, the strong
+/// emissive strength — assistant default, Joey's call),
+/// so the glow is the model's own voxels and a dead lamp
+/// stays dark. Sky-exposure alpha stamping and the
+/// sky-factor refine must skip this marker or the
+/// dormant state is lost.
+pub const SOURCE_POTENTIAL_ALPHA: f32 = 1.65;
+/// Active light-source marker: the same depicted source
+/// voxel recoloured to the emitter colour by
+/// `apply_emitter_source_glow`. Distinct from the
+/// card-reader slot marker so RT can shade the flat
+/// emitter colour instead of the model's palette texel
+/// (the depicted glass colour is not the light colour).
+/// Raster treats it as the strong emissive strength.
+pub const SOURCE_ACTIVE_ALPHA: f32 = 1.95;
 
 impl Block {
     pub const AIR: Block = Block {
@@ -102,7 +127,9 @@ impl Block {
     }
 
     /// Emissive code: 0 none, 1 badge window, 2 slot
-    /// light (see [`EMISSIVE_ALPHA`]).
+    /// light (see [`EMISSIVE_ALPHA`]), 3 dormant light
+    /// source, 4 active light source (see
+    /// [`SOURCE_POTENTIAL_ALPHA`]).
     pub fn emissive_code(self) -> u8 {
         if self.pass != Pass::Opaque {
             0
@@ -110,6 +137,10 @@ impl Block {
             1
         } else if (self.color[3] - EMISSIVE_SLOT_ALPHA).abs() < 0.01 {
             2
+        } else if (self.color[3] - SOURCE_POTENTIAL_ALPHA).abs() < 0.01 {
+            3
+        } else if (self.color[3] - SOURCE_ACTIVE_ALPHA).abs() < 0.01 {
+            4
         } else {
             0
         }

@@ -55,6 +55,14 @@ pub struct FakeEntity {
     /// in a vehicle, whose solid part blocks would otherwise
     /// swallow all but the top of the sprite (Lane V).
     pub lift: f32,
+    /// Held-item lens glow colour, seated when a live
+    /// held-item emitter (wire kind 2) is on at this entity's
+    /// tile and a wielded overlay depicts the item. The
+    /// compositor recolours the wielded layer's brightest
+    /// pixels (its lens/flame) to this colour; `None` =
+    /// ordinary composite. The frame's live-emitters toggle
+    /// strips it at draw time when off.
+    pub held_glow: Option<[f32; 3]>,
 }
 
 impl FakeEntity {
@@ -71,6 +79,7 @@ impl FakeEntity {
             bob_phase: id as f32 * 0.7,
             last_hit_s: -100.0,
             lift: 0.0,
+            held_glow: None,
         }
     }
 }

@@ -453,7 +453,7 @@ fn shade_fragment(input: VsOut, cutout: bool, transparent: bool) -> vec4<f32> {
     // FLAG_EMISSIVE / FLAG_EMISSIVE_SLOT exactly. No
     // halo/bloom. Flat fallback colour is bake-dimmed
     // (palette-capacity path only).
-    if input.color.a > 1.50 && !transparent {
+    if input.color.a > 1.70 && input.color.a < 2.00 && !transparent {
         let albedo = select(texel.rgb, input.color.rgb, flat);
         let strength = select(1.6, 2.2, input.color.a > 1.80);
         return vec4<f32>(albedo * strength, 1.0);

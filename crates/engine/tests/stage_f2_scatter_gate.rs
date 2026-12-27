@@ -304,6 +304,7 @@ fn decorations_are_not_pickable() {
         signature: billboard::composite::Signature {
             sprite_ids: vec!["decor_shrub".into()],
             facing: billboard::composite::Facing::None,
+            glow: None,
         },
     };
     // Find an opaque pixel and build the ray through it.

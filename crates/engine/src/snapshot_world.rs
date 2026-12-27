@@ -316,6 +316,10 @@ impl ModelCells for PropModelCells<'_> {
             match self.model.emissive_code_at(x, y, z) {
                 1 => block.color[3] = mesher::block::EMISSIVE_ALPHA,
                 2 => block.color[3] = mesher::block::EMISSIVE_SLOT_ALPHA,
+                // Dormant light source (code 3): marker only;
+                // scene_prep::apply_emitter_source_glow
+                // recolours it when a live emitter seats here.
+                3 => block.color[3] = mesher::block::SOURCE_POTENTIAL_ALPHA,
                 _ => {}
             }
             block

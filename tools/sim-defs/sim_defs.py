@@ -1006,6 +1006,15 @@ def extract_item_info(entry, stats):
     actions = _use_action_names(entry.get("use_action"))
     if actions:
         info["use_actions"] = actions
+    # Live emitters (2026-12-26): transform use-action target
+    # (flashlight -> flashlight_on carries LIGHT_300; the
+    # transform IS the on/off state in CDDA's model).
+    ua = entry.get("use_action")
+    for act in (ua if isinstance(ua, list) else [ua]):
+        if isinstance(act, dict) and act.get("type") == "transform" \
+                and isinstance(act.get("target"), str):
+            info["transform_target"] = act["target"]
+            break
     portions = _armor_portions(entry)
     if portions:
         info["armor"] = portions
@@ -2762,6 +2771,21 @@ def build_defs(data_dir, mapdata_h, connect_json, tile_config):
                 for verb in ("install", "removal", "repair"):
                     if info.get("requirements", {}).get(verb) is not None:
                         vpart_stats[f"vparts_with_{verb}"] += 1
+            # Live emitters (2026-12-26): def light emission.
+            # Terrain/furniture carry a scalar light_emitted;
+            # field types carry it per intensity level. Keys
+            # only when present/nonzero (old shape preserved).
+            # 0.I-1 ter/furn carry no light_color.
+            if kind in TER_FURN_KINDS:
+                le = entry.get("light_emitted")
+                if isinstance(le, (int, float)) and le:
+                    row["light_emitted"] = le
+            if kind == 3:
+                levels = entry.get("intensity_levels") or []
+                les = [lv.get("light_emitted", 0) if isinstance(lv, dict) else 0
+                       for lv in levels]
+                if any(les):
+                    row["light_emitted_levels"] = les
             if kind in TER_FURN_KINDS:
                 coverage = _int_or_none(entry.get("coverage"))
                 if coverage is not None:

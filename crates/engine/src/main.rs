@@ -447,6 +447,13 @@ fn connect_config(args: &[String]) -> Result<engine::client::ConnectConfig, Stri
             yaw_deg: float_flag("--yaw")?,
             pitch_deg: float_flag("--pitch")?,
             background,
+            live_emitters: match value_after(args, "--live-emitters") {
+                Some(v) => Some(
+                    engine::video::wall_cutaway_env_override_from(Some(v.as_str()))
+                        .ok_or_else(|| format!("--live-emitters must be on|off (got '{v}')"))?,
+                ),
+                None => None,
+            },
             renderer: match value_after(args, "--renderer") {
                 Some(r) => engine::capture::RendererKind::parse(&r)
                     .ok_or_else(|| format!("bad --renderer '{r}' (raster|rt)"))?,
@@ -579,6 +586,19 @@ fn headless_main(args: &[String]) -> ExitCode {
             Some(on) => cap.wall_cutaway = on,
             None => {
                 eprintln!("headless-capture: --wall-cutaway must be on|off (got '{v}')");
+                return ExitCode::from(2);
+            }
+        }
+    }
+    // Live emitters A/B: --live-emitters on|off, else env,
+    // else assistant default OFF (PC perf unverified).
+    cap.live_emitters_enabled =
+        engine::video::live_emitters_env_override().unwrap_or(false);
+    if let Some(v) = value_after(args, "--live-emitters") {
+        match engine::video::wall_cutaway_env_override_from(Some(v.as_str())) {
+            Some(on) => cap.live_emitters_enabled = on,
+            None => {
+                eprintln!("headless-capture: --live-emitters must be on|off (got '{v}')");
                 return ExitCode::from(2);
             }
         }
@@ -1302,6 +1322,9 @@ impl App {
         self.frame_args.aa_mode = self.video.settings.aa;
         self.frame_args.wall_cutaway = engine::video::wall_cutaway_env_override()
             .unwrap_or(self.video.settings.wall_cutaway);
+        self.frame_args.live_emitters_enabled =
+            engine::video::live_emitters_env_override()
+                .unwrap_or(self.video.settings.live_emitters);
         self.pacer.mark_world_dirty();
         settings
     }
@@ -1987,6 +2010,11 @@ impl App {
                     if let Some(lit) = &w.lighting {
                         self.frame_args.lighting = Some(lit.clone());
                     }
+                    // Live emitters (Addendum 11): the wire
+                    // scene's declared set, reseated wholesale
+                    // per publish; toggle applied per frame
+                    // below (settings/env can flip live).
+                    self.frame_args.live_emitters = w.emitters.clone();
                     // Black-unseen (D7, always on live): seat
                     // the Auto policy from the ACTUAL player
                     // tile + outside verdict on every publish
@@ -2036,6 +2064,9 @@ impl App {
         self.frame_args.aa_mode = self.video.settings.aa;
         self.frame_args.wall_cutaway = engine::video::wall_cutaway_env_override()
             .unwrap_or(self.video.settings.wall_cutaway);
+        self.frame_args.live_emitters_enabled =
+            engine::video::live_emitters_env_override()
+                .unwrap_or(self.video.settings.live_emitters);
         let a = &mut self.frame_args;
         a.camera_target = (self.camera.target.x, -self.camera.target.z);
         a.yaw_deg = self.camera.yaw_deg;
@@ -5243,6 +5274,7 @@ mod app_wiring_tests {
             ao: AoMode::RayTraced,
             aa: AaMode::Off,
             wall_cutaway: true,
+            live_emitters: false,
         };
         engine::video::save(&path, &confirmed).expect("seed settings file");
         let (tx, rx) = std::sync::mpsc::channel::<engine::client::LiveInput>();

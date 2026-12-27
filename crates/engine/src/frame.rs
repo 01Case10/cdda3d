@@ -681,12 +681,15 @@ impl EmitterScene {
         let headlight = |north: f32| {
             lighting::Emitter::new(
                 [6.15, north, 0.5],
-                [1.0, 0.0, -0.12],
-                35.0,
+                // Cone/dip match the live headlight defaults
+                // (45 / -0.02, Joey 2026-12-26 crown fix).
+                [1.0, 0.0, -0.02],
+                45.0,
                 14.0,
                 2.2,
                 [1.0, 0.85, 0.62],
             )
+            .with_kind(1)
         };
         Self {
             emitters: vec![headlight(-17.4), headlight(-18.6)],
@@ -730,6 +733,30 @@ impl EmitterScene {
             args.lighting = Some(self.lighting.clone());
         }
     }
+}
+
+/// The frame's full declared-emitter set (Addendum 11 live
+/// wiring): the `--emitters` fixture scene's emitters plus —
+/// only when the live toggle is on — the wire-declared live
+/// set, capped to the nearest [`lighting::MAX_EMITTERS`] of
+/// the camera target. Fixture-only and live-off frames return
+/// exactly the pre-live set (selection preserves order under
+/// the cap), so existing goldens cannot move.
+pub fn frame_emitters(args: &CaptureArgs) -> Vec<lighting::Emitter> {
+    let mut all: Vec<lighting::Emitter> = args
+        .emitters
+        .as_ref()
+        .map(|s| s.emitters.clone())
+        .unwrap_or_default();
+    if args.live_emitters_enabled {
+        all.extend_from_slice(&args.live_emitters);
+    }
+    let viewpoint = [
+        args.camera_target.0,
+        -args.camera_target.1,
+        args.cutaway_z as f32,
+    ];
+    lighting::select_nearest(&all, viewpoint)
 }
 
 /// Billboard input for one frame (Phase 2h.2): a sprite atlas
@@ -1559,12 +1586,30 @@ pub(crate) fn fx_defs(
     if let Some(defs) = &args.effects_defs {
         return Ok(Some(defs.clone()));
     }
-    match &args.effects {
-        Some(path) => Ok(Some(
+    if let Some(path) = &args.effects {
+        return Ok(Some(
             crate::fxwire::load_defs(path).map_err(CaptureError::Device)?,
-        )),
-        None => Ok(None),
+        ));
     }
+    // Live wire world (2026-12-26): the launchers seat the
+    // texture pack but never `--effects`, so live fields had
+    // no defs and fire rendered spill-only. A wire frame with
+    // a textures dir loads the pack's own `effects.json` —
+    // the same file the explicit flag names. Fixture frames
+    // are untouched (no wire = no auto-load, goldens keep
+    // their exact seating), and a pack without the file
+    // stays defs-less rather than erroring.
+    if args.wire.is_some() {
+        if let Some(dir) = &args.textures {
+            let path = dir.join("effects.json");
+            if path.exists() {
+                return Ok(Some(
+                    crate::fxwire::load_defs(&path).map_err(CaptureError::Device)?,
+                ));
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// The frame's orbit camera (shared framing for both renderers —
@@ -2077,7 +2122,14 @@ fn render_frame_inner(
         // call; with a sky only, the sky/emitters entry receives
         // `emitters: None`, which is `render_rt_frame_sky`'s own
         // inner path.
-        let emitter_uniforms = args.emitters.as_ref().map(|s| s.uniforms_grid_space());
+        let frame_emitters = frame_emitters(args);
+        let emitter_uniforms = if frame_emitters.is_empty() {
+            None
+        } else {
+            Some(
+                lighting::EmitterUniforms::from_emitters(&frame_emitters).to_grid_space(),
+            )
+        };
         let sky_grid_uniforms = args.sky.as_ref().map(|s| s.uniforms_grid_space());
         // Slice 2 (D2=A): the frame's frustum, built from the
         // same camera values the tracer uses
@@ -2456,6 +2508,11 @@ fn render_frame_inner(
                 args.vehicles.as_ref(),
                 args.textures.as_deref(),
                 Some(&frustum),
+                if args.live_emitters_enabled {
+                    &args.live_emitters
+                } else {
+                    &[]
+                },
             )
             .map_err(CaptureError::Device)?,
         ),
@@ -2479,41 +2536,50 @@ fn render_frame_inner(
             None
         };
     let effective_props: Option<&PropScene> = args.props.as_ref().or(fixture_props.as_ref());
+    // Fixture raster source glow uses the same declared set
+    // as fixture RT (fixture emitters plus toggle-gated live
+    // emitters), so a headlight lens cannot glow in one
+    // renderer and stay paint in the other.
+    let source_emitters = frame_emitters(args);
     let (meshes, mstats, spec) = match wire_prepared {
         Some(prepared) => prepared,
         None => match (&args.lighting, sample, effective_props) {
-        (Some(lit), false, Some(p)) => crate::scene_prep::prepare_raster_house_lit_vp(
+        (Some(lit), false, Some(p)) => crate::scene_prep::prepare_raster_house_lit_vpe(
             &visible,
             args.textures.as_deref(),
             lit,
             args.vehicles.as_ref(),
             Some(p),
             Some(&frustum),
+            &source_emitters,
         )
         .map_err(CaptureError::Device)?,
-        (Some(lit), true, Some(p)) => crate::scene_prep::prepare_raster_sample_lit_vp(
+        (Some(lit), true, Some(p)) => crate::scene_prep::prepare_raster_sample_lit_vpe(
             &visible,
             args.textures.as_deref(),
             lit,
             args.vehicles.as_ref(),
             Some(p),
             Some(&frustum),
+            &source_emitters,
         )
         .map_err(CaptureError::Device)?,
-        (None, false, Some(p)) => crate::scene_prep::prepare_raster_house_vp(
+        (None, false, Some(p)) => crate::scene_prep::prepare_raster_house_vpe(
             &visible,
             args.textures.as_deref(),
             args.vehicles.as_ref(),
             Some(p),
             Some(&frustum),
+            &source_emitters,
         )
         .map_err(CaptureError::Device)?,
-        (None, true, Some(p)) => crate::scene_prep::prepare_raster_sample_vp(
+        (None, true, Some(p)) => crate::scene_prep::prepare_raster_sample_vpe(
             &visible,
             args.textures.as_deref(),
             args.vehicles.as_ref(),
             Some(p),
             Some(&frustum),
+            &source_emitters,
         )
         .map_err(CaptureError::Device)?,
         (Some(lit), false, None) => crate::scene_prep::prepare_raster_house_lit_v(
@@ -2624,11 +2690,9 @@ fn render_frame_inner(
     // converted to mesher world space — the empty block when no
     // emitter scene is seated, so group 3 is always current and
     // an emitter-less frame is byte-identical.
-    let emitter_uniforms = args
-        .emitters
-        .as_ref()
-        .map(|s| s.uniforms_mesher_space())
-        .unwrap_or_else(lighting::EmitterUniforms::empty);
+    let emitter_uniforms =
+        lighting::EmitterUniforms::from_emitters(&frame_emitters(args))
+            .to_mesher_world_space();
     renderer.set_emitters(queue, &emitter_uniforms);
     renderer.draw(device, queue, &gpu_meshes, &color_view, &depth_view);
     stats.passes.push(FramePass::World);
@@ -2817,10 +2881,34 @@ fn composite_world_overlays(
         let mut fields_ran = false;
         if let Some(defs) = defs {
             if args.fx_fields {
-                let fields =
-                    crate::fxwire::fake_house_fields(defs).map_err(CaptureError::Device)?;
-                instances.extend(crate::fxwire::sorted_instances(&fields, camera.eye()));
-                fields_ran = true;
+                if let Some(wire) = &args.wire {
+                    // Live fields (2026-12-26): the snapshot's
+                    // own field entries as volumes — fire is
+                    // visibly fire, smoke/gas/liquid seat
+                    // through the same general path. Unresolved
+                    // ids log once per frame set, never invent.
+                    let (fields, missing) =
+                        crate::fxwire::placed_wire_fields(&wire.fields, defs);
+                    if !missing.is_empty() {
+                        static LOGGED: std::sync::atomic::AtomicBool =
+                            std::sync::atomic::AtomicBool::new(false);
+                        if !LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                            eprintln!(
+                                "[fx] no effect def for live fields {missing:?}; volumes skipped"
+                            );
+                        }
+                    }
+                    if !fields.is_empty() {
+                        instances
+                            .extend(crate::fxwire::sorted_instances(&fields, camera.eye()));
+                        fields_ran = true;
+                    }
+                } else {
+                    let fields =
+                        crate::fxwire::fake_house_fields(defs).map_err(CaptureError::Device)?;
+                    instances.extend(crate::fxwire::sorted_instances(&fields, camera.eye()));
+                    fields_ran = true;
+                }
             }
         }
         if let Some(ts) = &args.transients {
@@ -2828,6 +2916,11 @@ fn composite_world_overlays(
             instances.extend(crate::fxwire::transient_instances(&ts.emitters, ts.now_ms));
             stats.transients = instances.len() - before;
         }
+        // Live emitters: no overlay glow volume (Joey
+        // 2026-12-26 rejected the floating square) — the
+        // depicted source voxels of the model itself glow
+        // via scene_prep::apply_emitter_source_glow at
+        // stamp time.
         // Slice 4 (plan D3=A): frustum-cull the field instances
         // (fields + transients share this pass) by the sphere
         // test, before the sort and the field pass — a culled
@@ -2931,6 +3024,7 @@ fn composite_world_overlays(
             atlas_cache,
             taa_jitter,
             reactive,
+            args.live_emitters_enabled,
         )?;
         stats.passes.push(FramePass::Billboards);
     }
@@ -3029,7 +3123,11 @@ fn composite_post_ui(
 
     // -- Post (HD-2D stack; the final world pass) ----------------
     if let Some(_defs) = defs {
-        if args.fx_post {
+        // Post runs only when effects were seated explicitly
+        // (`--effects` / test defs): the live auto-load above
+        // exists for field volumes, and silently grading the
+        // live world would change its look unasked.
+        if args.fx_post && (args.effects.is_some() || args.effects_defs.is_some()) {
             let depth_view = depth_view.expect("post requires world depth");
             let out_tex = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("frame-post-out"),
@@ -3341,6 +3439,7 @@ fn draw_billboards(
     atlas_cache: Option<&mut billboard::render::AtlasTextureCache>,
     jitter: Option<[f32; 2]>,
     reactive: Option<&wgpu::TextureView>,
+    held_glow_enabled: bool,
 ) -> Result<usize, CaptureError> {
     // Instance generation (sorting, bob, shadows) reads the eye
     // through billboard's camera type; the projection the pass
@@ -3356,7 +3455,16 @@ fn draw_billboards(
     // frustum filter is its own predicate, separate from the
     // seen / 60-tile filter in wire::billboard_entities that built
     // scene.entities — both run, neither replaces the other.
-    let visible = filter_billboard_entities(scene, frustum, camera.eye());
+    let mut visible = filter_billboard_entities(scene, frustum, camera.eye());
+    // Held-item lens glow follows the live-emitters toggle:
+    // off = the item depicts dark, exactly as the spill
+    // transport stops. Stripped on the cloned visible set,
+    // never on the seated scene.
+    if !held_glow_enabled {
+        for e in &mut visible {
+            e.held_glow = None;
+        }
+    }
     let mut built = match pack {
         Some(pack) => billboard::scene::build_frame_cached(
             pack,

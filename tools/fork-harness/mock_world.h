@@ -47,6 +47,7 @@ struct World {
     std::vector<VehVal> vehs;
     std::vector<MemVal> memory;
     EnvVal env;                     // current environment (Phase 10); tests mutate it
+    std::vector<EmitterVal> emitters; // declared light emitters; tests mutate it
     int minx = -24, maxx = 24, miny = -24, maxy = 24;
 
     TileVal query( int x, int y, int z ) const {
@@ -97,6 +98,7 @@ class MockAdapter : public IGameAdapter
         std::vector<VehVal> vehicles() override { return w_.vehs; }
         std::vector<MemVal> memory_tiles() override { return w_.memory; }
         EnvVal environment() override { return w_.env; }
+        std::vector<EmitterVal> emitters() override { return w_.emitters; }
         std::string game_version() const override { return "mock-1"; }
         std::string tileset_id() const override { return "UltiCa"; }
     private:

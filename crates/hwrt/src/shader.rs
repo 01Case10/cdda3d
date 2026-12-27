@@ -387,6 +387,18 @@ fn closest_hit(
     let face = faces[instance_offsets[instance_index] + primitive_index / 2u];
     let normal = face.normal.xyz;
     let hit_point = ray_origin + ray_dir * hit_t;
+    if ((face.data.z & 1024u) != 0u) {
+        // Active depicted light source: flat emitter
+        // colour, not the palette texel (SW parity).
+        var src = face.color.rgb;
+        if ((face.data.z & FLAG_MEMORIZED) != 0u) {
+            let lum = dot(src, vec3<f32>(0.299, 0.587, 0.114));
+            src = mix(src, vec3<f32>(lum), 0.6);
+        }
+        incoming.color = vec4<f32>(src * 2.2, face.color.a);
+        incoming.depth = hit_t;
+        return;
+    }
     let lod = cone_lod(hit_t, dot(normal, -ray_dir), face.cell.w);
     let albedo4 = tex_albedo(face, hit_point, lod);
     if ((face.data.z & FLAG_CUTOUT) != 0u && albedo4.a < 0.5) {
@@ -550,7 +562,9 @@ fn closest_hit(
                 to_e / d,
             );
             traceRay(tlas, desc, &shadow_payload);
-            if (shadow_payload.occluded != 0u && shadow_payload.depth < d - 0.05) {
+            // 0.6 self-shadow guard, mirroring SW RT (lamp head
+            // voxels must not shadow their own pool).
+            if (shadow_payload.occluded != 0u && shadow_payload.depth < d - 0.6) {
                 vis = 0.0;
             }
         }

@@ -83,3 +83,45 @@ fn bake_keeps_the_multiplier_pure_and_the_factors_untouched() {
         "no factors recorded, none invented"
     );
 }
+
+#[test]
+fn bake_preserves_active_source_colour_but_dims_dormant() {
+    // A flat active-source vertex (alpha 1.95) carries the
+    // emitter colour in RGB; the raster shader shades it
+    // unlit x2.2, so the bake must not dim it at midnight.
+    // The dormant marker (1.65) is ordinary paint and dims.
+    let bs = WorldScale::default().block_size;
+    let corners = [
+        [0.0, bs, 0.0],
+        [bs, bs, 0.0],
+        [bs, bs, -bs],
+        [0.0, bs, -bs],
+    ];
+    let normals = [[0.0, 1.0, 0.0]; 4];
+    let mut m = Mesh::default();
+    m.push_quad_per_corner_colors(
+        corners,
+        normals,
+        [[1.0, 0.6, 0.2, 1.95]; 4],
+    );
+    m.push_quad_per_corner_colors(
+        corners,
+        normals,
+        [[1.0, 0.6, 0.2, 1.65]; 4],
+    );
+    let mut pm = PassMeshes::default();
+    pm.meshes[0] = m;
+    let g = LightGrid::filled(
+        [0, 0, 0],
+        [4, 4, 1],
+        TileLight::new(LitLevel::LOW, 16),
+    );
+    bake_pass_meshes(&mut pm, &g, Environment::neutral(), WorldScale::default(), 0);
+    assert_eq!(pm.meshes[0].colors[0], [1.0, 0.6, 0.2, 1.95]);
+    assert!(
+        pm.meshes[0].colors[4][0] < 0.9,
+        "dormant source paint dims with the bake: {:?}",
+        pm.meshes[0].colors[4]
+    );
+    assert_eq!(pm.meshes[0].colors[4][3], 1.65);
+}

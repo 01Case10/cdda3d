@@ -34,7 +34,7 @@
 
 use std::collections::HashMap;
 
-use proto::{EntityT, LitLevel, MessageT, SnapshotT, VehicleT};
+use proto::{EntityT, LightEmitterT, LitLevel, MessageT, SnapshotT, VehicleT};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TileMirror {
@@ -64,6 +64,8 @@ pub struct Mirror {
     pub tiles: HashMap<[i32; 3], TileMirror>,
     pub entities: HashMap<u64, EntityT>,
     pub vehicles: HashMap<u64, VehicleT>,
+    /// Declared emitters, full set (live emitters).
+    pub emitters: Vec<LightEmitterT>,
     pub memory: HashMap<[i32; 3], (u32, u32)>,
 }
 
@@ -188,6 +190,7 @@ impl Mirror {
         for v in snap.vehicles.as_ref().map(|v| v.as_slice()).unwrap_or(&[]) {
             m.vehicles.insert(v.id, v.clone());
         }
+        m.emitters = snap.emitters.clone().unwrap_or_default();
         m
     }
 
@@ -279,6 +282,11 @@ impl Mirror {
                 {
                     self.vehicles.remove(id);
                 }
+                if d.emitters_set {
+                    self.emitters = d.emitters.clone().unwrap_or_default();
+                } else if let Some(emitters) = &d.emitters {
+                    self.emitters = emitters.clone();
+                }
             }
             MessageT::LightUpdate(lu) => {
                 let o = lu.origin.as_ref().expect("light update origin");
@@ -347,6 +355,7 @@ impl Mirror {
         if self.tiles == fresh.tiles
             && self.entities == fresh.entities
             && self.vehicles == fresh.vehicles
+            && self.emitters == fresh.emitters
         {
             return Ok(());
         }
@@ -393,6 +402,13 @@ impl Mirror {
             if !fresh.vehicles.contains_key(id) {
                 return Err(format!("mirror: stale vehicle {id} not in fresh snapshot"));
             }
+        }
+        if self.emitters != fresh.emitters {
+            return Err(format!(
+                "mirror: emitters diverged: mirror {} vs fresh {}",
+                self.emitters.len(),
+                fresh.emitters.len()
+            ));
         }
         Err("mirror: diverged (no single component identified)".to_string())
     }

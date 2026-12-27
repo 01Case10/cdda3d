@@ -612,6 +612,99 @@ pub(crate) fn stamp_props_into(
     Ok(layer)
 }
 
+/// Tile whose stamped model carries an emitter's depicted
+/// source voxels, or `None` for emitter kinds with no model
+/// source to recolour (held item / fire field). This is the
+/// single seating rule shared by source-glow recolouring and
+/// the RT scene-cache key.
+pub fn emitter_source_tile(e: &lighting::Emitter) -> Option<(i32, i32)> {
+    if e.kind != 0 && e.kind != 1 {
+        return None;
+    }
+    let (mut sx, mut sy) = (e.position[0], e.position[1]);
+    if e.kind == 1 {
+        let hl = (e.direction[0] * e.direction[0]
+            + e.direction[1] * e.direction[1])
+            .sqrt();
+        if hl > 1e-6 {
+            sx -= 0.9 * e.direction[0] / hl;
+            sy -= 0.9 * e.direction[1] / hl;
+        }
+    }
+    Some((sx.floor() as i32, (-sy).floor() as i32))
+}
+
+/// Light-source glow from the model itself (Joey
+/// 2026-12-26, replacing the overlay glow volume he
+/// rejected as a "random square"): for each declared
+/// emitter that has depicted source voxels — kind 0
+/// (def/scene point source: lamp, lava, LIXA floor) and
+/// kind 1 (vehicle light) — recolour the dormant
+/// source-marker blocks (`SOURCE_POTENTIAL_ALPHA`,
+/// voxelizer emissive code 3) stamped at the emitter's
+/// tile to the emitter colour at the strong emissive
+/// marker. Held items (kind 2) and fire fields (kind 3)
+/// have no model voxels to glow (the field volume is
+/// fire's depiction) and never recolour anything — a
+/// flashlight in hand must not switch a lamp on.
+///
+/// Seating: emitters arrive in lighting game space (x
+/// east, y NORTH, z up, tiles); the tile is
+/// `(floor(x), floor(-y))`. Vehicle-light origins sit
+/// 0.9 tiles forward of the part centre (the RT
+/// self-shadow offset), so kind 1 backs off 0.9 along
+/// its horizontal direction onto the part tile whose
+/// composed model carries the lens. Every volume at the
+/// tile is recoloured (ground + furniture + vehicle
+/// models can stack there; only marker blocks move).
+/// Returns the number of blocks recoloured. Empty
+/// emitter set recolours nothing — the stamped layer is
+/// byte-identical to the pre-emitter one.
+pub fn apply_emitter_source_glow(
+    layer: &mut FineLayer,
+    emitters: &[lighting::Emitter],
+) -> usize {
+    let mut recoloured = 0usize;
+    for e in emitters {
+        let Some(tile) = emitter_source_tile(e) else {
+            continue;
+        };
+        for mut vol in layer.volumes_for_tile(tile).to_vec() {
+            let mut touched = false;
+            for ly in 0..FINE {
+                for lx in 0..FINE {
+                    for off in 0..vol.depth_z {
+                        let Some(mut b) = vol.get(lx, ly, vol.z0 + off) else {
+                            continue;
+                        };
+                        if b.emissive_code() != 3 {
+                            continue;
+                        }
+                        b.color = [
+                            e.color_rgb[0],
+                            e.color_rgb[1],
+                            e.color_rgb[2],
+                            mesher::block::SOURCE_ACTIVE_ALPHA,
+                        ];
+                        // Flat albedo = emitter colour in
+                        // raster; the active-source marker
+                        // makes RT shade cell colour too
+                        // instead of the palette texel.
+                        b.tex_layers = None;
+                        vol.set(lx, ly, off, Some(b));
+                        recoloured += 1;
+                        touched = true;
+                    }
+                }
+            }
+            if touched {
+                layer.insert(vol);
+            }
+        }
+    }
+    recoloured
+}
+
 /// Terrain models: extend a prop scene with placements
 /// for the map's modelled TERRAIN tiles -- trees (the
 /// foliage tile's material model, stamped as-is) and
@@ -2200,6 +2293,37 @@ fn composed_tile_abs(
 /// the tile is not covered, so that tile alone keeps its
 /// coarse stamp and no part renders both ways. Every other
 /// tile composes fine and is covered as before.
+/// Mark a composed vehicle tile model's depicted
+/// headlight lens band dormant-source (emissive code
+/// 3): the front surface (max model x — vehicle frame
+/// +x is forward, where the headlights are), an ellipse
+/// in the beltline height band (fine rows 18..=25 of 96
+/// ≈ 0.56–0.78 m) and centre depth third — rounded, so
+/// the lit lens does not read as a pasted rectangle.
+/// Assistant-default band, Joey's
+/// call; the recolour itself is emitter-gated, so a
+/// car with lights off shows ordinary paint.
+fn mark_headlight_lens(model: &mut voxelizer::PropModel) {
+    let [w, h, d] = model.size;
+    let front = (0..w)
+        .rev()
+        .find(|&x| {
+            (0..h).any(|y| (0..d).any(|z| model.get(x, y, z).is_some()))
+        });
+    let Some(front) = front else { return };
+    for x in front.saturating_sub(1)..=front {
+        for y in 18..=25.min(h.saturating_sub(1)) {
+            for z in 11..=21.min(d.saturating_sub(1)) {
+                let dy = (y as f32 - 21.5) / 4.0;
+                let dz = (z as f32 - 16.0) / 5.5;
+                if dy * dy + dz * dz <= 1.0 && model.get(x, y, z).is_some() {
+                    model.set_emissive(x, y, z, 3);
+                }
+            }
+        }
+    }
+}
+
 pub fn vehicle_fine_scene(
     scene: &crate::frame::VehicleScene,
     dir: &Path,
@@ -2266,12 +2390,34 @@ pub fn vehicle_fine_scene(
                     hp_frac: p.hp_frac,
                 });
         }
+        // Depicted headlight lens voxels (Joey 2026-12-26):
+        // tiles carrying a headlight-class part get their
+        // front-face lens band marked dormant-source
+        // (emissive code 3) on the composed model, so the
+        // lens itself glows when lights_on declares the
+        // emitter — no overlay square beside the car.
+        let light_tiles: std::collections::HashSet<(i32, i32, i32)> = layout
+            .tiles
+            .iter()
+            .filter(|(_, spots)| {
+                spots.iter().any(|p| {
+                    !p.broken
+                        && (p.base.contains("headlight")
+                            || p.base.contains("floodlight")
+                            || p.base.contains("searchlight"))
+                })
+            })
+            .map(|(tile, _)| *tile)
+            .collect();
         let composed = voxelizer::vehicle::compose_vehicle(&layout, &resolver);
         if composed.is_empty() {
             continue;
         }
         let turns = vehicle_quarter_turns(model);
-        for ((lx, ly, lz), pmodel) in composed {
+        for ((lx, ly, lz), mut pmodel) in composed {
+            if light_tiles.contains(&(lx, ly, lz)) {
+                mark_headlight_lens(&mut pmodel);
+            }
             // Per-tile fallback: a tile with an unnamed part
             // keeps its coarse stamp — drop its fine model
             // (and its height-overflow model, keyed one
@@ -2569,8 +2715,37 @@ pub fn prepare_raster_house_vp(
     props: Option<&crate::frame::PropScene>,
     frustum: Option<&Frustum>,
 ) -> Result<(PassMeshes, MeshStats, Option<TextureSpec>), String> {
+    prepare_raster_house_vpe(
+        visible_levels,
+        textures_dir,
+        vehicles,
+        props,
+        frustum,
+        &[],
+    )
+}
+
+/// [`prepare_raster_house_vp`] with declared emitters whose
+/// depicted source voxels glow. Empty is byte-identical to
+/// the wrapper above.
+pub fn prepare_raster_house_vpe(
+    visible_levels: &[i32],
+    textures_dir: Option<&Path>,
+    vehicles: Option<&crate::frame::VehicleScene>,
+    props: Option<&crate::frame::PropScene>,
+    frustum: Option<&Frustum>,
+    source_emitters: &[lighting::Emitter],
+) -> Result<(PassMeshes, MeshStats, Option<TextureSpec>), String> {
     match props {
-        Some(p) => prepare_raster_fine_v(visible_levels, textures_dir, vehicles, p, false, frustum),
+        Some(p) => prepare_raster_fine_v(
+            visible_levels,
+            textures_dir,
+            vehicles,
+            p,
+            false,
+            frustum,
+            source_emitters,
+        ),
         None => prepare_raster_v(visible_levels, textures_dir, vehicles, false, frustum),
     }
 }
@@ -2583,8 +2758,35 @@ pub fn prepare_raster_sample_vp(
     props: Option<&crate::frame::PropScene>,
     frustum: Option<&Frustum>,
 ) -> Result<(PassMeshes, MeshStats, Option<TextureSpec>), String> {
+    prepare_raster_sample_vpe(
+        visible_levels,
+        textures_dir,
+        vehicles,
+        props,
+        frustum,
+        &[],
+    )
+}
+
+/// The sample scene's form of [`prepare_raster_house_vpe`].
+pub fn prepare_raster_sample_vpe(
+    visible_levels: &[i32],
+    textures_dir: Option<&Path>,
+    vehicles: Option<&crate::frame::VehicleScene>,
+    props: Option<&crate::frame::PropScene>,
+    frustum: Option<&Frustum>,
+    source_emitters: &[lighting::Emitter],
+) -> Result<(PassMeshes, MeshStats, Option<TextureSpec>), String> {
     match props {
-        Some(p) => prepare_raster_fine_v(visible_levels, textures_dir, vehicles, p, true, frustum),
+        Some(p) => prepare_raster_fine_v(
+            visible_levels,
+            textures_dir,
+            vehicles,
+            p,
+            true,
+            frustum,
+            source_emitters,
+        ),
         None => prepare_raster_v(visible_levels, textures_dir, vehicles, true, frustum),
     }
 }
@@ -2602,6 +2804,7 @@ fn prepare_raster_fine_v(
     props: &crate::frame::PropScene,
     sample: bool,
     frustum: Option<&Frustum>,
+    source_emitters: &[lighting::Emitter],
 ) -> Result<(PassMeshes, MeshStats, Option<TextureSpec>), String> {
     let scale = mesher::scale::WorldScale::default();
     let build_map = |scale: mesher::scale::WorldScale| {
@@ -2676,7 +2879,8 @@ fn prepare_raster_fine_v(
     if let Some(v) = vehicles {
         stamp_vehicles_except(&mut filtered, v, &covered);
     }
-    let layer = stamp_props_into(&mut filtered, &props.placements, props, &prep, scale)?;
+    let mut layer = stamp_props_into(&mut filtered, &props.placements, props, &prep, scale)?;
+    apply_emitter_source_glow(&mut layer, source_emitters);
     let (mut meshes, stats) = mesh_filtered_fine(&filtered, &layer, frustum);
     identity_bake_textured(&mut meshes);
     Ok((meshes, stats, spec_opt))
@@ -2801,8 +3005,39 @@ pub fn prepare_raster_house_lit_vp(
     props: Option<&crate::frame::PropScene>,
     frustum: Option<&Frustum>,
 ) -> Result<(PassMeshes, MeshStats, Option<TextureSpec>), String> {
+    prepare_raster_house_lit_vpe(
+        visible_levels,
+        textures_dir,
+        lit,
+        vehicles,
+        props,
+        frustum,
+        &[],
+    )
+}
+
+/// [`prepare_raster_house_lit_vp`] with declared emitters
+/// whose depicted source voxels glow.
+pub fn prepare_raster_house_lit_vpe(
+    visible_levels: &[i32],
+    textures_dir: Option<&Path>,
+    lit: &crate::frame::LightingScene,
+    vehicles: Option<&crate::frame::VehicleScene>,
+    props: Option<&crate::frame::PropScene>,
+    frustum: Option<&Frustum>,
+    source_emitters: &[lighting::Emitter],
+) -> Result<(PassMeshes, MeshStats, Option<TextureSpec>), String> {
     match props {
-        Some(p) => prepare_raster_lit_fine_v(visible_levels, textures_dir, lit, vehicles, p, false, frustum),
+        Some(p) => prepare_raster_lit_fine_v(
+            visible_levels,
+            textures_dir,
+            lit,
+            vehicles,
+            p,
+            false,
+            frustum,
+            source_emitters,
+        ),
         None => prepare_raster_lit_v(visible_levels, textures_dir, lit, vehicles, false, frustum),
     }
 }
@@ -2877,7 +3112,7 @@ pub fn prepare_raster_wire(
     frustum: Option<&Frustum>,
 ) -> Result<(PassMeshes, MeshStats, Option<TextureSpec>), String> {
     prepare_raster_wire_eye(
-        visible_levels, wire, [1, -1], true, lit, vehicles, textures_dir, frustum,
+        visible_levels, wire, [1, -1], true, lit, vehicles, textures_dir, frustum, &[],
     )
 }
 
@@ -2890,6 +3125,10 @@ pub fn prepare_raster_wire_eye(
     vehicles: Option<&crate::frame::VehicleScene>,
     textures_dir: Option<&Path>,
     frustum: Option<&Frustum>,
+    // Declared live emitters whose depicted source voxels
+    // glow (toggle already applied by the caller; empty =
+    // dead lamps stay dark, byte-identical stamp).
+    source_emitters: &[lighting::Emitter],
 ) -> Result<(PassMeshes, MeshStats, Option<TextureSpec>), String> {
     let scale = mesher::scale::WorldScale::default();
     // The wire scene's filtered map carries the conditional
@@ -3123,6 +3362,7 @@ pub fn prepare_raster_wire_eye(
                 WireStandingKind::Stairs,
             )?;
         }
+        apply_emitter_source_glow(&mut layer, source_emitters);
         let (mut meshes, stats) = mesh_filtered_fine(&filtered, &layer, frustum);
         identity_bake_textured(&mut meshes);
         return Ok((meshes, stats, spec_opt));
@@ -3175,6 +3415,7 @@ pub fn prepare_raster_wire_eye(
             WireStandingKind::Stairs,
         )?;
     }
+    apply_emitter_source_glow(&mut layer, source_emitters);
     let (mut meshes, stats) = mesh_filtered_fine(&filtered, &layer, frustum);
     lighting::bake_pass_meshes(&mut meshes, &lit.grid, lit.env, scale, lit.min_game_z);
     refine_sky_factor_alpha(&mut meshes, lit, scale);
@@ -3190,8 +3431,38 @@ pub fn prepare_raster_sample_lit_vp(
     props: Option<&crate::frame::PropScene>,
     frustum: Option<&Frustum>,
 ) -> Result<(PassMeshes, MeshStats, Option<TextureSpec>), String> {
+    prepare_raster_sample_lit_vpe(
+        visible_levels,
+        textures_dir,
+        lit,
+        vehicles,
+        props,
+        frustum,
+        &[],
+    )
+}
+
+/// The sample scene's form of [`prepare_raster_house_lit_vpe`].
+pub fn prepare_raster_sample_lit_vpe(
+    visible_levels: &[i32],
+    textures_dir: Option<&Path>,
+    lit: &crate::frame::LightingScene,
+    vehicles: Option<&crate::frame::VehicleScene>,
+    props: Option<&crate::frame::PropScene>,
+    frustum: Option<&Frustum>,
+    source_emitters: &[lighting::Emitter],
+) -> Result<(PassMeshes, MeshStats, Option<TextureSpec>), String> {
     match props {
-        Some(p) => prepare_raster_lit_fine_v(visible_levels, textures_dir, lit, vehicles, p, true, frustum),
+        Some(p) => prepare_raster_lit_fine_v(
+            visible_levels,
+            textures_dir,
+            lit,
+            vehicles,
+            p,
+            true,
+            frustum,
+            source_emitters,
+        ),
         None => prepare_raster_lit_v(visible_levels, textures_dir, lit, vehicles, true, frustum),
     }
 }
@@ -3220,6 +3491,7 @@ fn prepare_raster_lit_fine_v(
     props: &crate::frame::PropScene,
     sample: bool,
     frustum: Option<&Frustum>,
+    source_emitters: &[lighting::Emitter],
 ) -> Result<(PassMeshes, MeshStats, Option<TextureSpec>), String> {
     let scale = mesher::scale::WorldScale::default();
     let build_map = |scale: mesher::scale::WorldScale| {
@@ -3306,7 +3578,8 @@ fn prepare_raster_lit_fine_v(
             !filtered.block_at(p.x, p.y, slab_z).is_air()
         })
         .collect();
-    let layer = stamp_props_into(&mut filtered, &kept, props, &prep, scale)?;
+    let mut layer = stamp_props_into(&mut filtered, &kept, props, &prep, scale)?;
+    apply_emitter_source_glow(&mut layer, source_emitters);
     let (mut meshes, stats) = mesh_filtered_fine(&filtered, &layer, frustum);
     // PerVertex route for every bake mode with props (see the
     // deviation note above): bake the combined meshes.
@@ -3528,6 +3801,8 @@ pub fn refine_sky_factor_alpha(
             if (marker_a - mesher::block::CUT_STUB_ALPHA).abs() < 0.01
                 || (marker_a - mesher::block::EMISSIVE_ALPHA).abs() < 0.01
                 || (marker_a - mesher::block::EMISSIVE_SLOT_ALPHA).abs() < 0.01
+                || (marker_a - mesher::block::SOURCE_POTENTIAL_ALPHA).abs() < 0.01
+                || (marker_a - mesher::block::SOURCE_ACTIVE_ALPHA).abs() < 0.01
             {
                 continue;
             }
@@ -3868,6 +4143,8 @@ mod fence_composition_gate {
             props: Some(empty.clone()),
             environment: None,
             lighting: None,
+            fields: Vec::new(),
+            emitters: Vec::new(),
             material_ids: Some(
                 [(1000u32, "t_grass".to_string()), (1001, "t_chainfence".to_string())]
                     .into_iter()
@@ -3977,6 +4254,8 @@ mod tree_top_gate {
             props: None,
             environment: None,
             lighting: None,
+            fields: Vec::new(),
+            emitters: Vec::new(),
             material_ids: Some(
                 [(1000u32, "t_grass".to_string())].into_iter().collect(),
             ),
@@ -4174,6 +4453,8 @@ mod terrain_fine_gate {
             props: Some(empty.clone()),
             environment: None,
             lighting: None,
+            fields: Vec::new(),
+            emitters: Vec::new(),
             material_ids: Some(
                 names
                     .iter()
@@ -4393,6 +4674,8 @@ mod panel_orientation_gate {
             props: None,
             environment: None,
             lighting: None,
+            fields: Vec::new(),
+            emitters: Vec::new(),
             material_ids: Some(
                 names
                     .iter()
