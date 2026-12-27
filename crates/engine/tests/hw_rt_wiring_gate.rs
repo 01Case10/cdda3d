@@ -12,27 +12,25 @@ use engine::rt::{render_rt_frame_cached, render_rt_frame_cached_live, RtFrameOut
 
 static GPU_LOCK: Mutex<()> = Mutex::new(());
 
-fn gpu() -> Option<(wgpu::Device, wgpu::Queue)> {
-    pollster::block_on(async {
-        let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
-        desc.backends = wgpu::Backends::all();
-        let instance = wgpu::Instance::new(desc);
-        let adapter = instance
-            .request_adapter(&wgpu::RequestAdapterOptions::default())
-            .await
-            .ok()?;
-        adapter
-            .request_device(&wgpu::DeviceDescriptor {
-                label: Some("hw-rt-wiring-gate"),
-                required_features: wgpu::Features::empty(),
-                required_limits: treebuild::render::rt_device_limits(),
-                memory_hints: Default::default(),
-                experimental_features: wgpu::ExperimentalFeatures::disabled(),
-                trace: wgpu::Trace::Off,
-            })
-            .await
-            .ok()
-    })
+fn gpu() -> Option<(
+    wgpu::Device,
+    wgpu::Queue,
+    Option<std::sync::Arc<hwrt::HwContext>>,
+)> {
+    let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
+    desc.backends = wgpu::Backends::all();
+    let instance = wgpu::Instance::new(desc);
+    let gpu = engine::gpu::create_device(&instance, None, "hw-rt-wiring-gate");
+    assert!(
+        gpu.is_some() || !hwrt::require_hw_rt(),
+        "CDDA_VOXEL_REQUIRE_HW_RT=1 but no wgpu adapter/device"
+    );
+    let gpu = gpu?;
+    assert!(
+        gpu.hw_context.is_some() || !hwrt::require_hw_rt(),
+        "CDDA_VOXEL_REQUIRE_HW_RT=1 but no HW RT context on the shared device"
+    );
+    Some((gpu.device, gpu.queue, gpu.hw_context))
 }
 
 fn args() -> CaptureArgs {
@@ -106,11 +104,12 @@ fn distinct_colors(rgba: &[u8]) -> usize {
 #[test]
 fn live_entry_produces_sane_frame_and_oracle_entry_still_works() {
     let _guard = GPU_LOCK.lock().unwrap();
-    let Some((device, queue)) = gpu() else {
+    let Some((device, queue, hw_context)) = gpu() else {
         eprintln!("no wgpu adapter; skipping hw rt wiring gate");
         return;
     };
-    let args = args();
+    let mut args = args();
+    args.hw_context = hw_context.clone();
 
     // Live entry: hardware-preferred by default, software
     // fallback on unsupported adapters. Either way the frame
@@ -150,7 +149,7 @@ fn live_entry_produces_sane_frame_and_oracle_entry_still_works() {
 #[test]
 fn billboards_composite_over_hw_frame_like_sw() {
     let _guard = GPU_LOCK.lock().unwrap();
-    let Some((device, queue)) = gpu() else {
+    let Some((device, queue, hw_context)) = gpu() else {
         eprintln!("no wgpu adapter; skipping billboard parity gate");
         return;
     };
@@ -163,6 +162,7 @@ fn billboards_composite_over_hw_frame_like_sw() {
     args.pitch_deg = 45.0;
     args.distance = 28.0;
     args.cutaway_z = 0;
+    args.hw_context = hw_context.clone();
     let render = |args: &CaptureArgs| -> Vec<u8> {
         let outcome = engine::frame::render_frame(&device, &queue, args).expect("render_frame");
         let (img, _) =
@@ -189,4 +189,118 @@ fn billboards_composite_over_hw_frame_like_sw() {
     let parity = mean_diff(&hw, &sw);
     assert!(visible > 0.05, "billboards not visible over HW frame: {visible:.4}");
     assert!(parity < 2.0, "HW vs SW billboard frame diverged: {parity:.4}");
+}
+
+/// Step 2 gate (readback-removal plan): Blitz menu render
+/// and an HW RT trace on the one shared device, no
+/// validation errors. This is the composition the old
+/// two-device split made impossible to validate together.
+#[test]
+fn blitz_menu_and_hw_trace_share_one_device() {
+    // Blitz layout recursion overflows the default 2 MiB
+    // test-thread stack (the capture CLI's main thread is
+    // fine); run on a 16 MiB stack like the live loop.
+    std::thread::Builder::new()
+        .stack_size(16 * 1024 * 1024)
+        .spawn(blitz_menu_and_hw_trace_share_one_device_inner)
+        .expect("spawn gate thread")
+        .join()
+        .expect("gate thread panicked");
+}
+
+fn blitz_menu_and_hw_trace_share_one_device_inner() {
+    let _guard = GPU_LOCK.lock().unwrap();
+    let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
+    desc.backends = wgpu::Backends::all();
+    let instance = wgpu::Instance::new(desc);
+    let Some(gpu) = engine::gpu::create_device(&instance, None, "menu-hw-shared-gate") else {
+        assert!(
+            !hwrt::require_hw_rt(),
+            "CDDA_VOXEL_REQUIRE_HW_RT=1 but no wgpu adapter"
+        );
+        eprintln!("no wgpu adapter; skipping menu+HW shared-device gate");
+        return;
+    };
+    assert!(
+        gpu.hw_context.is_some() || !hwrt::require_hw_rt(),
+        "CDDA_VOXEL_REQUIRE_HW_RT=1 but no HW RT context on the shared device"
+    );
+    let error_scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+    // Menu on the shared device.
+    let (menu, _hud) = engine::blitz_menu::render_menu_frame(
+        &instance,
+        &gpu.adapter,
+        &gpu.device,
+        &gpu.queue,
+        "options",
+        (640, 360),
+    )
+    .expect("blitz menu render");
+    assert!(menu.is_some(), "options menu frame seated");
+    // HW trace on the same device (live entry, context
+    // seated). Without an RT context this is the software
+    // frame — still one device, still no validation error.
+    let mut args = args();
+    args.hw_context = gpu.hw_context.clone();
+    let mut cache = None;
+    let live = render_rt_frame_cached_live(&gpu.device, &gpu.queue, &args, None, None, &mut cache)
+        .expect("live RT frame on shared device");
+    assert_eq!(live.size, (64, 64));
+    let error = pollster::block_on(error_scope.pop());
+    assert!(
+        error.is_none(),
+        "validation error on shared device: {error:?}"
+    );
+}
+
+/// Step 4 gate: three consecutive injected HW render
+/// errors disable HW RT for the session; software frames
+/// continue throughout. Two errors + a success resets the
+/// count (the breaker is consecutive, not cumulative).
+#[test]
+fn three_consecutive_hw_errors_disable_hw_and_sw_continues() {
+    let _guard = GPU_LOCK.lock().unwrap();
+    let Some((device, queue, hw_context)) = gpu() else {
+        eprintln!("no wgpu adapter; skipping circuit-breaker gate");
+        return;
+    };
+    let Some(context) = hw_context else {
+        assert!(
+            !hwrt::require_hw_rt(),
+            "CDDA_VOXEL_REQUIRE_HW_RT=1 but no HW RT context"
+        );
+        eprintln!("no HW RT context; skipping circuit-breaker gate");
+        return;
+    };
+    let mut args = args();
+    args.hw_context = Some(context.clone());
+    let mut cache = None;
+    let mut frame = |cache: &mut Option<engine::rt::RtSceneCache>| {
+        render_rt_frame_cached_live(&device, &queue, &args, None, None, cache)
+            .expect("frame renders (HW or SW)")
+    };
+    // Baseline HW frame.
+    assert!(frame(&mut cache).hw_traced, "baseline frame is HW-traced");
+    // Two errors: SW frames, breaker not yet tripped.
+    context.inject_render_error();
+    context.inject_render_error();
+    assert!(!frame(&mut cache).hw_traced, "injected error 1 -> SW");
+    assert!(!frame(&mut cache).hw_traced, "injected error 2 -> SW");
+    assert!(!context.hw_disabled(), "2 errors must not disable HW");
+    // Success resets the consecutive count.
+    assert!(frame(&mut cache).hw_traced, "HW recovers after 2 errors");
+    // Three consecutive errors trip the breaker.
+    for i in 1..=3 {
+        context.inject_render_error();
+        assert!(!frame(&mut cache).hw_traced, "injected error {i} -> SW");
+    }
+    assert!(context.hw_disabled(), "3 consecutive errors disable HW");
+    // HW stays off; software frames keep coming.
+    let sw = frame(&mut cache);
+    assert!(!sw.hw_traced, "HW stays off after the breaker trips");
+    assert_eq!(sw.size, (64, 64));
+    assert!(
+        distinct_colors(&read_color(&device, &queue, &sw)) > 4,
+        "software frame after breaker is a sane image"
+    );
 }

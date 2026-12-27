@@ -174,6 +174,15 @@ pub struct CaptureArgs {
     /// suppresses the sim grid UI, as `blitz_ui` does.
     /// `None` = no HUD pass (Classic).
     pub blitz_hud: Option<crate::frame::BlitzUiFrame>,
+    /// HW RT context on the shared device (Step 2 of the
+    /// readback-removal plan), seated by whoever created
+    /// the device (`gpu::create_device` callers: windowed
+    /// loop, headless capture, gates). `None` = plain
+    /// device / no context seated; the HW path then builds
+    /// a temporary context on the frame's device if it can,
+    /// else falls back to software. Not part of the scene
+    /// cache key (it does not change the scene).
+    pub hw_context: Option<std::sync::Arc<hwrt::HwContext>>,
     /// Slice 1B retry: request a Blitz menu render for this
     /// capture (`--blitz-menu options`): `run_capture` stages
     /// the named menu in a live sim world and, since slice
@@ -300,6 +309,7 @@ impl Default for CaptureArgs {
             billboards: None,
             ui: None,
             blitz_ui: None,
+            hw_context: None,
             blitz_hud: None,
             blitz_menu: None,
             look_cursor: None,
@@ -402,28 +412,18 @@ async fn run_capture_async(args: &CaptureArgs) -> Result<CaptureOutcome, Capture
     let mut instance_desc = wgpu::InstanceDescriptor::new_without_display_handle();
     instance_desc.backends = wgpu::Backends::all();
     let instance = wgpu::Instance::new(instance_desc);
-    let adapter = instance
-        .request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::default(),
-            compatible_surface: None,
-            force_fallback_adapter: false,
-            apply_limit_buckets: false,
-        })
-        .await
-        .map_err(|_| CaptureError::NoAdapter)?;
-    let (device, queue) = adapter
-        .request_device(
-            &wgpu::DeviceDescriptor {
-                label: Some("headless-capture-device"),
-                required_features: wgpu::Features::empty(),
-                required_limits: treebuild::render::rt_device_limits(),
-                memory_hints: Default::default(),
-                experimental_features: wgpu::ExperimentalFeatures::disabled(),
-                trace: wgpu::Trace::Off,
-            },
-        )
-        .await
-        .map_err(|e| CaptureError::Device(e.to_string()))?;
+    // Shared device (Step 2): RT features + union limits
+    // when the adapter offers them, plain-device retry
+    // otherwise; the HW context seats into the frame args.
+    let gpu = crate::gpu::create_device(&instance, None, "headless-capture-device")
+        .ok_or(CaptureError::NoAdapter)?;
+    let crate::gpu::GpuDevice {
+        adapter,
+        device,
+        queue,
+        hw_context,
+        rt_device: _,
+    } = gpu;
 
     // Slice 1B retry (`--blitz-menu options`): build the named
     // menu's document from a live sim world, render it on the
@@ -431,6 +431,7 @@ async fn run_capture_async(args: &CaptureArgs) -> Result<CaptureOutcome, Capture
     // render happens here — after device creation, before the
     // frame composes — so the capture is the real composition.
     let mut args = args.clone();
+    args.hw_context = hw_context;
     if let Some(name) = args.blitz_menu.clone() {
         // Slice 8b: the staging goes through the live
         // publish path, so a Modern menu capture seats

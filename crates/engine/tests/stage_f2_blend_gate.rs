@@ -392,6 +392,7 @@ fn gpu() -> Option<Gpu> {
     )).ok()?;
     let (device, queue) = pollster::block_on(adapter.request_device(
         &wgpu::DeviceDescriptor {
+            default_queue: wgpu::QueueDescriptor { label: None },
             label: Some("f2-blend-gate-device"),
             required_features: wgpu::Features::empty(),
             required_limits: treebuild::render::rt_device_limits(),
@@ -511,6 +512,7 @@ fn render_raster(gpu: &Gpu, map: &ChunkMap, spec: &treebuild::render::TextureSpe
     let gpu_meshes = renderer.upload(&gpu.device, &meshes);
     assert!(!gpu_meshes.is_empty(), "blank render is not a pass");
     let color = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("f2-blend-gate-color"),
         size: wgpu::Extent3d {
             width: SIZE.0,

@@ -71,6 +71,7 @@ fn gpu() -> Option<(wgpu::Device, wgpu::Queue)> {
         adapter
             .request_device(
                 &wgpu::DeviceDescriptor {
+                    default_queue: wgpu::QueueDescriptor { label: None },
                     label: Some("city-render-gate"),
                     required_features: wgpu::Features::empty(),
                     required_limits: treebuild::render::rt_device_limits(),

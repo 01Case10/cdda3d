@@ -926,6 +926,7 @@ fn modern_frame_suppresses_sim_grid_pixels() {
             .ok()?;
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
+                default_queue: wgpu::QueueDescriptor { label: None },
                 label: Some("menu-view-gate-device"),
                 required_features: wgpu::Features::empty(),
                 required_limits: treebuild::render::rt_device_limits(),
@@ -1762,6 +1763,7 @@ fn modern_8b_frame_suppresses_sim_grid_pixels() {
             .ok()?;
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
+                default_queue: wgpu::QueueDescriptor { label: None },
                 label: Some("menu-view-gate-8b-device"),
                 required_features: wgpu::Features::empty(),
                 required_limits: treebuild::render::rt_device_limits(),

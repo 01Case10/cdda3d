@@ -2058,6 +2058,7 @@ fn render_frame_scaled(
     )?;
     let (width, height) = (args.size.0.max(1), args.size.1.max(1));
     let texture = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("frame-upscaled"),
         size: wgpu::Extent3d {
             width,
@@ -2284,6 +2285,7 @@ fn render_frame_inner(
         stats.hw_rt_ran = frame.hw_ran;
         let (width, height) = frame.size;
         let color_texture = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("frame-rt-color"),
             size: wgpu::Extent3d {
                 width,
@@ -2359,45 +2361,15 @@ fn render_frame_inner(
                 .collect();
             stats.vehicle_tiles = tiles.len();
         }
-        // TAA lane: HW RT motion vectors, uploaded for
-        // the resolve (the SW path leaves them empty and
-        // the resolve reprojects by depth instead).
-        let motion = if taa_plan.is_some() && !frame.motion_vectors.is_empty() {
-            let texture = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("frame-taa-motion"),
-                size: wgpu::Extent3d {
-                    width,
-                    height,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Rg32Float,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING
-                    | wgpu::TextureUsages::COPY_DST,
-                view_formats: &[],
-            });
-            queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: &texture,
-                    mip_level: 0,
-                    origin: wgpu::Origin3d::ZERO,
-                    aspect: wgpu::TextureAspect::All,
-                },
-                bytemuck::cast_slice(&frame.motion_vectors),
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(width * 8),
-                    rows_per_image: Some(height),
-                },
-                wgpu::Extent3d {
-                    width,
-                    height,
-                    depth_or_array_layers: 1,
-                },
-            );
-            Some(texture.create_view(&Default::default()))
+        // TAA lane: HW RT motion vectors, read directly
+        // from the trace's Rg32Float texture (Step 3
+        // handover; the SW path leaves it None and the
+        // resolve reprojects by depth instead).
+        let motion = if taa_plan.is_some() {
+            frame
+                .motion
+                .as_ref()
+                .map(|texture| texture.create_view(&Default::default()))
         } else {
             None
         };
@@ -2408,7 +2380,7 @@ fn render_frame_inner(
         // frame (fsr_mode Off, no MVs) signals fell_back; the
         // caller re-renders native and latches.
         if let Some(display_size) = fsr_display {
-            if !frame.fsr_mode.is_on() || frame.motion_vectors.is_empty() {
+            if !frame.fsr_mode.is_on() || frame.motion.is_none() {
                 crate::fsr::log_native_fallback_once(
                     "FSR requested but the software tracer produced the frame \
                      (hardware RT unavailable or forced off)",
@@ -2709,6 +2681,7 @@ fn render_frame_inner(
 
     let (width, height) = (args.size.0.max(1), args.size.1.max(1));
     let color_texture = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("frame-color"),
         size: wgpu::Extent3d {
             width,
@@ -3035,6 +3008,7 @@ fn composite_world_overlays(
                 // scene depth (a pass cannot sample its own depth
                 // attachment).
                 let depth_copy = device.create_texture(&wgpu::TextureDescriptor {
+                    texture_binding_view_dimension: None,
                     label: Some("frame-depth-copy"),
                     size: wgpu::Extent3d {
                         width,
@@ -3242,6 +3216,7 @@ fn composite_post_ui(
         if args.fx_post && (args.effects.is_some() || args.effects_defs.is_some()) {
             let depth_view = depth_view.expect("post requires world depth");
             let out_tex = device.create_texture(&wgpu::TextureDescriptor {
+                texture_binding_view_dimension: None,
                 label: Some("frame-post-out"),
                 size: wgpu::Extent3d {
                     width,
@@ -3309,15 +3284,14 @@ fn composite_post_ui(
     // no-op, byte-for-byte.
     let modern_blitz = args.blitz_hud.is_some() || args.blitz_ui.is_some();
     if (args.ui.is_some() && !modern_blitz) || modern_blitz {
-        // Drain the world passes' queued work first: gate 4.12
-        // budgets the UI *stage* (upload + composite), and timing
-        // a poll over an undrained queue would charge the whole
-        // frame's GPU time to the UI — on a software adapter that
-        // is ~100 ms of world/fx work wearing the UI's name. With
-        // the queue drained, the stage time below is the stage's
-        // own cost, the in-loop equivalent of Phase 4's harness
-        // segment.
-        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        // No queue drain around the UI stage (Step 3 of the
+        // readback-removal plan): the two wait_indefinitely
+        // polls that used to bracket this block forced the
+        // whole frame's GPU work to finish mid-composition.
+        // ui_stage is now the CPU submit cost of the stage
+        // (upload + composite encode), which is what gate
+        // 4.12 budgets; GPU completion is the present's wait,
+        // not the UI stage's.
         let t0 = Instant::now();
         let mut pass = ui_share::UiPass::new(device, CAPTURE_FORMAT);
         if !modern_blitz {
@@ -3357,9 +3331,6 @@ fn composite_post_ui(
                 ui_share::ScalingMode::StretchNearest,
             );
         }
-        // The in-loop cost includes the GPU finishing the
-        // composite (what a presented frame would wait on).
-        let _ = device.poll(wgpu::PollType::wait_indefinitely());
         stats.ui_stage = t0.elapsed();
         stats.passes.push(FramePass::Ui);
     }
@@ -3915,4 +3886,10 @@ impl PresentBlit {
         }
         queue.submit([encoder.finish()]);
     }
+}
+
+/// Every WGSL module this module hands to wgpu, for the
+/// naga validation gate (readback-removal Step 1).
+pub fn shader_sources() -> Vec<(&'static str, String)> {
+    vec![("frame-blit", BLIT_WGSL.to_string())]
 }

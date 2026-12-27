@@ -1,45 +1,37 @@
 //! Hardware ray-tracing pipeline renderer for CDDA Voxel.
 //!
-//! This crate implements the wgpu 31 ray-tracing *pipeline* path
-//! (`create_ray_tracing_pipeline` / `begin_ray_tracing_pass` /
-//! `trace_rays`): exposed voxel faces become a BLAS, one TLAS
-//! instance wraps it, and ray-generation / closest-hit / miss
-//! shaders trace primary rays plus a sun shadow ray, writing
-//! color + linear depth that this crate reads back.
+//! This crate implements the wgpu 31 ray-tracing *pipeline*
+//! path (`create_ray_tracing_pipeline` /
+//! `begin_ray_tracing_pass` / `trace_rays`): exposed voxel
+//! faces become BLASes, one TLAS instance per chunk wraps
+//! them, and ray-generation / closest-hit / miss shaders
+//! trace primary rays plus shadow/AO rays.
 //!
-//! Why a separate crate on wgpu 31: the engine and the Blitz menu
-//! stack share one wgpu 30 device (Blitz pins wgpu 30), and the RT
-//! pipeline API only exists in wgpu 31. Rather than vendor-patch
-//! the Blitz stack or block menus on a wgpu bump, this crate
-//! carries wgpu 31 under a renamed dependency and creates its own
-//! device.
+//! Since the readback-removal lane (2026-12-27) the whole
+//! engine is on wgpu 31 (menu stack vendored in
+//! `third-party/`) and this crate runs on the engine's
+//! shared device through [`HwContext`]; the CPU readback
+//! ring remains until Step 3 hands GPU textures to
+//! composition. [`own_device_context`] is the standalone
+//! form for gates/probes/one-shot renders.
 //!
-//! Default-on contract (Joey, 2026-12-14): exposed alongside the
-//! software renderer, this path is on by default —
-//! [`HwRtConfig::default`] has `enabled: true`. The video-options
-//! toggle is the opt-out: with `enabled: false`,
-//! [`render_voxel_world`] returns [`HwRtError::Disabled`] before
-//! touching geometry or the GPU. On adapters without the RT
-//! pipeline features it returns [`HwRtError::Unsupported`] and
-//! the caller falls back to the software 64-tree tracer, so
-//! default-on never strands a machine without RT hardware.
-//! Nothing in the engine depends on this crate yet; the
-//! video-options branch adds the toggle and presents the
-//! returned frame.
+//! Default-on contract (Joey, 2026-12-14): exposed
+//! alongside the software renderer, this path is on by
+//! default — [`HwRtConfig::default`] has `enabled: true`.
+//! The video-options toggle is the opt-out: with
+//! `enabled: false`, [`render_voxel_world`] returns
+//! [`HwRtError::Disabled`] before touching geometry or the
+//! GPU. On adapters without the RT pipeline features it
+//! returns [`HwRtError::Unsupported`] and the caller falls
+//! back to the software 64-tree tracer, so default-on never
+//! strands a machine without RT hardware. (This VM's
+//! llvmpipe does expose the features in software, which is
+//! how the gate tests trace for real; set
+//! `CDDA_VOXEL_REQUIRE_HW_RT=1` to make their skips fail.)
 //!
 //! Textures and fine-prop models are at parity with the
 //! software tracer's inputs (same `TextureSpec`, same fine
-//! world at 1/32 scale; see docs/hw-rt-pipeline.md). Declared
-//! gaps: transparent / cutout faces are opaque geometry (no
-//! any-hit), no billboards, emitter blocks, or sky-GI/bounce
-//! terms. [`HwRtRenderer`] builds the scene on GPU once
-//! (BLAS, texture arrays, pipeline); a frame is a uniform
-//! write, one trace dispatch, and the readback — the readback
-//! itself remains until a shared-device present exists. Unsupported adapters fail with
-//! [`HwRtError::Unsupported`], never a panic, so the caller can
-//! fall back to the software tracer. (This VM's llvmpipe does
-//! expose the features in software, which is how the gate test
-//! traces for real.)
+//! world at 1/32 scale; see docs/hw-rt-pipeline.md).
 
 pub mod caps;
 pub mod fsr;
@@ -57,7 +49,27 @@ use treebuild::world::VoxelWorld;
 pub use caps::{caps_from_inputs, fsr_dll_path, CapsInputs, FsrSupport, HwCaps};
 pub use fsr::FsrMode;
 pub use geometry::{geometry_from_world, geometry_from_worlds, FaceRecord, HwChunk, HwGeometry};
-pub use pipeline::{probe_caps, HwRtRenderer};
+pub use pipeline::{
+    install_device_lost_exit_handler, install_device_lost_handler, own_device_context, probe_caps,
+    union_limits, HwContext, HwRtRenderer, REQUIRED_FEATURES,
+};
+/// The wgpu version this crate's GPU handles belong to
+/// (the whole engine is on wgpu 31 since Step 1).
+pub use wgpu;
+
+/// `CDDA_VOXEL_REQUIRE_HW_RT=1` (readback-removal plan,
+/// Step 0): the GPU gates' graceful `Unsupported` skips
+/// become failures, so a green run proves hardware traces
+/// actually ran instead of silently falling back. Set it on
+/// llvmpipe (software RT pipelines) and on the RX 9070 XT;
+/// leave it unset on adapters with no RT pipeline support.
+pub fn require_hw_rt() -> bool {
+    parse_require_hw_rt(std::env::var("CDDA_VOXEL_REQUIRE_HW_RT").ok().as_deref())
+}
+
+fn parse_require_hw_rt(value: Option<&str>) -> bool {
+    matches!(value, Some("1") | Some("on") | Some("true"))
+}
 
 /// Caller-facing switch + shading inputs for the hardware path.
 ///
@@ -208,38 +220,48 @@ pub struct HwRtStats {
     pub max_recursion_depth: u32,
 }
 
-/// One rendered frame, read back to CPU memory. `rgba` is
-/// row-major RGBA8; `depth` is linear ray distance per pixel
-/// (`max_distance` on miss), the same contract the software
-/// tracer's depth buffer carries.
-#[derive(Debug, Clone, PartialEq)]
+/// One rendered frame as GPU handles on the context's
+/// device (Step 3 GPU handover): the trace already
+/// submitted on the shared queue ahead of composition, so
+/// queue order is the only synchronization. Outputs are
+/// allocated fresh per frame and owned by this frame —
+/// valid while the caller holds them, no ring slot to
+/// overwrite. There is no CPU pixel data; gates read back
+/// through a test-only helper.
 pub struct HwRtFrame {
     pub width: u32,
     pub height: u32,
-    pub rgba: Vec<u8>,
-    pub depth: Vec<f32>,
-    /// The camera this frame was traced with. The persistent
-    /// renderer's async ring returns the previous submitted
-    /// frame, so this can lag the caller's latest camera by
-    /// one frame — depth consumers must use this, not theirs.
+    /// Device/queue the outputs live on (the shared engine
+    /// device in production; clones are cheap handles).
+    pub device: wgpu::Device,
+    pub queue: wgpu::Queue,
+    /// Rgba8Unorm storage texture, row-major pixels.
+    pub color: wgpu::Texture,
+    /// Linear ray distance per pixel (`max_distance` on
+    /// miss) in a storage buffer — the same contract the
+    /// software tracer's depth buffer carries, so the
+    /// existing depth converters consume it unchanged.
+    pub depth: wgpu::Buffer,
+    /// The camera this frame was traced with — the current
+    /// camera (the async ring and its one-frame lag are
+    /// gone).
     pub camera: HwRtCamera,
-    /// Per-pixel motion vectors in render-resolution pixels,
-    /// `prev_pixel - curr_pixel` (camera reprojection from
-    /// depth; sky pixels reproject by rotation at max depth).
-    /// Jitter-free (FSR slice 0): the current frame's sub-pixel
-    /// jitter is subtracted in raygen, so a static camera
-    /// yields MVs of ~0, not ~jitter — the convention FSR
-    /// expects unless its jitter-cancellation flag is set.
-    /// Camera motion only; moving objects rely on the reactive
-    /// mask in v1. Empty when neither FSR nor temporal
-    /// (TAA) jitter is on — no MV buffer is read back then.
-    pub motion_vectors: Vec<[f32; 2]>,
-    /// Per-pixel transparent-overlay alpha (the nearer
-    /// transparent surface's coverage, 0 where the opaque/
-    /// cutout hit won) — the hwrt contribution to FSR's
-    /// reactive mask, clamped to 0.9 by the engine when it
-    /// writes the mask texture. Empty when FSR is off.
-    pub reactive_alpha: Vec<f32>,
+    /// Per-pixel motion vectors in render-resolution
+    /// pixels, `prev_pixel - curr_pixel` (Rg32Float
+    /// texture; camera reprojection from depth, sky pixels
+    /// reproject by rotation at max depth). Jitter-free
+    /// (FSR slice 0): the current frame's sub-pixel jitter
+    /// is subtracted in raygen, so a static camera yields
+    /// MVs of ~0. Camera motion only; moving objects rely
+    /// on the reactive mask in v1. `None` when neither FSR
+    /// nor temporal (TAA) jitter is on.
+    pub motion: Option<wgpu::Texture>,
+    /// Per-pixel transparent-overlay alpha (R32Float
+    /// texture; the nearer transparent surface's coverage,
+    /// 0 where the opaque/cutout hit won) — the hwrt
+    /// contribution to FSR's reactive mask, clamped to 0.9
+    /// by the engine's convert pass. `None` with `motion`.
+    pub reactive: Option<wgpu::Texture>,
     /// Sub-pixel jitter applied to this frame, in
     /// render-resolution pixels. `[0, 0]` when neither
     /// FSR nor temporal jitter is on.
@@ -247,13 +269,28 @@ pub struct HwRtFrame {
     /// FSR mode this frame was traced for.
     pub fsr_mode: FsrMode,
     /// Temporal history must be discarded for this frame
-    /// (FSR `reset`): first frame of a renderer, resize, FSR
-    /// mode change, no previous camera, or the ring's prime
-    /// duplicate (identical content to the frame before it —
-    /// dispatching both into FSR history would double-count
-    /// one temporal sample).
+    /// (FSR/TAA `reset`): first frame of a renderer,
+    /// resize, background flip, FSR mode change, or a
+    /// software fallback frame presented in between
+    /// (`HwRtRenderer::note_software_fallback`).
     pub reset: bool,
     pub stats: HwRtStats,
+}
+
+impl fmt::Debug for HwRtFrame {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HwRtFrame")
+            .field("width", &self.width)
+            .field("height", &self.height)
+            .field("camera", &self.camera)
+            .field("motion", &self.motion.is_some())
+            .field("reactive", &self.reactive.is_some())
+            .field("jitter", &self.jitter)
+            .field("fsr_mode", &self.fsr_mode)
+            .field("reset", &self.reset)
+            .field("stats", &self.stats)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -389,13 +426,19 @@ pub fn render_voxel_scene(
     if geometry.is_empty() {
         return Err(HwRtError::EmptyScene);
     }
-    pipeline::render(config, &geometry, spec, level_blocks, camera, size)
+    // One-shot form: a fresh own-device context per call
+    // (pipeline compile included). The live engine path
+    // holds an HwContext on the shared device instead.
+    let context = own_device_context()?;
+    pipeline::render(context, config, &geometry, spec, level_blocks, camera, size)
 }
 
-/// Build a persistent [`HwRtRenderer`] for a scene: geometry
-/// extraction, BLAS build, and texture upload happen here,
-/// once; frames through it are GPU work plus readback.
+/// Build a persistent [`HwRtRenderer`] for a scene on
+/// `context`'s device: geometry extraction, BLAS build, and
+/// texture upload happen here, once; frames through it are
+/// GPU work plus readback (until Step 3 removes it).
 pub fn renderer_for_scene(
+    context: std::sync::Arc<HwContext>,
     coarse: &VoxelWorld,
     fine: Option<&VoxelWorld>,
     spec: Option<&treebuild::render::TextureSpec>,
@@ -410,7 +453,7 @@ pub fn renderer_for_scene(
     if geometry.is_empty() {
         return Err(HwRtError::EmptyScene);
     }
-    HwRtRenderer::new(&geometry, spec, level_blocks)
+    HwRtRenderer::new(context, &geometry, spec, level_blocks)
 }
 
 #[cfg(test)]
@@ -436,6 +479,17 @@ mod tests {
     #[test]
     fn default_config_is_enabled() {
         assert!(HwRtConfig::default().enabled);
+    }
+
+    #[test]
+    fn require_hw_rt_parses_only_affirmative_values() {
+        assert!(parse_require_hw_rt(Some("1")));
+        assert!(parse_require_hw_rt(Some("on")));
+        assert!(parse_require_hw_rt(Some("true")));
+        assert!(!parse_require_hw_rt(Some("0")));
+        assert!(!parse_require_hw_rt(Some("off")));
+        assert!(!parse_require_hw_rt(Some("banana")));
+        assert!(!parse_require_hw_rt(None));
     }
 
     #[test]

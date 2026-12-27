@@ -1,23 +1,31 @@
 # Hardware RT pipeline (wgpu 31) — `crates/hwrt`
 
-Status: implemented and wired into the engine on branch
-`rt-pipeline-hw`, **default-on in the live frame path** (with
-software fallback). The menu toggle lands with the
-video-options branch; until then `CDDA_VOXEL_HW_RT` is the
-switch (`0`/`off` forces software, `1`/`on` forces hardware
-including captures).
+Status: implemented and wired into the engine,
+**default-on in the live frame path** (with software
+fallback). `CDDA_VOXEL_HW_RT` is the env switch (`0`/`off`
+forces software, `1`/`on` forces hardware including
+captures). Since the readback-removal plan (2026-12-27)
+the whole engine is on wgpu/naga 31 and HW RT runs on the
+engine's one shared device with GPU handover — no CPU
+readback, no async ring.
 
 ## Why a separate crate
 
-The engine and the Blitz menu stack share one wgpu 30 device
-(Blitz pins wgpu 30; main stays on what Blitz supports). The
-ray-tracing *pipeline* API (`create_ray_tracing_pipeline`,
+The ray-tracing *pipeline* API (`create_ray_tracing_pipeline`,
 `begin_ray_tracing_pass`, `trace_rays`, `@ray_generation` /
-`@closest_hit` / `@miss` WGSL) exists only in wgpu 31. So
-`crates/hwrt` carries wgpu 31.0.1 under the renamed dependency
-`wgpu31`, creates its own Vulkan device, and renders to CPU
-readback. No vendor-patching of the Blitz stack, no workspace
-wgpu bump.
+`@closest_hit` / `@miss` WGSL) exists only in wgpu 31, so
+`crates/hwrt` isolates the RT pipeline, geometry extraction
+and shader. Since 2026-12-27 the whole workspace is on
+wgpu/naga 31.0.1: the menu stack (`vello_gpu`,
+`vello_gpu_shaders`, `anyrender_vello_gpu`, `wgpu_context`)
+is vendored under `third-party/` with minimal descriptor
+patches until upstream ships a wgpu 31 line (see
+`third-party/README.md`). One shared device
+(`engine::gpu::create_device`) serves world, overlays,
+menus and HW RT; `HwContext` is built from that device and
+owns the pipeline plus BLAS/texture caches.
+`CDDA_VOXEL_NO_RT_DEVICE=1` forces a plain device (HW RT
+off) if the RT driver path misbehaves.
 
 ## Default-on contract
 
@@ -49,8 +57,8 @@ wgpu bump.
 2. Builds one BLAS per 12x12-tile chunk + a TLAS with one
    instance per chunk (closest-hit face lookup via
    `instance_offsets[instance_index] + primitive_index / 2`).
-   Chunk BLAS are cached process-wide by content hash, so a
-   scene rebuild rebuilds only changed chunks
+   Chunk BLAS are cached on the `HwContext` by content
+   hash, so a scene rebuild rebuilds only changed chunks
    (`stats.chunks_built` / `chunks_reused`).
 3. Traces primary rays (raygen), shades hits in closest-hit:
    albedo from the software tracer's `TextureSpec` via a port
@@ -61,11 +69,17 @@ wgpu bump.
    lit-level scalar (software table), sun diffuse, memorized
    desaturation, shadow ray toward the sun when the adapter's
    recursion depth allows, sky gradient on miss.
-4. Reads back packed RGBA8 + linear depth (`max_distance` on
-   miss; 8 B/px through one persistent staging buffer) —
-   the same frame contract the software path produces — plus
-   stats (cells/faces/triangles, BLAS build ms, trace ms,
-   adapter identity, shadows active).
+4. Hands GPU outputs to the caller on the shared device:
+   color `Rgba8Unorm` storage texture, linear-depth buffer
+   (`max_distance` on miss), and — when motion vectors are
+   on — `Rg32Float` motion + `R32Float` reactive storage
+   textures, all written by `textureStore`/buffer stores in
+   ray generation. The trace submits on the shared queue
+   ahead of composition; queue order is the only
+   synchronization (no wait, fence or readback), and the
+   frame is the current camera's. Stats ride along
+   (cells/faces/triangles, BLAS build ms, submit-side trace
+   ms, adapter identity, shadows active).
 
 Camera is grid space, mirroring `treebuild::render::RtCamera`
 (`HwRtCamera: From<RtCamera>`); the engine keeps converting
@@ -82,13 +96,12 @@ raygen; sky reprojects at max depth). MVs are jitter-free
 (slice 0: the current sample position includes jitter, so a
 static camera yields MV = 0) and camera-only — moving
 objects carry no object motion in v1; the reactive mask is
-the mitigation. Transparent-overlay alpha rides the ring as
-`reactive_alpha` (the mask seed). `HwRtFrame::reset` marks
-frames with no usable history (first frame, resize, mode
-toggle, and the ring's prime duplicate, which must never be
-dispatched as a second temporal sample). MVs + reactive ride
-the readback ring only when FSR is on (20 B/px vs 8); FSR off
-is byte-identical to the pre-FSR path.
+the mitigation. Transparent-overlay alpha is the reactive
+texture (the mask seed). `HwRtFrame::reset` marks frames
+with no usable history (first frame, resize, background
+flip, FSR mode toggle, and after a software fallback
+frame). MV/reactive textures exist only when FSR or TAA
+jitter is on (1x1 dummies bound, `None` returned, otherwise).
 `FsrMode::render_size` gives the trace resolution per mode
 (Quality 1.5x, Balanced 1.7x, Performance 2.0x, Ultra
 Performance 3.0x).
@@ -158,32 +171,36 @@ ambient + warm cone; HW was uniform dim, no headlights).
   floor), no fine slope-normal tilt, cutout shadow occlusion
   (above). Vehicles ride the coarse/fine worlds like everything
   else.
-- Separate wgpu 31 device with CPU readback + re-upload per
-  frame — no zero-copy present until a shared-device path
-  exists. Everything else is GPU-resident: one shared
-  device/pipeline process-wide; `HwRtRenderer` builds the
-  BLAS (`PREFER_FAST_TRACE`) once per scene; texture sets are
-  cached by spec content hash (scene rebuilds with an
-  unchanged spec upload nothing; a changed spec uploads
-  level 0 only and generates mips on GPU, premultiplied
-  filter + alpha-coverage rescale mirroring the CPU chain).
-  A frame is a uniform write and one trace dispatch; the
-  readback runs through a two-slot async ring (submit frame
-  N, collect N-1), so neither CPU nor GPU waits on the other
-  in steady state — at one frame of latency, with
-  `frame.camera` naming the returned frame's camera for
-  depth consumers. Resize and the first frame prime the ring
-  synchronously. Geometry extraction runs once at scene build,
-  mirroring the software tree build. Frame-time claims wait
-  for PC numbers.
+- Output textures/buffer are allocated fresh per frame and
+  owned by the returned frame (no pooling yet).
+  `HwRtRenderer` builds the BLAS (`PREFER_FAST_TRACE`) once
+  per scene; texture sets are cached by spec content hash
+  (scene rebuilds with an unchanged spec upload nothing; a
+  changed spec uploads level 0 only and generates mips on
+  GPU, premultiplied filter + alpha-coverage rescale
+  mirroring the CPU chain). A frame is a uniform write and
+  one trace dispatch on the shared queue. Geometry
+  extraction runs once at scene build, mirroring the
+  software tree build. Frame-time claims wait for PC
+  numbers.
+- Failure handling (Step 4): device loss logs and exits
+  (no rebuild); uncaptured errors log; 3 consecutive HW
+  render errors disable HW RT for the session (software
+  frames continue); an Outdated/Lost surface reconfigures
+  and skips a frame; a poisoned HW state lock resets to
+  software instead of panicking every frame.
 - Wall-clock timings, not GPU timestamps.
 
 ## Verification
 
 On this VM: llvmpipe exposes the RT pipeline features in
-software, so `cargo test -p hwrt` covers geometry extraction,
-the default-on / opt-out contract, WGSL parse + validation through
-naga 31, and a real (software) trace with determinism check.
+software, so `CDDA_VOXEL_REQUIRE_HW_RT=1 cargo test -p hwrt
+--test hw_rt_gate` covers geometry extraction, the
+default-on / opt-out contract, WGSL parse + validation
+through naga 31, a real (software) trace with determinism
+check, dense (>256-layer) specs, odd-width 1283, reset
+semantics and the device-lost callback. REQUIRE turns
+Unsupported skips into failures, so green means traces ran.
 The graceful-`Unsupported` path covers adapters without the
 features. Software timings say nothing about hardware frame
 time.
@@ -205,10 +222,13 @@ Wired: `BuiltRtScene` retains the coarse + fine worlds and
 the texture spec, and holds a lazily built `HwRtRenderer`
 (failure cached, so fallback never retries GPU setup per
 frame); `render_built_rt` traces through it first when
-preferred/forced and uploads `rgba`/`depth` into the same
-`RtFrameOut` shape (Rgba8Unorm texture + linear depth buffer,
-`max_dist` 1000 matching the software tracer), so fx, present
-and readback downstream are unchanged. Grid-space
+preferred/forced and passes the GPU handles through
+`RtFrameOut` (Rgba8Unorm color texture + linear depth
+buffer + optional motion/reactive textures, `hw_traced`
+flag, `max_dist` 1000 matching the software tracer).
+TAA reads the motion texture directly; FSR inputs are
+filled by one MRT convert pass (Rg16Float motion, R8Unorm
+reactive clamped to 0.9). Grid-space
 `SkyUniforms` + `EmitterUniforms` pass through per frame
 (neutral sky / empty emitters when unseated, matching SW).
 
@@ -217,7 +237,7 @@ Remaining for the video-options branch:
 1. `VideoSettings` gains the hardware-RT toggle (default on);
    the Options row flips it like the other video rows,
    replacing the `CDDA_VOXEL_HW_RT` env switch.
-2. A zero-copy wgpu-31 surface present is a separate decision
-   once PC timings exist; today the frame round-trips CPU
-   memory (readback + re-upload), the one per-frame CPU cost
-   left.
+2. PC acceptance of the shared-device path (RX 9070 XT):
+   REQUIRE_HW_RT gates, probe, resize/minimize-restore,
+   menus over a moving camera, each FSR mode, frame time
+   vs the Step 0 baseline.

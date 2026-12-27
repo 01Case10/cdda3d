@@ -72,6 +72,7 @@ fn gpu() -> Option<(wgpu::Device, wgpu::Queue, String)> {
         let (device, queue) = adapter
             .request_device(
                 &wgpu::DeviceDescriptor {
+                    default_queue: wgpu::QueueDescriptor { label: None },
                     label: Some("sky-raster-gate-device"),
                     required_features: wgpu::Features::empty(),
                     required_limits: treebuild::render::rt_device_limits(),
@@ -379,6 +380,7 @@ fn gate_10_3a_sky_pass_matches_cpu_mirror() {
         renderer.set_sky(&queue, uniforms, vp.inverse(), size);
 
         let color_texture = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("sky-gate-color"),
             size: wgpu::Extent3d {
                 width: size.0,

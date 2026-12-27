@@ -341,9 +341,39 @@ impl FsrInputs {
     }
 }
 
+/// Step 3 convert pass: hwrt motion (Rg32Float) + reactive
+/// alpha (R32Float) -> FSR inputs (Rg16Float + R8Unorm
+/// clamped to REACTIVE_MAX), one MRT pass. Replaces the CPU
+/// f32->f16 / clamp uploads.
+const MV_CONVERT_SHADER: &str = r#"
+@group(0) @binding(0) var motion_src: texture_2d<f32>;
+@group(0) @binding(1) var reactive_src: texture_2d<f32>;
+struct VsOut { @builtin(position) clip: vec4<f32> };
+@vertex fn vs_main(@builtin(vertex_index) vi: u32) -> VsOut {
+    let x = f32(i32(vi & 1u) * 4 - 1);
+    let y = f32(i32(vi >> 1u) * 4 - 1);
+    var out: VsOut;
+    out.clip = vec4<f32>(x, y, 0.0, 1.0);
+    return out;
+}
+struct FsOut {
+    @location(0) motion: vec2<f32>,
+    @location(1) reactive: f32,
+};
+@fragment fn fs_main(@builtin(position) pos: vec4<f32>) -> FsOut {
+    let px = vec2<i32>(pos.xy);
+    var out: FsOut;
+    out.motion = textureLoad(motion_src, px, 0).xy;
+    out.reactive = clamp(textureLoad(reactive_src, px, 0).x, 0.0, 0.9);
+    return out;
+}
+"#;
+
 struct FsrPipelines {
     depth_convert: wgpu::RenderPipeline,
     depth_convert_layout: wgpu::BindGroupLayout,
+    mv_convert: wgpu::RenderPipeline,
+    mv_convert_layout: wgpu::BindGroupLayout,
     upscale: wgpu::RenderPipeline,
     upscale_layout: wgpu::BindGroupLayout,
     upscale_sampler: wgpu::Sampler,
@@ -456,6 +486,7 @@ fn input_texture(
     usage: wgpu::TextureUsages,
 ) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some(label),
         size: wgpu::Extent3d {
             width: size.0.max(1),
@@ -623,9 +654,55 @@ impl FsrPipelines {
             Some(wgpu::TextureFormat::Depth32Float),
         );
 
+        let mv_convert_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("fsr-mv-convert-layout"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let mv_convert = make(
+            "fsr-mv-convert",
+            MV_CONVERT_SHADER,
+            &mv_convert_layout,
+            &[
+                Some(wgpu::ColorTargetState {
+                    format: wgpu::TextureFormat::Rg16Float,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::RED | wgpu::ColorWrites::GREEN,
+                }),
+                Some(wgpu::ColorTargetState {
+                    format: wgpu::TextureFormat::R8Unorm,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::RED,
+                }),
+            ],
+            None,
+        );
+
         Self {
             depth_convert,
             depth_convert_layout,
+            mv_convert,
+            mv_convert_layout,
             upscale,
             upscale_layout,
             upscale_sampler,
@@ -695,8 +772,8 @@ impl FsrScratch {
                     render_size,
                     wgpu::TextureFormat::Rg16Float,
                     wgpu::TextureUsages::TEXTURE_BINDING
-                        | wgpu::TextureUsages::COPY_DST
-                        | wgpu::TextureUsages::COPY_SRC,
+                        | wgpu::TextureUsages::COPY_SRC
+                        | wgpu::TextureUsages::RENDER_ATTACHMENT,
                 ),
                 depth: input_texture(
                     device,
@@ -724,57 +801,84 @@ impl FsrScratch {
         inputs.jitter = frame.jitter;
         inputs.reset = frame.reset;
         let (width, height) = render_size;
-        let extent = wgpu::Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        };
 
-        // Motion vectors: CPU f32 -> f16 conversion + upload.
-        // (~3.7 MB/frame at Quality 1280x720; the one-device
-        // end state deletes this, plan slice 6.)
-        let mv_half: Vec<u16> = frame
-            .motion_vectors
-            .iter()
-            .flat_map(|mv| [f32_to_f16(mv[0]), f32_to_f16(mv[1])])
-            .collect();
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &inputs.motion,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            bytemuck::cast_slice(&mv_half),
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(width * 4),
-                rows_per_image: Some(height),
-            },
-            extent,
-        );
-
-        // Reactive seed: transparent-overlay alpha, clamped.
-        let reactive_bytes: Vec<u8> = frame
-            .reactive_alpha
-            .iter()
-            .map(|a| (a.clamp(0.0, REACTIVE_MAX) * 255.0).round() as u8)
-            .collect();
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &inputs.reactive,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            &reactive_bytes,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(width),
-                rows_per_image: Some(height),
-            },
-            extent,
-        );
+        // Motion + reactive convert pass (Step 3): hwrt
+        // Rg32Float/R32Float textures -> Rg16Float/R8Unorm
+        // FSR inputs, reactive clamped to REACTIVE_MAX in
+        // shader. No CPU upload. The caller guarantees the
+        // HW frame carries both textures (FSR branch check).
+        {
+            let (mv_convert_layout, mv_convert) = {
+                let pipelines = self.pipelines(device, color_format);
+                (
+                    pipelines.mv_convert_layout.clone(),
+                    pipelines.mv_convert.clone(),
+                )
+            };
+            let motion_src = frame
+                .motion
+                .as_ref()
+                .expect("FSR inputs require HW motion texture")
+                .create_view(&Default::default());
+            let reactive_src = frame
+                .reactive
+                .as_ref()
+                .expect("FSR inputs require HW reactive texture")
+                .create_view(&Default::default());
+            let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("fsr-mv-convert-bg"),
+                layout: &mv_convert_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&motion_src),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(&reactive_src),
+                    },
+                ],
+            });
+            let inputs = self.inputs.as_ref().expect("inputs prepared");
+            let motion_view = inputs.motion.create_view(&Default::default());
+            let reactive_view = inputs.reactive.create_view(&Default::default());
+            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("fsr-mv-convert-encoder"),
+            });
+            {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("fsr-mv-convert-pass"),
+                    color_attachments: &[
+                        Some(wgpu::RenderPassColorAttachment {
+                            view: &motion_view,
+                            resolve_target: None,
+                            depth_slice: None,
+                            ops: wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                                store: wgpu::StoreOp::Store,
+                            },
+                        }),
+                        Some(wgpu::RenderPassColorAttachment {
+                            view: &reactive_view,
+                            resolve_target: None,
+                            depth_slice: None,
+                            ops: wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                                store: wgpu::StoreOp::Store,
+                            },
+                        }),
+                    ],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                pass.set_pipeline(&mv_convert);
+                pass.set_bind_group(0, &bind_group, &[]);
+                pass.draw(0..3, 0..1);
+            }
+            queue.submit([encoder.finish()]);
+        }
 
         // Depth conversion pass over the tracer's linear
         // distance buffer. Pipeline handles are cloned: the
@@ -1117,4 +1221,15 @@ mod tests {
         let jittered = inverted_infinite_depth(10.0, (0, 0), [0.5, 0.5], size, tan, 1.0, 1000.0);
         assert!(jittered < corner, "jittered {jittered} vs corner {corner}");
     }
+}
+
+/// Every WGSL module this module hands to wgpu, for the
+/// naga validation gate (readback-removal Step 1).
+pub fn shader_sources() -> Vec<(&'static str, String)> {
+    vec![
+        ("fsr-depth-convert", DEPTH_CONVERT_SHADER.to_string()),
+        ("fsr-upscale", UPSCALE_SHADER.to_string()),
+        ("fsr-display-depth", DISPLAY_DEPTH_SHADER.to_string()),
+        ("fsr-mv-convert", MV_CONVERT_SHADER.to_string()),
+    ]
 }

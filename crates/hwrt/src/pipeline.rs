@@ -10,15 +10,13 @@
 use std::time::Instant;
 
 use glam::Vec3;
-use wgpu31 as wgpu;
-
 use treebuild::render::TextureSpec;
 
 use crate::geometry::HwGeometry;
 use crate::shader::{hw_rt_wgsl, FaceGpu, HwUniforms};
 use crate::{HwRtCamera, HwRtConfig, HwRtError, HwRtFrame, HwRtStats, HwRtSupport};
 
-const REQUIRED_FEATURES: wgpu::Features = wgpu::Features::EXPERIMENTAL_RAY_TRACING_PIPELINES
+pub const REQUIRED_FEATURES: wgpu::Features = wgpu::Features::EXPERIMENTAL_RAY_TRACING_PIPELINES
     .union(wgpu::Features::EXPERIMENTAL_RAY_QUERY)
     // The closest-hit shader maps primitive_index / 2 to the
     // per-face record; the WGSL extension is feature-gated.
@@ -114,18 +112,6 @@ fn create_buffer(
     buffer
 }
 
-fn create_output_buffer(device: &wgpu::Device, label: &str, size: u64) -> wgpu::Buffer {
-    device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some(label),
-        size,
-        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
-        mapped_at_creation: false,
-    })
-}
-
-/// Copy `src` (first `size` bytes) into a staging buffer and map
-/// it back. The caller has already submitted the trace; this
-/// submits only the copy.
 fn camera_basis(camera: &HwRtCamera) -> (Vec3, Vec3, Vec3) {
     let eye = Vec3::from_array(camera.eye);
     let target = Vec3::from_array(camera.target);
@@ -146,6 +132,7 @@ fn uniforms(
     ao_mode: u32,
     level_blocks: f32,
     textures_present: bool,
+    mv_enabled: bool,
 ) -> HwUniforms {
     let eye = Vec3::from_array(camera.eye);
     let (fwd, right, up) = camera_basis(camera);
@@ -182,7 +169,7 @@ fn uniforms(
         prev_cam_fwd: prev_fwd,
         prev_cam_right: prev_right,
         prev_cam_up: prev_up,
-        jitter: [jitter[0], jitter[1], 0.0, 0.0],
+        jitter: [jitter[0], jitter[1], if mv_enabled { 1.0 } else { 0.0 }, 0.0],
     }
 }
 
@@ -560,12 +547,17 @@ fn chunk_hash(geometry: &HwGeometry, chunk: &crate::geometry::HwChunk) -> u64 {
     hash
 }
 
-/// Process-wide GPU state shared by every renderer: one
-/// device, one pipeline, and a texture-set cache keyed by
-/// spec content hash — scene rebuilds with an unchanged spec
-/// stream nothing (the resident arrays are reused), and only
-/// a changed spec uploads (level 0 only; mips are GPU-made).
-struct Shared {
+/// GPU state shared by every renderer on one device: the
+/// RT pipeline, a texture-set cache keyed by spec content
+/// hash (scene rebuilds with an unchanged spec stream
+/// nothing; only a changed spec uploads, level 0 only, mips
+/// are GPU-made), and a chunk-BLAS cache. Step 2 of the
+/// readback-removal plan: the context is built from the
+/// engine's shared device/queue (one device for world,
+/// overlays, menus and HW RT); `own_device_context` is the
+/// standalone form for gates/probes/one-shot renders.
+pub struct HwContext {
+    id: u64,
     device: wgpu::Device,
     queue: wgpu::Queue,
     adapter_name: String,
@@ -576,6 +568,15 @@ struct Shared {
     pipeline: wgpu::RayTracingPipeline,
     tex_cache: std::sync::Mutex<Vec<(u64, std::sync::Arc<HwTextureSet>)>>,
     blas_cache: std::sync::Mutex<std::collections::HashMap<u64, std::sync::Arc<ChunkBlas>>>,
+    /// Step 4 circuit breaker: consecutive render errors on
+    /// this context. At 3, HW RT disables itself for the
+    /// context's lifetime (the session, on the shared
+    /// device) and the caller presents software frames.
+    consecutive_render_errors: std::sync::atomic::AtomicU32,
+    /// Test seam: queued injected render errors, consumed
+    /// one per `render` call through the same recording
+    /// path as a real validation failure.
+    injected_render_errors: std::sync::atomic::AtomicU32,
 }
 
 fn spec_hash(spec: Option<&TextureSpec>) -> u64 {
@@ -618,7 +619,7 @@ fn spec_hash(spec: Option<&TextureSpec>) -> u64 {
     hash
 }
 
-impl Shared {
+impl HwContext {
     fn textures_for(
         &self,
         spec: Option<&TextureSpec>,
@@ -642,17 +643,45 @@ impl Shared {
     }
 }
 
-fn shared() -> Result<std::sync::Arc<Shared>, HwRtError> {
-    static SHARED: std::sync::OnceLock<Result<std::sync::Arc<Shared>, String>> =
-        std::sync::OnceLock::new();
-    match SHARED.get_or_init(|| pollster::block_on(Shared::new()).map_err(|e| e.to_string())) {
-        Ok(shared) => Ok(shared.clone()),
-        Err(message) => Err(HwRtError::Unsupported(message.clone())),
-    }
+/// The limits the shared engine+HW device requests: the
+/// union of the engine's limits (16 storage buffers per
+/// stage, 2,048 texture array layers, 512 MiB buffers — see
+/// `treebuild::render::rt_device_limits`) and the HW RT
+/// pipeline's (acceleration-structure values, minimum RT
+/// pipeline values, recursion depth at most 2, adapter-max
+/// storage binding / buffer sizes), clamped to the adapter's
+/// maxima so the request never exceeds what the adapter
+/// offers. Pure function; gate-tested.
+pub fn union_limits(adapter_limits: &wgpu::Limits) -> wgpu::Limits {
+    let engine = treebuild::render::rt_device_limits();
+    let mut limits = wgpu::Limits::default()
+        .or_better_values_from(&engine)
+        .using_acceleration_structure_values(adapter_limits.clone())
+        .using_minimum_supported_ray_tracing_pipeline_values()
+        .or_worse_values_from(adapter_limits);
+    limits.max_ray_recursion_depth = adapter_limits.max_ray_recursion_depth.min(2);
+    limits.max_ray_dispatch_count = limits
+        .max_ray_dispatch_count
+        .min(adapter_limits.max_ray_dispatch_count);
+    limits.max_storage_buffer_binding_size = adapter_limits.max_storage_buffer_binding_size;
+    limits.max_buffer_size = adapter_limits.max_buffer_size;
+    // Texture array layers: real specs reach 659 layers
+    // (macro worst case 1,808), so request the engine
+    // device's 2,048. The wgpu default (256) made dense
+    // specs validation-fail in `create_texture` and the
+    // frame silently fell back to software
+    // (readback-removal plan Step 0.1; gate:
+    // `dense_texture_spec_over_256_layers_traces_without_fallback`).
+    limits.max_texture_array_layers = adapter_limits.max_texture_array_layers.min(2048);
+    limits
 }
 
-impl Shared {
-    async fn new() -> Result<std::sync::Arc<Self>, HwRtError> {
+/// Standalone context on its own Vulkan device (gates, the
+/// probe example, one-shot renders). The live engine path
+/// builds its context from the shared device instead
+/// ([`HwContext::new`]).
+pub fn own_device_context() -> Result<std::sync::Arc<HwContext>, HwRtError> {
+    pollster::block_on(async {
         let adapter = pick_adapter().await?;
         let info = adapter.get_info();
         let features = adapter.features();
@@ -668,29 +697,17 @@ impl Shared {
                 features.contains(wgpu::Features::PRIMITIVE_INDEX),
             )));
         }
-        let adapter_limits = adapter.limits();
-        let max_recursion_depth = adapter_limits.max_ray_recursion_depth.min(2);
-        if max_recursion_depth == 0 {
+        if adapter.limits().max_ray_recursion_depth == 0 {
             return Err(HwRtError::Unsupported(format!(
                 "adapter '{}' reports max_ray_recursion_depth 0",
                 info.name
             )));
         }
-        let mut required_limits = wgpu::Limits::default()
-            .using_acceleration_structure_values(adapter_limits.clone())
-            .using_minimum_supported_ray_tracing_pipeline_values();
-        required_limits.max_ray_recursion_depth = max_recursion_depth;
-        required_limits.max_ray_dispatch_count = required_limits
-            .max_ray_dispatch_count
-            .min(adapter_limits.max_ray_dispatch_count);
-        required_limits.max_storage_buffer_binding_size =
-            adapter_limits.max_storage_buffer_binding_size;
-        required_limits.max_buffer_size = adapter_limits.max_buffer_size;
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("hwrt-device"),
                 required_features: REQUIRED_FEATURES,
-                required_limits,
+                required_limits: union_limits(&adapter.limits()),
                 default_queue: wgpu::QueueDescriptor { label: None },
                 // SAFETY: opting into wgpu's experimental RT
                 // pipeline API is the entire point of this crate;
@@ -702,7 +719,121 @@ impl Shared {
             })
             .await
             .map_err(|e| HwRtError::Device(e.to_string()))?;
+        HwContext::new(device, queue, Some(&info))
+    })
+}
 
+impl HwContext {
+    /// Build the HW RT context on an existing device/queue
+    /// (the engine's shared device). Fails `Unsupported`
+    /// when the device was not created with
+    /// [`REQUIRED_FEATURES`] or reports no ray recursion —
+    /// the caller keeps the software path then. `info` is
+    /// the adapter identity for stats/logs; `None` records
+    /// "unknown".
+    pub fn new(
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        info: Option<&wgpu::AdapterInfo>,
+    ) -> Result<std::sync::Arc<Self>, HwRtError> {
+        pollster::block_on(Self::new_async(device, queue, info))
+    }
+
+    /// Unique id per context (renderer cache keying: a
+    /// renderer built on one context must not render on
+    /// another device).
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    pub fn adapter_name(&self) -> &str {
+        &self.adapter_name
+    }
+
+    pub fn backend(&self) -> &str {
+        &self.backend
+    }
+
+    pub fn device(&self) -> &wgpu::Device {
+        &self.device
+    }
+
+    pub fn queue(&self) -> &wgpu::Queue {
+        &self.queue
+    }
+
+    /// True once 3 consecutive render errors have disabled
+    /// HW RT on this context for its lifetime (plan Step 4).
+    pub fn hw_disabled(&self) -> bool {
+        self.consecutive_render_errors
+            .load(std::sync::atomic::Ordering::Relaxed)
+            >= 3
+    }
+
+    /// Queue one injected render error for the next
+    /// `render` call (Step 4 gate seam). It flows through
+    /// the same recording path as a real render failure.
+    #[doc(hidden)]
+    pub fn inject_render_error(&self) {
+        self.injected_render_errors
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    fn record_render_success(&self) {
+        self.consecutive_render_errors
+            .store(0, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    fn record_render_error(&self) {
+        let count = self
+            .consecutive_render_errors
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            + 1;
+        if count == 3 {
+            eprintln!(
+                "[hwrt] 3 consecutive render errors on '{}';                  HW RT disabled for the session, software tracer takes over",
+                self.adapter_name
+            );
+        }
+    }
+
+    fn take_injected_error(&self) -> bool {
+        self.injected_render_errors
+            .fetch_update(
+                std::sync::atomic::Ordering::Relaxed,
+                std::sync::atomic::Ordering::Relaxed,
+                |n| n.checked_sub(1),
+            )
+            .is_ok()
+    }
+
+    async fn new_async(
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        info: Option<&wgpu::AdapterInfo>,
+    ) -> Result<std::sync::Arc<Self>, HwRtError> {
+        let (adapter_name, backend) = match info {
+            Some(info) => (info.name.clone(), format!("{:?}", info.backend)),
+            None => ("unknown".to_string(), "unknown".to_string()),
+        };
+        let features = device.features();
+        if !features.contains(REQUIRED_FEATURES) {
+            return Err(HwRtError::Unsupported(format!(
+                "device on adapter '{adapter_name}' ({backend}) was not created with \
+                 EXPERIMENTAL_RAY_TRACING_PIPELINES / EXPERIMENTAL_RAY_QUERY / \
+                 PRIMITIVE_INDEX (pipelines={}, ray_query={}, primitive_index={})",
+                features.contains(wgpu::Features::EXPERIMENTAL_RAY_TRACING_PIPELINES),
+                features.contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY),
+                features.contains(wgpu::Features::PRIMITIVE_INDEX),
+            )));
+        }
+        let device_limits = device.limits();
+        let max_recursion_depth = device_limits.max_ray_recursion_depth.min(2);
+        if max_recursion_depth == 0 {
+            return Err(HwRtError::Unsupported(format!(
+                "device on adapter '{adapter_name}' reports max_ray_recursion_depth 0"
+            )));
+        }
         let error_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let storage = |read_only: bool| wgpu::BindingType::Buffer {
             ty: wgpu::BufferBindingType::Storage { read_only },
@@ -743,7 +874,15 @@ impl Shared {
                     },
                 ),
                 entry(2, closest, storage(true)),
-                entry(3, wgpu::ShaderStages::RAY_GENERATION, storage(false)),
+                entry(
+                    3,
+                    wgpu::ShaderStages::RAY_GENERATION,
+                    wgpu::BindingType::StorageTexture {
+                        access: wgpu::StorageTextureAccess::WriteOnly,
+                        format: wgpu::TextureFormat::Rgba8Unorm,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                    },
+                ),
                 entry(4, wgpu::ShaderStages::RAY_GENERATION, storage(false)),
                 entry(5, closest, texture_ty),
                 entry(
@@ -757,8 +896,24 @@ impl Shared {
                 entry(10, closest, storage(true)),
                 entry(11, closest, storage(true)),
                 entry(12, closest, storage(true)),
-                entry(13, wgpu::ShaderStages::RAY_GENERATION, storage(false)),
-                entry(16, wgpu::ShaderStages::RAY_GENERATION, storage(false)),
+                entry(
+                    13,
+                    wgpu::ShaderStages::RAY_GENERATION,
+                    wgpu::BindingType::StorageTexture {
+                        access: wgpu::StorageTextureAccess::WriteOnly,
+                        format: wgpu::TextureFormat::Rg32Float,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                    },
+                ),
+                entry(
+                    16,
+                    wgpu::ShaderStages::RAY_GENERATION,
+                    wgpu::BindingType::StorageTexture {
+                        access: wgpu::StorageTextureAccess::WriteOnly,
+                        format: wgpu::TextureFormat::R32Float,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                    },
+                ),
                 entry(
                     15,
                     closest | wgpu::ShaderStages::MISS,
@@ -834,61 +989,36 @@ impl Shared {
         if let Some(error) = error_scope.pop().await {
             return Err(HwRtError::Validation(error.to_string()));
         }
+        static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         Ok(std::sync::Arc::new(Self {
+            id: NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             device,
             queue,
-            adapter_name: info.name.clone(),
-            backend: format!("{:?}", info.backend),
+            adapter_name,
+            backend,
             max_recursion_depth,
-            max_blas_primitive_count: adapter_limits.max_blas_primitive_count,
+            max_blas_primitive_count: device_limits.max_blas_primitive_count,
             layout,
             pipeline,
             tex_cache: std::sync::Mutex::new(Vec::new()),
             blas_cache: std::sync::Mutex::new(std::collections::HashMap::new()),
+            consecutive_render_errors: std::sync::atomic::AtomicU32::new(0),
+            injected_render_errors: std::sync::atomic::AtomicU32::new(0),
         }))
     }
 }
 
-struct OutputSlot {
-    size: (u32, u32),
-    /// Motion-vector readback included (FSR on). Part of the
-    /// slot identity: toggling FSR recreates the slot.
-    mv_enabled: bool,
-    color: wgpu::Buffer,
-    depth: wgpu::Buffer,
-    motion: wgpu::Buffer,
-    reactive: wgpu::Buffer,
-    staging: wgpu::Buffer,
-    bind_group: wgpu::BindGroup,
-}
-
-struct Pending {
-    slot: usize,
-    rx: std::sync::mpsc::Receiver<Result<(), wgpu::BufferAsyncError>>,
-    camera: HwRtCamera,
-    size: (u32, u32),
-    shadows_active: bool,
-    jitter: [f32; 2],
-    fsr_mode: crate::FsrMode,
-    /// Motion vectors were read back for this frame
-    /// (FSR on, or TAA temporal jitter seated).
-    mv_enabled: bool,
-    /// FSR history reset for this frame (see
-    /// [`HwRtFrame::reset`]).
-    reset: bool,
-    submitted: Instant,
-}
-
-/// Persistent hardware renderer for one scene: device, BLAS/
-/// TLAS, texture arrays, pipeline and bindings are built once
-/// at construction; a frame is a uniform write, one
-/// `trace_rays` dispatch, and the readback. Output buffers are
-/// recreated only when the frame size changes. The engine
-/// holds one per built scene (its scene cache already rebuilds
-/// only when scene inputs change), so steady-state live frames
-/// do no CPU geometry, upload, or AS work.
+/// Persistent hardware renderer for one scene: BLAS/TLAS,
+/// texture arrays and pipeline are built once at
+/// construction; a frame is a uniform write plus one
+/// `trace_rays` dispatch into fresh output textures/buffer
+/// on the shared device (Step 3 GPU handover — no CPU
+/// readback, no async ring, current camera). The engine
+/// holds one per built scene (its scene cache already
+/// rebuilds only when scene inputs change), so steady-state
+/// live frames do no CPU geometry, upload, or AS work.
 pub struct HwRtRenderer {
-    shared: std::sync::Arc<Shared>,
+    context: std::sync::Arc<HwContext>,
     level_blocks: f32,
     textures_present: bool,
     cells: usize,
@@ -914,14 +1044,17 @@ pub struct HwRtRenderer {
     bg_uniform_buffer: wgpu::Buffer,
     bg_grid_buffer: wgpu::Buffer,
     bg_grid_version: u64,
-    /// Last submitted background flip key; a change drains
-    /// the async ring so a stale sky frame never presents
-    /// indoors (D6).
+    /// Last submitted background flip key; a change resets
+    /// temporal history so a stale sky frame never seeds
+    /// accumulation indoors (D6).
     prev_bg_flip: Option<(u32, bool)>,
     textures: std::sync::Arc<HwTextureSet>,
-    slots: [Option<OutputSlot>; 2],
-    pending: Option<Pending>,
-    next_slot: usize,
+    /// Last traced size; a change resets temporal history.
+    last_size: Option<(u32, u32)>,
+    /// Force `reset` on the next frame (software fallback
+    /// presented in between — see
+    /// [`HwRtRenderer::note_software_fallback`]).
+    reset_next: bool,
     /// Last submitted camera, for motion-vector reprojection.
     prev_camera: Option<HwRtCamera>,
     /// Last submitted FSR mode; a change invalidates motion
@@ -932,31 +1065,32 @@ pub struct HwRtRenderer {
 }
 
 impl HwRtRenderer {
-    /// Build the renderer for `geometry` + `spec`. All the
-    /// expensive work (adapter/device, BLAS build, texture
-    /// upload with CPU mip chains, pipeline compile) happens
+    /// Build the renderer for `geometry` + `spec` on
+    /// `context`'s device. All the expensive work (BLAS
+    /// build, texture upload with CPU mip chains) happens
     /// here, once.
     pub fn new(
+        context: std::sync::Arc<HwContext>,
         geometry: &HwGeometry,
         spec: Option<&TextureSpec>,
         level_blocks: f32,
     ) -> Result<Self, HwRtError> {
-        pollster::block_on(Self::new_async(geometry, spec, level_blocks))
+        pollster::block_on(Self::new_async(context, geometry, spec, level_blocks))
     }
 
     async fn new_async(
+        context: std::sync::Arc<HwContext>,
         geometry: &HwGeometry,
         spec: Option<&TextureSpec>,
         level_blocks: f32,
     ) -> Result<Self, HwRtError> {
-        let shared = shared()?;
-        let device = &shared.device;
-        let queue = &shared.queue;
+        let device = &context.device;
+        let queue = &context.queue;
         let triangles = geometry.triangle_count();
-        if triangles as u64 > shared.max_blas_primitive_count as u64 {
+        if triangles as u64 > context.max_blas_primitive_count as u64 {
             return Err(HwRtError::Unsupported(format!(
                 "scene has {triangles} triangles, adapter BLAS limit is {}",
-                shared.max_blas_primitive_count
+                context.max_blas_primitive_count
             )));
         }
         let error_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
@@ -982,7 +1116,7 @@ impl HwRtRenderer {
         let mut chunks_built = 0usize;
         let mut chunks_reused = 0usize;
         {
-            let cache = shared.blas_cache.lock().expect("blas cache lock");
+            let cache = context.blas_cache.lock().expect("blas cache lock");
             for (i, chunk) in geometry.chunks.iter().enumerate() {
                 let hash = chunk_hash(geometry, chunk);
                 if let Some(cached) = cache.get(&hash) {
@@ -1055,7 +1189,7 @@ impl HwRtRenderer {
         // Publish fresh chunks to the cache (bounded: clear
         // when it grows past a few scenes' worth).
         {
-            let mut cache = shared.blas_cache.lock().expect("blas cache lock");
+            let mut cache = context.blas_cache.lock().expect("blas cache lock");
             if cache.len() > 1024 {
                 cache.clear();
             }
@@ -1132,14 +1266,14 @@ impl HwRtRenderer {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let textures = shared.textures_for(spec)?;
+        let textures = context.textures_for(spec)?;
 
         if let Some(error) = error_scope.pop().await {
             return Err(HwRtError::Validation(error.to_string()));
         }
 
         Ok(Self {
-            shared,
+            context,
             level_blocks,
             textures_present: spec.is_some(),
             cells: geometry.cells,
@@ -1160,173 +1294,98 @@ impl HwRtRenderer {
             bg_grid_version: 0,
             prev_bg_flip: None,
             textures,
-            slots: [None, None],
-            pending: None,
-            next_slot: 0,
+            last_size: None,
+            reset_next: false,
             prev_camera: None,
             prev_fsr_mode: None,
             frame_index: 0,
         })
     }
 
-    fn ensure_slot(&mut self, index: usize, size: (u32, u32), mv_enabled: bool) {
-        if let Some(slot) = &self.slots[index] {
-            if slot.size == size && slot.mv_enabled == mv_enabled {
-                return;
-            }
-        }
-        let pixel_count = size.0 as u64 * size.1 as u64;
-        // Packed RGBA8 color (4 B/px) + f32 depth (4 B/px),
-        // plus vec2 motion vectors (8 B/px) and f32 reactive
-        // alpha (4 B/px) only when FSR is on; one combined
-        // staging buffer per slot.
-        let color = create_output_buffer(&self.shared.device, "hwrt-color-out", pixel_count * 4);
-        let depth = create_output_buffer(&self.shared.device, "hwrt-depth-out", pixel_count * 4);
-        let motion = create_output_buffer(
-            &self.shared.device,
-            "hwrt-motion-out",
-            if mv_enabled { pixel_count * 8 } else { 8 },
-        );
-        let reactive = create_output_buffer(
-            &self.shared.device,
-            "hwrt-reactive-out",
-            if mv_enabled { pixel_count * 4 } else { 4 },
-        );
-        let staging = self.shared.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("hwrt-readback"),
-            size: pixel_count * if mv_enabled { 20 } else { 8 },
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-        let bind_group = self
-            .shared
-            .device
-            .create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("hwrt-bind-group"),
-                layout: &self.shared.layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: self.tlas.as_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: self.uniform_buffer.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: self.face_buffer.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 3,
-                        resource: color.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 4,
-                        resource: depth.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 5,
-                        resource: wgpu::BindingResource::TextureView(&self.textures.view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 6,
-                        resource: wgpu::BindingResource::Sampler(&self.textures.sampler),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 7,
-                        resource: self.textures.layers_buffer.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 8,
-                        resource: wgpu::BindingResource::TextureView(&self.textures.macro_view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 9,
-                        resource: self.textures.macros_buffer.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 10,
-                        resource: self.textures.blends_buffer.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 11,
-                        resource: self.textures.side_split_buffer.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 12,
-                        resource: self.offsets_buffer.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 13,
-                        resource: motion.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 14,
-                        resource: self.emitter_buffer.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 15,
-                        resource: self.sky_buffer.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 16,
-                        resource: reactive.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 17,
-                        resource: self.bg_uniform_buffer.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 18,
-                        resource: self.bg_grid_buffer.as_entire_binding(),
-                    },
-                ],
-            });
-        self.slots[index] = Some(OutputSlot {
-            size,
-            mv_enabled,
-            color,
-            depth,
-            motion,
-            reactive,
-            staging,
-            bind_group,
-        });
+    /// The caller presented a software-tracer frame instead
+    /// of this renderer's (HW error fallback): temporal
+    /// history no longer describes the presented image, so
+    /// the next HW frame must reset (plan Step 3 reset
+    /// semantics).
+    pub fn note_software_fallback(&mut self) {
+        self.reset_next = true;
+        self.prev_camera = None;
+        self.frame_index = 0;
     }
 
-    /// Submit one trace into `slot` and start its readback map.
-    /// Returns without waiting: the GPU traces while the caller
-    /// collects the previous frame.
-    #[allow(clippy::too_many_arguments)]
-    fn submit(
+    /// Trace one frame and hand its GPU outputs to the
+    /// caller (Step 3): the trace submits on the shared
+    /// queue ahead of composition — queue order is the only
+    /// synchronization, no wait, no fence, no readback. The
+    /// returned frame is the current camera's (the async
+    /// ring is gone). Output textures/buffer are allocated
+    /// fresh per frame and owned by the returned frame;
+    /// they stay valid while the caller holds them.
+    pub fn render(
         &mut self,
         config: &HwRtConfig,
         camera: &HwRtCamera,
-        prev_camera: Option<HwRtCamera>,
-        jitter: [f32; 2],
-        reset: bool,
         size: (u32, u32),
-        slot_index: usize,
-    ) -> Pending {
-        // The shadow ray is the second nested traceRay; without
-        // depth 2 the primary path still runs, unshadowed.
-        let shadows_active = config.shadows && self.shared.max_recursion_depth >= 2;
+    ) -> Result<HwRtFrame, HwRtError> {
+        // Step 4 circuit breaker: after 3 consecutive render
+        // errors HW RT stays off for the session; the caller
+        // presents software frames instead.
+        if self.context.hw_disabled() {
+            return Err(HwRtError::Unsupported(
+                "HW RT disabled after 3 consecutive render errors".into(),
+            ));
+        }
+        if self.context.take_injected_error() {
+            self.context.record_render_error();
+            return Err(HwRtError::Validation(
+                "injected render error (test seam)".into(),
+            ));
+        }
+        // Reset semantics: first frame, resize, background
+        // flip, FSR mode change, or a software fallback frame
+        // in between all invalidate temporal history (motion
+        // vectors would reproject against a frame that was
+        // never presented, or a different size/mode).
+        let bg_flip = config.background.flip_key();
+        let flipped = self.prev_bg_flip.is_some() && self.prev_bg_flip != Some(bg_flip);
+        self.prev_bg_flip = Some(bg_flip);
+        let resized = self.last_size.is_some() && self.last_size != Some(size);
+        let mode_changed =
+            self.prev_fsr_mode.is_some() && self.prev_fsr_mode != Some(config.fsr_mode);
+        if flipped || resized || mode_changed {
+            self.prev_camera = None;
+            self.frame_index = 0;
+        }
+        // FSR's sequence wins when FSR is on; otherwise the
+        // caller's temporal (TAA) jitter drives ray
+        // generation + motion vectors at native res.
+        let jitter = if config.fsr_mode.is_on() {
+            config.fsr_mode.jitter_offset(self.frame_index)
+        } else {
+            config.temporal_jitter.unwrap_or([0.0, 0.0])
+        };
+        let prev_camera = self.prev_camera;
+        let reset = prev_camera.is_none() || self.reset_next;
+        self.reset_next = false;
+        let mv_enabled = config.fsr_mode.is_on() || config.temporal_jitter.is_some();
+        let shadows_active = config.shadows && self.context.max_recursion_depth >= 2;
         // RTAO rays are nested traceRays from closest-hit,
         // same recursion constraint as shadow rays: without
         // depth 2 RayTraced falls back to occupancy. None
         // (GTAO mode) holds regardless — shade AO off.
         let ao_mode = match config.ao {
             treebuild::render::AoShade::RayTraced
-                if self.shared.max_recursion_depth < 2 =>
+                if self.context.max_recursion_depth < 2 =>
             {
                 treebuild::render::AoShade::Occupancy.as_u32()
             }
             ao => ao.as_u32(),
         };
-        // Queue-ordered ahead of this submit, so sharing one
-        // uniform buffer across in-flight traces is safe.
-        self.shared.queue.write_buffer(
+        let device = &self.context.device;
+        let queue = &self.context.queue;
+        // Queue-ordered ahead of the trace submit, so sharing
+        // one uniform buffer across frames is safe.
+        queue.write_buffer(
             &self.uniform_buffer,
             0,
             bytemuck::bytes_of(&uniforms(
@@ -1339,252 +1398,254 @@ impl HwRtRenderer {
                 ao_mode,
                 self.level_blocks,
                 self.textures_present,
+                mv_enabled,
             )),
         );
-        self.shared.queue.write_buffer(
+        queue.write_buffer(
             &self.emitter_buffer,
             0,
             bytemuck::cast_slice(&config.emitters.as_rows()),
         );
-        self.shared.queue.write_buffer(
+        queue.write_buffer(
             &self.sky_buffer,
             0,
             bytemuck::cast_slice(&config.sky.as_rows()),
         );
-        // Black-unseen: classifier uniforms every submit
+        // Black-unseen: classifier uniforms every frame
         // (queue-ordered ahead of the trace, like sky); the
         // grid payload only on version change.
         let bg_grid = &config.background_grid;
         let packed_len = bg_grid.classes.len().div_ceil(4).max(1);
-        let mut bg_uniforms =
-            lighting::BackgroundUniforms::new(&config.background, bg_grid);
+        let mut bg_uniforms = lighting::BackgroundUniforms::new(&config.background, bg_grid);
         if packed_len > 1024 * 1024 {
             // Over the fixed buffer: fail closed to black
             // instead of classifying a truncated grid.
             bg_uniforms.mode = lighting::BackgroundMode::ForceBlack.as_u32();
         } else if self.bg_grid_version != bg_grid.version || bg_grid.version == 0 {
-            self.shared.queue.write_buffer(
+            queue.write_buffer(
                 &self.bg_grid_buffer,
                 0,
                 bytemuck::cast_slice(&bg_grid.packed()),
             );
             self.bg_grid_version = bg_grid.version;
         }
-        self.shared.queue.write_buffer(
+        queue.write_buffer(
             &self.bg_uniform_buffer,
             0,
             bytemuck::cast_slice(&bg_uniforms.as_rows()),
         );
-        let mv_enabled = config.fsr_mode.is_on() || config.temporal_jitter.is_some();
-        self.ensure_slot(slot_index, size, mv_enabled);
-        let slot = self.slots[slot_index].as_ref().expect("slot ensured");
-        let pixel_count = size.0 as u64 * size.1 as u64;
-        let mut encoder =
-            self.shared
-                .device
-                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                    label: Some("hwrt-trace"),
-                });
+
+        // Fresh outputs per frame, owned by the returned
+        // frame. Motion/reactive are 1x1 dummies when off
+        // (the shader skips their stores via u.jitter.z).
+        let output_texture = |label: &str, format: wgpu::TextureFormat, extent: (u32, u32)| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                texture_binding_view_dimension: None,
+                label: Some(label),
+                size: wgpu::Extent3d {
+                    width: extent.0,
+                    height: extent.1,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::STORAGE_BINDING
+                    | wgpu::TextureUsages::TEXTURE_BINDING
+                    | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            })
+        };
+        let color = output_texture("hwrt-color-out", wgpu::TextureFormat::Rgba8Unorm, size);
+        let mv_extent = if mv_enabled { size } else { (1, 1) };
+        let motion = output_texture("hwrt-motion-out", wgpu::TextureFormat::Rg32Float, mv_extent);
+        let reactive = output_texture(
+            "hwrt-reactive-out",
+            wgpu::TextureFormat::R32Float,
+            mv_extent,
+        );
+        let depth = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("hwrt-depth-out"),
+            size: size.0 as u64 * size.1 as u64 * 4,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_SRC
+                | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let color_view = color.create_view(&Default::default());
+        let motion_view = motion.create_view(&Default::default());
+        let reactive_view = reactive.create_view(&Default::default());
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("hwrt-bind-group"),
+            layout: &self.context.layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: self.tlas.as_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: self.uniform_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: self.face_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&color_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: depth.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(&self.textures.view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: wgpu::BindingResource::Sampler(&self.textures.sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: self.textures.layers_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 8,
+                    resource: wgpu::BindingResource::TextureView(&self.textures.macro_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 9,
+                    resource: self.textures.macros_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 10,
+                    resource: self.textures.blends_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 11,
+                    resource: self.textures.side_split_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 12,
+                    resource: self.offsets_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 13,
+                    resource: wgpu::BindingResource::TextureView(&motion_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 14,
+                    resource: self.emitter_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 15,
+                    resource: self.sky_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 16,
+                    resource: wgpu::BindingResource::TextureView(&reactive_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 17,
+                    resource: self.bg_uniform_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 18,
+                    resource: self.bg_grid_buffer.as_entire_binding(),
+                },
+            ],
+        });
+        let submitted = Instant::now();
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("hwrt-trace"),
+        });
         {
             let mut pass = encoder.begin_ray_tracing_pass(&wgpu::RayTracingPassDescriptor {
                 label: Some("hwrt-ray-tracing-pass"),
             });
-            pass.set_pipeline(&self.shared.pipeline);
-            pass.set_bind_group(0, &slot.bind_group, &[]);
+            pass.set_pipeline(&self.context.pipeline);
+            pass.set_bind_group(0, &bind_group, &[]);
             pass.trace_rays(size.0, size.1, 1);
         }
-        encoder.copy_buffer_to_buffer(&slot.color, 0, &slot.staging, 0, pixel_count * 4);
-        encoder.copy_buffer_to_buffer(
-            &slot.depth,
-            0,
-            &slot.staging,
-            pixel_count * 4,
-            pixel_count * 4,
-        );
-        if mv_enabled {
-            encoder.copy_buffer_to_buffer(
-                &slot.motion,
-                0,
-                &slot.staging,
-                pixel_count * 8,
-                pixel_count * 8,
-            );
-            encoder.copy_buffer_to_buffer(
-                &slot.reactive,
-                0,
-                &slot.staging,
-                pixel_count * 16,
-                pixel_count * 4,
-            );
-        }
-        let submitted = Instant::now();
-        self.shared.queue.submit([encoder.finish()]);
-        let (tx, rx) = std::sync::mpsc::channel();
-        slot.staging
-            .slice(..pixel_count * if mv_enabled { 20 } else { 8 })
-            .map_async(wgpu::MapMode::Read, move |result| {
-                let _ = tx.send(result);
-            });
-        Pending {
-            slot: slot_index,
-            rx,
+        queue.submit([encoder.finish()]);
+        self.context.record_render_success();
+        self.prev_camera = Some(*camera);
+        self.prev_fsr_mode = Some(config.fsr_mode);
+        self.last_size = Some(size);
+        self.frame_index += 1;
+        Ok(HwRtFrame {
+            width: size.0,
+            height: size.1,
+            device: self.context.device.clone(),
+            queue: self.context.queue.clone(),
+            color,
+            depth,
             camera: *camera,
-            size,
-            shadows_active,
+            motion: if mv_enabled { Some(motion) } else { None },
+            reactive: if mv_enabled { Some(reactive) } else { None },
             jitter,
             fsr_mode: config.fsr_mode,
-            mv_enabled,
             reset,
-            submitted,
-        }
-    }
-
-    /// Wait for a submitted frame and build it from the mapped
-    /// staging buffer.
-    fn collect(&mut self, pending: Pending) -> Result<HwRtFrame, HwRtError> {
-        let _ = self.shared.device.poll(wgpu::PollType::wait_indefinitely());
-        pending
-            .rx
-            .recv()
-            .map_err(|_| HwRtError::Readback("map channel closed".into()))?
-            .map_err(|e| HwRtError::Readback(e.to_string()))?;
-        let slot = self.slots[pending.slot].as_ref().expect("pending slot");
-        let pixel_count = pending.size.0 as usize * pending.size.1 as usize;
-        let mv_enabled = pending.mv_enabled;
-        let bytes = {
-            let data = slot
-                .staging
-                .slice(..(pixel_count * if mv_enabled { 20 } else { 8 }) as u64)
-                .get_mapped_range()
-                .map_err(|e| HwRtError::Readback(e.to_string()))?;
-            data.to_vec()
-        };
-        slot.staging.unmap();
-        let (rgba, rest) = bytes.split_at(pixel_count * 4);
-        let (depth_bytes, rest) = rest.split_at(pixel_count * 4);
-        let (motion_vectors, reactive_alpha): (Vec<[f32; 2]>, Vec<f32>) = if mv_enabled {
-            let (motion_bytes, reactive_bytes) = rest.split_at(pixel_count * 8);
-            (
-                bytemuck::cast_slice(motion_bytes).to_vec(),
-                bytemuck::cast_slice(reactive_bytes).to_vec(),
-            )
-        } else {
-            (Vec::new(), Vec::new())
-        };
-        Ok(HwRtFrame {
-            width: pending.size.0,
-            height: pending.size.1,
-            rgba: rgba.to_vec(),
-            depth: bytemuck::cast_slice(depth_bytes).to_vec(),
-            camera: pending.camera,
-            motion_vectors,
-            reactive_alpha,
-            jitter: pending.jitter,
-            fsr_mode: pending.fsr_mode,
-            reset: pending.reset,
             stats: HwRtStats {
                 cells: self.cells,
                 faces: self.faces,
                 triangles: self.triangles,
-                adapter_name: self.shared.adapter_name.clone(),
-                backend: self.shared.backend.clone(),
+                adapter_name: self.context.adapter_name.clone(),
+                backend: self.context.backend.clone(),
                 blas_build_ms: self.blas_build_ms,
                 chunks_built: self.chunks_built,
                 chunks_reused: self.chunks_reused,
-                trace_ms: pending.submitted.elapsed().as_secs_f64() * 1000.0,
-                shadows_active: pending.shadows_active,
-                max_recursion_depth: self.shared.max_recursion_depth,
+                // Submit-side wall time only: the trace runs
+                // async on the shared queue ahead of
+                // composition (no readback wait to measure).
+                trace_ms: submitted.elapsed().as_secs_f64() * 1000.0,
+                shadows_active,
+                max_recursion_depth: self.context.max_recursion_depth,
             },
         })
     }
-
-    /// Trace one frame through the async ring: submit the
-    /// current frame, return the previous one (one frame of
-    /// latency; the GPU traces frame N while the caller
-    /// uploads/presents N-1, so neither side waits on the
-    /// other in steady state). The first call and any resize
-    /// prime the ring synchronously. `frame.camera` is the
-    /// returned frame's camera.
-    pub fn render(
-        &mut self,
-        config: &HwRtConfig,
-        camera: &HwRtCamera,
-        size: (u32, u32),
-    ) -> Result<HwRtFrame, HwRtError> {
-        if let Some(pending) = &self.pending {
-            if pending.size != size {
-                // Resize: drain and re-prime at the new size;
-                // motion history and jitter phase restart.
-                let pending = self.pending.take().expect("pending");
-                let _ = self.collect(pending);
-                self.prev_camera = None;
-                self.frame_index = 0;
-            }
-        }
-        // Black-unseen flip (D6): inside/outside or mode
-        // changed — drain the ring and re-prime so the
-        // previous side's background never presents, and
-        // temporal history resets with it.
-        let bg_flip = config.background.flip_key();
-        if self.prev_bg_flip.is_some() && self.prev_bg_flip != Some(bg_flip) {
-            if let Some(pending) = self.pending.take() {
-                let _ = self.collect(pending);
-            }
-            self.prev_camera = None;
-            self.frame_index = 0;
-        }
-        self.prev_bg_flip = Some(bg_flip);
-        // FSR mode change: motion history and jitter phase
-        // restart, exactly like a resize — MVs traced for one
-        // render size/mode must not seed another's history.
-        if self.prev_fsr_mode.is_some() && self.prev_fsr_mode != Some(config.fsr_mode) {
-            self.prev_camera = None;
-            self.frame_index = 0;
-        }
-        // FSR's sequence wins when FSR is on; otherwise
-        // the caller's temporal (TAA) jitter drives ray
-        // generation + motion vectors at native res.
-        let jitter = if config.fsr_mode.is_on() {
-            config.fsr_mode.jitter_offset(self.frame_index)
-        } else {
-            config.temporal_jitter.unwrap_or([0.0, 0.0])
-        };
-        let prev_camera = self.prev_camera;
-        // No previous camera (first frame, resize, mode
-        // change, fresh renderer after a scene rebuild) means
-        // there is no valid temporal history for this frame.
-        let reset = prev_camera.is_none();
-        let slot_index = self.next_slot;
-        self.next_slot = 1 - self.next_slot;
-        let current = self.submit(config, camera, prev_camera, jitter, reset, size, slot_index);
-        self.prev_camera = Some(*camera);
-        self.prev_fsr_mode = Some(config.fsr_mode);
-        self.frame_index += 1;
-        match self.pending.replace(current) {
-            Some(previous) => self.collect(previous),
-            None => {
-                // Prime: wait for this frame, and submit a
-                // duplicate (same jitter/prev, so the ring's
-                // lag frame is identical) so the next call has
-                // a previous frame to collect without waiting.
-                // The duplicate is marked reset: it is the same
-                // temporal sample as the frame just returned,
-                // and must never be dispatched into FSR history
-                // as a second one.
-                let slot_index = self.next_slot;
-                self.next_slot = 1 - self.next_slot;
-                let duplicate =
-                    self.submit(config, camera, prev_camera, jitter, true, size, slot_index);
-                let first = self.pending.replace(duplicate).expect("primed");
-                self.collect(first)
-            }
-        }
-    }
 }
 
-/// One-shot render: build a renderer, trace once, drop it.
-/// The live path holds an [`HwRtRenderer`] instead.
+/// Install the device-lost + uncaptured-error handlers on
+/// `device` (plan Step 4): a lost device logs clearly and
+/// exits the process — a full rebuild is a separate
+/// project, and on the shared device a GPU fault takes
+/// presentation and menus with it, so limping on would
+/// present garbage. Uncaptured errors log; the render
+/// circuit breaker handles repeated HW failures.
+/// Installed once per device by the engine's device helper
+/// (the device-lost slot is single; temporary contexts must
+/// not override it).
+pub fn install_device_lost_exit_handler(device: &wgpu::Device) {
+    install_device_lost_handler(device, |reason, message| {
+        eprintln!(
+            "[gpu] device lost ({reason:?}): {message} — exiting;              restart the game (device rebuild is not implemented)"
+        );
+        std::process::exit(1);
+    });
+}
+
+/// [`install_device_lost_exit_handler`] with a custom
+/// device-lost callback (the destroy gate records instead
+/// of exiting). Also installs the uncaptured-error logger.
+pub fn install_device_lost_handler(
+    device: &wgpu::Device,
+    on_lost: impl Fn(wgpu::DeviceLostReason, String) + Send + 'static,
+) {
+    device.set_device_lost_callback(on_lost);
+    device.on_uncaptured_error(std::sync::Arc::new(|error: wgpu::Error| {
+        eprintln!("[gpu] uncaptured error: {error}");
+    }));
+}
+
+/// One-shot render on `context`: build a renderer, trace
+/// once, drop it. The live path holds an [`HwRtRenderer`]
+/// instead.
 pub fn render(
+    context: std::sync::Arc<HwContext>,
     config: &HwRtConfig,
     geometry: &HwGeometry,
     spec: Option<&TextureSpec>,
@@ -1592,5 +1653,67 @@ pub fn render(
     camera: &HwRtCamera,
     size: (u32, u32),
 ) -> Result<HwRtFrame, HwRtError> {
-    HwRtRenderer::new(geometry, spec, level_blocks)?.render(config, camera, size)
+    HwRtRenderer::new(context, geometry, spec, level_blocks)?.render(config, camera, size)
+}
+
+impl std::fmt::Debug for HwContext {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HwContext")
+            .field("id", &self.id)
+            .field("adapter_name", &self.adapter_name)
+            .field("backend", &self.backend)
+            .field("max_recursion_depth", &self.max_recursion_depth)
+            .finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Step 2 gate (readback-removal plan): the union limits
+    /// meet both the engine's and the HW pipeline's needs
+    /// and never exceed the adapter's maxima.
+    #[test]
+    fn union_limits_meet_both_sets_within_adapter_maxima() {
+        // A generous adapter: every union value is granted.
+        let mut adapter = wgpu::Limits::default()
+            .using_acceleration_structure_values(wgpu::Limits::default())
+            .using_minimum_supported_ray_tracing_pipeline_values();
+        adapter.max_storage_buffers_per_shader_stage = 32;
+        adapter.max_texture_array_layers = 4096;
+        adapter.max_buffer_size = 2 * 1024 * 1024 * 1024;
+        adapter.max_storage_buffer_binding_size = 1024 * 1024 * 1024;
+        adapter.max_ray_recursion_depth = 8;
+        adapter.max_ray_dispatch_count = 1 << 30;
+        adapter.max_blas_primitive_count = 1 << 28;
+        let limits = union_limits(&adapter);
+        // Engine needs.
+        assert_eq!(limits.max_storage_buffers_per_shader_stage, 16);
+        assert_eq!(limits.max_texture_array_layers, 2048);
+        // HW needs: AS values + recursion capped at 2.
+        assert_eq!(limits.max_ray_recursion_depth, 2);
+        assert_eq!(
+            limits.max_blas_primitive_count,
+            adapter.max_blas_primitive_count
+        );
+        assert_eq!(limits.max_buffer_size, adapter.max_buffer_size);
+        assert_eq!(
+            limits.max_storage_buffer_binding_size,
+            adapter.max_storage_buffer_binding_size
+        );
+        // Within adapter maxima everywhere.
+        assert!(limits.check_limits(&adapter));
+
+        // A stingy adapter: clamped, never above its maxima.
+        let mut stingy = adapter.clone();
+        stingy.max_storage_buffers_per_shader_stage = 8;
+        stingy.max_texture_array_layers = 512;
+        stingy.max_ray_recursion_depth = 1;
+        let limits = union_limits(&stingy);
+        assert_eq!(limits.max_storage_buffers_per_shader_stage, 8);
+        assert_eq!(limits.max_texture_array_layers, 512);
+        assert_eq!(limits.max_ray_recursion_depth, 1);
+        assert!(limits.check_limits(&stingy));
+    }
 }

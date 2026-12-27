@@ -16,8 +16,9 @@ path = "src/main.rs"
 [dependencies]
 mesher = { path = "../mesher" }
 treebuild = { path = "../treebuild" }
-# Hardware RT pipeline (wgpu 31 in its own crate; engine/Blitz stay
-# on wgpu 30). Default-on in the live frame path with software
+# Hardware RT pipeline (wgpu 31; whole engine on wgpu 31 since
+# the readback-removal lane, menu stack vendored in third-party/).
+# Default-on in the live frame path with software
 # fallback; see docs/hw-rt-pipeline.md.
 hwrt = { path = "../hwrt" }
 # Runtime load of AMD's signed FSR DLL (slice 3, caps-gated;
@@ -39,7 +40,7 @@ voxelizer = { path = "../voxelizer" }
 transient = { path = "../transient" }
 hardcases = { path = "../hardcases" }
 glam = "0.29"
-wgpu = "30"
+wgpu = "=31.0.1"
 winit = "0.30"
 bytemuck = { version = "1", features = ["derive"] }
 pollster = "0.4"
@@ -69,8 +70,8 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 # Phase 10 slice 10.3 gate: validate the composed WGSL sources
 # (shared sky WGSL + raster bodies) with wgpu's own shader
 # frontend on machines with no wgpu adapter, where the GPU
-# shader compile cannot run. Same naga major as wgpu 30's.
-naga = { version = "30", features = ["wgsl-in"] }
+# shader compile cannot run. Same naga as wgpu 31's.
+naga = { version = "=31.0.1", features = ["wgsl-in"] }
 # Stage F gate: build v1/v2 asset sets from the voxelizer fixture
 # tileset in-process.
 voxelizer = { path = "../voxelizer" }

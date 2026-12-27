@@ -96,6 +96,7 @@ fn gpu() -> Option<(wgpu::Device, wgpu::Queue, String)> {
         let name = adapter.get_info().name.clone();
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
+                default_queue: wgpu::QueueDescriptor { label: None },
                 label: Some("frustum-overlay-gate-device"),
                 required_features: wgpu::Features::empty(),
                 required_limits: wgpu::Limits::default(),
@@ -598,6 +599,7 @@ fn render_world(
     }
     let gpu_meshes = renderer.upload(device, &meshes);
     let color_texture = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("overlay-gate-color"),
         size: wgpu::Extent3d {
             width: size.0,
@@ -758,6 +760,7 @@ fn draw_fields_copy(
     }
     let aspect = size.0 as f32 / size.1 as f32;
     let depth_copy = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("overlay-gate-depth-copy"),
         size: wgpu::Extent3d {
             width: size.0,

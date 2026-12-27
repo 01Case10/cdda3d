@@ -18,6 +18,7 @@ pub mod frame;
 pub mod fsr;
 pub mod frustum;
 pub mod fxwire;
+pub mod gpu;
 pub mod gtao;
 pub mod materials;
 pub mod overlay;
@@ -31,3 +32,27 @@ pub mod textures;
 pub mod video;
 pub mod wire;
 pub mod world;
+
+/// Every WGSL module the engine and its renderer crates hand
+/// to wgpu, composed exactly as the pipelines compose them
+/// (derived reactive/soft variants included). The naga gate
+/// parses + validates all of them under naga 31
+/// (readback-removal Step 1); the HW RT pipeline shader is
+/// validated separately in hwrt's gate, and the vendored
+/// menu stack's shaders are upstream's.
+pub fn all_shader_sources() -> Vec<(&'static str, String)> {
+    let mut sources = Vec::new();
+    sources.extend(cursor::shader_sources());
+    sources.extend(frame::shader_sources());
+    sources.extend(fsr::shader_sources());
+    sources.extend(fxwire::shader_sources());
+    sources.extend(gtao::shader_sources());
+    sources.extend(render::shader_sources());
+    sources.extend(rt::shader_sources());
+    sources.extend(taa::shader_sources());
+    sources.extend(treebuild::render::shader_sources());
+    sources.extend(fx::passes::shader_sources());
+    sources.extend(billboard::render::shader_sources());
+    sources.extend(ui_share::compositor::shader_sources());
+    sources
+}

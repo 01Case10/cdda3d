@@ -81,6 +81,7 @@ fn gpu() -> Option<(wgpu::Device, wgpu::Queue, String)> {
         let (device, queue) = adapter
             .request_device(
                 &wgpu::DeviceDescriptor {
+                    default_queue: wgpu::QueueDescriptor { label: None },
                     label: Some("frame-gate-device"),
                     required_features: wgpu::Features::empty(),
                     required_limits: treebuild::render::rt_device_limits(),
@@ -302,6 +303,7 @@ fn gate_2h1_frame_order_and_windowed_parity() {
     // The windowed route: the same composition presented through
     // PresentBlit into a surface-format target.
     let target = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("2h1-present-target"),
         size: wgpu::Extent3d {
             width: SIZE.0,

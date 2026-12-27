@@ -3,7 +3,7 @@ name = "hwrt"
 version = "0.1.0"
 edition.workspace = true
 license.workspace = true
-description = "CDDA Voxel hardware ray-tracing pipeline renderer (wgpu 31, default-on with software fallback; engine/Blitz stay on wgpu 30)."
+description = "CDDA Voxel hardware ray-tracing pipeline renderer (wgpu 31, default-on with software fallback)."
 
 [dependencies]
 treebuild = { path = "../treebuild" }
@@ -14,13 +14,9 @@ glam = "0.29"
 bytemuck = { version = "1", features = ["derive"] }
 pollster = "0.4"
 # The RT *pipeline* API (create_ray_tracing_pipeline / trace_rays)
-# only exists in wgpu 31; the engine + Blitz menu stack pin wgpu 30
-# and share one device, so this crate carries its own wgpu 31 under
-# a renamed dependency and creates its own device only when the
-# caller explicitly enables the path (HwRtConfig::enabled, default
-# false). Nothing in the engine depends on this crate yet: the
-# video-options branch adds the toggle that wires it in.
-wgpu31 = { package = "wgpu", version = "=31.0.1" }
+# only exists in wgpu 31; the whole engine is on wgpu 31 since the
+# readback-removal lane (menu stack vendored in third-party/).
+wgpu = { version = "=31.0.1" }
 
 [dev-dependencies]
 lighting = { path = "../lighting" }
@@ -29,3 +25,6 @@ lighting = { path = "../lighting" }
 # shader syntax/entry-point regressions fail a gate instead of only
 # failing on Joey's PC.
 naga = { version = "=31.0.1", features = ["wgsl-in"] }
+# Step 0.3 spike gate builds a minimal RT pipeline directly
+# (storage textures in ray_generation).
+wgpu = { version = "=31.0.1" }

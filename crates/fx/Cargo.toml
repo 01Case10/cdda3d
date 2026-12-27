@@ -6,7 +6,7 @@ license.workspace = true
 description = "CDDA Voxel Frontend Phase 2b: shader field effects + HD-2D post stack (renderer-agnostic, wgpu)."
 
 [dependencies]
-wgpu = "30"
+wgpu = "31"
 glam = "0.29"
 bytemuck = { version = "1", features = ["derive"] }
 pollster = "0.4"

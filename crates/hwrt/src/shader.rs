@@ -48,7 +48,9 @@ pub struct HwUniforms {
     pub prev_cam_right: [f32; 4],
     /// xyz: previous up, w: unused.
     pub prev_cam_up: [f32; 4],
-    /// xy: sub-pixel jitter in pixels, zw: unused.
+    /// xy: sub-pixel jitter in pixels, z: motion/reactive
+    /// outputs enabled (0/1; 0 binds 1x1 dummies and the
+    /// stores are skipped), w: unused.
     pub jitter: [f32; 4],
 }
 
@@ -111,7 +113,7 @@ struct Payload {
 @group(0) @binding(0) var tlas: acceleration_structure;
 @group(0) @binding(1) var<uniform> u: Uniforms;
 @group(0) @binding(2) var<storage, read> faces: array<Face>;
-@group(0) @binding(3) var<storage, read_write> color_out: array<u32>;
+@group(0) @binding(3) var color_out: texture_storage_2d<rgba8unorm, write>;
 @group(0) @binding(4) var<storage, read_write> depth_out: array<f32>;
 @group(0) @binding(5) var tex_array: texture_2d_array<f32>;
 @group(0) @binding(6) var tex_samp: sampler;
@@ -121,13 +123,13 @@ struct Payload {
 @group(0) @binding(10) var<storage, read> mat_blends: array<vec4<u32>>;
 @group(0) @binding(11) var<storage, read> mat_side_split: array<vec2<u32>>;
 @group(0) @binding(12) var<storage, read> instance_offsets: array<u32>;
-@group(0) @binding(13) var<storage, read_write> motion_out: array<vec2<f32>>;
+@group(0) @binding(13) var motion_out: texture_storage_2d<rg32float, write>;
 @group(0) @binding(14) var<uniform> emitters_u: EmitterUniforms;
 @group(0) @binding(15) var<uniform> sky_u: SkyUniforms;
 // FSR reactive-mask source: transparent-overlay alpha per
-// pixel (0 where the opaque/cutout hit won). Read back only
-// when FSR is on, like motion_out.
-@group(0) @binding(16) var<storage, read_write> reactive_out: array<f32>;
+// pixel (0 where the opaque/cutout hit won). Written only
+// when motion outputs are on (u.jitter.z), like motion_out.
+@group(0) @binding(16) var reactive_out: texture_storage_2d<r32float, write>;
 // Black-unseen (2026-12-24): background classification on
 // primary miss only (lighting::BACKGROUND_WGSL).
 @group(0) @binding(17) var<uniform> bg_u: BackgroundUniforms;
@@ -197,7 +199,10 @@ fn ray_generation(
         reactive_alpha = a;
     }
     let idx = id.y * u.params.x + id.x;
-    color_out[idx] = pack4x8unorm(payload.color);
+    // GPU handover (Step 3): color/motion/reactive are
+    // storage textures composition reads directly; depth
+    // stays a storage buffer for the existing converters.
+    textureStore(color_out, vec2<i32>(id.xy), payload.color);
     depth_out[idx] = payload.depth;
     // Motion vector: reproject the hit point (sky: the
     // max-depth point, rotation-only in effect) into the
@@ -226,8 +231,14 @@ fn ray_generation(
             mv = prev_px - (vec2<f32>(f32(id.x), f32(id.y)) + u.jitter.xy);
         }
     }
-    motion_out[idx] = mv;
-    reactive_out[idx] = reactive_alpha;
+    if (u.jitter.z != 0.0) {
+        textureStore(motion_out, vec2<i32>(id.xy), vec4<f32>(mv, 0.0, 0.0));
+        textureStore(
+            reactive_out,
+            vec2<i32>(id.xy),
+            vec4<f32>(reactive_alpha, 0.0, 0.0, 0.0),
+        );
+    }
 }
 
 fn lit_factor(lit: u32) -> f32 {

@@ -308,6 +308,7 @@ impl GtaoPass {
         use wgpu::util::DeviceExt;
         let (width, height) = (size.0.max(1), size.1.max(1));
         let out = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("gtao-out"),
             size: wgpu::Extent3d {
                 width,
@@ -384,4 +385,10 @@ impl GtaoPass {
         queue.submit([encoder.finish()]);
         out
     }
+}
+
+/// Every WGSL module this module hands to wgpu, for the
+/// naga validation gate (readback-removal Step 1).
+pub fn shader_sources() -> Vec<(&'static str, String)> {
+    vec![("gtao", GTAO_SHADER.to_string())]
 }

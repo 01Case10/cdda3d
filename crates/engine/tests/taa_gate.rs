@@ -23,40 +23,29 @@ fn gpu_lock() -> std::sync::MutexGuard<'static, ()> {
     GPU_LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn gpu() -> Option<(wgpu::Device, wgpu::Queue, String)> {
-    pollster::block_on(async {
-        let mut instance_desc = wgpu::InstanceDescriptor::new_without_display_handle();
-        instance_desc.backends = wgpu::Backends::all();
-        let instance = wgpu::Instance::new(instance_desc);
-        let adapter = instance
-            .request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::default(),
-                compatible_surface: None,
-                force_fallback_adapter: false,
-                apply_limit_buckets: false,
-            })
-            .await
-            .ok()?;
-        let name = adapter.get_info().name;
-        let (device, queue) = adapter
-            .request_device(&wgpu::DeviceDescriptor {
-                label: Some("taa-gate-device"),
-                required_features: wgpu::Features::empty(),
-                required_limits: treebuild::render::rt_device_limits(),
-                memory_hints: Default::default(),
-                experimental_features: wgpu::ExperimentalFeatures::disabled(),
-                trace: wgpu::Trace::Off,
-            })
-            .await
-            .ok()?;
-        Some((device, queue, name))
-    })
+fn gpu() -> Option<(
+    wgpu::Device,
+    wgpu::Queue,
+    String,
+    Option<std::sync::Arc<hwrt::HwContext>>,
+)> {
+    let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
+    desc.backends = wgpu::Backends::all();
+    let instance = wgpu::Instance::new(desc);
+    let gpu = engine::gpu::create_device(&instance, None, "taa-gate-device")?;
+    let name = gpu.adapter.get_info().name;
+    Some((gpu.device, gpu.queue, name, gpu.hw_context))
 }
 
-fn args(renderer: RendererKind, aa: AaMode) -> CaptureArgs {
+fn args(
+    renderer: RendererKind,
+    aa: AaMode,
+    hw_context: &Option<std::sync::Arc<hwrt::HwContext>>,
+) -> CaptureArgs {
     CaptureArgs {
         renderer,
         aa_mode: aa,
+        hw_context: hw_context.clone(),
         size: (320, 180),
         // House fills the frame (the GTAO gate's framing).
         distance: 14.0,
@@ -146,14 +135,14 @@ fn mean_abs_diff(a: &image::RgbaImage, b: &image::RgbaImage) -> f64 {
 #[test]
 fn taa_off_byte_identical_and_render_scale_noop() {
     let _lock = gpu_lock();
-    let Some((device, queue, name)) = gpu() else {
+    let Some((device, queue, name, hw_context)) = gpu() else {
         eprintln!("taa off gate: no wgpu adapter — NOT RUN");
         return;
     };
     println!("taa off gate adapter: {name}");
     for renderer in [RendererKind::Raster, RendererKind::Rt] {
-        let (a, passes_a) = render_one(&device, &queue, &args(renderer, AaMode::Off));
-        let (b, _) = render_one(&device, &queue, &args(renderer, AaMode::Off));
+        let (a, passes_a) = render_one(&device, &queue, &args(renderer, AaMode::Off, &hw_context));
+        let (b, _) = render_one(&device, &queue, &args(renderer, AaMode::Off, &hw_context));
         assert_eq!(
             a.as_raw(),
             b.as_raw(),
@@ -166,9 +155,9 @@ fn taa_off_byte_identical_and_render_scale_noop() {
     }
     // render_scale > 1: TAA no-ops (pixel look), so the
     // frame equals AA Off at the same scale exactly.
-    let mut scaled_off = args(RendererKind::Raster, AaMode::Off);
+    let mut scaled_off = args(RendererKind::Raster, AaMode::Off, &hw_context);
     scaled_off.render_scale = 2;
-    let mut scaled_taa = args(RendererKind::Raster, AaMode::Taa);
+    let mut scaled_taa = args(RendererKind::Raster, AaMode::Taa, &hw_context);
     scaled_taa.render_scale = 2;
     let (off, _) = render_one(&device, &queue, &scaled_off);
     let (taa, passes) = render_one(&device, &queue, &scaled_taa);
@@ -183,17 +172,17 @@ fn taa_off_byte_identical_and_render_scale_noop() {
 #[test]
 fn taa_static_scene_converges_both_renderers() {
     let _lock = gpu_lock();
-    let Some((device, queue, name)) = gpu() else {
+    let Some((device, queue, name, hw_context)) = gpu() else {
         eprintln!("taa convergence gate: no wgpu adapter — NOT RUN");
         return;
     };
     println!("taa convergence gate adapter: {name}");
     for renderer in [RendererKind::Raster, RendererKind::Rt] {
-        let (off, _) = render_one(&device, &queue, &args(renderer, AaMode::Off));
+        let (off, _) = render_one(&device, &queue, &args(renderer, AaMode::Off, &hw_context));
         let (imgs, passes) = render_seq(
             &device,
             &queue,
-            &args(renderer, AaMode::Taa),
+            &args(renderer, AaMode::Taa, &hw_context),
             16,
             &[1, 2, 8, 16],
         );
@@ -242,7 +231,7 @@ fn taa_static_scene_converges_both_renderers() {
 #[test]
 fn taa_pan_reprojection_no_gross_smear() {
     let _lock = gpu_lock();
-    let Some((device, queue, name)) = gpu() else {
+    let Some((device, queue, name, hw_context)) = gpu() else {
         eprintln!("taa pan gate: no wgpu adapter — NOT RUN");
         return;
     };
@@ -254,7 +243,7 @@ fn taa_pan_reprojection_no_gross_smear() {
     let mut rt_cache = None;
     let mut last = None;
     for i in 0..16 {
-        let mut a = args(RendererKind::Raster, AaMode::Taa);
+        let mut a = args(RendererKind::Raster, AaMode::Taa, &hw_context);
         if i >= 8 {
             a.camera_target.0 += 0.25 * (i - 7) as f32;
         }
@@ -269,7 +258,7 @@ fn taa_pan_reprojection_no_gross_smear() {
         }
     }
     let panned_taa = last.expect("final frame");
-    let mut final_args = args(RendererKind::Raster, AaMode::Off);
+    let mut final_args = args(RendererKind::Raster, AaMode::Off, &hw_context);
     final_args.camera_target.0 += 2.0;
     let (panned_off, _) = render_one(&device, &queue, &final_args);
     let diff = mean_abs_diff(&panned_taa, &panned_off);
@@ -297,12 +286,12 @@ fn taa_pan_reprojection_no_gross_smear() {
 #[test]
 fn taa_history_resets_reproduce_fresh_frame() {
     let _lock = gpu_lock();
-    let Some((device, queue, name)) = gpu() else {
+    let Some((device, queue, name, hw_context)) = gpu() else {
         eprintln!("taa reset gate: no wgpu adapter — NOT RUN");
         return;
     };
     println!("taa reset gate adapter: {name}");
-    let base = args(RendererKind::Raster, AaMode::Taa);
+    let base = args(RendererKind::Raster, AaMode::Taa, &hw_context);
 
     // Camera cut: accumulate, teleport the target far
     // past the cut threshold; the cut frame must equal
@@ -361,7 +350,7 @@ fn taa_history_resets_reproduce_fresh_frame() {
         frame::render_frame_with_rt_cache(&device, &queue, &base, &mut rt_cache, Some(&mut scratch))
             .expect("accumulate");
     }
-    let off = args(RendererKind::Raster, AaMode::Off);
+    let off = args(RendererKind::Raster, AaMode::Off, &hw_context);
     frame::render_frame_with_rt_cache(&device, &queue, &off, &mut rt_cache, Some(&mut scratch))
         .expect("off frame");
     let outcome =
@@ -380,7 +369,11 @@ fn taa_history_resets_reproduce_fresh_frame() {
 #[test]
 fn taa_hw_rt_motion_vectors_drive_resolve() {
     let _lock = gpu_lock();
-    let Some((device, queue, name)) = gpu() else {
+    let Some((device, queue, name, hw_context)) = gpu() else {
+        assert!(
+            !hwrt::require_hw_rt(),
+            "CDDA_VOXEL_REQUIRE_HW_RT=1 but no wgpu adapter"
+        );
         eprintln!("taa hw gate: no wgpu adapter — NOT RUN");
         return;
     };
@@ -392,10 +385,10 @@ fn taa_hw_rt_motion_vectors_drive_resolve() {
     // adapter without the RT pipeline the SW fallback
     // leaves MVs empty (depth reprojection); that is
     // reported, not silently passed as HW coverage.
-    let mut a = args(RendererKind::Rt, AaMode::Taa);
+    let mut a = args(RendererKind::Rt, AaMode::Taa, &hw_context);
     a.size = (160, 90);
     let mut cache = None;
-    let mut last_motion = Vec::new();
+    let mut last_out = None;
     for i in 0..4 {
         let jitter = engine::taa::jitter_offset(i);
         let out = engine::rt::render_rt_frame_cached_live_jittered(
@@ -408,22 +401,26 @@ fn taa_hw_rt_motion_vectors_drive_resolve() {
             jitter,
         )
         .expect("rt frame");
-        last_motion = out.motion_vectors;
+        last_out = Some(out);
     }
-    if last_motion.is_empty() {
+    let out = last_out.expect("frames rendered");
+    if out.motion.is_none() {
+        assert!(
+            !hwrt::require_hw_rt(),
+            "CDDA_VOXEL_REQUIRE_HW_RT=1 but the HW path emitted no motion texture (SW fallback)"
+        );
         eprintln!(
-            "taa hw gate: no motion vectors (SW fallback on this adapter) — \
+            "taa hw gate: no motion texture (SW fallback on this adapter) — \
              HW MV path NOT RUN"
         );
         return;
     }
+    assert!(out.hw_traced, "motion texture implies HW trace");
+    let motion = out.motion.as_ref().expect("motion texture");
     assert_eq!(
-        last_motion.len(),
-        160 * 90,
+        (motion.width(), motion.height()),
+        (160, 90),
         "one motion vector per pixel from the HW path"
     );
-    assert!(
-        last_motion.iter().all(|mv| mv[0].is_finite() && mv[1].is_finite()),
-        "motion vectors finite"
-    );
+    assert_eq!(motion.format(), wgpu::TextureFormat::Rg32Float);
 }

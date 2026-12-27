@@ -8,7 +8,7 @@ description = "CDDA Voxel Frontend Phase 6: camera-facing billboard sprites — 
 [dependencies]
 tileset = { path = "../tileset" }
 glam = "0.29"
-wgpu = "30"
+wgpu = "31"
 bytemuck = { version = "1", features = ["derive"] }
 pollster = "0.4"
 image = { version = "0.25", default-features = false, features = ["png"] }

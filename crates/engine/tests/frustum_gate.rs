@@ -84,6 +84,7 @@ fn gpu() -> Option<(wgpu::Device, wgpu::Queue, String)> {
         let name = adapter.get_info().name.clone();
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
+                default_queue: wgpu::QueueDescriptor { label: None },
                 label: Some("frustum-gate-device"),
                 required_features: wgpu::Features::empty(),
                 required_limits: wgpu::Limits::default(),
@@ -178,6 +179,7 @@ fn compose_world(
     renderer.set_emitters(queue, &lighting::EmitterUniforms::empty());
     let gpu_meshes = renderer.upload(device, meshes);
     let color_texture = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("frustum-gate-color"),
         size: wgpu::Extent3d {
             width: size.0,

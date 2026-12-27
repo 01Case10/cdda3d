@@ -861,18 +861,23 @@ pub struct RtFrameOut {
     pub max_dist: f32,
     pub camera: RtCamera,
     pub size: (u32, u32),
-    /// FSR inputs (dispatch plan slice 1) and the TAA
-    /// resolve's motion vectors, carried from the
-    /// hwrt frame: per-pixel jitter-free motion vectors
-    /// (render-res pixels, prev - curr), transparent-overlay
-    /// reactive alpha, the sub-pixel jitter applied, the mode
-    /// traced for, and the history-reset flag. The software
-    /// tracer produces none of these: empty vectors, zero
-    /// jitter, `FsrMode::Off`, reset — which is how the frame
+    /// FSR inputs and the TAA resolve's motion vectors,
+    /// carried from the hwrt frame as GPU textures (Step 3
+    /// handover): Rg32Float jitter-free motion vectors
+    /// (render-res pixels, prev - curr) and R32Float
+    /// transparent-overlay reactive alpha, plus the
+    /// sub-pixel jitter applied, the mode traced for, and
+    /// the history-reset flag. The software tracer produces
+    /// none of these: `None` textures, zero jitter,
+    /// `FsrMode::Off`, reset — which is how the frame
     /// composition knows to force the native path (FSR is
     /// hw-RT-only in v1).
-    pub motion_vectors: Vec<[f32; 2]>,
-    pub reactive_alpha: Vec<f32>,
+    pub motion: Option<wgpu::Texture>,
+    pub reactive: Option<wgpu::Texture>,
+    /// This frame came from the HW pipeline (vs software
+    /// fallback). Gates assert it under
+    /// CDDA_VOXEL_REQUIRE_HW_RT=1.
+    pub hw_traced: bool,
     pub jitter: [f32; 2],
     pub fsr_mode: hwrt::FsrMode,
     pub reset: bool,
@@ -904,8 +909,34 @@ pub struct RtFrameOut {
 /// live windowed loop reuses one through [`RtSceneCache`].
 enum HwState {
     NotTried,
-    Ready(hwrt::HwRtRenderer),
+    /// Renderer plus the context it was built on. A frame
+    /// arriving with a different context (different device)
+    /// rebuilds; a frame with no seated context reuses this
+    /// one (the temporary-context path below).
+    Ready {
+        context: std::sync::Arc<hwrt::HwContext>,
+        renderer: hwrt::HwRtRenderer,
+    },
     Failed,
+}
+
+/// Lock the HW state, recovering from poison (plan Step 4):
+/// a panic while holding the lock must not panic every
+/// later frame. The recovered state resets to `Failed`, so
+/// the next frame renders in software and HW stays off for
+/// this scene instead of trusting a half-updated renderer.
+fn lock_hw_state(
+    hw: &std::sync::Mutex<HwState>,
+) -> std::sync::MutexGuard<'_, HwState> {
+    match hw.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => {
+            eprintln!("[hwrt] HW state lock poisoned; HW RT off for this scene, software tracer takes over");
+            let mut guard = poisoned.into_inner();
+            *guard = HwState::Failed;
+            guard
+        }
+    }
 }
 
 pub struct BuiltRtScene {
@@ -926,7 +957,7 @@ pub struct BuiltRtScene {
     level_blocks: f32,
     /// Persistent hardware renderer for this scene, built
     /// lazily on the first hw frame (BLAS + texture upload
-    /// once; frames are uniform write + trace + readback).
+    /// once; frames are uniform write + trace, GPU handover).
     /// A failed build is cached so the software fallback does
     /// not retry GPU setup every frame.
     hw: std::sync::Mutex<HwState>,
@@ -955,9 +986,11 @@ pub struct BuiltRtScene {
 // software everywhere (the A/B switch until the video-options
 // toggle lands). Textures and fine props ride along (same
 // spec, same fine world); declared hwrt gaps: no
-// billboards/emitters/sky-GI in the hw frame; CPU readback +
-// re-upload per frame (separate wgpu 31 device), everything
-// else GPU-resident across frames.
+// billboards/emitters/sky-GI in the hw frame. Since Step 2
+// of the readback-removal plan the HW pipeline runs on the
+// engine's shared device (context seated in CaptureArgs);
+// CPU readback + re-upload per frame remains until Step 3,
+// everything else GPU-resident across frames.
 
 /// Parse the `CDDA_VOXEL_HW_RT` override: `Some(true)` force
 /// hardware, `Some(false)` force software, `None` caller default.
@@ -1026,6 +1059,7 @@ fn try_render_hw_rt(
     built: &BuiltRtScene,
     device: &wgpu::Device,
     queue: &wgpu::Queue,
+    hw_context: Option<&std::sync::Arc<hwrt::HwContext>>,
     camera: RtCamera,
     size: (u32, u32),
     sky: Option<&lighting::SkyUniforms>,
@@ -1080,15 +1114,37 @@ fn try_render_hw_rt(
         }
     }
     let frame = {
-        let mut hw = built.hw.lock().expect("hw state lock");
+        let mut hw = lock_hw_state(&built.hw);
+        // A seated context from a different device than the
+        // cached renderer's rebuilds the renderer; no seated
+        // context reuses the cached one, and the first frame
+        // with neither builds a temporary context on this
+        // device (one-shot entries / gates that did not seat
+        // one — pipeline compile included, documented in
+        // hwrt::own_device_context's live-path note).
+        let stale = match (&*hw, hw_context) {
+            (HwState::Ready { context, .. }, Some(seated)) => context.id() != seated.id(),
+            _ => false,
+        };
+        if stale {
+            *hw = HwState::NotTried;
+        }
         if matches!(*hw, HwState::NotTried) {
-            *hw = match hwrt::renderer_for_scene(
-                &built.world,
-                built.fine_world.as_ref(),
-                built.texture_spec.as_ref(),
-                built.level_blocks,
-            ) {
-                Ok(renderer) => HwState::Ready(renderer),
+            let context = match hw_context {
+                Some(context) => Ok(context.clone()),
+                None => hwrt::HwContext::new(device.clone(), queue.clone(), None),
+            };
+            *hw = match context.and_then(|context| {
+                hwrt::renderer_for_scene(
+                    context.clone(),
+                    &built.world,
+                    built.fine_world.as_ref(),
+                    built.texture_spec.as_ref(),
+                    built.level_blocks,
+                )
+                .map(|renderer| (context, renderer))
+            }) {
+                Ok((context, renderer)) => HwState::Ready { context, renderer },
                 Err(error) => {
                     log_hw_rt_fallback_once(&error);
                     HwState::Failed
@@ -1096,7 +1152,7 @@ fn try_render_hw_rt(
             };
         }
         match &mut *hw {
-            HwState::Ready(renderer) => {
+            HwState::Ready { renderer, .. } => {
                 renderer.render(&config, &hwrt::HwRtCamera::from(camera), size)?
             }
             _ => {
@@ -1107,58 +1163,12 @@ fn try_render_hw_rt(
         }
     };
     let (width, height) = (frame.width, frame.height);
-    let color = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("hwrt-color"),
-        size: wgpu::Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8Unorm,
-        usage: wgpu::TextureUsages::STORAGE_BINDING
-            | wgpu::TextureUsages::COPY_SRC
-            | wgpu::TextureUsages::COPY_DST
-            | wgpu::TextureUsages::TEXTURE_BINDING,
-        view_formats: &[],
-    });
-    queue.write_texture(
-        wgpu::TexelCopyTextureInfo {
-            texture: &color,
-            mip_level: 0,
-            origin: wgpu::Origin3d::ZERO,
-            aspect: wgpu::TextureAspect::All,
-        },
-        &frame.rgba,
-        wgpu::TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: Some(width * 4),
-            rows_per_image: Some(height),
-        },
-        wgpu::Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        },
-    );
-    let depth = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("hwrt-depth"),
-        size: (width * height * 4) as u64,
-        usage: wgpu::BufferUsages::STORAGE
-            | wgpu::BufferUsages::COPY_SRC
-            | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    });
-    queue.write_buffer(&depth, 0, bytemuck::cast_slice(&frame.depth));
+    // GPU handover (Step 3): the hwrt outputs already live
+    // on this device; composition consumes them directly.
     Ok(RtFrameOut {
-        color,
-        depth,
+        color: frame.color,
+        depth: frame.depth,
         max_dist: config.max_distance,
-        // The async ring returns the previous submitted frame;
-        // its camera (not this frame's) is the one depth was
-        // traced with.
         camera: RtCamera {
             eye: glam::Vec3::from_array(frame.camera.eye),
             target: glam::Vec3::from_array(frame.camera.target),
@@ -1166,8 +1176,9 @@ fn try_render_hw_rt(
             aspect: frame.camera.aspect,
         },
         size: (width, height),
-        motion_vectors: frame.motion_vectors,
-        reactive_alpha: frame.reactive_alpha,
+        motion: frame.motion,
+        reactive: frame.reactive,
+        hw_traced: true,
         jitter: frame.jitter,
         fsr_mode: frame.fsr_mode,
         reset: frame.reset,
@@ -1234,6 +1245,7 @@ fn render_built_rt(
             built,
             device,
             queue,
+            args.hw_context.as_ref(),
             camera,
             (width, height),
             sky,
@@ -1245,7 +1257,15 @@ fn render_built_rt(
             &bg_grid,
         ) {
             Ok(out) => return out,
-            Err(error) => log_hw_rt_fallback_once(&error),
+            Err(error) => {
+                log_hw_rt_fallback_once(&error);
+                // A software frame presents instead: the next
+                // HW frame must reset temporal history.
+                let mut hw = lock_hw_state(&built.hw);
+                if let HwState::Ready { renderer, .. } = &mut *hw {
+                    renderer.note_software_fallback();
+                }
+            }
         }
     }
     let trace_t0 = Instant::now();
@@ -1300,8 +1320,9 @@ fn render_built_rt(
         camera,
         size: (width, height),
         // Software tracer: no FSR inputs (see RtFrameOut docs).
-        motion_vectors: Vec::new(),
-        reactive_alpha: Vec::new(),
+        motion: None,
+        reactive: None,
+        hw_traced: false,
         jitter: [0.0, 0.0],
         fsr_mode: hwrt::FsrMode::Off,
         reset: true,
@@ -3069,37 +3090,28 @@ pub fn capture_rt_with_device_sky_emitters_capped(
 /// Standalone RT capture: creates its own instance/adapter/device
 /// (same clean `NoAdapter` failure as the raster capture).
 pub fn capture_rt_standalone(args: &CaptureArgs) -> Result<RtCapture, CaptureError> {
-    pollster::block_on(async {
-        let mut instance_desc = wgpu::InstanceDescriptor::new_without_display_handle();
-        instance_desc.backends = wgpu::Backends::all();
-        let instance = wgpu::Instance::new(instance_desc);
-        let adapter = instance
-            .request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::default(),
-                compatible_surface: None,
-                force_fallback_adapter: false,
-                apply_limit_buckets: false,
-            })
-            .await
-            .map_err(|_| CaptureError::NoAdapter)?;
-        let (device, queue) = adapter
-            .request_device(&wgpu::DeviceDescriptor {
-                label: Some("rt-capture-device"),
-                required_features: wgpu::Features::empty(),
-                required_limits: treebuild::render::rt_device_limits(),
-                memory_hints: Default::default(),
-                experimental_features: wgpu::ExperimentalFeatures::disabled(),
-                trace: wgpu::Trace::Off,
-            })
-            .await
-            .map_err(|e| CaptureError::Device(e.to_string()))?;
-        // This entry owns the adapter, so it applies the
-        // adapter's dispatch-cap verdict: a hardware GPU gets
-        // single-dispatch frames, a software adapter keeps the
-        // llvmpipe-safe cap.
-        let dispatch_cap = dispatch_cap_for_adapter(&adapter.get_info());
-        capture_rt_with_device_sky_emitters_capped(&device, &queue, args, None, None, dispatch_cap)
-    })
+    let mut instance_desc = wgpu::InstanceDescriptor::new_without_display_handle();
+    instance_desc.backends = wgpu::Backends::all();
+    let instance = wgpu::Instance::new(instance_desc);
+    // Shared-device helper (Step 2): RT device when the
+    // adapter offers it, plain retry otherwise.
+    let gpu = crate::gpu::create_device(&instance, None, "rt-capture-device")
+        .ok_or(CaptureError::NoAdapter)?;
+    // This entry owns the adapter, so it applies the
+    // adapter's dispatch-cap verdict: a hardware GPU gets
+    // single-dispatch frames, a software adapter keeps the
+    // llvmpipe-safe cap.
+    let dispatch_cap = dispatch_cap_for_adapter(&gpu.adapter.get_info());
+    let mut args = args.clone();
+    args.hw_context = gpu.hw_context.clone();
+    capture_rt_with_device_sky_emitters_capped(
+        &gpu.device,
+        &gpu.queue,
+        &args,
+        None,
+        None,
+        dispatch_cap,
+    )
 }
 
 fn read_texture_rgba(
@@ -3430,5 +3442,43 @@ mod rt_measure_tests {
         assert_eq!(parse_hw_rt_env(Some("off")), Some(false));
         assert_eq!(parse_hw_rt_env(None), None);
         assert_eq!(parse_hw_rt_env(Some("banana")), None);
+    }
+}
+
+/// Every WGSL module this module hands to wgpu, for the
+/// naga validation gate (readback-removal Step 1). The HW RT
+/// pipeline shader itself is validated in hwrt's gate.
+pub fn shader_sources() -> Vec<(&'static str, String)> {
+    vec![("rt-blit", BLIT_WGSL.to_string())]
+}
+
+#[cfg(test)]
+mod hw_state_lock_tests {
+    use super::*;
+
+    /// Step 4 gate: a panic while holding the HW state lock
+    /// poisons it; the next lock recovers with the state
+    /// reset to `Failed` (software frames) instead of
+    /// panicking every later frame.
+    #[test]
+    fn poisoned_hw_lock_recovers_to_failed() {
+        let hw = std::sync::Arc::new(std::sync::Mutex::new(HwState::NotTried));
+        let holder = hw.clone();
+        let panicked = std::thread::spawn(move || {
+            let _guard = holder.lock().expect("first lock");
+            panic!("simulated panic holding the HW state lock");
+        })
+        .join();
+        assert!(panicked.is_err(), "holder thread must panic");
+        assert!(hw.lock().is_err(), "lock must be poisoned");
+        let guard = lock_hw_state(&hw);
+        assert!(
+            matches!(*guard, HwState::Failed),
+            "poisoned lock must reset HW state to Failed (software)"
+        );
+        drop(guard);
+        // And it stays usable: later frames lock normally.
+        let guard = lock_hw_state(&hw);
+        assert!(matches!(*guard, HwState::Failed));
     }
 }

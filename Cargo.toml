@@ -10,11 +10,26 @@ license = "MIT OR Apache-2.0"
 # This VM has 1.5 CPUs / 6 GB; keep debug builds lighter.
 debug = 1
 
-# wgpu-30 upgrade: the vendored Sparse-Voxel-64Tree is NOT a workspace
-# member (excluded below); it is pulled in via [patch.crates-io].
-exclude = ["third-party/Sparse-Voxel-64Tree"]
+# Vendored crates are NOT workspace members (excluded below);
+# they are pulled in via [patch.crates-io].
+exclude = [
+    "third-party/Sparse-Voxel-64Tree",
+    "third-party/vello_gpu",
+    "third-party/vello_gpu_shaders",
+    "third-party/anyrender_vello_gpu",
+    "third-party/wgpu_context",
+]
 
 [patch.crates-io]
 # Sparse-Voxel-64Tree 0.1.0 is the only release (2025-03-14, no repo
 # link) and declares wgpu ^24. See WGUPGRADE-64TREE.md.
 Sparse-Voxel-64Tree = { path = "third-party/Sparse-Voxel-64Tree" }
+# Menu GPU stack: upstream has no wgpu 31 line yet, and the
+# shared-device HW RT work needs the whole engine on wgpu 31.
+# Same versions as crates.io, descriptor-field patches only.
+# See third-party/README.md for what changed and how to drop
+# these when upstream ships wgpu 31.
+vello_gpu = { path = "third-party/vello_gpu" }
+vello_gpu_shaders = { path = "third-party/vello_gpu_shaders" }
+anyrender_vello_gpu = { path = "third-party/anyrender_vello_gpu" }
+wgpu_context = { path = "third-party/wgpu_context" }

@@ -140,7 +140,7 @@ impl Vertex {
     }
 }
 
-const BASE_SHADER: &str = r#"
+pub const BASE_SHADER: &str = r#"
 struct Uniforms { view_proj: mat4x4<f32>, eye: vec3<f32>, time: f32 };
 @group(0) @binding(0) var<uniform> u: Uniforms;
 // Same layout as the field pass's instance buffer (bound here too):
@@ -910,6 +910,7 @@ async fn render_frame_async(req: &CaptureRequest<'_>) -> Result<image::RgbaImage
     let (device, queue) = adapter
         .request_device(
             &wgpu::DeviceDescriptor {
+                default_queue: wgpu::QueueDescriptor { label: None },
                 label: Some("fx-device"),
                 required_features: wgpu::Features::empty(),
                 required_limits: wgpu::Limits::default(),
@@ -1161,6 +1162,7 @@ async fn render_frame_async(req: &CaptureRequest<'_>) -> Result<image::RgbaImage
 
     // --- targets ---
     let color_tex = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("fx-color"),
         size: wgpu::Extent3d {
             width,
@@ -1178,6 +1180,7 @@ async fn render_frame_async(req: &CaptureRequest<'_>) -> Result<image::RgbaImage
     });
     let color_view = color_tex.create_view(&Default::default());
     let depth_tex = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("fx-depth"),
         size: wgpu::Extent3d {
             width,
@@ -1193,6 +1196,7 @@ async fn render_frame_async(req: &CaptureRequest<'_>) -> Result<image::RgbaImage
     });
     let depth_view = depth_tex.create_view(&Default::default());
     let out_tex = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("fx-post-out"),
         size: wgpu::Extent3d {
             width,
