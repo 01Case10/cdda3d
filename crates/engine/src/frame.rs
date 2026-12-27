@@ -2058,6 +2058,7 @@ fn render_frame_scaled(
     )?;
     let (width, height) = (args.size.0.max(1), args.size.1.max(1));
     let texture = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("frame-upscaled"),
         size: wgpu::Extent3d {
             width,
@@ -2284,6 +2285,7 @@ fn render_frame_inner(
         stats.hw_rt_ran = frame.hw_ran;
         let (width, height) = frame.size;
         let color_texture = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("frame-rt-color"),
             size: wgpu::Extent3d {
                 width,
@@ -2364,6 +2366,7 @@ fn render_frame_inner(
         // the resolve reprojects by depth instead).
         let motion = if taa_plan.is_some() && !frame.motion_vectors.is_empty() {
             let texture = device.create_texture(&wgpu::TextureDescriptor {
+                texture_binding_view_dimension: None,
                 label: Some("frame-taa-motion"),
                 size: wgpu::Extent3d {
                     width,
@@ -2709,6 +2712,7 @@ fn render_frame_inner(
 
     let (width, height) = (args.size.0.max(1), args.size.1.max(1));
     let color_texture = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("frame-color"),
         size: wgpu::Extent3d {
             width,
@@ -3035,6 +3039,7 @@ fn composite_world_overlays(
                 // scene depth (a pass cannot sample its own depth
                 // attachment).
                 let depth_copy = device.create_texture(&wgpu::TextureDescriptor {
+                    texture_binding_view_dimension: None,
                     label: Some("frame-depth-copy"),
                     size: wgpu::Extent3d {
                         width,
@@ -3242,6 +3247,7 @@ fn composite_post_ui(
         if args.fx_post && (args.effects.is_some() || args.effects_defs.is_some()) {
             let depth_view = depth_view.expect("post requires world depth");
             let out_tex = device.create_texture(&wgpu::TextureDescriptor {
+                texture_binding_view_dimension: None,
                 label: Some("frame-post-out"),
                 size: wgpu::Extent3d {
                     width,
@@ -3915,4 +3921,10 @@ impl PresentBlit {
         }
         queue.submit([encoder.finish()]);
     }
+}
+
+/// Every WGSL module this module hands to wgpu, for the
+/// naga validation gate (readback-removal Step 1).
+pub fn shader_sources() -> Vec<(&'static str, String)> {
+    vec![("frame-blit", BLIT_WGSL.to_string())]
 }

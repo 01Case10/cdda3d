@@ -33,6 +33,7 @@ fn gpu() -> Option<Gpu> {
     let name = format!("{} ({:?}, {:?})", info.name, info.device_type, info.backend);
     let (device, queue) = pollster::block_on(adapter.request_device(
         &wgpu::DeviceDescriptor {
+            default_queue: wgpu::QueueDescriptor { label: None },
             label: Some("sky-gi-gate-device"),
             required_features: wgpu::Features::empty(),
             required_limits: treebuild::render::rt_device_limits(),

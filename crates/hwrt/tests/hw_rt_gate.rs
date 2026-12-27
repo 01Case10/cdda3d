@@ -843,8 +843,6 @@ fn dense_texture_spec_over_256_layers_traces_without_fallback() {
 /// textures.
 #[test]
 fn storage_textures_in_ray_generation() {
-    use wgpu31 as wgpu;
-
     const SPIKE_WGSL: &str = r#"
 enable wgpu_ray_tracing_pipeline;
 struct Payload { v: f32 }

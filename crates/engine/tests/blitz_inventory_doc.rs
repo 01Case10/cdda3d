@@ -342,6 +342,7 @@ fn blitz_inventory_renders_to_texture() {
     let features =
         adapter.features() & (wgpu::Features::CLEAR_TEXTURE | wgpu::Features::PIPELINE_CACHE);
     let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        default_queue: wgpu::QueueDescriptor { label: None },
         label: Some("blitz-inventory-render-test-device"),
         required_features: features,
         required_limits: wgpu::Limits::default(),

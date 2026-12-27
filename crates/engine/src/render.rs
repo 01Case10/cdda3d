@@ -1232,6 +1232,7 @@ impl Renderer {
         macro_params: &wgpu::Buffer,
     ) -> (wgpu::Texture, wgpu::Texture, wgpu::BindGroup) {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("raster-texture-array"),
             size: wgpu::Extent3d {
                 width: tile_size,
@@ -1277,6 +1278,7 @@ impl Renderer {
         // (Repeat wrap is what makes world-space macro UVs tile;
         // Nearest mag keeps the quilt crisp like the tiles).
         let macro_texture = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("raster-macro-array"),
             size: wgpu::Extent3d {
                 width: macro_size.max(1),
@@ -1548,6 +1550,7 @@ pub fn create_depth_texture(
     size: (u32, u32),
 ) -> (wgpu::Texture, wgpu::TextureView) {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("depth-texture"),
         size: wgpu::Extent3d {
             width: size.0.max(1),
@@ -1572,4 +1575,13 @@ pub fn create_depth_texture(
 /// headless capture both use this).
 pub fn create_depth_view(device: &wgpu::Device, size: (u32, u32)) -> wgpu::TextureView {
     create_depth_texture(device, size).1
+}
+
+/// Every WGSL module this module hands to wgpu, for the
+/// naga validation gate (readback-removal Step 1).
+pub fn shader_sources() -> Vec<(&'static str, String)> {
+    vec![
+        ("world", world_shader_source()),
+        ("sky", sky_shader_source()),
+    ]
 }

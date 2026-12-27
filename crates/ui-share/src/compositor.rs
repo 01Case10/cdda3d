@@ -150,6 +150,7 @@ async fn make_gpu() -> Result<Gpu, UiError> {
     }).await.map_err(|_| UiError::NoAdapter)?;
     let adapter_name = adapter.get_info().name;
     let (device, queue) = adapter.request_device(&wgpu::DeviceDescriptor {
+        default_queue: wgpu::QueueDescriptor { label: None },
         label: Some("ui-device"),
         required_features: wgpu::Features::empty(),
         required_limits: wgpu::Limits::default(),
@@ -182,6 +183,7 @@ async fn make_gpu() -> Result<Gpu, UiError> {
 
 fn make_texture(gpu: &Gpu, w: u32, h: u32, label: &str) -> wgpu::Texture {
     gpu.device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some(label),
         size: wgpu::Extent3d { width: w.max(1), height: h.max(1), depth_or_array_layers: 1 },
         mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2,
@@ -260,6 +262,7 @@ async fn composite_headless_async(req: &CompositeRequest<'_>) -> Result<Composit
 
     let t_comp = Instant::now();
     let out_tex = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("ui-out"),
         size: wgpu::Extent3d { width: out_w, height: out_h, depth_or_array_layers: 1 },
         mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2,
@@ -402,6 +405,7 @@ impl UiPass {
             }
         }
         let tex = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("ui-resident-tex"),
             size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
             mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2,
@@ -481,4 +485,10 @@ pub fn adapter_available() -> bool {
         let instance = wgpu::Instance::new(instance_desc);
         instance.request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::default(), compatible_surface: None, force_fallback_adapter: false, apply_limit_buckets: false }).await.is_ok()
     })
+}
+
+/// Every WGSL module this crate hands to wgpu, for the
+/// engine's naga validation gate (readback-removal Step 1).
+pub fn shader_sources() -> Vec<(&'static str, String)> {
+    vec![("ui-share-compositor", SHADER.to_string())]
 }

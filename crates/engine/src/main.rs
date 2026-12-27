@@ -2743,6 +2743,7 @@ impl ApplicationHandler for App {
         }))
         .expect("no wgpu adapter available for windowed mode");
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            default_queue: wgpu::QueueDescriptor { label: None },
             label: Some("windowed-device"),
             required_features: wgpu::Features::empty(),
             required_limits: treebuild::render::rt_device_limits(),
@@ -2760,7 +2761,7 @@ impl ApplicationHandler for App {
             .formats
             .iter()
             .copied()
-            .find(|f| f.is_srgb())
+            .find(|f| f.has_srgb_suffix())
             .unwrap_or(caps.formats[0]);
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
@@ -3900,6 +3901,7 @@ mod app_wiring_tests {
                 .ok()?;
             adapter
                 .request_device(&wgpu::DeviceDescriptor {
+                    default_queue: wgpu::QueueDescriptor { label: None },
                     label: Some("app-wiring-test"),
                     required_features: wgpu::Features::empty(),
                     required_limits: treebuild::render::rt_device_limits(),

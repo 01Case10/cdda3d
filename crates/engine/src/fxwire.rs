@@ -590,3 +590,9 @@ mod tests {
         assert!(inst.iter().all(|i| i.class_id == 1 || i.class_id == 0));
     }
 }
+
+/// Every WGSL module this module hands to wgpu, for the
+/// naga validation gate (readback-removal Step 1).
+pub fn shader_sources() -> Vec<(&'static str, String)> {
+    vec![("fxwire-rt-depth", RT_DEPTH_SHADER.to_string())]
+}

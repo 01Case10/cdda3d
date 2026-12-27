@@ -1124,3 +1124,21 @@ mod tests {
         assert_eq!(inst[0].center, fields[0].world_center().to_array());
     }
 }
+
+/// Every WGSL module this crate hands to wgpu (including the
+/// derived soft/reactive variants), for the engine's naga
+/// validation gate (readback-removal Step 1).
+pub fn shader_sources() -> Vec<(&'static str, String)> {
+    vec![
+        ("fx-base", crate::render::BASE_SHADER.to_string()),
+        ("fx-field", FIELD_SHADER.to_string()),
+        ("fx-field-soft", soft_field_shader()),
+        ("fx-field-soft-reactive", reactive_shader(&soft_field_shader())),
+        ("fx-effect-quad", crate::render::EFFECT_QUAD_SHADER.to_string()),
+        (
+            "fx-effect-quad-reactive",
+            reactive_shader(crate::render::EFFECT_QUAD_SHADER),
+        ),
+        ("fx-post", POST_SHADER.to_string()),
+    ]
+}

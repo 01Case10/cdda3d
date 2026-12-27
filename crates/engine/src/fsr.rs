@@ -456,6 +456,7 @@ fn input_texture(
     usage: wgpu::TextureUsages,
 ) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some(label),
         size: wgpu::Extent3d {
             width: size.0.max(1),
@@ -1117,4 +1118,14 @@ mod tests {
         let jittered = inverted_infinite_depth(10.0, (0, 0), [0.5, 0.5], size, tan, 1.0, 1000.0);
         assert!(jittered < corner, "jittered {jittered} vs corner {corner}");
     }
+}
+
+/// Every WGSL module this module hands to wgpu, for the
+/// naga validation gate (readback-removal Step 1).
+pub fn shader_sources() -> Vec<(&'static str, String)> {
+    vec![
+        ("fsr-depth-convert", DEPTH_CONVERT_SHADER.to_string()),
+        ("fsr-upscale", UPSCALE_SHADER.to_string()),
+        ("fsr-display-depth", DISPLAY_DEPTH_SHADER.to_string()),
+    ]
 }

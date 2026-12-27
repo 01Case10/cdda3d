@@ -78,6 +78,7 @@ fn device_with_rt_limits_seats_observed_real_bubble_allocations() {
     );
     let (device, _queue) = pollster::block_on(adapter.request_device(
         &wgpu::DeviceDescriptor {
+            default_queue: wgpu::QueueDescriptor { label: None },
             label: Some("device-limits-gate-device"),
             required_features: wgpu::Features::empty(),
             required_limits: treebuild::render::rt_device_limits(),
@@ -92,6 +93,7 @@ fn device_with_rt_limits_seats_observed_real_bubble_allocations() {
     // The raster texture array at the observed layer count (tiny
     // XY: the panic was the layer cap, not the texel count).
     let _texture = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("device-limits-raster-texture-array"),
         size: wgpu::Extent3d {
             width: 4,

@@ -363,6 +363,7 @@ fn gpu() -> Option<(wgpu::Device, wgpu::Queue)> {
         let (device, queue) = adapter
             .request_device(
                 &wgpu::DeviceDescriptor {
+                    default_queue: wgpu::QueueDescriptor { label: None },
                     label: Some("stage-f2-gate-device"),
                     required_features: wgpu::Features::empty(),
                     required_limits: treebuild::render::rt_device_limits(),

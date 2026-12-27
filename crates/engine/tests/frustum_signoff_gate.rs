@@ -102,6 +102,7 @@ fn gpu() -> Option<(wgpu::Device, wgpu::Queue, String)> {
         let name = adapter.get_info().name.clone();
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
+                default_queue: wgpu::QueueDescriptor { label: None },
                 label: Some("frustum-signoff-gate-device"),
                 required_features: wgpu::Features::empty(),
                 required_limits: treebuild::render::rt_device_limits(),
@@ -393,6 +394,7 @@ fn compose_world(
         }
     }
     let color_texture = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("frustum-signoff-color"),
         size: wgpu::Extent3d {
             width: size.0,

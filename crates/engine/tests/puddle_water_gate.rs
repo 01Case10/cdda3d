@@ -235,6 +235,7 @@ fn water_shading_brightens_puddle_raster() {
     };
     let (device, queue) = pollster::block_on(adapter.request_device(
         &wgpu::DeviceDescriptor {
+            default_queue: wgpu::QueueDescriptor { label: None },
             label: Some("puddle-water-gate"),
             required_features: wgpu::Features::empty(),
             required_limits: treebuild::render::rt_device_limits(),
@@ -257,6 +258,7 @@ fn water_shading_brightens_puddle_raster() {
         let renderer = Renderer::new(&device, wgpu::TextureFormat::Rgba8UnormSrgb);
         let gpu_meshes = renderer.upload(&device, &meshes);
         let color = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("puddle-water-color"),
             size: wgpu::Extent3d {
                 width: size.0,

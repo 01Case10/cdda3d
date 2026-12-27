@@ -188,10 +188,7 @@ impl CursorPass {
         reactive_format: Option<wgpu::TextureFormat>,
     ) -> Self {
         let shader_src = match reactive_format {
-            Some(_) => SHADER.replace(
-                "@fragment\nfn fs(in: VsOut) -> @location(0) vec4<f32> {\n    return in.color;\n}",
-                "struct ReactiveOut { @location(0) color: vec4<f32>, @location(1) reactive: f32 };\n@fragment\nfn fs(in: VsOut) -> ReactiveOut {\n    return ReactiveOut(in.color, min(in.color.a, 0.9));\n}",
-            ),
+            Some(_) => reactive_shader_source(),
             None => SHADER.to_string(),
         };
         assert!(
@@ -418,4 +415,20 @@ mod tests {
         assert_eq!(face_vertices([0, 0, 0]).len(), 36);
         assert_eq!(edge_vertices([0, 0, 0]).len(), 24);
     }
+}
+
+fn reactive_shader_source() -> String {
+    SHADER.replace(
+        "@fragment\nfn fs(in: VsOut) -> @location(0) vec4<f32> {\n    return in.color;\n}",
+        "struct ReactiveOut { @location(0) color: vec4<f32>, @location(1) reactive: f32 };\n@fragment\nfn fs(in: VsOut) -> ReactiveOut {\n    return ReactiveOut(in.color, min(in.color.a, 0.9));\n}",
+    )
+}
+
+/// Every WGSL module this module hands to wgpu, for the
+/// naga validation gate (readback-removal Step 1).
+pub fn shader_sources() -> Vec<(&'static str, String)> {
+    vec![
+        ("cursor", SHADER.to_string()),
+        ("cursor-reactive", reactive_shader_source()),
+    ]
 }

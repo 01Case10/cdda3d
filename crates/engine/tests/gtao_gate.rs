@@ -54,6 +54,7 @@ fn gpu() -> Option<(wgpu::Device, wgpu::Queue, String)> {
         let name = adapter.get_info().name;
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
+                default_queue: wgpu::QueueDescriptor { label: None },
                 label: Some("gtao-gate-device"),
                 required_features: wgpu::Features::empty(),
                 required_limits: treebuild::render::rt_device_limits(),
@@ -311,6 +312,7 @@ fn gtao_wall_base_gradient_open_floor_and_sky_unchanged() {
     let scene = synthetic(size);
 
     let color = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("gtao-gate-color"),
         size: wgpu::Extent3d {
             width: size.0,

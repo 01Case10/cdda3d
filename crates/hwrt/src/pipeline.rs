@@ -10,8 +10,6 @@
 use std::time::Instant;
 
 use glam::Vec3;
-use wgpu31 as wgpu;
-
 use treebuild::render::TextureSpec;
 
 use crate::geometry::HwGeometry;

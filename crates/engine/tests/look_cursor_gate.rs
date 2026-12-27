@@ -59,6 +59,7 @@ fn gpu() -> Option<(wgpu::Device, wgpu::Queue, String)> {
         let (device, queue) = adapter
             .request_device(
                 &wgpu::DeviceDescriptor {
+                    default_queue: wgpu::QueueDescriptor { label: None },
                     label: Some("look-cursor-gate-device"),
                     required_features: wgpu::Features::empty(),
                     required_limits: treebuild::render::rt_device_limits(),

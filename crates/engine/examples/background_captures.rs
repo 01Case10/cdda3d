@@ -70,6 +70,7 @@ fn gpu() -> (wgpu::Device, wgpu::Queue) {
         println!("adapter: {}", adapter.get_info().name);
         adapter
             .request_device(&wgpu::DeviceDescriptor {
+                default_queue: wgpu::QueueDescriptor { label: None },
                 label: Some("background-captures"),
                 required_features: wgpu::Features::empty(),
                 required_limits: treebuild::render::rt_device_limits(),

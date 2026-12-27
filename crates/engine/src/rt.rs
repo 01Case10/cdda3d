@@ -1108,6 +1108,7 @@ fn try_render_hw_rt(
     };
     let (width, height) = (frame.width, frame.height);
     let color = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("hwrt-color"),
         size: wgpu::Extent3d {
             width,
@@ -3084,6 +3085,7 @@ pub fn capture_rt_standalone(args: &CaptureArgs) -> Result<RtCapture, CaptureErr
             .map_err(|_| CaptureError::NoAdapter)?;
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
+                default_queue: wgpu::QueueDescriptor { label: None },
                 label: Some("rt-capture-device"),
                 required_features: wgpu::Features::empty(),
                 required_limits: treebuild::render::rt_device_limits(),
@@ -3431,4 +3433,11 @@ mod rt_measure_tests {
         assert_eq!(parse_hw_rt_env(None), None);
         assert_eq!(parse_hw_rt_env(Some("banana")), None);
     }
+}
+
+/// Every WGSL module this module hands to wgpu, for the
+/// naga validation gate (readback-removal Step 1). The HW RT
+/// pipeline shader itself is validated in hwrt's gate.
+pub fn shader_sources() -> Vec<(&'static str, String)> {
+    vec![("rt-blit", BLIT_WGSL.to_string())]
 }

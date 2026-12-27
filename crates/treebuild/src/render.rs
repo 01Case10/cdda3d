@@ -1630,6 +1630,7 @@ impl TextureSet {
             .collect();
         let mip_levels = chains.first().map(|c| c.len() as u32).unwrap_or(1);
         let texture = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("rt-texture-array"),
             size: wgpu::Extent3d {
                 width: spec.tile_size,
@@ -1781,6 +1782,7 @@ impl TextureSet {
             .collect();
         let macro_mips = macro_chains.first().map(|c| c.len() as u32).unwrap_or(1);
         let macro_texture = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("rt-macro-array"),
             size: wgpu::Extent3d {
                 width: macro_size,
@@ -2560,6 +2562,7 @@ impl RtRenderer {
         self.write_uniforms(queue, scene, &uniforms);
 
         let color = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("rt-color"),
             size: wgpu::Extent3d {
                 width,
@@ -2870,4 +2873,21 @@ mod dispatch_cap_tests {
         let igpu = info(wgpu::DeviceType::IntegratedGpu, "Intel UHD Graphics", "iris");
         assert_eq!(dispatch_cap_for_adapter(&igpu), NO_DISPATCH_CAP);
     }
+}
+
+/// Every WGSL module this crate hands to wgpu, composed
+/// exactly as the pipelines compose them, for the engine's
+/// naga validation gate (readback-removal Step 1: all WGSL
+/// must parse + validate under naga 31).
+pub fn shader_sources() -> Vec<(&'static str, String)> {
+    vec![
+        (
+            "treebuild-rt-render",
+            format!("{TRAVERSAL_WGSL}\n{SKY_WGSL}\n{EMITTER_WGSL}\n{BACKGROUND_WGSL}\n{RENDER_WGSL}"),
+        ),
+        (
+            "treebuild-rt-query",
+            format!("{TRAVERSAL_WGSL}\n{QUERY_WGSL}"),
+        ),
+    ]
 }

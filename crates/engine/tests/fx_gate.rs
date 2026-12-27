@@ -265,6 +265,7 @@ fn gate_2g_2_windowed_remesh_preparation() {
     };
     let (device, queue) = pollster::block_on(adapter.request_device(
         &wgpu::DeviceDescriptor {
+            default_queue: wgpu::QueueDescriptor { label: None },
             label: Some("fx-gate-2g2-device"),
             required_features: wgpu::Features::empty(),
             required_limits: treebuild::render::rt_device_limits(),
@@ -278,6 +279,7 @@ fn gate_2g_2_windowed_remesh_preparation() {
     renderer.set_textures(&device, &queue, &spec);
     let gpu_meshes = renderer.upload(&device, &meshes);
     let color = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("fx-gate-2g2-color"),
         size: wgpu::Extent3d {
             width: 64,

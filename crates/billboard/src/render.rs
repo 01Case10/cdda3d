@@ -364,6 +364,7 @@ impl AtlasTextureCache {
             let tex = device.create_texture_with_data(
                 queue,
                 &wgpu::TextureDescriptor {
+                    texture_binding_view_dimension: None,
                     label: Some("bb-atlas"),
                     size: wgpu::Extent3d {
                         width: premul.width(),
@@ -815,6 +816,7 @@ impl BillboardPass {
         use wgpu::util::DeviceExt;
         let premul = premultiply(atlas_image);
         let tex = device.create_texture_with_data(queue, &wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("bb-atlas"),
             size: wgpu::Extent3d { width: premul.width(), height: premul.height(), depth_or_array_layers: 1 },
             mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2,
@@ -1039,7 +1041,8 @@ async fn render_frame_async(req: &CaptureRequest<'_>) -> Result<CaptureOutput, B
     instance_desc.backends = wgpu::Backends::all();
     let instance = wgpu::Instance::new(instance_desc);
     let adapter = instance.request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::default(), compatible_surface: None, force_fallback_adapter: false, apply_limit_buckets: false }).await.map_err(|_| BillboardError::NoAdapter)?;
-    let (device, queue) = adapter.request_device(&wgpu::DeviceDescriptor { label: Some("bb-device"), required_features: wgpu::Features::empty(), required_limits: wgpu::Limits::default(), memory_hints: Default::default(), experimental_features: wgpu::ExperimentalFeatures::disabled(), trace: wgpu::Trace::Off }).await.map_err(|e| BillboardError::Device(e.to_string()))?;
+    let (device, queue) = adapter.request_device(&wgpu::DeviceDescriptor {
+        default_queue: wgpu::QueueDescriptor { label: None }, label: Some("bb-device"), required_features: wgpu::Features::empty(), required_limits: wgpu::Limits::default(), memory_hints: Default::default(), experimental_features: wgpu::ExperimentalFeatures::disabled(), trace: wgpu::Trace::Off }).await.map_err(|e| BillboardError::Device(e.to_string()))?;
     let (width, height) = (req.size.0.max(1), req.size.1.max(1));
     let aspect = width as f32 / height as f32;
 
@@ -1070,9 +1073,11 @@ async fn render_frame_async(req: &CaptureRequest<'_>) -> Result<CaptureOutput, B
     let mut pass = BillboardPass::new(&device, CAPTURE_FORMAT, DEPTH_FORMAT);
     pass.prepare(&device, &queue, &req.camera, aspect, req.time_s, req.atlas_image, req.instances, req.shadows);
 
-    let color_tex = device.create_texture(&wgpu::TextureDescriptor { label: Some("bb-color"), size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: CAPTURE_FORMAT, usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC, view_formats: &[] });
+    let color_tex = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None, label: Some("bb-color"), size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: CAPTURE_FORMAT, usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC, view_formats: &[] });
     let color_view = color_tex.create_view(&Default::default());
-    let depth_tex = device.create_texture(&wgpu::TextureDescriptor { label: Some("bb-depth"), size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: DEPTH_FORMAT, usage: wgpu::TextureUsages::RENDER_ATTACHMENT, view_formats: &[] });
+    let depth_tex = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None, label: Some("bb-depth"), size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: DEPTH_FORMAT, usage: wgpu::TextureUsages::RENDER_ATTACHMENT, view_formats: &[] });
     let depth_view = depth_tex.create_view(&Default::default());
 
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("bb-frame") });
@@ -1155,4 +1160,20 @@ mod tests {
         assert!(shadow.contains("out.world = world;"));
         assert_eq!(shadow.matches("@fragment").count(), 1);
     }
+}
+
+/// Every WGSL module this crate hands to wgpu (including the
+/// derived reactive variants), for the engine's naga
+/// validation gate (readback-removal Step 1).
+pub fn shader_sources() -> Vec<(&'static str, String)> {
+    vec![
+        ("billboard", BILLBOARD_SHADER.to_string()),
+        ("billboard-reactive", reactive_shader(BILLBOARD_SHADER)),
+        ("billboard-cutout", BILLBOARD_CUTOUT_SHADER.to_string()),
+        ("billboard-cutout-reactive", reactive_shader(BILLBOARD_CUTOUT_SHADER)),
+        ("billboard-shadow", SHADOW_SHADER.to_string()),
+        ("billboard-shadow-reactive", reactive_shader(SHADOW_SHADER)),
+        ("billboard-box", BOX_SHADER.to_string()),
+        ("billboard-box-reactive", reactive_shader(BOX_SHADER)),
+    ]
 }
