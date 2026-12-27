@@ -2068,6 +2068,19 @@ staying dark in RT (the shadow proof).
 > when 0.1/0.2 unblock it. Status: DESIGN RECORDED, NOT
 > IMPLEMENTED — no schema, fork, sim, or engine code changed.
 
+> **LIVE WIRING MERGED 2026-12-26 (Joey sign-off, option C widest
+> scope):** declared emitters live over the wire (def `light_emitted`
+> sources, scene lights, fire/fields, held/ground light items,
+> vehicle headlights, flashlights; sim + fork export), source-voxel
+> glow (dormant code-3 marking, no overlay geometry), live fields
+> render, held flashlight depicts. Merge `09fac536` onto `e679c6c3`,
+> conflict-free; pack materials-only install, exactly 15 code-3 model
+> entries. **Default ON** (`caa9f4f4`) — Joey's explicit exception
+> 2026-12-26 to his default-off rule (hw RT shape); env/CLI/settings
+> off still wins, no Options row yet, PC frame-time + fork link/run
+> remain his acceptance. Report:
+> `~/workspace/your_files/live-emitters-2026-12-26/report.md`.
+
 ## Addendum 2026-11-23 (12): fork base moves to the latest stable release (Joey's decision)
 
 > **Decision (Joey, 2026-11-23): the fork is based on the latest stable
