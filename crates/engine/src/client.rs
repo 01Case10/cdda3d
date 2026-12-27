@@ -332,10 +332,12 @@ impl LiveWorld {
         // actual player tile; a capture override replaces
         // only the mode, keeping the player facts.
         args.live_emitters = wire.emitters.clone();
+        // Default ON (Joey's explicit exception 2026-12-26);
+        // explicit --live-emitters off / env off wins.
         args.live_emitters_enabled = caps
             .live_emitters
             .or_else(crate::video::live_emitters_env_override)
-            .unwrap_or(false);
+            .unwrap_or(true);
         args.background = wire.background_policy();
         if let Some(mode) = caps.background {
             args.background.mode = mode;
