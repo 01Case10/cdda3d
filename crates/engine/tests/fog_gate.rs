@@ -21,34 +21,29 @@ use engine::capture::{CaptureArgs, RendererKind};
 use engine::fog::{FogMode, FogSettings};
 use engine::frame::{readback_rgba, render_frame, EmitterScene, FramePass, SkyScene};
 
-fn gpu() -> (wgpu::Device, wgpu::Queue, String) {
+fn gpu() -> (
+    wgpu::Device,
+    wgpu::Queue,
+    String,
+    Option<std::sync::Arc<hwrt::HwContext>>,
+) {
+    // Shared-device branch: HW RT runs on the engine device
+    // (RT features + experimental opt-in + HwContext), so the
+    // gate creates its device through the same helper as the
+    // live/capture paths instead of a plain device of its own.
     let mut instance_desc = wgpu::InstanceDescriptor::new_without_display_handle();
     instance_desc.backends = wgpu::Backends::all();
     let instance = wgpu::Instance::new(instance_desc);
-    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-        power_preference: wgpu::PowerPreference::default(),
-        compatible_surface: None,
-        force_fallback_adapter: false,
-        apply_limit_buckets: false,
-    }))
-    .expect("fog gate: no GPU adapter — NOT RUN is a failure, not a pass");
-    let info = adapter.get_info();
+    let gpu = engine::gpu::create_device(&instance, None, "fog-gate-device")
+        .expect("fog gate: no GPU adapter — NOT RUN is a failure, not a pass");
+    let info = gpu.adapter.get_info();
     let name = format!("{} ({:?}, {:?})", info.name, info.device_type, info.backend);
-    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        label: Some("fog-gate-device"),
-        required_features: wgpu::Features::empty(),
-        required_limits: treebuild::render::rt_device_limits(),
-        memory_hints: Default::default(),
-        experimental_features: wgpu::ExperimentalFeatures::disabled(),
-        trace: wgpu::Trace::Off,
-    }))
-    .expect("fog gate: device request failed");
-    eprintln!("fog gate adapter: {name}");
+    eprintln!("fog gate adapter: {name} rt_device={}", gpu.rt_device);
     // Slice-0 device-limit evidence: the limits the fog
     // pass relies on (3D storage texture, sampled 3D,
     // storage buffer, compute workgroups) vs the
     // adapter's actual limits.
-    let lim = adapter.limits();
+    let lim = gpu.adapter.limits();
     eprintln!(
         "adapter limits: max_texture_dimension_3d={} max_storage_textures_per_shader_stage={} max_sampled_textures_per_shader_stage={} max_storage_buffers_per_shader_stage={} max_bindings_per_bind_group={} max_compute_workgroups_per_dimension={}",
         lim.max_texture_dimension_3d,
@@ -58,7 +53,7 @@ fn gpu() -> (wgpu::Device, wgpu::Queue, String) {
         lim.max_bindings_per_bind_group,
         lim.max_compute_workgroups_per_dimension,
     );
-    (device, queue, name)
+    (gpu.device, gpu.queue, name, gpu.hw_context)
 }
 
 fn srgb_decode(c: u8) -> f64 {
@@ -147,9 +142,14 @@ fn disc_bytes_equal(
 fn render(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
+    hw_context: &Option<std::sync::Arc<hwrt::HwContext>>,
     args: &CaptureArgs,
 ) -> (image::RgbaImage, engine::frame::FrameStats) {
-    let frame = render_frame(device, queue, args).expect("frame");
+    let mut args = args.clone();
+    if args.hw_context.is_none() {
+        args.hw_context = hw_context.clone();
+    }
+    let frame = render_frame(device, queue, &args).expect("frame");
     let (img, _) = readback_rgba(device, queue, &frame.texture, frame.size).expect("readback");
     (img, frame.stats)
 }
@@ -183,22 +183,22 @@ fn pool_lum(args: &CaptureArgs, img: &image::RgbaImage) -> f64 {
 
 #[test]
 fn fog_beam_brightens_and_dark_never_brightens() {
-    let (device, queue, _name) = gpu();
+    let (device, queue, _name, hw_context) = gpu();
     for renderer in [RendererKind::Raster, RendererKind::Rt] {
         let off_args = headlight_args(FogMode::Off, renderer);
-        let (off, off_stats) = render(&device, &queue, &off_args);
+        let (off, off_stats) = render(&device, &queue, &hw_context, &off_args);
         assert!(
             !off_stats.passes.contains(&FramePass::Fog),
             "fog-off must not record a Fog pass"
         );
         // Fog-off determinism (byte-identical control).
-        let (off2, _) = render(&device, &queue, &off_args);
+        let (off2, _) = render(&device, &queue, &hw_context, &off_args);
         assert_eq!(off.as_raw(), off2.as_raw(), "fog-off renders differ ({renderer:?})");
         let pool_off = pool_lum(&off_args, &off);
         let dark_off = disc_lum(&off_args, &off, (11, 18), 3);
         for mode in [FogMode::WorldGrid] {
             let args = headlight_args(mode, renderer);
-            let (img, stats) = render(&device, &queue, &args);
+            let (img, stats) = render(&device, &queue, &hw_context, &args);
             assert!(stats.passes.contains(&FramePass::Fog), "{mode:?} pass not recorded");
             let pool = pool_lum(&args, &img);
             let dark = disc_lum(&args, &img, (11, 18), 3);
@@ -220,7 +220,7 @@ fn fog_beam_brightens_and_dark_never_brightens() {
 
 #[test]
 fn fog_memorized_and_black_identical() {
-    let (device, queue, _name) = gpu();
+    let (device, queue, _name, hw_context) = gpu();
     // Headlight grid with a memorized and a BLANK tile
     // seated in open ground south-east of the house.
     let mut base = headlight_args(FogMode::Off, RendererKind::Raster);
@@ -234,11 +234,11 @@ fn fog_memorized_and_black_identical() {
         lit.grid.set(21, 20, 0, lighting::TileLight::BLANK);
     }
     base.camera_target = (16.0, 18.0);
-    let (off, _) = render(&device, &queue, &base);
+    let (off, _) = render(&device, &queue, &hw_context, &base);
     for mode in [FogMode::WorldGrid] {
         let mut args = base.clone();
         args.fog.mode = mode;
-        let (img, _) = render(&device, &queue, &args);
+        let (img, _) = render(&device, &queue, &hw_context, &args);
         for tile in [(20, 20), (21, 20)] {
             assert!(
                 disc_bytes_equal(&args, &off, &img, tile, 2),
@@ -251,7 +251,7 @@ fn fog_memorized_and_black_identical() {
 
 #[test]
 fn fog_enclosed_surface_identical() {
-    let (device, queue, _name) = gpu();
+    let (device, queue, _name, hw_context) = gpu();
     // Synthetic enclosed columns on open ground (the
     // fixture houses keep their roofs on from above, so
     // no interior floor is visible to sample; the mask
@@ -272,11 +272,11 @@ fn fog_enclosed_surface_identical() {
         }
     }
     base.camera_target = (16.0, 18.0);
-    let (off, _) = render(&device, &queue, &base);
+    let (off, _) = render(&device, &queue, &hw_context, &base);
     for mode in [FogMode::WorldGrid] {
         let mut args = base.clone();
         args.fog.mode = mode;
-        let (img, _) = render(&device, &queue, &args);
+        let (img, _) = render(&device, &queue, &hw_context, &args);
         assert!(
             disc_bytes_equal(&args, &off, &img, (18, 20), 2),
             "{mode:?} enclosed centre tile changed under fog"
@@ -295,7 +295,7 @@ fn fog_enclosed_surface_identical() {
 
 #[test]
 fn fog_sealed_room_lamp_adds_nothing_outdoors() {
-    let (device, queue, _name) = gpu();
+    let (device, queue, _name, hw_context) = gpu();
     // Sample house made sealed in the grid (interior
     // enclosed, perimeter occluding), strong lamp
     // inside. The fog-added delta outdoors (lamp vs
@@ -346,7 +346,7 @@ fn fog_sealed_room_lamp_adds_nothing_outdoors() {
                 args.live_emitters = vec![lamp_emitter];
                 args.live_emitters_enabled = true;
             }
-            renders.push(render(&device, &queue, &args).0);
+            renders.push(render(&device, &queue, &hw_context, &args).0);
         }
     }
     // renders: [off, off+lamp, fog, fog+lamp]
@@ -367,7 +367,7 @@ fn fog_sealed_room_lamp_adds_nothing_outdoors() {
 
 #[test]
 fn fog_zoom_invariance() {
-    let (device, queue, _name) = gpu();
+    let (device, queue, _name, hw_context) = gpu();
     // Same scene/pitch/yaw, distance 14 vs 56: pool
     // luminance should barely move (the volume is
     // world-anchored, plan §4.5).
@@ -377,7 +377,7 @@ fn fog_zoom_invariance() {
             let mut args = headlight_args(mode, RendererKind::Raster);
             args.distance = distance;
             args.size = (640, 480);
-            let (img, _) = render(&device, &queue, &args);
+            let (img, _) = render(&device, &queue, &hw_context, &args);
             lums.push(pool_lum(&args, &img));
         }
         let drift = (lums[0] - lums[1]).abs();
@@ -433,7 +433,7 @@ fn fog_billboard_fogged_by_own_depth_not_background() {
     // between the two with margin on both sides.
     // sigma_scale 2 pins the optical depth regardless of
     // AD recalibration.
-    let (device, queue, _name) = gpu();
+    let (device, queue, _name, hw_context) = gpu();
     let creature_scene = |with_creature: bool| {
         let mut scene = engine::frame::BillboardScene::fixture_crowd();
         scene.entities = if with_creature {
@@ -460,11 +460,11 @@ fn fog_billboard_fogged_by_own_depth_not_background() {
         args
     };
     let off_args = mk(FogMode::Off, true);
-    let (off, _) = render(&device, &queue, &off_args);
-    let (off_bg, _) = render(&device, &queue, &mk(FogMode::Off, false));
+    let (off, _) = render(&device, &queue, &hw_context, &off_args);
+    let (off_bg, _) = render(&device, &queue, &hw_context, &mk(FogMode::Off, false));
     let fog_args = mk(FogMode::WorldGrid, true);
-    let (fog, _) = render(&device, &queue, &fog_args);
-    let (fog_bg, _) = render(&device, &queue, &mk(FogMode::WorldGrid, false));
+    let (fog, _) = render(&device, &queue, &hw_context, &fog_args);
+    let (fog_bg, _) = render(&device, &queue, &hw_context, &mk(FogMode::WorldGrid, false));
     // Creature torso disc vs the same disc without it.
     let c_off = disc_lum_h(&off_args, &off, (14.5, 20.5), 1.2, 8);
     let b_off = disc_lum_h(&off_args, &off_bg, (14.5, 20.5), 1.2, 8);
@@ -494,7 +494,7 @@ fn fog_hw_rt_forced_asserts_hw_ran() {
     // report must carry it as not-run (PC acceptance),
     // never as a pass. Where caps say HW RT is usable,
     // the assertion is hard.
-    let (device, queue, _name) = gpu();
+    let (device, queue, _name, hw_context) = gpu();
     let caps = hwrt::probe_caps();
     match &caps {
         Ok(c) => eprintln!("hwrt caps: {} reasons={:?}", c.summary(), c.reasons),
@@ -503,7 +503,7 @@ fn fog_hw_rt_forced_asserts_hw_ran() {
     let hw_usable = caps.as_ref().map(|c| c.hw_rt).unwrap_or(false);
     std::env::set_var("CDDA_VOXEL_HW_RT", "1");
     let args = headlight_args(FogMode::WorldGrid, RendererKind::Rt);
-    let (_img, stats) = render(&device, &queue, &args);
+    let (_img, stats) = render(&device, &queue, &hw_context, &args);
     std::env::remove_var("CDDA_VOXEL_HW_RT");
     eprintln!("forced HW RT: hw_rt_ran={} hw_usable={hw_usable}", stats.hw_rt_ran);
     if hw_usable {
