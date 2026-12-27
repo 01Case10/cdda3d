@@ -543,8 +543,11 @@ pub struct PropModel {
     pub voxels: Vec<Option<Rgba<u8>>>,
     /// Per-voxel emissive code, parallel to `voxels`:
     /// 0 none, 1 badge window, 2 slot light (card
-    /// readers, Joey 2026-12-25). Encoded into the pack
-    /// as `emissive_palette`; absence = all zero.
+    /// readers, Joey 2026-12-25), 3 dormant light
+    /// source (depicted lamp head/shade/lens/surface;
+    /// glows only when a live emitter seats at the tile,
+    /// Joey 2026-12-26). Encoded into the pack as
+    /// `emissive_palette`; absence = all zero.
     pub emissive: Vec<u8>,
 }
 
@@ -2175,6 +2178,135 @@ pub fn view_for(id: Option<&str>, sprite: &RgbaImage) -> SpriteView {
 /// initially exactly for the pinned set); an unpinned id whose
 /// heuristic merely proposes TopDown keeps the Front path.
 pub fn model_for(id: &str, sprite: &RgbaImage) -> Option<PropModel> {
+    let mut m = model_for_inner(id, sprite)?;
+    mark_source_voxels(id, &mut m);
+    Some(m)
+}
+
+/// Mark depicted light-source voxels emissive code 3
+/// (dormant source, Joey 2026-12-26: glow must come
+/// from the model, not an overlay square). The engine
+/// recolours code-3 voxels to the emitter colour only
+/// when a live emitter seats at the tile, so marking a
+/// dead lamp's head is correct — it stays dark until
+/// something declares it on (scene [[light]] in the
+/// mock city; never in the real game, whose street/
+/// floor lamps carry no `light_emitted`).
+///
+/// Rules are per depicted source, measured off the
+/// builders/sprites — never a generic "bright voxel"
+/// sweep over arbitrary models:
+/// - `f_street_light`: the stand head discs (top rows
+///   at least 6 wide, at most 7 — `stand_model`'s own
+///   head rule, recomputed on model occupancy).
+/// - `f_floor_lamp`: manual shade shell + bulb disc
+///   (y 30..=41; pole, base and cap ring excluded).
+/// - `f_machinery_light`: lens-coloured voxels in the
+///   head band (y >= 50; 238,234,196 is the manual
+///   builder's lens tone, but the same tone paints a
+///   side patch and top peg lower down).
+/// - `f_exodii_lamp` / `f_nl_exodii_lamp` /
+///   `f_glowingbulb`: bright voxels (luminance >= 200)
+///   in the upper two-thirds — the depicted lamp
+///   glass, not the stand.
+/// - Terrain light surfaces (`t_lava`, `*_olight`
+///   floors, `t_utility_light`): the topmost voxel of
+///   each ground-model column, the surface the sprite
+///   depicts glowing. Standing emitters with no
+///   identified depicted subset yet (LIXA portal/tube,
+///   nether ichor) are deliberately unmarked rather
+///   than glowing an arbitrary cap.
+pub fn mark_source_voxels(id: &str, m: &mut PropModel) {
+    let [w, h, d] = m.size;
+    let mark = |m: &mut PropModel, x: u32, y: u32, z: u32| {
+        if m.get(x, y, z).is_some() && m.emissive_at(x, y, z) == 0 {
+            m.set_emissive(x, y, z, 3);
+        }
+    };
+    match id {
+        "f_street_light" => {
+            let mut head_rows = 0u32;
+            while head_rows < 7 && head_rows < h {
+                let y = h - 1 - head_rows;
+                let xs: Vec<u32> = (0..w)
+                    .filter(|&x| (0..d).any(|z| m.get(x, y, z).is_some()))
+                    .collect();
+                let width = match (xs.first(), xs.last()) {
+                    (Some(a), Some(b)) => b - a + 1,
+                    _ => 0,
+                };
+                if width >= 6 {
+                    head_rows += 1;
+                } else {
+                    break;
+                }
+            }
+            for y in h.saturating_sub(head_rows)..h {
+                for z in 0..d {
+                    for x in 0..w {
+                        mark(m, x, y, z);
+                    }
+                }
+            }
+        }
+        "f_floor_lamp" => {
+            for y in 30..=41.min(h.saturating_sub(1)) {
+                for z in 0..d {
+                    for x in 0..w {
+                        mark(m, x, y, z);
+                    }
+                }
+            }
+        }
+        "f_machinery_light" => {
+            for y in 50..h {
+                for z in 0..d {
+                    for x in 0..w {
+                        if let Some(px) = m.get(x, y, z) {
+                            if [px[0], px[1], px[2]] == [238, 234, 196] {
+                                mark(m, x, y, z);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        "f_exodii_lamp" | "f_nl_exodii_lamp" | "f_glowingbulb" => {
+            for y in (h / 3)..h {
+                for z in 0..d {
+                    for x in 0..w {
+                        if let Some(px) = m.get(x, y, z) {
+                            let lum =
+                                0.299 * px[0] as f32 + 0.587 * px[1] as f32 + 0.114 * px[2] as f32;
+                            if lum >= 200.0 {
+                                mark(m, x, y, z);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        _ if id == "t_lava"
+            || id == "t_utility_light"
+            || id.ends_with("_olight") =>
+        {
+            // Per-column topmost solid voxel: ground
+            // models top out below their nominal height
+            // (terrain_ground relief), so the depicted
+            // surface is each column's own top cell.
+            for z in 0..d {
+                for x in 0..w {
+                    if let Some(y) = (0..h).rev().find(|&y| m.get(x, y, z).is_some()) {
+                        mark(m, x, y, z);
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn model_for_inner(id: &str, sprite: &RgbaImage) -> Option<PropModel> {
     let pinned = VIEW_OVERRIDES.iter().any(|(k, _)| *k == id);
     match view_for(Some(id), sprite) {
         SpriteView::TopDown if pinned => topdown_model(id, sprite),
@@ -8889,6 +9021,16 @@ impl TerrainModelKind {
 }
 
 pub fn terrain_model_for(
+    id: &str,
+    sprite: &RgbaImage,
+    underlay: Option<&RgbaImage>,
+) -> Option<(PropModel, TerrainModelKind, Option<TerrainSurface>)> {
+    let (mut m, kind, surface) = terrain_model_for_inner(id, sprite, underlay)?;
+    mark_source_voxels(id, &mut m);
+    Some((m, kind, surface))
+}
+
+fn terrain_model_for_inner(
     id: &str,
     sprite: &RgbaImage,
     underlay: Option<&RgbaImage>,

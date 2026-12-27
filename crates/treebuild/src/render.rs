@@ -1054,6 +1054,16 @@ fn shade(ro: vec3<f32>, rd: vec3<f32>, h: Hit) -> vec3<f32> {
         e = side[h.node];
     }
     let hitp = ro + rd * h.dist;
+    if (e.flags & 1024u) != 0u {
+        // Active depicted light source: flat emitter
+        // colour (node.color), not the palette texel.
+        var src = node.color;
+        if (e.flags & 8u) != 0u {
+            let lum = dot(src, vec3<f32>(0.299, 0.587, 0.114));
+            src = mix(src, vec3<f32>(lum, lum, lum), 0.6);
+        }
+        return src * 2.2;
+    }
     // One cone LOD per hit, from this hit's own distance — the
     // transparent overlay hit is the same primary ray continued, so
     // it re-enters here with its own (farther) distance. Fine hits

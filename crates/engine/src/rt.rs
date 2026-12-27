@@ -1341,6 +1341,12 @@ struct RtCacheKey {
     // must rebuild, orbiting within a quadrant must not.
     wall_eye_dir: [i32; 2],
     wall_cutaway: bool,
+    // Source glow (2026-12-26): emitters now change built
+    // geometry (depicted source voxels recolour), so the
+    // active glow set is a build input — toggling lights
+    // or the live-emitter switch must rebuild. Hash of
+    // (kind, seat tile, colour) per frame emitter.
+    source_glow: u64,
 }
 
 fn hash_prop_scene(scene: &crate::frame::PropScene) -> u64 {
@@ -1351,6 +1357,7 @@ fn hash_prop_scene(scene: &crate::frame::PropScene) -> u64 {
         id.hash(&mut h);
         m.size.hash(&mut h);
         m.palette.hash(&mut h);
+        m.emissive_palette.hash(&mut h);
         m.voxels.len().hash(&mut h);
         for v in &m.voxels {
             v.hash(&mut h);
@@ -1470,6 +1477,23 @@ impl RtCacheKey {
                 .map(hash_vehicles),
             wall_eye_dir: args.wall_eye_dir,
             wall_cutaway: args.wall_cutaway,
+            source_glow: {
+                use std::hash::{Hash, Hasher};
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                for e in crate::frame::frame_emitters(args) {
+                    let Some(tile) =
+                        crate::scene_prep::emitter_source_tile(&e)
+                    else {
+                        continue;
+                    };
+                    e.kind.hash(&mut h);
+                    tile.hash(&mut h);
+                    for c in e.color_rgb {
+                        c.to_bits().hash(&mut h);
+                    }
+                }
+                h.finish()
+            },
         }
     }
 }
@@ -2460,8 +2484,12 @@ fn build_rt_scene_props(
         None => None,
     };
     let prep = crate::scene_prep::prep_prop_spec(props, &mut spec_opt);
-    let layer = crate::scene_prep::stamp_props_into(&mut filtered, placements, props, &prep, scale)
+    let mut layer = crate::scene_prep::stamp_props_into(&mut filtered, placements, props, &prep, scale)
         .map_err(CaptureError::Device)?;
+    crate::scene_prep::apply_emitter_source_glow(
+        &mut layer,
+        &crate::frame::frame_emitters(args),
+    );
     let mut coarse_world = VoxelWorld::from_chunk_map(&filtered);
     let mut fine_world = VoxelWorld::from_fine_layer(&layer);
     // Top-face sun stamp (2026-11-30), judged on the
@@ -2784,6 +2812,12 @@ fn build_rt_scene_wire_props(
             crate::scene_prep::WireStandingKind::Stairs,
         )
         .map_err(CaptureError::Device)?;
+    }
+    // Source glow from the model voxels (Joey 2026-12-26):
+    // toggle-gated live emitters recolour depicted source
+    // voxels; no overlay volume anywhere.
+    if args.live_emitters_enabled {
+        crate::scene_prep::apply_emitter_source_glow(&mut layer, &args.live_emitters);
     }
     let mut coarse_world = VoxelWorld::from_chunk_map(&filtered);
     let mut fine_world = VoxelWorld::from_fine_layer(&layer);

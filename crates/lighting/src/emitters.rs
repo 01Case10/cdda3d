@@ -101,6 +101,11 @@ pub const CONE_INNER_FRACTION: f32 = 0.35;
 /// cosine of the cone's half-angle.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Emitter {
+    /// Wire kind: 0 point (def/scene/field source), 1
+    /// vehicle light, 2 held/worn item, 3 fire field.
+    /// Transport ignores it; source-glow seating uses it
+    /// (held/fire emitters have no model voxels to glow).
+    pub kind: u8,
     pub position: [f32; 3],
     pub direction: [f32; 3],
     pub range: f32,
@@ -123,6 +128,7 @@ impl Emitter {
         color_rgb: [f32; 3],
     ) -> Self {
         Self {
+            kind: 0,
             position,
             direction: normalize3(direction),
             range,
@@ -130,6 +136,12 @@ impl Emitter {
             intensity,
             color_rgb,
         }
+    }
+
+    /// Set the wire kind (see the field doc).
+    pub fn with_kind(mut self, kind: u8) -> Self {
+        self.kind = kind;
+        self
     }
 }
 
@@ -269,6 +281,7 @@ impl EmitterUniforms {
         let d = self.rows[2 + 3 * i];
         let c = self.rows[3 + 3 * i];
         Some(Emitter {
+            kind: 0,
             position: [p[0], p[1], p[2]],
             range: p[3],
             direction: [d[0], d[1], d[2]],

@@ -346,7 +346,7 @@ impl PropModelData {
                 let mut codes = Vec::with_capacity(arr.len());
                 for c in arr {
                     let code = c.as_u64().ok_or_else(|| bad("emissive code not a number"))?;
-                    if code > 2 {
+                    if code > 3 {
                         return Err(bad("emissive code out of range"));
                     }
                     codes.push(code as u8);

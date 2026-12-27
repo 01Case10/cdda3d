@@ -278,6 +278,17 @@ pub fn bake_pass_meshes<S: LightSampler + ?Sized>(
                 vertex_light_at_grid_corner(sampler, air_tile, di, corner_tile)
             };
             let albedo = mesh.colors[i];
+            if (1.70..2.00).contains(&albedo[3]) && vis == Visibility::Visible {
+                // Emissive marker vertex (badge/slot/active
+                // light source): the shader shades it unlit,
+                // so the bake must not dim its RGB — for a
+                // flat active-source vertex that RGB *is*
+                // the emitter colour. Dormant source marker
+                // (1.65) is ordinary paint and bakes below;
+                // memorized/hidden emissive still shades
+                // through the ordinary arms.
+                continue;
+            }
             if layers_ok && mesh.layers[i] != FLAT_LAYER {
                 // Textured vertex (ordinary, macro and blend
                 // layer words alike): store the pure light

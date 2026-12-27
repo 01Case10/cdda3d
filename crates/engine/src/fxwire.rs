@@ -159,47 +159,6 @@ pub fn transient_instances(
         .collect()
 }
 
-/// Emissive head glow for declared live emitters (Addendum
-/// 11 live wiring): one small soft emissive volume at each
-/// emitter's head position, in the emitter's own colour.
-/// Keyed purely on emitter presence — a dead lamp (no
-/// emitter declared) gets no glow. This is an overlay glow,
-/// not a voxel recolour of the lamp model (declared
-/// simplification; the pool transport is the real light).
-/// Emitters arrive in lighting game space (east, north, up;
-/// position in tiles/z-levels): world = (x, height, y) with
-/// height through `lighting::world_height_for_game_z` — the
-/// same slab-top mapping the transport conversions use, so
-/// the glow sits exactly at the light's origin (street-light
-/// head z=0.85 → y=2.7). The first form compressed height
-/// (0.2 + 1.7z → 1.65), seating the glow in the post's lower
-/// third: Joey 2026-12-26, light "emitting from the bottom".
-pub fn emitter_glow_instances(emitters: &[lighting::Emitter]) -> Vec<FieldInstGpu> {
-    emitters
-        .iter()
-        .map(|e| FieldInstGpu {
-            center: [
-                e.position[0],
-                lighting::world_height_for_game_z(e.position[2]),
-                e.position[1],
-            ],
-            size: 0.38,
-            base_color: e.color_rgb,
-            density: 0.9,
-            emissive: e.color_rgb,
-            emissive_strength: 2.4,
-            noise_scale: 1.0,
-            noise_speed: 0.0,
-            class_id: transient::CLASS_ENERGY,
-            seed: 0.0,
-            drift: [0.0, 0.0, 0.0],
-            heat: 0.0,
-            link: 0.0,
-            _pad: [0.0; 3],
-        })
-        .collect()
-}
-
 /// Streak length for a projectile quad, in tiles (slice 4,
 /// assistant default): a tracer is a short bright segment at
 /// the projectile's current position, not a beam spanning the

@@ -2104,7 +2104,8 @@ pub fn emitters_from_snapshot(snapshot: &proto::SnapshotT) -> Vec<lighting::Emit
                 e.range,
                 e.intensity,
                 [e.color_r, e.color_g, e.color_b],
-            ))
+            )
+            .with_kind(e.kind))
         })
         .collect()
 }

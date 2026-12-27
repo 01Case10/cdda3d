@@ -689,6 +689,7 @@ impl EmitterScene {
                 2.2,
                 [1.0, 0.85, 0.62],
             )
+            .with_kind(1)
         };
         Self {
             emitters: vec![headlight(-17.4), headlight(-18.6)],
@@ -2489,6 +2490,11 @@ fn render_frame_inner(
                 args.vehicles.as_ref(),
                 args.textures.as_deref(),
                 Some(&frustum),
+                if args.live_emitters_enabled {
+                    &args.live_emitters
+                } else {
+                    &[]
+                },
             )
             .map_err(CaptureError::Device)?,
         ),
@@ -2512,41 +2518,50 @@ fn render_frame_inner(
             None
         };
     let effective_props: Option<&PropScene> = args.props.as_ref().or(fixture_props.as_ref());
+    // Fixture raster source glow uses the same declared set
+    // as fixture RT (fixture emitters plus toggle-gated live
+    // emitters), so a headlight lens cannot glow in one
+    // renderer and stay paint in the other.
+    let source_emitters = frame_emitters(args);
     let (meshes, mstats, spec) = match wire_prepared {
         Some(prepared) => prepared,
         None => match (&args.lighting, sample, effective_props) {
-        (Some(lit), false, Some(p)) => crate::scene_prep::prepare_raster_house_lit_vp(
+        (Some(lit), false, Some(p)) => crate::scene_prep::prepare_raster_house_lit_vpe(
             &visible,
             args.textures.as_deref(),
             lit,
             args.vehicles.as_ref(),
             Some(p),
             Some(&frustum),
+            &source_emitters,
         )
         .map_err(CaptureError::Device)?,
-        (Some(lit), true, Some(p)) => crate::scene_prep::prepare_raster_sample_lit_vp(
+        (Some(lit), true, Some(p)) => crate::scene_prep::prepare_raster_sample_lit_vpe(
             &visible,
             args.textures.as_deref(),
             lit,
             args.vehicles.as_ref(),
             Some(p),
             Some(&frustum),
+            &source_emitters,
         )
         .map_err(CaptureError::Device)?,
-        (None, false, Some(p)) => crate::scene_prep::prepare_raster_house_vp(
+        (None, false, Some(p)) => crate::scene_prep::prepare_raster_house_vpe(
             &visible,
             args.textures.as_deref(),
             args.vehicles.as_ref(),
             Some(p),
             Some(&frustum),
+            &source_emitters,
         )
         .map_err(CaptureError::Device)?,
-        (None, true, Some(p)) => crate::scene_prep::prepare_raster_sample_vp(
+        (None, true, Some(p)) => crate::scene_prep::prepare_raster_sample_vpe(
             &visible,
             args.textures.as_deref(),
             args.vehicles.as_ref(),
             Some(p),
             Some(&frustum),
+            &source_emitters,
         )
         .map_err(CaptureError::Device)?,
         (Some(lit), false, None) => crate::scene_prep::prepare_raster_house_lit_v(
@@ -2859,14 +2874,11 @@ fn composite_world_overlays(
             instances.extend(crate::fxwire::transient_instances(&ts.emitters, ts.now_ms));
             stats.transients = instances.len() - before;
         }
-        // Live emitters: emissive head glow keyed on declared
-        // emitter presence (toggle-gated via frame_emitters).
-        {
-            let heads = frame_emitters(args);
-            if !heads.is_empty() {
-                instances.extend(crate::fxwire::emitter_glow_instances(&heads));
-            }
-        }
+        // Live emitters: no overlay glow volume (Joey
+        // 2026-12-26 rejected the floating square) — the
+        // depicted source voxels of the model itself glow
+        // via scene_prep::apply_emitter_source_glow at
+        // stamp time.
         // Slice 4 (plan D3=A): frustum-cull the field instances
         // (fields + transients share this pass) by the sphere
         // test, before the sort and the field pass — a culled
