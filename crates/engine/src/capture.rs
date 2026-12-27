@@ -142,8 +142,9 @@ pub struct CaptureArgs {
     /// set, never the `--emitters` fixture above.
     pub live_emitters: Vec<lighting::Emitter>,
     /// Live-emitters toggle value for this frame (settings +
-    /// `CDDA_VOXEL_LIVE_EMITTERS` env above it; assistant
-    /// default OFF — see `video::VideoSettings::live_emitters`).
+    /// `CDDA_VOXEL_LIVE_EMITTERS` env above it; default ON,
+    /// Joey's explicit exception 2026-12-26 — see
+    /// `video::VideoSettings::live_emitters`).
     /// `render_frame` is pure in this field.
     pub live_emitters_enabled: bool,
     /// Phase 2h.2: billboard scene drawn between the fields and

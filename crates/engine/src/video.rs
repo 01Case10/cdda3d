@@ -212,10 +212,12 @@ pub struct VideoSettings {
     pub wall_cutaway: bool,
     /// Live emitters toggle (Addendum 11 live wiring, Joey
     /// option C 2026-12-26): declared lamps/headlights/
-    /// flashlights transport real light. ASSISTANT DEFAULT
-    /// OFF (Joey's call): mechanism is capture-verified on
-    /// the VM, PC frame-time at MAX_EMITTERS shadow rays is
-    /// not — his rule ships that default-off behind a toggle.
+    /// flashlights transport real light. DEFAULT ON —
+    /// Joey's explicit exception 2026-12-26 to his
+    /// default-off rule for PC-unverified work (same shape
+    /// as hw RT default-on); PC frame-time at MAX_EMITTERS
+    /// shadow rays remains his acceptance. Env/CLI off
+    /// still wins.
     pub live_emitters: bool,
 }
 
@@ -233,7 +235,7 @@ impl Default for VideoSettings {
             // Assistant default: Off (see AaMode docs).
             aa: AaMode::Off,
             wall_cutaway: true,
-            live_emitters: false,
+            live_emitters: true,
         }
     }
 }

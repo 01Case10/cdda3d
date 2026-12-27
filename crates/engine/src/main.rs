@@ -591,9 +591,10 @@ fn headless_main(args: &[String]) -> ExitCode {
         }
     }
     // Live emitters A/B: --live-emitters on|off, else env,
-    // else assistant default OFF (PC perf unverified).
+    // else DEFAULT ON (Joey's explicit exception
+    // 2026-12-26; PC frame-time his acceptance).
     cap.live_emitters_enabled =
-        engine::video::live_emitters_env_override().unwrap_or(false);
+        engine::video::live_emitters_env_override().unwrap_or(true);
     if let Some(v) = value_after(args, "--live-emitters") {
         match engine::video::wall_cutaway_env_override_from(Some(v.as_str())) {
             Some(on) => cap.live_emitters_enabled = on,
