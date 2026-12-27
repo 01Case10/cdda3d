@@ -788,6 +788,53 @@ inline const char *EnumNameAaMode(AaMode e) {
   return EnumNamesAaMode()[index];
 }
 
+/// Live light emitters toggle (Options-row lane,
+/// 2026-12-26): the two-way Video row for the live
+/// emitter transport (lamps / fire / flashlights /
+/// headlights declare real light). `On` is the default
+/// (Joey's explicit exception 2026-12-26, same shape as
+/// hw RT default-on); `Off` seats no live emitters.
+/// `Unspecified` is the additive default, exactly as
+/// `AaMode`: a sender predating the field reads as
+/// unspecified — in a request the engine keeps its
+/// current setting (an old sim's pick must not reset
+/// the toggle; an `Off = 0` default could not
+/// distinguish that from an explicit Off), in a state
+/// the sim displays On (the pre-lane engine's
+/// behaviour). Additive only: never renumber.
+enum LiveEmittersMode : uint8_t {
+  LiveEmittersMode_Unspecified = 0,
+  LiveEmittersMode_Off = 1,
+  LiveEmittersMode_On = 2,
+  LiveEmittersMode_MIN = LiveEmittersMode_Unspecified,
+  LiveEmittersMode_MAX = LiveEmittersMode_On
+};
+
+inline const LiveEmittersMode (&EnumValuesLiveEmittersMode())[3] {
+  static const LiveEmittersMode values[] = {
+    LiveEmittersMode_Unspecified,
+    LiveEmittersMode_Off,
+    LiveEmittersMode_On
+  };
+  return values;
+}
+
+inline const char * const *EnumNamesLiveEmittersMode() {
+  static const char * const names[4] = {
+    "Unspecified",
+    "Off",
+    "On",
+    nullptr
+  };
+  return names;
+}
+
+inline const char *EnumNameLiveEmittersMode(LiveEmittersMode e) {
+  if (::flatbuffers::IsOutRange(e, LiveEmittersMode_Unspecified, LiveEmittersMode_On)) return "";
+  const size_t index = static_cast<size_t>(e);
+  return EnumNamesLiveEmittersMode()[index];
+}
+
 /// What a `VideoSettingsRequest` asks for (slice 4, D7=A).
 /// `Pick` is the original slice-2 meaning and the default, so
 /// requests from senders predating this field keep working.
@@ -7961,6 +8008,7 @@ struct VideoStateT : public ::flatbuffers::NativeTable {
   uint32_t confirm_remaining_ms = 0;
   cdda::ipc::AoMode ao = cdda::ipc::AoMode_Unspecified;
   cdda::ipc::AaMode aa = cdda::ipc::AaMode_Unspecified;
+  cdda::ipc::LiveEmittersMode live_emitters = cdda::ipc::LiveEmittersMode_Unspecified;
   VideoStateT() = default;
   VideoStateT(const VideoStateT &o);
   VideoStateT(VideoStateT&&) FLATBUFFERS_NOEXCEPT = default;
@@ -7986,7 +8034,8 @@ struct VideoState FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
     VT_PENDING_CONFIRM = 12,
     VT_CONFIRM_REMAINING_MS = 14,
     VT_AO = 16,
-    VT_AA = 18
+    VT_AA = 18,
+    VT_LIVE_EMITTERS = 20
   };
   cdda::ipc::WindowMode mode() const {
     return static_cast<cdda::ipc::WindowMode>(GetField<uint8_t>(VT_MODE, 0));
@@ -8042,6 +8091,16 @@ struct VideoState FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   cdda::ipc::AaMode aa() const {
     return static_cast<cdda::ipc::AaMode>(GetField<uint8_t>(VT_AA, 0));
   }
+  /// Live light emitters toggle (Options-row lane,
+  /// 2026-12-26): the engine-confirmed setting the
+  /// Live light emitters row shows. The env override
+  /// (`CDDA_VOXEL_LIVE_EMITTERS`) still wins for
+  /// seating; the row shows/persists the setting.
+  /// Appended last (additive); default Unspecified =
+  /// a sender predating the field.
+  cdda::ipc::LiveEmittersMode live_emitters() const {
+    return static_cast<cdda::ipc::LiveEmittersMode>(GetField<uint8_t>(VT_LIVE_EMITTERS, 0));
+  }
   bool Verify(::flatbuffers::Verifier &verifier) const {
     return VerifyTableStart(verifier) &&
            VerifyField<uint8_t>(verifier, VT_MODE, 1) &&
@@ -8056,6 +8115,7 @@ struct VideoState FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
            VerifyField<uint32_t>(verifier, VT_CONFIRM_REMAINING_MS, 4) &&
            VerifyField<uint8_t>(verifier, VT_AO, 1) &&
            VerifyField<uint8_t>(verifier, VT_AA, 1) &&
+           VerifyField<uint8_t>(verifier, VT_LIVE_EMITTERS, 1) &&
            verifier.EndTable();
   }
   VideoStateT *UnPack(const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
@@ -8091,6 +8151,9 @@ struct VideoStateBuilder {
   void add_aa(cdda::ipc::AaMode aa) {
     fbb_.AddElement<uint8_t>(VideoState::VT_AA, static_cast<uint8_t>(aa), 0);
   }
+  void add_live_emitters(cdda::ipc::LiveEmittersMode live_emitters) {
+    fbb_.AddElement<uint8_t>(VideoState::VT_LIVE_EMITTERS, static_cast<uint8_t>(live_emitters), 0);
+  }
   explicit VideoStateBuilder(::flatbuffers::FlatBufferBuilder &_fbb)
         : fbb_(_fbb) {
     start_ = fbb_.StartTable();
@@ -8111,12 +8174,14 @@ inline ::flatbuffers::Offset<VideoState> CreateVideoState(
     bool pending_confirm = false,
     uint32_t confirm_remaining_ms = 0,
     cdda::ipc::AoMode ao = cdda::ipc::AoMode_Unspecified,
-    cdda::ipc::AaMode aa = cdda::ipc::AaMode_Unspecified) {
+    cdda::ipc::AaMode aa = cdda::ipc::AaMode_Unspecified,
+    cdda::ipc::LiveEmittersMode live_emitters = cdda::ipc::LiveEmittersMode_Unspecified) {
   VideoStateBuilder builder_(_fbb);
   builder_.add_confirm_remaining_ms(confirm_remaining_ms);
   builder_.add_native_resolution(native_resolution);
   builder_.add_resolutions(resolutions);
   builder_.add_resolution(resolution);
+  builder_.add_live_emitters(live_emitters);
   builder_.add_aa(aa);
   builder_.add_ao(ao);
   builder_.add_pending_confirm(pending_confirm);
@@ -8133,7 +8198,8 @@ inline ::flatbuffers::Offset<VideoState> CreateVideoStateDirect(
     bool pending_confirm = false,
     uint32_t confirm_remaining_ms = 0,
     cdda::ipc::AoMode ao = cdda::ipc::AoMode_Unspecified,
-    cdda::ipc::AaMode aa = cdda::ipc::AaMode_Unspecified) {
+    cdda::ipc::AaMode aa = cdda::ipc::AaMode_Unspecified,
+    cdda::ipc::LiveEmittersMode live_emitters = cdda::ipc::LiveEmittersMode_Unspecified) {
   auto resolutions__ = resolutions ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::VideoResolution>>(*resolutions) : 0;
   return cdda::ipc::CreateVideoState(
       _fbb,
@@ -8144,7 +8210,8 @@ inline ::flatbuffers::Offset<VideoState> CreateVideoStateDirect(
       pending_confirm,
       confirm_remaining_ms,
       ao,
-      aa);
+      aa,
+      live_emitters);
 }
 
 ::flatbuffers::Offset<VideoState> CreateVideoState(::flatbuffers::FlatBufferBuilder &_fbb, const VideoStateT *_o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
@@ -8156,6 +8223,7 @@ struct VideoSettingsRequestT : public ::flatbuffers::NativeTable {
   cdda::ipc::VideoRequestKind kind = cdda::ipc::VideoRequestKind_Pick;
   cdda::ipc::AoMode ao = cdda::ipc::AoMode_Unspecified;
   cdda::ipc::AaMode aa = cdda::ipc::AaMode_Unspecified;
+  cdda::ipc::LiveEmittersMode live_emitters = cdda::ipc::LiveEmittersMode_Unspecified;
   VideoSettingsRequestT() = default;
   VideoSettingsRequestT(const VideoSettingsRequestT &o);
   VideoSettingsRequestT(VideoSettingsRequestT&&) FLATBUFFERS_NOEXCEPT = default;
@@ -8182,7 +8250,8 @@ struct VideoSettingsRequest FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Tab
     VT_RESOLUTION = 6,
     VT_KIND = 8,
     VT_AO = 10,
-    VT_AA = 12
+    VT_AA = 12,
+    VT_LIVE_EMITTERS = 14
   };
   cdda::ipc::WindowMode mode() const {
     return static_cast<cdda::ipc::WindowMode>(GetField<uint8_t>(VT_MODE, 0));
@@ -8215,6 +8284,17 @@ struct VideoSettingsRequest FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Tab
   cdda::ipc::AaMode aa() const {
     return static_cast<cdda::ipc::AaMode>(GetField<uint8_t>(VT_AA, 0));
   }
+  /// Live light emitters pick (Options-row lane,
+  /// 2026-12-26): carried on every Pick like
+  /// mode/resolution/AO/AA. Default Unspecified = a
+  /// sender predating the field; the engine then
+  /// keeps its current setting. Applies live and
+  /// persists at once — no keep/revert (that is
+  /// exclusive-fullscreen only). Appended last
+  /// (additive).
+  cdda::ipc::LiveEmittersMode live_emitters() const {
+    return static_cast<cdda::ipc::LiveEmittersMode>(GetField<uint8_t>(VT_LIVE_EMITTERS, 0));
+  }
   bool Verify(::flatbuffers::Verifier &verifier) const {
     return VerifyTableStart(verifier) &&
            VerifyField<uint8_t>(verifier, VT_MODE, 1) &&
@@ -8223,6 +8303,7 @@ struct VideoSettingsRequest FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Tab
            VerifyField<uint8_t>(verifier, VT_KIND, 1) &&
            VerifyField<uint8_t>(verifier, VT_AO, 1) &&
            VerifyField<uint8_t>(verifier, VT_AA, 1) &&
+           VerifyField<uint8_t>(verifier, VT_LIVE_EMITTERS, 1) &&
            verifier.EndTable();
   }
   VideoSettingsRequestT *UnPack(const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
@@ -8249,6 +8330,9 @@ struct VideoSettingsRequestBuilder {
   void add_aa(cdda::ipc::AaMode aa) {
     fbb_.AddElement<uint8_t>(VideoSettingsRequest::VT_AA, static_cast<uint8_t>(aa), 0);
   }
+  void add_live_emitters(cdda::ipc::LiveEmittersMode live_emitters) {
+    fbb_.AddElement<uint8_t>(VideoSettingsRequest::VT_LIVE_EMITTERS, static_cast<uint8_t>(live_emitters), 0);
+  }
   explicit VideoSettingsRequestBuilder(::flatbuffers::FlatBufferBuilder &_fbb)
         : fbb_(_fbb) {
     start_ = fbb_.StartTable();
@@ -8266,9 +8350,11 @@ inline ::flatbuffers::Offset<VideoSettingsRequest> CreateVideoSettingsRequest(
     ::flatbuffers::Offset<cdda::ipc::VideoResolution> resolution = 0,
     cdda::ipc::VideoRequestKind kind = cdda::ipc::VideoRequestKind_Pick,
     cdda::ipc::AoMode ao = cdda::ipc::AoMode_Unspecified,
-    cdda::ipc::AaMode aa = cdda::ipc::AaMode_Unspecified) {
+    cdda::ipc::AaMode aa = cdda::ipc::AaMode_Unspecified,
+    cdda::ipc::LiveEmittersMode live_emitters = cdda::ipc::LiveEmittersMode_Unspecified) {
   VideoSettingsRequestBuilder builder_(_fbb);
   builder_.add_resolution(resolution);
+  builder_.add_live_emitters(live_emitters);
   builder_.add_aa(aa);
   builder_.add_ao(ao);
   builder_.add_kind(kind);
@@ -10872,7 +10958,8 @@ inline VideoStateT::VideoStateT(const VideoStateT &o)
         pending_confirm(o.pending_confirm),
         confirm_remaining_ms(o.confirm_remaining_ms),
         ao(o.ao),
-        aa(o.aa) {
+        aa(o.aa),
+        live_emitters(o.live_emitters) {
   resolutions.reserve(o.resolutions.size());
   for (const auto &resolutions_ : o.resolutions) { resolutions.emplace_back((resolutions_) ? new cdda::ipc::VideoResolutionT(*resolutions_) : nullptr); }
 }
@@ -10886,6 +10973,7 @@ inline VideoStateT &VideoStateT::operator=(VideoStateT o) FLATBUFFERS_NOEXCEPT {
   std::swap(confirm_remaining_ms, o.confirm_remaining_ms);
   std::swap(ao, o.ao);
   std::swap(aa, o.aa);
+  std::swap(live_emitters, o.live_emitters);
   return *this;
 }
 
@@ -10906,6 +10994,7 @@ inline void VideoState::UnPackTo(VideoStateT *_o, const ::flatbuffers::resolver_
   { auto _e = confirm_remaining_ms(); _o->confirm_remaining_ms = _e; }
   { auto _e = ao(); _o->ao = _e; }
   { auto _e = aa(); _o->aa = _e; }
+  { auto _e = live_emitters(); _o->live_emitters = _e; }
 }
 
 inline ::flatbuffers::Offset<VideoState> VideoState::Pack(::flatbuffers::FlatBufferBuilder &_fbb, const VideoStateT* _o, const ::flatbuffers::rehasher_function_t *_rehasher) {
@@ -10924,6 +11013,7 @@ inline ::flatbuffers::Offset<VideoState> CreateVideoState(::flatbuffers::FlatBuf
   auto _confirm_remaining_ms = _o->confirm_remaining_ms;
   auto _ao = _o->ao;
   auto _aa = _o->aa;
+  auto _live_emitters = _o->live_emitters;
   return cdda::ipc::CreateVideoState(
       _fbb,
       _mode,
@@ -10933,7 +11023,8 @@ inline ::flatbuffers::Offset<VideoState> CreateVideoState(::flatbuffers::FlatBuf
       _pending_confirm,
       _confirm_remaining_ms,
       _ao,
-      _aa);
+      _aa,
+      _live_emitters);
 }
 
 inline VideoSettingsRequestT::VideoSettingsRequestT(const VideoSettingsRequestT &o)
@@ -10941,7 +11032,8 @@ inline VideoSettingsRequestT::VideoSettingsRequestT(const VideoSettingsRequestT 
         resolution((o.resolution) ? new cdda::ipc::VideoResolutionT(*o.resolution) : nullptr),
         kind(o.kind),
         ao(o.ao),
-        aa(o.aa) {
+        aa(o.aa),
+        live_emitters(o.live_emitters) {
 }
 
 inline VideoSettingsRequestT &VideoSettingsRequestT::operator=(VideoSettingsRequestT o) FLATBUFFERS_NOEXCEPT {
@@ -10950,6 +11042,7 @@ inline VideoSettingsRequestT &VideoSettingsRequestT::operator=(VideoSettingsRequ
   std::swap(kind, o.kind);
   std::swap(ao, o.ao);
   std::swap(aa, o.aa);
+  std::swap(live_emitters, o.live_emitters);
   return *this;
 }
 
@@ -10967,6 +11060,7 @@ inline void VideoSettingsRequest::UnPackTo(VideoSettingsRequestT *_o, const ::fl
   { auto _e = kind(); _o->kind = _e; }
   { auto _e = ao(); _o->ao = _e; }
   { auto _e = aa(); _o->aa = _e; }
+  { auto _e = live_emitters(); _o->live_emitters = _e; }
 }
 
 inline ::flatbuffers::Offset<VideoSettingsRequest> VideoSettingsRequest::Pack(::flatbuffers::FlatBufferBuilder &_fbb, const VideoSettingsRequestT* _o, const ::flatbuffers::rehasher_function_t *_rehasher) {
@@ -10982,13 +11076,15 @@ inline ::flatbuffers::Offset<VideoSettingsRequest> CreateVideoSettingsRequest(::
   auto _kind = _o->kind;
   auto _ao = _o->ao;
   auto _aa = _o->aa;
+  auto _live_emitters = _o->live_emitters;
   return cdda::ipc::CreateVideoSettingsRequest(
       _fbb,
       _mode,
       _resolution,
       _kind,
       _ao,
-      _aa);
+      _aa,
+      _live_emitters);
 }
 
 inline EnvelopeT *Envelope::UnPack(const ::flatbuffers::resolver_function_t *_resolver) const {

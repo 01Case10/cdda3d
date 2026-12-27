@@ -69,7 +69,7 @@ use std::path::PathBuf;
 
 use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
 use proto::{
-    AaMode, AoMode, HudLogEntryT, HudLogSegmentT, HudViewT, MenuDetailT, MenuEquipSlotT, MenuGridCellT,
+    AaMode, AoMode, HudLogEntryT, LiveEmittersMode, HudLogSegmentT, HudViewT, MenuDetailT, MenuEquipSlotT, MenuGridCellT,
     MenuGridT, MenuGroupT, MenuLineT, MenuRowKind,
     MenuRowT, MenuViewT, MsgCategory, MsgSegKind, UiFrameT, UiMode, VideoRequestKind, VideoResolutionT,
     VideoSettingsRequestT, VideoStateT, WindowMode,
@@ -1805,6 +1805,12 @@ pub struct VideoHolder {
     /// Unspecified echo (engine predating the field)
     /// displays Off, the pre-lane behaviour.
     pub aa: AaMode,
+    /// Live light emitters toggle (Options-row lane,
+    /// 2026-12-26), sanitised to an explicit mode on
+    /// ingest: an Unspecified echo (engine predating
+    /// the field) displays On, the pre-lane default-ON
+    /// behaviour (Joey's explicit exception).
+    pub live_emitters: LiveEmittersMode,
 }
 
 impl VideoHolder {
@@ -1869,6 +1875,14 @@ impl VideoHolder {
                 // unknown future values all display the
                 // pre-lane behaviour; never a panic.
                 _ => AaMode::Off,
+            },
+            live_emitters: match state.live_emitters {
+                LiveEmittersMode::Off => LiveEmittersMode::Off,
+                // On, Unspecified (old engine), and
+                // unknown future values all display the
+                // pre-lane default-ON behaviour; never a
+                // panic.
+                _ => LiveEmittersMode::On,
             },
         }
     }
@@ -1941,6 +1955,24 @@ impl VideoHolder {
         }
     }
 
+    /// The Live light emitters row's value text.
+    pub fn live_emitters_text(&self) -> &'static str {
+        match self.live_emitters {
+            LiveEmittersMode::Off => "Off",
+            _ => "On",
+        }
+    }
+
+    /// The live-emitters mode a cycle step picks
+    /// (On <-> Off; both directions toggle the
+    /// two-way row).
+    fn cycled_live_emitters(&self, _forward: bool) -> LiveEmittersMode {
+        match self.live_emitters {
+            LiveEmittersMode::Off => LiveEmittersMode::On,
+            _ => LiveEmittersMode::Off,
+        }
+    }
+
     /// The AO mode a cycle step picks (Base -> GTAO ->
     /// Ray-traced, wrapping; Left reverses).
     fn cycled_ao(&self, forward: bool) -> AoMode {
@@ -1996,16 +2028,17 @@ impl VideoHolder {
     }
 
     /// Build the request a pick sends: all fields always
-    /// (a mode cycle carries the current resolution, AO
-    /// and AA; an AO/AA cycle the current mode and
-    /// resolution). The refresh is the engine's to
-    /// decide (D3) — 0 in a request.
+    /// (a mode cycle carries the current resolution, AO,
+    /// AA and live emitters; an AO/AA/emitters cycle the
+    /// current mode and resolution). The refresh is the
+    /// engine's to decide (D3) — 0 in a request.
     fn request(
         &self,
         mode: WindowMode,
         resolution: (u32, u32),
         ao: AoMode,
         aa: AaMode,
+        live_emitters: LiveEmittersMode,
     ) -> VideoSettingsRequestT {
         let mut req = VideoSettingsRequestT::default();
         req.mode = mode;
@@ -2017,6 +2050,7 @@ impl VideoHolder {
         req.kind = VideoRequestKind::Pick;
         req.ao = ao;
         req.aa = aa;
+        req.live_emitters = live_emitters;
         req
     }
 
@@ -2025,7 +2059,7 @@ impl VideoHolder {
     /// holder's values for shape; the engine's pending
     /// state is authoritative and ignores them.
     fn confirm_request(&self, kind: VideoRequestKind) -> VideoSettingsRequestT {
-        let mut req = self.request(self.mode, self.resolution, self.ao, self.aa);
+        let mut req = self.request(self.mode, self.resolution, self.ao, self.aa, self.live_emitters);
         req.kind = kind;
         req
     }
@@ -6891,8 +6925,8 @@ impl Ui {
         let now_pending = self.video.as_ref().is_some_and(|v| v.pending_confirm);
         if self.state == UiState::Options {
             if now_pending && !was_pending {
-                self.cursor = 9; // Keep row
-            } else if !now_pending && self.cursor > 8 {
+                self.cursor = 10; // Keep row
+            } else if !now_pending && self.cursor > 9 {
                 self.cursor = 5; // Window mode row
             }
         }
@@ -6904,12 +6938,12 @@ impl Ui {
         self.pending_video_request.take()
     }
 
-    /// The four Video rows' (label, value) text, shared by
+    /// The five Video rows' (label, value) text, shared by
     /// the grid renderer and `options_menu_view` so Classic
     /// and Modern can never disagree (row parity). Before
     /// any echo all read "not available in this session"
     /// (plan §2.5) — never invented values.
-    fn video_row_texts(&self) -> [(String, String); 4] {
+    fn video_row_texts(&self) -> [(String, String); 5] {
         match &self.video {
             Some(video) => [
                 (
@@ -6928,6 +6962,10 @@ impl Ui {
                     format!("Anti-aliasing: {}", video.aa_text()),
                     video.aa_text().to_string(),
                 ),
+                (
+                    format!("Live light emitters: {}", video.live_emitters_text()),
+                    video.live_emitters_text().to_string(),
+                ),
             ],
             None => [
                 (
@@ -6944,6 +6982,10 @@ impl Ui {
                 ),
                 (
                     "Anti-aliasing: not available in this session".to_string(),
+                    "not available in this session".to_string(),
+                ),
+                (
+                    "Live light emitters: not available in this session".to_string(),
                     "not available in this session".to_string(),
                 ),
             ],
@@ -8132,6 +8174,7 @@ impl Ui {
             matches!(&self.video, Some(v) if v.mode != WindowMode::Borderless),
             self.video.is_some(),
             self.video.is_some(),
+            self.video.is_some(),
         ];
         for (i, (id, detail)) in [
             ("video-mode", None),
@@ -8143,6 +8186,13 @@ impl Ui {
                 "video-aa",
                 Some(
                     "Temporal anti-aliasing. Off by default;                      no effect above native render scale."
+                        .to_string(),
+                ),
+            ),
+            (
+                "video-live-emitters",
+                Some(
+                    "Lamps, fire, flashlights and headlights                      cast real light. On by default."
                         .to_string(),
                 ),
             ),
@@ -8186,9 +8236,9 @@ impl Ui {
                     label.to_string(),
                     detail,
                     MenuRowKind::Row,
-                    self.cursor == i + 9,
+                    self.cursor == i + 10,
                     format!("{seconds} s"),
-                    Self::OPTIONS_SELECT_ROWS[i + 9] as i32,
+                    Self::OPTIONS_SELECT_ROWS[i + 10] as i32,
                     true,
                 ));
             }
@@ -37178,29 +37228,29 @@ impl Ui {
 
     /// Options screen rows (slice 1; video rows slice 2;
     /// keep/revert rows slice 4; Ambient occlusion row
-    /// AO-modes lane; Anti-aliasing row TAA lane): the
-    /// selectable rows' grid rows — the two style radios,
-    /// the three per-menu override rows (Inventory /
-    /// Crafting / Character), the Video section's Window
-    /// mode / Resolution / Ambient occlusion /
-    /// Anti-aliasing rows (heading on row 17 — the TAA
-    /// lane took the blank row above the old heading so
-    /// the confirm rows did not move), then the Keep /
-    /// Revert rows (prompt on row 22) that exist only
-    /// while a confirm is pending. Shared by the renderer,
-    /// the key handler's cursor math, and the click
+    /// AO-modes lane; Anti-aliasing row TAA lane; Live
+    /// light emitters row Options-row lane 2026-12-26):
+    /// the selectable rows' grid rows — the two style
+    /// radios, the three per-menu override rows
+    /// (Inventory / Crafting / Character), the Video
+    /// section's Window mode / Resolution / Ambient
+    /// occlusion / Anti-aliasing / Live light emitters
+    /// rows (heading on row 17), then the Keep / Revert
+    /// rows (prompt on row 23) that exist only while a
+    /// confirm is pending. Shared by the renderer, the
+    /// key handler's cursor math, and the click
     /// hit-test, so the three can never disagree about
     /// which row is which. The cursor indexes the live
     /// prefix (`options_row_count`).
-    const OPTIONS_SELECT_ROWS: [usize; 11] = [5, 8, 14, 15, 16, 18, 19, 20, 21, 23, 24];
+    const OPTIONS_SELECT_ROWS: [usize; 12] = [5, 8, 14, 15, 16, 18, 19, 20, 21, 22, 24, 25];
 
-    /// How many Options rows are live right now: 9, or 11
+    /// How many Options rows are live right now: 10, or 12
     /// while a keep/revert confirm is pending (slice 4).
     fn options_row_count(&self) -> usize {
         if self.video.as_ref().is_some_and(|v| v.pending_confirm) {
-            11
+            12
         } else {
-            9
+            10
         }
     }
 
@@ -37316,6 +37366,7 @@ impl Ui {
                 video.resolution,
                 video.ao,
                 video.aa,
+                video.live_emitters,
             ),
             6 => {
                 if video.mode == WindowMode::Borderless {
@@ -37326,6 +37377,7 @@ impl Ui {
                     video.cycled_resolution(forward),
                     video.ao,
                     video.aa,
+                    video.live_emitters,
                 )
             }
             7 => video.request(
@@ -37333,12 +37385,21 @@ impl Ui {
                 video.resolution,
                 video.cycled_ao(forward),
                 video.aa,
+                video.live_emitters,
             ),
             8 => video.request(
                 video.mode,
                 video.resolution,
                 video.ao,
                 video.cycled_aa(forward),
+                video.live_emitters,
+            ),
+            9 => video.request(
+                video.mode,
+                video.resolution,
+                video.ao,
+                video.aa,
+                video.cycled_live_emitters(forward),
             ),
             _ => return false,
         };
@@ -37361,8 +37422,8 @@ impl Ui {
             return false;
         }
         let kind = match self.cursor {
-            9 => VideoRequestKind::Keep,
-            10 => VideoRequestKind::Revert,
+            10 => VideoRequestKind::Keep,
+            11 => VideoRequestKind::Revert,
             _ => return false,
         };
         self.pending_video_request = Some(video.confirm_request(kind));
@@ -37377,7 +37438,7 @@ impl Ui {
         if let Some(menu) = self.options_override_menu() {
             return self.options_cycle_override(menu, true);
         }
-        if self.cursor >= 9 {
+        if self.cursor >= 10 {
             return self.options_answer_confirm();
         }
         if self.cursor >= 5 {
@@ -37401,7 +37462,7 @@ impl Ui {
         if let Some(menu) = self.options_override_menu() {
             return self.options_cycle_override(menu, false);
         }
-        if self.cursor >= 9 {
+        if self.cursor >= 10 {
             return self.options_answer_confirm();
         }
         if self.cursor >= 5 {
@@ -37420,7 +37481,7 @@ impl Ui {
         if let Some(menu) = self.options_override_menu() {
             return self.options_cycle_override(menu, true);
         }
-        if self.cursor >= 9 {
+        if self.cursor >= 10 {
             return self.options_answer_confirm();
         }
         if self.cursor >= 5 {
@@ -37783,9 +37844,10 @@ impl Ui {
                 .is_none_or(|v| v.mode == WindowMode::Borderless),
             self.video.is_none(),
             self.video.is_none(),
+            self.video.is_none(),
         ];
         // Keep/revert confirm (slice 4): prompt line on
-        // row 22, Keep/Revert rows below it, only while
+        // row 23, Keep/Revert rows below it, only while
         // the echo says a confirm is pending.
         let confirm_line = self.video.as_ref().and_then(|v| v.confirm_text());
         let row_count = self.options_row_count();
@@ -37820,16 +37882,16 @@ impl Ui {
                 0 => g.text(lx, y, &modern_line, COL_FG, bg),
                 1 => g.text(lx, y, &classic_line, COL_FG, bg),
                 2..=4 => g.text(lx + 2, y, &override_lines[i - 2], COL_FG, bg),
-                5..=8 => {
+                5..=9 => {
                     let fg = if video_disabled[i - 5] { COL_DIM } else { COL_FG };
                     g.text(lx + 2, y, &video_lines[i - 5], fg, bg)
                 }
-                9 => g.text(lx + 2, y, "Keep", COL_FG, bg),
+                10 => g.text(lx + 2, y, "Keep", COL_FG, bg),
                 _ => g.text(lx + 2, y, "Revert", COL_FG, bg),
             };
         }
         if let Some(line) = &confirm_line {
-            put(g, 22, line, COL_ACCENT);
+            put(g, 23, line, COL_ACCENT);
         }
         put(g, 6, "Same actions as Classic. Nothing removed.", COL_DIM);
         put(
@@ -37846,14 +37908,14 @@ impl Ui {
             g.text_bold(lx, 17, "Video", COL_FG, COL_BG);
         }
         // Footer: only when it cannot collide with the
-        // last content row (Anti-aliasing on 21, or
-        // Revert on 24 while a confirm is pending). At
+        // last content row (Live light emitters on 22, or
+        // Revert on 25 while a confirm is pending). At
         // small grid heights the footer yields instead
         // of overwriting a selectable row; rows past
         // the grid bottom truncate (keyboard still
         // reaches them) — the pre-existing small-height
         // shape, kept honest rather than hidden.
-        let last_content_row = if confirm_line.is_some() { 24 } else { 21 };
+        let last_content_row = if confirm_line.is_some() { 25 } else { 22 };
         if rows >= 1 && cols >= 4 && rows - 1 > last_content_row {
             g.text(
                 1,

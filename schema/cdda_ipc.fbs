@@ -1105,6 +1105,26 @@ enum AaMode : ubyte {
   Taa = 2,
 }
 
+/// Live light emitters toggle (Options-row lane,
+/// 2026-12-26): the two-way Video row for the live
+/// emitter transport (lamps / fire / flashlights /
+/// headlights declare real light). `On` is the default
+/// (Joey's explicit exception 2026-12-26, same shape as
+/// hw RT default-on); `Off` seats no live emitters.
+/// `Unspecified` is the additive default, exactly as
+/// `AaMode`: a sender predating the field reads as
+/// unspecified — in a request the engine keeps its
+/// current setting (an old sim's pick must not reset
+/// the toggle; an `Off = 0` default could not
+/// distinguish that from an explicit Off), in a state
+/// the sim displays On (the pre-lane engine's
+/// behaviour). Additive only: never renumber.
+enum LiveEmittersMode : ubyte {
+  Unspecified = 0,
+  Off = 1,
+  On = 2,
+}
+
 /// One selectable resolution, physical pixels (plan §2.3: what
 /// the surface renders, not logical/scaled pixels).
 /// `refresh_millihertz` is the highest refresh the monitor
@@ -1163,6 +1183,14 @@ table VideoState {
   /// Appended last (additive); default Unspecified = a
   /// sender predating the field.
   aa: AaMode = Unspecified;
+  /// Live light emitters toggle (Options-row lane,
+  /// 2026-12-26): the engine-confirmed setting the
+  /// Live light emitters row shows. The env override
+  /// (`CDDA_VOXEL_LIVE_EMITTERS`) still wins for
+  /// seating; the row shows/persists the setting.
+  /// Appended last (additive); default Unspecified =
+  /// a sender predating the field.
+  live_emitters: LiveEmittersMode = Unspecified;
 }
 
 /// What a `VideoSettingsRequest` asks for (slice 4, D7=A).
@@ -1211,6 +1239,15 @@ table VideoSettingsRequest {
   /// exclusive-fullscreen only). Appended last
   /// (additive).
   aa: AaMode = Unspecified;
+  /// Live light emitters pick (Options-row lane,
+  /// 2026-12-26): carried on every Pick like
+  /// mode/resolution/AO/AA. Default Unspecified = a
+  /// sender predating the field; the engine then
+  /// keeps its current setting. Applies live and
+  /// persists at once — no keep/revert (that is
+  /// exclusive-fullscreen only). Appended last
+  /// (additive).
+  live_emitters: LiveEmittersMode = Unspecified;
 }
 
 // ---------------------------------------------------------------------------

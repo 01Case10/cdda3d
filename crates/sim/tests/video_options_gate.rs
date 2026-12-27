@@ -21,7 +21,8 @@ use std::time::Duration;
 use proto::samples::sample_hello_ack;
 use proto::{
     decode_message, encode_message, AaMode, AoMode, FrameDecoder, FrameEncoder, InputKind, InputT,
-    MenuViewT, MessageT, ShutdownT, VideoRequestKind, VideoResolutionT, VideoStateT, WindowMode,
+    LiveEmittersMode, MenuViewT, MessageT, ShutdownT, VideoRequestKind, VideoResolutionT,
+    VideoStateT, WindowMode,
 };
 use sim::{run_server, ServerConfig};
 
@@ -105,6 +106,7 @@ fn video_state(mode: WindowMode, res: (u32, u32), refresh: u32) -> VideoStateT {
     state.native_resolution = Some(Box::new(r(2560, 1440, 144_000)));
     state.ao = AoMode::RayTraced;
     state.aa = AaMode::Off;
+    state.live_emitters = LiveEmittersMode::On;
     state
 }
 
@@ -160,6 +162,13 @@ fn request_ao(msgs: &[MessageT]) -> Option<AoMode> {
 fn request_aa(msgs: &[MessageT]) -> Option<AaMode> {
     msgs.iter().find_map(|m| match m {
         MessageT::VideoSettingsRequest(req) => Some(req.aa),
+        _ => None,
+    })
+}
+
+fn request_live_emitters(msgs: &[MessageT]) -> Option<LiveEmittersMode> {
+    msgs.iter().find_map(|m| match m {
+        MessageT::VideoSettingsRequest(req) => Some(req.live_emitters),
         _ => None,
     })
 }
@@ -235,6 +244,7 @@ fn options_pick_fullscreen_request_then_clamped_echo_corrects_rows() {
     assert_eq!(row_checked(view, "video-resolution"), "1280x720");
     assert_eq!(row_checked(view, "video-ao"), "Ray-traced");
     assert_eq!(row_checked(view, "video-aa"), "Off");
+    assert_eq!(row_checked(view, "video-live-emitters"), "On");
 
     // Cursor to the Window mode row (index 5).
     let mut msgs = Vec::new();
@@ -306,11 +316,11 @@ fn options_pick_fullscreen_request_then_clamped_echo_corrects_rows() {
     let view = menu_view(&msgs);
     assert_eq!(
         view.rows.as_ref().expect("rows").len(),
-        11,
+        12,
         "confirm rows up"
     );
     assert_eq!(row_checked(view, "video-keep"), "15 s");
-    assert_eq!(view.cursor, 9, "cursor focuses Keep");
+    assert_eq!(view.cursor, 10, "cursor focuses Keep");
     let keep_detail = view
         .rows
         .as_ref()
@@ -331,7 +341,7 @@ fn options_pick_fullscreen_request_then_clamped_echo_corrects_rows() {
         Some(VideoRequestKind::Keep),
         "Enter on Keep sends kind=Keep"
     );
-    assert_eq!(menu_view(&msgs).rows.as_ref().expect("rows").len(), 11);
+    assert_eq!(menu_view(&msgs).rows.as_ref().expect("rows").len(), 12);
     engine.send(&MessageT::VideoState(Box::new(video_state(
         WindowMode::Fullscreen,
         (1600, 900),
@@ -340,7 +350,7 @@ fn options_pick_fullscreen_request_then_clamped_echo_corrects_rows() {
     let msgs = engine.recv_publish();
     assert_eq!(
         menu_view(&msgs).rows.as_ref().expect("rows").len(),
-        9,
+        10,
         "kept echo drops the confirm rows"
     );
 
@@ -417,6 +427,49 @@ fn options_pick_fullscreen_request_then_clamped_echo_corrects_rows() {
     engine.send(&MessageT::VideoState(Box::new(echo)));
     let msgs = engine.recv_publish();
     assert_eq!(row_checked(menu_view(&msgs), "video-aa"), "TAA", "echo updates AA row");
+
+    // Live-emitters Options row (2026-12-26): j to the
+    // Live light emitters row, Right picks Off — request
+    // carries the current mode/resolution, AO and AA, row
+    // holds On until the echo confirms Off. Left then
+    // toggles back toward On.
+    let msgs = engine.key('j' as i32);
+    assert_eq!(menu_view(&msgs).cursor, 9, "cursor on Live light emitters");
+    let msgs = engine.key(KEY_RIGHT);
+    assert_eq!(
+        request(&msgs),
+        Some((VideoRequestKind::Pick, WindowMode::Fullscreen, (1600, 900))),
+        "live-emitters pick carries current mode/resolution"
+    );
+    assert_eq!(request_ao(&msgs), Some(AoMode::Base), "pick carries current AO");
+    assert_eq!(request_aa(&msgs), Some(AaMode::Taa), "pick carries current AA");
+    assert_eq!(
+        request_live_emitters(&msgs),
+        Some(LiveEmittersMode::Off),
+        "Right toggles On -> Off"
+    );
+    assert_eq!(
+        row_checked(menu_view(&msgs), "video-live-emitters"),
+        "On",
+        "unconfirmed live-emitters pick is not displayed"
+    );
+    let mut echo = video_state(WindowMode::Fullscreen, (1600, 900), 60_000);
+    echo.ao = AoMode::Base;
+    echo.aa = AaMode::Taa;
+    echo.live_emitters = LiveEmittersMode::Off;
+    engine.send(&MessageT::VideoState(Box::new(echo)));
+    let msgs = engine.recv_publish();
+    assert_eq!(
+        row_checked(menu_view(&msgs), "video-live-emitters"),
+        "Off",
+        "echo updates live-emitters row"
+    );
+    let msgs = engine.key(0x1010); // Left
+    assert_eq!(
+        request_live_emitters(&msgs),
+        Some(LiveEmittersMode::On),
+        "Left toggles Off -> On"
+    );
 
     let mut shutdown = ShutdownT::default();
     shutdown.reason = Some("video scenario done".to_string());

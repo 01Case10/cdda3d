@@ -1324,8 +1324,7 @@ impl App {
         self.frame_args.wall_cutaway = engine::video::wall_cutaway_env_override()
             .unwrap_or(self.video.settings.wall_cutaway);
         self.frame_args.live_emitters_enabled =
-            engine::video::live_emitters_env_override()
-                .unwrap_or(self.video.settings.live_emitters);
+            engine::video::live_emitters_effective(self.video.settings.live_emitters);
         self.pacer.mark_world_dirty();
         settings
     }
@@ -1450,6 +1449,8 @@ impl App {
                     .unwrap_or((0, 0));
                 let ao = engine::video::ao_from_wire(pick.ao);
                 let aa = engine::video::aa_from_wire(pick.aa);
+                let live_emitters =
+                    engine::video::live_emitters_from_wire(pick.live_emitters);
                 if self.video_pending.is_some() {
                     // Re-picking the pending mode itself:
                     // no flicker, no countdown restart. An
@@ -1468,27 +1469,36 @@ impl App {
                         resolution,
                         ao,
                         aa,
+                        live_emitters,
                         &modes,
                     );
                     if wanted.mode == self.video.settings.mode
                         && wanted.resolution == self.video.settings.resolution
                     {
-                        // AO and AA both apply live during
-                        // the pending confirm (neither
-                        // confirms); the pending state's
-                        // `previous` takes them too, so a
-                        // later Revert keeps the picks.
+                        // AO, AA and live emitters all
+                        // apply live during the pending
+                        // confirm (none confirms); the
+                        // pending state's `previous` takes
+                        // them too, so a later Revert keeps
+                        // the picks.
                         if wanted.ao != self.video.settings.ao
                             || wanted.aa != self.video.settings.aa
+                            || wanted.live_emitters != self.video.settings.live_emitters
                         {
                             self.video.settings.ao = wanted.ao;
                             self.video.settings.aa = wanted.aa;
+                            self.video.settings.live_emitters = wanted.live_emitters;
                             if let Some(pending) = &mut self.video_pending {
                                 pending.previous.ao = wanted.ao;
                                 pending.previous.aa = wanted.aa;
+                                pending.previous.live_emitters = wanted.live_emitters;
                             }
                             self.frame_args.ao_mode = self.effective_ao();
                             self.frame_args.aa_mode = self.video.settings.aa;
+                            self.frame_args.live_emitters_enabled =
+                                engine::video::live_emitters_effective(
+                                    self.video.settings.live_emitters,
+                                );
                             self.frame_args.wall_cutaway =
                                 engine::video::wall_cutaway_env_override()
                                     .unwrap_or(self.video.settings.wall_cutaway);
@@ -1509,6 +1519,7 @@ impl App {
                     resolution,
                     ao,
                     aa,
+                    live_emitters,
                     &modes,
                 );
                 // An explicit resolution pick clears the
@@ -2066,8 +2077,7 @@ impl App {
         self.frame_args.wall_cutaway = engine::video::wall_cutaway_env_override()
             .unwrap_or(self.video.settings.wall_cutaway);
         self.frame_args.live_emitters_enabled =
-            engine::video::live_emitters_env_override()
-                .unwrap_or(self.video.settings.live_emitters);
+            engine::video::live_emitters_effective(self.video.settings.live_emitters);
         let a = &mut self.frame_args;
         a.camera_target = (self.camera.target.x, -self.camera.target.z);
         a.yaw_deg = self.camera.yaw_deg;
@@ -5557,6 +5567,79 @@ mod app_wiring_tests {
         assert_eq!(app.video.settings.mode, WindowMode::Windowed);
         assert_eq!(app.video.settings.aa, AaMode::Off, "Revert keeps the AA pick");
         assert_eq!(on_disk().aa, AaMode::Off);
+        let _ = echo(&rx);
+
+        // Live-emitters Options row (2026-12-26): an
+        // explicit pick applies live, persists at once,
+        // echoes, and never pends a confirm. (The seeded
+        // confirmed settings have live_emitters off; every
+        // pick above carried Unspecified and kept it off.)
+        assert!(!app.video.settings.live_emitters, "old senders kept emitters off");
+        let mut emitters_pick = pick(proto::WindowMode::Windowed, 1280, 720);
+        emitters_pick.live_emitters = proto::LiveEmittersMode::On;
+        app.handle_video_request(emitters_pick, 100_000);
+        assert!(app.video_pending.is_none(), "emitters pick never pends");
+        assert!(app.video.settings.live_emitters);
+        assert!(
+            app.frame_args.live_emitters_enabled,
+            "emitters seated for next frame (env unset in tests)"
+        );
+        assert!(on_disk().live_emitters, "emitters pick persists at once");
+        assert_eq!(
+            echo(&rx).live_emitters,
+            proto::LiveEmittersMode::On,
+            "echo confirms emitters On"
+        );
+
+        // An Unspecified live-emitters field (old sender)
+        // keeps the current setting across a mode pick.
+        app.handle_video_request(pick(proto::WindowMode::Borderless, 1280, 720), 101_000);
+        assert!(
+            app.video.settings.live_emitters,
+            "old sender cannot reset live emitters"
+        );
+        let _ = echo(&rx);
+        app.handle_video_request(pick(proto::WindowMode::Windowed, 1280, 720), 102_000);
+        let _ = echo(&rx);
+
+        // Emitters pick while an exclusive confirm is
+        // pending: applies + persists without touching
+        // the countdown or leaking the pending mode into
+        // the file; the later Revert keeps the pick.
+        app.handle_video_request(pick(proto::WindowMode::Fullscreen, 1920, 1080), 110_000);
+        assert!(app.video_pending.is_some());
+        let _ = echo(&rx);
+        let deadline = app.video_pending.expect("pending").deadline_ms;
+        let mut emitters_pick = pick(proto::WindowMode::Fullscreen, 1920, 1080);
+        emitters_pick.live_emitters = proto::LiveEmittersMode::Off;
+        app.handle_video_request(emitters_pick, 111_000);
+        assert!(!app.video.settings.live_emitters, "emitters applies during pending");
+        assert_eq!(
+            app.video_pending.expect("still pending").deadline_ms,
+            deadline,
+            "emitters pick does not restart the countdown"
+        );
+        assert!(!on_disk().live_emitters, "emitters persists during pending");
+        assert_eq!(
+            on_disk().mode,
+            WindowMode::Windowed,
+            "pending exclusive mode still not in the file"
+        );
+        let state = echo(&rx);
+        assert_eq!(state.live_emitters, proto::LiveEmittersMode::Off);
+        assert!(state.pending_confirm, "confirm still pending in echo");
+        app.handle_video_request(
+            req(
+                proto::VideoRequestKind::Revert,
+                proto::WindowMode::Fullscreen,
+                1920,
+                1080,
+            ),
+            112_000,
+        );
+        assert_eq!(app.video.settings.mode, WindowMode::Windowed);
+        assert!(!app.video.settings.live_emitters, "Revert keeps the emitters pick");
+        assert!(!on_disk().live_emitters);
         let _ = echo(&rx);
 
         std::fs::remove_dir_all(&dir).ok();
