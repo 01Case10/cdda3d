@@ -1,11 +1,13 @@
 //! Gates for the hardware RT pipeline crate.
 //!
-//! These run on machines that cannot execute RT pipelines (this
-//! VM's llvmpipe included): the WGSL is validated through naga
-//! 31's frontend, the default-on / opt-out contract is checked, and the
-//! enabled path must either produce a sane frame (real RT
-//! hardware) or fail gracefully with `Unsupported` — never panic
-//! and never silently succeed with garbage.
+//! The WGSL is validated through naga 31's frontend, the
+//! default-on / opt-out contract is checked, and the enabled
+//! path must either produce a sane frame (real RT hardware;
+//! this VM's llvmpipe traces in software) or fail gracefully
+//! with `Unsupported` — never panic and never silently
+//! succeed with garbage. With `CDDA_VOXEL_REQUIRE_HW_RT=1`
+//! the `Unsupported` skips become failures, so a green run
+//! proves traces actually ran (readback-removal plan Step 0).
 
 use hwrt::shader::hw_rt_wgsl;
 use hwrt::{
@@ -13,6 +15,17 @@ use hwrt::{
     HwRtError,
 };
 use treebuild::world::{VoxelCell, VoxelWorld};
+
+/// An `Unsupported` result is a skip only when HW RT is not
+/// required; under `CDDA_VOXEL_REQUIRE_HW_RT=1` it fails the
+/// gate, naming what was missing.
+fn skip_unsupported(msg: &str) {
+    assert!(
+        !hwrt::require_hw_rt(),
+        "CDDA_VOXEL_REQUIRE_HW_RT=1 but HW RT is unsupported here: {msg}"
+    );
+    eprintln!("hwrt unsupported here (skip; set CDDA_VOXEL_REQUIRE_HW_RT=1 to fail): {msg}");
+}
 
 fn scene() -> VoxelWorld {
     let mut world = VoxelWorld::new();
@@ -85,8 +98,10 @@ fn probe_reports_without_creating_device() {
                 support.ray_tracing_pipelines && support.ray_query && support.primitive_index
             );
         }
-        Err(HwRtError::Unsupported(_)) => {
-            // No Vulkan adapter at all is a legitimate answer.
+        Err(HwRtError::Unsupported(msg)) => {
+            // No Vulkan adapter at all is a legitimate answer
+            // (unless HW RT is required).
+            skip_unsupported(&msg);
         }
         Err(other) => panic!("probe failed unexpectedly: {other}"),
     }
@@ -119,10 +134,11 @@ fn enabled_render_traces_or_fails_gracefully() {
             assert_eq!(frame.depth, again.depth, "depth not deterministic");
         }
         Err(HwRtError::Unsupported(msg)) => {
-            // Expected on llvmpipe / non-RT adapters. The message
-            // must name what is missing for the fallback log.
+            // Expected only on non-RT adapters (llvmpipe traces
+            // in software). The message must name what is
+            // missing for the fallback log.
             assert!(!msg.is_empty());
-            eprintln!("hwrt unsupported here (expected off RT hardware): {msg}");
+            skip_unsupported(&msg);
         }
         Err(other) => panic!("enabled render failed unexpectedly: {other}"),
     }
@@ -210,7 +226,7 @@ fn textured_scene_with_fine_model_traces_or_fails_gracefully() {
             assert!(red_floor > 100, "only {red_floor} red floor pixels");
         }
         Err(HwRtError::Unsupported(msg)) => {
-            eprintln!("hwrt unsupported here (expected off RT hardware): {msg}");
+            skip_unsupported(&msg);
         }
         Err(other) => panic!("textured scene render failed unexpectedly: {other}"),
     }
@@ -242,7 +258,7 @@ fn persistent_renderer_reuses_scene_across_frames_and_resize() {
             assert_eq!(first.rgba, back.rgba);
         }
         Err(HwRtError::Unsupported(msg)) => {
-            eprintln!("hwrt unsupported here (expected off RT hardware): {msg}");
+            skip_unsupported(&msg);
         }
         Err(other) => panic!("renderer build failed unexpectedly: {other}"),
     }
@@ -300,7 +316,7 @@ fn gpu_mips_average_distant_checkerboard() {
             );
         }
         Err(HwRtError::Unsupported(msg)) => {
-            eprintln!("hwrt unsupported here (expected off RT hardware): {msg}");
+            skip_unsupported(&msg);
         }
         Err(other) => panic!("mip scene render failed unexpectedly: {other}"),
     }
@@ -328,7 +344,7 @@ fn async_ring_returns_previous_frame_camera() {
             assert_ne!(third.rgba, first.rgba, "moved camera, same image?");
         }
         Err(HwRtError::Unsupported(msg)) => {
-            eprintln!("hwrt unsupported here (expected off RT hardware): {msg}");
+            skip_unsupported(&msg);
         }
         Err(other) => panic!("renderer build failed unexpectedly: {other}"),
     }
@@ -369,7 +385,7 @@ fn probe_caps_lands_on_a_sane_rung() {
             }
         }
         Err(HwRtError::Unsupported(msg)) => {
-            eprintln!("no Vulkan adapter here (expected off GPU): {msg}");
+            skip_unsupported(&msg);
         }
         Err(other) => panic!("probe_caps failed unexpectedly: {other}"),
     }
@@ -409,7 +425,7 @@ fn second_renderer_reuses_all_chunk_blas() {
             assert_eq!(frame.depth, frame2.depth);
         }
         Err(HwRtError::Unsupported(msg)) => {
-            eprintln!("hwrt unsupported here (expected off RT hardware): {msg}");
+            skip_unsupported(&msg);
         }
         Err(other) => panic!("renderer build failed unexpectedly: {other}"),
     }
@@ -545,7 +561,7 @@ fn fsr_motion_vectors_static_zero_and_pan_consistent() {
             );
         }
         Err(HwRtError::Unsupported(msg)) => {
-            eprintln!("hwrt unsupported here (expected off RT hardware): {msg}");
+            skip_unsupported(&msg);
         }
         Err(other) => panic!("renderer build failed unexpectedly: {other}"),
     }
@@ -575,7 +591,7 @@ fn emitter_lights_floor_and_off_is_deterministic() {
     let frame_off = match render_voxel_world(&off, &scene(), &camera(), (64, 64)) {
         Ok(f) => f,
         Err(HwRtError::Unsupported(msg)) => {
-            eprintln!("hwrt unsupported here: {msg}");
+            skip_unsupported(&msg);
             return;
         }
         Err(other) => panic!("render failed: {other}"),
@@ -625,7 +641,7 @@ fn midnight_sky_is_near_black_vs_noon() {
     let noon = match render_voxel_world(&HwRtConfig::default(), &scene(), &camera(), (64, 64)) {
         Ok(f) => f,
         Err(HwRtError::Unsupported(msg)) => {
-            eprintln!("hwrt unsupported here: {msg}");
+            skip_unsupported(&msg);
             return;
         }
         Err(other) => panic!("render failed: {other}"),
@@ -688,7 +704,7 @@ fn cutout_hole_and_transparent_overlay() {
         match render_voxel_world(&HwRtConfig::default(), &build(0, 1.0), &camera(), (64, 64)) {
             Ok(f) => f,
             Err(HwRtError::Unsupported(msg)) => {
-                eprintln!("hwrt unsupported here: {msg}");
+                skip_unsupported(&msg);
                 return;
             }
             Err(other) => panic!("render failed: {other}"),
@@ -743,4 +759,334 @@ fn cutout_hole_and_transparent_overlay() {
     let opaque_fsr =
         render_voxel_world(&fsr_config, &build(0, 1.0), &camera(), (64, 64)).expect("opaque FSR");
     assert_eq!(opaque_fsr.reactive_alpha[32 * 64 + 32], 0.0);
+}
+
+/// Step 0.1 (readback-removal plan): a texture spec with
+/// more than 256 array layers must build on the HW device.
+/// The engine device requests `max_texture_array_layers =
+/// 2048` because real specs reach 659 layers (macro worst
+/// case 1,808); the hwrt device kept the 256 default, so a
+/// dense spec validation-failed in `create_texture` and the
+/// frame silently fell back to software. This gate fails
+/// before the limit fix (Validation error) and passes after:
+/// layer 299 is red, every other layer blue, and the floor's
+/// material points at layer 299.
+#[test]
+fn dense_texture_spec_over_256_layers_traces_without_fallback() {
+    use treebuild::render::TextureSpec;
+
+    let mut coarse = VoxelWorld::new();
+    for x in -3..4 {
+        for y in -3..4 {
+            coarse.set([x, y, 0], VoxelCell::new([0.4, 0.4, 0.4], 1));
+        }
+    }
+    let solid = |rgba: [u8; 4]| -> Vec<u8> { rgba.repeat(4 * 4) };
+    let mut layers: Vec<Vec<u8>> = (0..300).map(|_| solid([0, 0, 255, 255])).collect();
+    layers[299] = solid([255, 0, 0, 255]);
+    let spec = TextureSpec {
+        tile_size: 4,
+        layers,
+        material_layers: vec![[0, 0, 0, 0], [299, 299, 299, 1]],
+        macro_size: 0,
+        macro_layers: Vec::new(),
+        material_macros: Vec::new(),
+        material_blends: Vec::new(),
+        material_side_split: Vec::new(),
+        material_multitile: Vec::new(),
+        material_mask_splits: Vec::new(),
+    };
+    let cam = HwRtCamera {
+        eye: [0.5, -6.0, 8.0],
+        target: [0.5, 0.5, 1.0],
+        fov_y_deg: 50.0,
+        aspect: 1.0,
+    };
+    match hwrt::render_voxel_scene(
+        &HwRtConfig::default(),
+        &coarse,
+        None,
+        Some(&spec),
+        3.0,
+        &cam,
+        (64, 64),
+    ) {
+        Ok(frame) => {
+            let red = frame
+                .rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|p| p[0] > 100 && p[1] < 80 && p[2] < 80)
+                .count();
+            assert!(
+                red > 100,
+                "only {red} red floor pixels — layer 299 did not drive albedo"
+            );
+            eprintln!(
+                "dense spec: 300 layers traced on {} ({})",
+                frame.stats.adapter_name, frame.stats.backend
+            );
+        }
+        Err(HwRtError::Unsupported(msg)) => skip_unsupported(&msg),
+        Err(other) => panic!("dense spec render failed (silent-fallback bug?): {other}"),
+    }
+}
+
+/// Step 0.3 spike (readback-removal plan): `ray_generation`
+/// can write `rgba8unorm`, `rg32float` and `r32float`
+/// storage textures directly — the three formats Step 3
+/// hands to composition/TAA/FSR. Minimal RT pipeline (no
+/// TLAS, no traceRay: the writes are the subject), traced
+/// 8x8 and read back. If this fails on an adapter, the
+/// plan's fallback is a compute pass unpacking buffers into
+/// textures.
+#[test]
+fn storage_textures_in_ray_generation() {
+    use wgpu31 as wgpu;
+
+    const SPIKE_WGSL: &str = r#"
+enable wgpu_ray_tracing_pipeline;
+struct Payload { v: f32 }
+var<ray_payload> payload: Payload;
+var<incoming_ray_payload> incoming: Payload;
+@group(0) @binding(0) var color_out: texture_storage_2d<rgba8unorm, write>;
+@group(0) @binding(1) var motion_out: texture_storage_2d<rg32float, write>;
+@group(0) @binding(2) var reactive_out: texture_storage_2d<r32float, write>;
+@ray_generation
+fn ray_generation(@builtin(ray_invocation_id) id: vec3<u32>) {
+    textureStore(color_out, vec2<i32>(id.xy),
+        vec4<f32>(f32(id.x) / 8.0, f32(id.y) / 8.0, 0.5, 1.0));
+    textureStore(motion_out, vec2<i32>(id.xy),
+        vec4<f32>(f32(id.x), -f32(id.y), 0.0, 0.0));
+    textureStore(reactive_out, vec2<i32>(id.xy),
+        vec4<f32>(0.25 + f32(id.x) * 0.01, 0.0, 0.0, 0.0));
+}
+@closest_hit @incoming_payload(incoming)
+fn closest_hit() {}
+@miss @incoming_payload(incoming)
+fn miss() {}
+"#;
+
+    let outcome = pollster::block_on(async {
+        let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
+        desc.backends = wgpu::Backends::VULKAN;
+        let instance = wgpu::Instance::new(desc);
+        let adapters = instance.enumerate_adapters(wgpu::Backends::VULKAN).await;
+        let required = wgpu::Features::EXPERIMENTAL_RAY_TRACING_PIPELINES
+            | wgpu::Features::EXPERIMENTAL_RAY_QUERY
+            | wgpu::Features::PRIMITIVE_INDEX;
+        let adapter = adapters
+            .into_iter()
+            .find(|a| a.features().contains(required))?;
+        let info = adapter.get_info();
+        let mut limits = wgpu::Limits::default()
+            .using_acceleration_structure_values(adapter.limits())
+            .using_minimum_supported_ray_tracing_pipeline_values();
+        limits.max_ray_recursion_depth = adapter.limits().max_ray_recursion_depth.min(2);
+        limits.max_ray_dispatch_count = limits
+            .max_ray_dispatch_count
+            .min(adapter.limits().max_ray_dispatch_count);
+        limits.max_storage_buffer_binding_size =
+            adapter.limits().max_storage_buffer_binding_size;
+        limits.max_buffer_size = adapter.limits().max_buffer_size;
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor {
+                label: Some("hwrt-storage-spike"),
+                required_features: required,
+                required_limits: limits,
+                default_queue: wgpu::QueueDescriptor { label: None },
+                // SAFETY: same experimental RT opt-in as the
+                // production hwrt device.
+                experimental_features: unsafe { wgpu::ExperimentalFeatures::enabled() },
+                memory_hints: wgpu::MemoryHints::default(),
+                trace: wgpu::Trace::Off,
+            })
+            .await
+            .map_err(|e| eprintln!("spike device request failed: {e}"))
+            .ok()?;
+
+        let error_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let make_texture = |label: &str, format: wgpu::TextureFormat| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d {
+                    width: 8,
+                    height: 8,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+                texture_binding_view_dimension: None,
+            })
+        };
+        let color = make_texture("spike-color", wgpu::TextureFormat::Rgba8Unorm);
+        let motion = make_texture("spike-motion", wgpu::TextureFormat::Rg32Float);
+        let reactive = make_texture("spike-reactive", wgpu::TextureFormat::R32Float);
+        let storage_entry = |binding: u32, format: wgpu::TextureFormat| {
+            wgpu::BindGroupLayoutEntry {
+                binding,
+                visibility: wgpu::ShaderStages::RAY_GENERATION,
+                ty: wgpu::BindingType::StorageTexture {
+                    access: wgpu::StorageTextureAccess::WriteOnly,
+                    format,
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                },
+                count: None,
+            }
+        };
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("spike-layout"),
+            entries: &[
+                storage_entry(0, wgpu::TextureFormat::Rgba8Unorm),
+                storage_entry(1, wgpu::TextureFormat::Rg32Float),
+                storage_entry(2, wgpu::TextureFormat::R32Float),
+            ],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("spike-pipeline-layout"),
+            bind_group_layouts: &[Some(&layout)],
+            immediate_size: 0,
+        });
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("spike-shader"),
+            source: wgpu::ShaderSource::Wgsl(SPIKE_WGSL.into()),
+        });
+        let stage = |entry_point: &'static str| wgpu::RayTracingStage {
+            module: &module,
+            entry_point: Some(entry_point),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+        };
+        let pipeline = device.create_ray_tracing_pipeline(&wgpu::RayTracingPipelineDescriptor {
+            label: Some("spike-pipeline"),
+            layout: Some(&pipeline_layout),
+            ray_generation: stage("ray_generation"),
+            miss: stage("miss"),
+            intersections: &[wgpu::RayTracingIntersectionDescriptor::Triangle {
+                closest_hit: stage("closest_hit"),
+                any_hit: None,
+            }],
+            max_recursion_depth: 1,
+            cache: None,
+        });
+        let view = |t: &wgpu::Texture| t.create_view(&Default::default());
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("spike-bind-group"),
+            layout: &layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view(&color)),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&view(&motion)),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&view(&reactive)),
+                },
+            ],
+        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("spike-trace"),
+        });
+        {
+            let mut pass = encoder.begin_ray_tracing_pass(&wgpu::RayTracingPassDescriptor {
+                label: Some("spike-pass"),
+            });
+            pass.set_pipeline(&pipeline);
+            pass.set_bind_group(0, &bind_group, &[]);
+            pass.trace_rays(8, 8, 1);
+        }
+        // Read each texture back through a staging buffer.
+        let readback = |encoder: &mut wgpu::CommandEncoder,
+                        texture: &wgpu::Texture,
+                        bytes_per_pixel: u32|
+         -> wgpu::Buffer {
+            let padded = (8 * bytes_per_pixel).div_ceil(256) * 256;
+            let staging = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("spike-staging"),
+                size: (padded * 8) as u64,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
+            encoder.copy_texture_to_buffer(
+                wgpu::TexelCopyTextureInfo {
+                    texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &staging,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(padded),
+                        rows_per_image: Some(8),
+                    },
+                },
+                wgpu::Extent3d {
+                    width: 8,
+                    height: 8,
+                    depth_or_array_layers: 1,
+                },
+            );
+            staging
+        };
+        let color_staging = readback(&mut encoder, &color, 4);
+        let motion_staging = readback(&mut encoder, &motion, 8);
+        let reactive_staging = readback(&mut encoder, &reactive, 4);
+        queue.submit([encoder.finish()]);
+        if let Some(error) = error_scope.pop().await {
+            panic!("storage-texture raygen validation error: {error}");
+        }
+        let map = |staging: &wgpu::Buffer| -> Vec<u8> {
+            let slice = staging.slice(..);
+            let (tx, rx) = std::sync::mpsc::channel();
+            slice.map_async(wgpu::MapMode::Read, move |r| {
+                let _ = tx.send(r);
+            });
+            let _ = device.poll(wgpu::PollType::wait_indefinitely());
+            rx.recv().expect("map channel").expect("map readback");
+            let data = slice.get_mapped_range().expect("mapped range").to_vec();
+            staging.unmap();
+            data
+        };
+        Some((
+            info.name.clone(),
+            map(&color_staging),
+            map(&motion_staging),
+            map(&reactive_staging),
+        ))
+    });
+    let Some((adapter_name, color, motion, reactive)) = outcome else {
+        skip_unsupported("no Vulkan adapter with RT pipeline features");
+        return;
+    };
+    // Pixel (4, 4): color (0.5, 0.5, 0.5, 1), motion (4, -4),
+    // reactive 0.29. Rows are padded to 256 bytes.
+    fn px<'a>(bytes: &'a [u8], bytes_per_pixel: usize) -> &'a [u8] {
+        let start = 4 * 256 + 4 * bytes_per_pixel;
+        &bytes[start..start + bytes_per_pixel]
+    }
+    let c = px(&color, 4);
+    assert!(
+        (c[0] as i32 - 128).abs() <= 1 && (c[1] as i32 - 128).abs() <= 1 && c[3] == 255,
+        "rgba8unorm storage write wrong at (4,4): {c:?} on {adapter_name}"
+    );
+    let m: Vec<f32> = bytemuck::cast_slice(px(&motion, 8)).to_vec();
+    assert_eq!(m, vec![4.0, -4.0], "rg32float storage write wrong");
+    let r: Vec<f32> = bytemuck::cast_slice(px(&reactive, 4)).to_vec();
+    assert!(
+        (r[0] - 0.29).abs() < 1e-6,
+        "r32float storage write wrong: {r:?}"
+    );
+    eprintln!(
+        "storage textures in ray_generation: rgba8unorm + rg32float + r32float OK on {adapter_name}"
+    );
 }

@@ -29,3 +29,6 @@ lighting = { path = "../lighting" }
 # shader syntax/entry-point regressions fail a gate instead of only
 # failing on Joey's PC.
 naga = { version = "=31.0.1", features = ["wgsl-in"] }
+# Step 0.3 spike gate builds a minimal RT pipeline directly
+# (storage textures in ray_generation).
+wgpu31 = { package = "wgpu", version = "=31.0.1" }

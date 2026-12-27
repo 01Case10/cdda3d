@@ -13,7 +13,7 @@ use engine::rt::{render_rt_frame_cached, render_rt_frame_cached_live, RtFrameOut
 static GPU_LOCK: Mutex<()> = Mutex::new(());
 
 fn gpu() -> Option<(wgpu::Device, wgpu::Queue)> {
-    pollster::block_on(async {
+    let gpu = pollster::block_on(async {
         let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
         desc.backends = wgpu::Backends::all();
         let instance = wgpu::Instance::new(desc);
@@ -32,7 +32,12 @@ fn gpu() -> Option<(wgpu::Device, wgpu::Queue)> {
             })
             .await
             .ok()
-    })
+    });
+    assert!(
+        gpu.is_some() || !hwrt::require_hw_rt(),
+        "CDDA_VOXEL_REQUIRE_HW_RT=1 but no wgpu adapter/device"
+    );
+    gpu
 }
 
 fn args() -> CaptureArgs {

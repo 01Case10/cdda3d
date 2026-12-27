@@ -59,6 +59,20 @@ pub use fsr::FsrMode;
 pub use geometry::{geometry_from_world, geometry_from_worlds, FaceRecord, HwChunk, HwGeometry};
 pub use pipeline::{probe_caps, HwRtRenderer};
 
+/// `CDDA_VOXEL_REQUIRE_HW_RT=1` (readback-removal plan,
+/// Step 0): the GPU gates' graceful `Unsupported` skips
+/// become failures, so a green run proves hardware traces
+/// actually ran instead of silently falling back. Set it on
+/// llvmpipe (software RT pipelines) and on the RX 9070 XT;
+/// leave it unset on adapters with no RT pipeline support.
+pub fn require_hw_rt() -> bool {
+    parse_require_hw_rt(std::env::var("CDDA_VOXEL_REQUIRE_HW_RT").ok().as_deref())
+}
+
+fn parse_require_hw_rt(value: Option<&str>) -> bool {
+    matches!(value, Some("1") | Some("on") | Some("true"))
+}
+
 /// Caller-facing switch + shading inputs for the hardware path.
 ///
 /// `enabled` is the video-menu toggle's eventual target; it
@@ -436,6 +450,17 @@ mod tests {
     #[test]
     fn default_config_is_enabled() {
         assert!(HwRtConfig::default().enabled);
+    }
+
+    #[test]
+    fn require_hw_rt_parses_only_affirmative_values() {
+        assert!(parse_require_hw_rt(Some("1")));
+        assert!(parse_require_hw_rt(Some("on")));
+        assert!(parse_require_hw_rt(Some("true")));
+        assert!(!parse_require_hw_rt(Some("0")));
+        assert!(!parse_require_hw_rt(Some("off")));
+        assert!(!parse_require_hw_rt(Some("banana")));
+        assert!(!parse_require_hw_rt(None));
     }
 
     #[test]

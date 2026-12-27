@@ -686,6 +686,15 @@ impl Shared {
         required_limits.max_storage_buffer_binding_size =
             adapter_limits.max_storage_buffer_binding_size;
         required_limits.max_buffer_size = adapter_limits.max_buffer_size;
+        // Texture array layers: real specs reach 659 layers
+        // (macro worst case 1,808), so request the engine
+        // device's 2,048. The wgpu default (256) made dense
+        // specs validation-fail in `create_texture` and the
+        // frame silently fell back to software
+        // (readback-removal plan Step 0.1; gate:
+        // `dense_texture_spec_over_256_layers_traces_without_fallback`).
+        required_limits.max_texture_array_layers =
+            adapter_limits.max_texture_array_layers.min(2048);
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("hwrt-device"),

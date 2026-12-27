@@ -25,7 +25,7 @@ static GPU_LOCK: Mutex<()> = Mutex::new(());
 const DISPLAY: (u32, u32) = (320, 180);
 
 fn gpu() -> Option<(wgpu::Device, wgpu::Queue)> {
-    pollster::block_on(async {
+    let gpu = pollster::block_on(async {
         let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
         desc.backends = wgpu::Backends::all();
         let instance = wgpu::Instance::new(desc);
@@ -44,7 +44,12 @@ fn gpu() -> Option<(wgpu::Device, wgpu::Queue)> {
             })
             .await
             .ok()
-    })
+    });
+    assert!(
+        gpu.is_some() || !hwrt::require_hw_rt(),
+        "CDDA_VOXEL_REQUIRE_HW_RT=1 but no wgpu adapter/device"
+    );
+    gpu
 }
 
 fn ultica_dir() -> PathBuf {

@@ -381,6 +381,10 @@ fn taa_history_resets_reproduce_fresh_frame() {
 fn taa_hw_rt_motion_vectors_drive_resolve() {
     let _lock = gpu_lock();
     let Some((device, queue, name)) = gpu() else {
+        assert!(
+            !hwrt::require_hw_rt(),
+            "CDDA_VOXEL_REQUIRE_HW_RT=1 but no wgpu adapter"
+        );
         eprintln!("taa hw gate: no wgpu adapter — NOT RUN");
         return;
     };
@@ -411,6 +415,10 @@ fn taa_hw_rt_motion_vectors_drive_resolve() {
         last_motion = out.motion_vectors;
     }
     if last_motion.is_empty() {
+        assert!(
+            !hwrt::require_hw_rt(),
+            "CDDA_VOXEL_REQUIRE_HW_RT=1 but the HW path emitted no motion vectors (SW fallback)"
+        );
         eprintln!(
             "taa hw gate: no motion vectors (SW fallback on this adapter) — \
              HW MV path NOT RUN"
