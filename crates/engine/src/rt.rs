@@ -904,7 +904,14 @@ pub struct RtFrameOut {
 /// live windowed loop reuses one through [`RtSceneCache`].
 enum HwState {
     NotTried,
-    Ready(hwrt::HwRtRenderer),
+    /// Renderer plus the context it was built on. A frame
+    /// arriving with a different context (different device)
+    /// rebuilds; a frame with no seated context reuses this
+    /// one (the temporary-context path below).
+    Ready {
+        context: std::sync::Arc<hwrt::HwContext>,
+        renderer: hwrt::HwRtRenderer,
+    },
     Failed,
 }
 
@@ -955,9 +962,11 @@ pub struct BuiltRtScene {
 // software everywhere (the A/B switch until the video-options
 // toggle lands). Textures and fine props ride along (same
 // spec, same fine world); declared hwrt gaps: no
-// billboards/emitters/sky-GI in the hw frame; CPU readback +
-// re-upload per frame (separate wgpu 31 device), everything
-// else GPU-resident across frames.
+// billboards/emitters/sky-GI in the hw frame. Since Step 2
+// of the readback-removal plan the HW pipeline runs on the
+// engine's shared device (context seated in CaptureArgs);
+// CPU readback + re-upload per frame remains until Step 3,
+// everything else GPU-resident across frames.
 
 /// Parse the `CDDA_VOXEL_HW_RT` override: `Some(true)` force
 /// hardware, `Some(false)` force software, `None` caller default.
@@ -1026,6 +1035,7 @@ fn try_render_hw_rt(
     built: &BuiltRtScene,
     device: &wgpu::Device,
     queue: &wgpu::Queue,
+    hw_context: Option<&std::sync::Arc<hwrt::HwContext>>,
     camera: RtCamera,
     size: (u32, u32),
     sky: Option<&lighting::SkyUniforms>,
@@ -1081,14 +1091,36 @@ fn try_render_hw_rt(
     }
     let frame = {
         let mut hw = built.hw.lock().expect("hw state lock");
+        // A seated context from a different device than the
+        // cached renderer's rebuilds the renderer; no seated
+        // context reuses the cached one, and the first frame
+        // with neither builds a temporary context on this
+        // device (one-shot entries / gates that did not seat
+        // one — pipeline compile included, documented in
+        // hwrt::own_device_context's live-path note).
+        let stale = match (&*hw, hw_context) {
+            (HwState::Ready { context, .. }, Some(seated)) => context.id() != seated.id(),
+            _ => false,
+        };
+        if stale {
+            *hw = HwState::NotTried;
+        }
         if matches!(*hw, HwState::NotTried) {
-            *hw = match hwrt::renderer_for_scene(
-                &built.world,
-                built.fine_world.as_ref(),
-                built.texture_spec.as_ref(),
-                built.level_blocks,
-            ) {
-                Ok(renderer) => HwState::Ready(renderer),
+            let context = match hw_context {
+                Some(context) => Ok(context.clone()),
+                None => hwrt::HwContext::new(device.clone(), queue.clone(), None),
+            };
+            *hw = match context.and_then(|context| {
+                hwrt::renderer_for_scene(
+                    context.clone(),
+                    &built.world,
+                    built.fine_world.as_ref(),
+                    built.texture_spec.as_ref(),
+                    built.level_blocks,
+                )
+                .map(|renderer| (context, renderer))
+            }) {
+                Ok((context, renderer)) => HwState::Ready { context, renderer },
                 Err(error) => {
                     log_hw_rt_fallback_once(&error);
                     HwState::Failed
@@ -1096,7 +1128,7 @@ fn try_render_hw_rt(
             };
         }
         match &mut *hw {
-            HwState::Ready(renderer) => {
+            HwState::Ready { renderer, .. } => {
                 renderer.render(&config, &hwrt::HwRtCamera::from(camera), size)?
             }
             _ => {
@@ -1235,6 +1267,7 @@ fn render_built_rt(
             built,
             device,
             queue,
+            args.hw_context.as_ref(),
             camera,
             (width, height),
             sky,
@@ -3070,38 +3103,28 @@ pub fn capture_rt_with_device_sky_emitters_capped(
 /// Standalone RT capture: creates its own instance/adapter/device
 /// (same clean `NoAdapter` failure as the raster capture).
 pub fn capture_rt_standalone(args: &CaptureArgs) -> Result<RtCapture, CaptureError> {
-    pollster::block_on(async {
-        let mut instance_desc = wgpu::InstanceDescriptor::new_without_display_handle();
-        instance_desc.backends = wgpu::Backends::all();
-        let instance = wgpu::Instance::new(instance_desc);
-        let adapter = instance
-            .request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::default(),
-                compatible_surface: None,
-                force_fallback_adapter: false,
-                apply_limit_buckets: false,
-            })
-            .await
-            .map_err(|_| CaptureError::NoAdapter)?;
-        let (device, queue) = adapter
-            .request_device(&wgpu::DeviceDescriptor {
-                default_queue: wgpu::QueueDescriptor { label: None },
-                label: Some("rt-capture-device"),
-                required_features: wgpu::Features::empty(),
-                required_limits: treebuild::render::rt_device_limits(),
-                memory_hints: Default::default(),
-                experimental_features: wgpu::ExperimentalFeatures::disabled(),
-                trace: wgpu::Trace::Off,
-            })
-            .await
-            .map_err(|e| CaptureError::Device(e.to_string()))?;
-        // This entry owns the adapter, so it applies the
-        // adapter's dispatch-cap verdict: a hardware GPU gets
-        // single-dispatch frames, a software adapter keeps the
-        // llvmpipe-safe cap.
-        let dispatch_cap = dispatch_cap_for_adapter(&adapter.get_info());
-        capture_rt_with_device_sky_emitters_capped(&device, &queue, args, None, None, dispatch_cap)
-    })
+    let mut instance_desc = wgpu::InstanceDescriptor::new_without_display_handle();
+    instance_desc.backends = wgpu::Backends::all();
+    let instance = wgpu::Instance::new(instance_desc);
+    // Shared-device helper (Step 2): RT device when the
+    // adapter offers it, plain retry otherwise.
+    let gpu = crate::gpu::create_device(&instance, None, "rt-capture-device")
+        .ok_or(CaptureError::NoAdapter)?;
+    // This entry owns the adapter, so it applies the
+    // adapter's dispatch-cap verdict: a hardware GPU gets
+    // single-dispatch frames, a software adapter keeps the
+    // llvmpipe-safe cap.
+    let dispatch_cap = dispatch_cap_for_adapter(&gpu.adapter.get_info());
+    let mut args = args.clone();
+    args.hw_context = gpu.hw_context.clone();
+    capture_rt_with_device_sky_emitters_capped(
+        &gpu.device,
+        &gpu.queue,
+        &args,
+        None,
+        None,
+        dispatch_cap,
+    )
 }
 
 fn read_texture_rgba(

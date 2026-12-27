@@ -1,45 +1,37 @@
 //! Hardware ray-tracing pipeline renderer for CDDA Voxel.
 //!
-//! This crate implements the wgpu 31 ray-tracing *pipeline* path
-//! (`create_ray_tracing_pipeline` / `begin_ray_tracing_pass` /
-//! `trace_rays`): exposed voxel faces become a BLAS, one TLAS
-//! instance wraps it, and ray-generation / closest-hit / miss
-//! shaders trace primary rays plus a sun shadow ray, writing
-//! color + linear depth that this crate reads back.
+//! This crate implements the wgpu 31 ray-tracing *pipeline*
+//! path (`create_ray_tracing_pipeline` /
+//! `begin_ray_tracing_pass` / `trace_rays`): exposed voxel
+//! faces become BLASes, one TLAS instance per chunk wraps
+//! them, and ray-generation / closest-hit / miss shaders
+//! trace primary rays plus shadow/AO rays.
 //!
-//! Why a separate crate on wgpu 31: the engine and the Blitz menu
-//! stack share one wgpu 30 device (Blitz pins wgpu 30), and the RT
-//! pipeline API only exists in wgpu 31. Rather than vendor-patch
-//! the Blitz stack or block menus on a wgpu bump, this crate
-//! carries wgpu 31 under a renamed dependency and creates its own
-//! device.
+//! Since the readback-removal lane (2026-12-27) the whole
+//! engine is on wgpu 31 (menu stack vendored in
+//! `third-party/`) and this crate runs on the engine's
+//! shared device through [`HwContext`]; the CPU readback
+//! ring remains until Step 3 hands GPU textures to
+//! composition. [`own_device_context`] is the standalone
+//! form for gates/probes/one-shot renders.
 //!
-//! Default-on contract (Joey, 2026-12-14): exposed alongside the
-//! software renderer, this path is on by default —
-//! [`HwRtConfig::default`] has `enabled: true`. The video-options
-//! toggle is the opt-out: with `enabled: false`,
-//! [`render_voxel_world`] returns [`HwRtError::Disabled`] before
-//! touching geometry or the GPU. On adapters without the RT
-//! pipeline features it returns [`HwRtError::Unsupported`] and
-//! the caller falls back to the software 64-tree tracer, so
-//! default-on never strands a machine without RT hardware.
-//! Nothing in the engine depends on this crate yet; the
-//! video-options branch adds the toggle and presents the
-//! returned frame.
+//! Default-on contract (Joey, 2026-12-14): exposed
+//! alongside the software renderer, this path is on by
+//! default — [`HwRtConfig::default`] has `enabled: true`.
+//! The video-options toggle is the opt-out: with
+//! `enabled: false`, [`render_voxel_world`] returns
+//! [`HwRtError::Disabled`] before touching geometry or the
+//! GPU. On adapters without the RT pipeline features it
+//! returns [`HwRtError::Unsupported`] and the caller falls
+//! back to the software 64-tree tracer, so default-on never
+//! strands a machine without RT hardware. (This VM's
+//! llvmpipe does expose the features in software, which is
+//! how the gate tests trace for real; set
+//! `CDDA_VOXEL_REQUIRE_HW_RT=1` to make their skips fail.)
 //!
 //! Textures and fine-prop models are at parity with the
 //! software tracer's inputs (same `TextureSpec`, same fine
-//! world at 1/32 scale; see docs/hw-rt-pipeline.md). Declared
-//! gaps: transparent / cutout faces are opaque geometry (no
-//! any-hit), no billboards, emitter blocks, or sky-GI/bounce
-//! terms. [`HwRtRenderer`] builds the scene on GPU once
-//! (BLAS, texture arrays, pipeline); a frame is a uniform
-//! write, one trace dispatch, and the readback — the readback
-//! itself remains until a shared-device present exists. Unsupported adapters fail with
-//! [`HwRtError::Unsupported`], never a panic, so the caller can
-//! fall back to the software tracer. (This VM's llvmpipe does
-//! expose the features in software, which is how the gate test
-//! traces for real.)
+//! world at 1/32 scale; see docs/hw-rt-pipeline.md).
 
 pub mod caps;
 pub mod fsr;
@@ -57,7 +49,7 @@ use treebuild::world::VoxelWorld;
 pub use caps::{caps_from_inputs, fsr_dll_path, CapsInputs, FsrSupport, HwCaps};
 pub use fsr::FsrMode;
 pub use geometry::{geometry_from_world, geometry_from_worlds, FaceRecord, HwChunk, HwGeometry};
-pub use pipeline::{probe_caps, HwRtRenderer};
+pub use pipeline::{own_device_context, probe_caps, union_limits, HwContext, HwRtRenderer, REQUIRED_FEATURES};
 
 /// `CDDA_VOXEL_REQUIRE_HW_RT=1` (readback-removal plan,
 /// Step 0): the GPU gates' graceful `Unsupported` skips
@@ -403,13 +395,19 @@ pub fn render_voxel_scene(
     if geometry.is_empty() {
         return Err(HwRtError::EmptyScene);
     }
-    pipeline::render(config, &geometry, spec, level_blocks, camera, size)
+    // One-shot form: a fresh own-device context per call
+    // (pipeline compile included). The live engine path
+    // holds an HwContext on the shared device instead.
+    let context = own_device_context()?;
+    pipeline::render(context, config, &geometry, spec, level_blocks, camera, size)
 }
 
-/// Build a persistent [`HwRtRenderer`] for a scene: geometry
-/// extraction, BLAS build, and texture upload happen here,
-/// once; frames through it are GPU work plus readback.
+/// Build a persistent [`HwRtRenderer`] for a scene on
+/// `context`'s device: geometry extraction, BLAS build, and
+/// texture upload happen here, once; frames through it are
+/// GPU work plus readback (until Step 3 removes it).
 pub fn renderer_for_scene(
+    context: std::sync::Arc<HwContext>,
     coarse: &VoxelWorld,
     fine: Option<&VoxelWorld>,
     spec: Option<&treebuild::render::TextureSpec>,
@@ -424,7 +422,7 @@ pub fn renderer_for_scene(
     if geometry.is_empty() {
         return Err(HwRtError::EmptyScene);
     }
-    HwRtRenderer::new(&geometry, spec, level_blocks)
+    HwRtRenderer::new(context, &geometry, spec, level_blocks)
 }
 
 #[cfg(test)]

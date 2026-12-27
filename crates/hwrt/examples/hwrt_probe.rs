@@ -9,7 +9,7 @@
 //! prints the graceful `Unsupported` reason and exits 0 — that
 //! is the fallback contract, not a failure.
 
-use hwrt::{probe_caps, probe_support, render_voxel_world, HwRtCamera, HwRtConfig};
+use hwrt::{own_device_context, probe_caps, probe_support, renderer_for_scene, HwRtCamera, HwRtConfig};
 use treebuild::world::{VoxelCell, VoxelWorld};
 
 fn scene() -> VoxelWorld {
@@ -85,14 +85,37 @@ fn main() {
         aspect: width as f32 / height as f32,
     };
     let world = scene();
-    let frame = match render_voxel_world(&config, &world, &camera, (width, height)) {
+    // Own-device context (the standalone form; the engine
+    // seats a context on its shared device instead).
+    let context = match own_device_context() {
+        Ok(context) => context,
+        Err(e) => {
+            println!("context: {e}");
+            return;
+        }
+    };
+    println!(
+        "context: {} ({}) id={}",
+        context.adapter_name(),
+        context.backend(),
+        context.id()
+    );
+    let mut renderer = match renderer_for_scene(context, &world, None, None, 3.0) {
+        Ok(renderer) => renderer,
+        Err(e) => {
+            println!("renderer: {e}");
+            return;
+        }
+    };
+    let frame = match renderer.render(&config, &camera, (width, height)) {
         Ok(frame) => frame,
         Err(e) => {
             println!("render: {e}");
             return;
         }
     };
-    let again = render_voxel_world(&config, &world, &camera, (width, height))
+    let again = renderer
+        .render(&config, &camera, (width, height))
         .expect("second render on supported hardware");
     let stats = &frame.stats;
     println!(

@@ -804,6 +804,10 @@ struct GpuState {
     adapter: wgpu::Adapter,
     device: wgpu::Device,
     queue: wgpu::Queue,
+    /// HW RT context on the shared device (Step 2), seated
+    /// into `frame_args.hw_context` at device creation.
+    /// `None` on the plain fallback device.
+    hw_context: Option<std::sync::Arc<hwrt::HwContext>>,
     config: wgpu::SurfaceConfiguration,
     blit: engine::frame::PresentBlit,
     size: (u32, u32),
@@ -2735,23 +2739,20 @@ impl ApplicationHandler for App {
         let surface = instance
             .create_surface(window.clone())
             .expect("create surface");
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::default(),
-            compatible_surface: Some(&surface),
-            force_fallback_adapter: false,
-            apply_limit_buckets: false,
-        }))
-        .expect("no wgpu adapter available for windowed mode");
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            default_queue: wgpu::QueueDescriptor { label: None },
-            label: Some("windowed-device"),
-            required_features: wgpu::Features::empty(),
-            required_limits: treebuild::render::rt_device_limits(),
-            memory_hints: Default::default(),
-            experimental_features: wgpu::ExperimentalFeatures::disabled(),
-            trace: wgpu::Trace::Off,
-        }))
-        .expect("request device");
+        // Shared device (Step 2): surface-compatible adapter
+        // preferring Vulkan + HW RT features, union limits,
+        // plain-device retry on failure (HW RT off, menus and
+        // software tracer unaffected).
+        let gpu = engine::gpu::create_device(&instance, Some(&surface), "windowed-device")
+            .expect("no wgpu adapter available for windowed mode");
+        let engine::gpu::GpuDevice {
+            adapter,
+            device,
+            queue,
+            hw_context,
+            rt_device: _,
+        } = gpu;
+        self.frame_args.hw_context = hw_context.clone();
         // The RT dispatch cap follows the adapter: uncapped on
         // hardware, capped on software rasterisers (llvmpipe's
         // large-dispatch segfault — see treebuild::render).
@@ -2783,6 +2784,7 @@ impl ApplicationHandler for App {
             adapter,
             device,
             queue,
+            hw_context,
             config,
             blit,
             size,

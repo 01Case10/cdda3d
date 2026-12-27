@@ -18,6 +18,7 @@ pub mod frame;
 pub mod fsr;
 pub mod frustum;
 pub mod fxwire;
+pub mod gpu;
 pub mod gtao;
 pub mod materials;
 pub mod overlay;

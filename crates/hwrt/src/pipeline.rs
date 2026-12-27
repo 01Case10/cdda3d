@@ -16,7 +16,7 @@ use crate::geometry::HwGeometry;
 use crate::shader::{hw_rt_wgsl, FaceGpu, HwUniforms};
 use crate::{HwRtCamera, HwRtConfig, HwRtError, HwRtFrame, HwRtStats, HwRtSupport};
 
-const REQUIRED_FEATURES: wgpu::Features = wgpu::Features::EXPERIMENTAL_RAY_TRACING_PIPELINES
+pub const REQUIRED_FEATURES: wgpu::Features = wgpu::Features::EXPERIMENTAL_RAY_TRACING_PIPELINES
     .union(wgpu::Features::EXPERIMENTAL_RAY_QUERY)
     // The closest-hit shader maps primitive_index / 2 to the
     // per-face record; the WGSL extension is feature-gated.
@@ -558,12 +558,17 @@ fn chunk_hash(geometry: &HwGeometry, chunk: &crate::geometry::HwChunk) -> u64 {
     hash
 }
 
-/// Process-wide GPU state shared by every renderer: one
-/// device, one pipeline, and a texture-set cache keyed by
-/// spec content hash — scene rebuilds with an unchanged spec
-/// stream nothing (the resident arrays are reused), and only
-/// a changed spec uploads (level 0 only; mips are GPU-made).
-struct Shared {
+/// GPU state shared by every renderer on one device: the
+/// RT pipeline, a texture-set cache keyed by spec content
+/// hash (scene rebuilds with an unchanged spec stream
+/// nothing; only a changed spec uploads, level 0 only, mips
+/// are GPU-made), and a chunk-BLAS cache. Step 2 of the
+/// readback-removal plan: the context is built from the
+/// engine's shared device/queue (one device for world,
+/// overlays, menus and HW RT); `own_device_context` is the
+/// standalone form for gates/probes/one-shot renders.
+pub struct HwContext {
+    id: u64,
     device: wgpu::Device,
     queue: wgpu::Queue,
     adapter_name: String,
@@ -616,7 +621,7 @@ fn spec_hash(spec: Option<&TextureSpec>) -> u64 {
     hash
 }
 
-impl Shared {
+impl HwContext {
     fn textures_for(
         &self,
         spec: Option<&TextureSpec>,
@@ -640,17 +645,45 @@ impl Shared {
     }
 }
 
-fn shared() -> Result<std::sync::Arc<Shared>, HwRtError> {
-    static SHARED: std::sync::OnceLock<Result<std::sync::Arc<Shared>, String>> =
-        std::sync::OnceLock::new();
-    match SHARED.get_or_init(|| pollster::block_on(Shared::new()).map_err(|e| e.to_string())) {
-        Ok(shared) => Ok(shared.clone()),
-        Err(message) => Err(HwRtError::Unsupported(message.clone())),
-    }
+/// The limits the shared engine+HW device requests: the
+/// union of the engine's limits (16 storage buffers per
+/// stage, 2,048 texture array layers, 512 MiB buffers — see
+/// `treebuild::render::rt_device_limits`) and the HW RT
+/// pipeline's (acceleration-structure values, minimum RT
+/// pipeline values, recursion depth at most 2, adapter-max
+/// storage binding / buffer sizes), clamped to the adapter's
+/// maxima so the request never exceeds what the adapter
+/// offers. Pure function; gate-tested.
+pub fn union_limits(adapter_limits: &wgpu::Limits) -> wgpu::Limits {
+    let engine = treebuild::render::rt_device_limits();
+    let mut limits = wgpu::Limits::default()
+        .or_better_values_from(&engine)
+        .using_acceleration_structure_values(adapter_limits.clone())
+        .using_minimum_supported_ray_tracing_pipeline_values()
+        .or_worse_values_from(adapter_limits);
+    limits.max_ray_recursion_depth = adapter_limits.max_ray_recursion_depth.min(2);
+    limits.max_ray_dispatch_count = limits
+        .max_ray_dispatch_count
+        .min(adapter_limits.max_ray_dispatch_count);
+    limits.max_storage_buffer_binding_size = adapter_limits.max_storage_buffer_binding_size;
+    limits.max_buffer_size = adapter_limits.max_buffer_size;
+    // Texture array layers: real specs reach 659 layers
+    // (macro worst case 1,808), so request the engine
+    // device's 2,048. The wgpu default (256) made dense
+    // specs validation-fail in `create_texture` and the
+    // frame silently fell back to software
+    // (readback-removal plan Step 0.1; gate:
+    // `dense_texture_spec_over_256_layers_traces_without_fallback`).
+    limits.max_texture_array_layers = adapter_limits.max_texture_array_layers.min(2048);
+    limits
 }
 
-impl Shared {
-    async fn new() -> Result<std::sync::Arc<Self>, HwRtError> {
+/// Standalone context on its own Vulkan device (gates, the
+/// probe example, one-shot renders). The live engine path
+/// builds its context from the shared device instead
+/// ([`HwContext::new`]).
+pub fn own_device_context() -> Result<std::sync::Arc<HwContext>, HwRtError> {
+    pollster::block_on(async {
         let adapter = pick_adapter().await?;
         let info = adapter.get_info();
         let features = adapter.features();
@@ -666,38 +699,17 @@ impl Shared {
                 features.contains(wgpu::Features::PRIMITIVE_INDEX),
             )));
         }
-        let adapter_limits = adapter.limits();
-        let max_recursion_depth = adapter_limits.max_ray_recursion_depth.min(2);
-        if max_recursion_depth == 0 {
+        if adapter.limits().max_ray_recursion_depth == 0 {
             return Err(HwRtError::Unsupported(format!(
                 "adapter '{}' reports max_ray_recursion_depth 0",
                 info.name
             )));
         }
-        let mut required_limits = wgpu::Limits::default()
-            .using_acceleration_structure_values(adapter_limits.clone())
-            .using_minimum_supported_ray_tracing_pipeline_values();
-        required_limits.max_ray_recursion_depth = max_recursion_depth;
-        required_limits.max_ray_dispatch_count = required_limits
-            .max_ray_dispatch_count
-            .min(adapter_limits.max_ray_dispatch_count);
-        required_limits.max_storage_buffer_binding_size =
-            adapter_limits.max_storage_buffer_binding_size;
-        required_limits.max_buffer_size = adapter_limits.max_buffer_size;
-        // Texture array layers: real specs reach 659 layers
-        // (macro worst case 1,808), so request the engine
-        // device's 2,048. The wgpu default (256) made dense
-        // specs validation-fail in `create_texture` and the
-        // frame silently fell back to software
-        // (readback-removal plan Step 0.1; gate:
-        // `dense_texture_spec_over_256_layers_traces_without_fallback`).
-        required_limits.max_texture_array_layers =
-            adapter_limits.max_texture_array_layers.min(2048);
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("hwrt-device"),
                 required_features: REQUIRED_FEATURES,
-                required_limits,
+                required_limits: union_limits(&adapter.limits()),
                 default_queue: wgpu::QueueDescriptor { label: None },
                 // SAFETY: opting into wgpu's experimental RT
                 // pipeline API is the entire point of this crate;
@@ -709,7 +721,76 @@ impl Shared {
             })
             .await
             .map_err(|e| HwRtError::Device(e.to_string()))?;
+        HwContext::new(device, queue, Some(&info))
+    })
+}
 
+impl HwContext {
+    /// Build the HW RT context on an existing device/queue
+    /// (the engine's shared device). Fails `Unsupported`
+    /// when the device was not created with
+    /// [`REQUIRED_FEATURES`] or reports no ray recursion —
+    /// the caller keeps the software path then. `info` is
+    /// the adapter identity for stats/logs; `None` records
+    /// "unknown".
+    pub fn new(
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        info: Option<&wgpu::AdapterInfo>,
+    ) -> Result<std::sync::Arc<Self>, HwRtError> {
+        pollster::block_on(Self::new_async(device, queue, info))
+    }
+
+    /// Unique id per context (renderer cache keying: a
+    /// renderer built on one context must not render on
+    /// another device).
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    pub fn adapter_name(&self) -> &str {
+        &self.adapter_name
+    }
+
+    pub fn backend(&self) -> &str {
+        &self.backend
+    }
+
+    pub fn device(&self) -> &wgpu::Device {
+        &self.device
+    }
+
+    pub fn queue(&self) -> &wgpu::Queue {
+        &self.queue
+    }
+
+    async fn new_async(
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        info: Option<&wgpu::AdapterInfo>,
+    ) -> Result<std::sync::Arc<Self>, HwRtError> {
+        let (adapter_name, backend) = match info {
+            Some(info) => (info.name.clone(), format!("{:?}", info.backend)),
+            None => ("unknown".to_string(), "unknown".to_string()),
+        };
+        let features = device.features();
+        if !features.contains(REQUIRED_FEATURES) {
+            return Err(HwRtError::Unsupported(format!(
+                "device on adapter '{adapter_name}' ({backend}) was not created with \
+                 EXPERIMENTAL_RAY_TRACING_PIPELINES / EXPERIMENTAL_RAY_QUERY / \
+                 PRIMITIVE_INDEX (pipelines={}, ray_query={}, primitive_index={})",
+                features.contains(wgpu::Features::EXPERIMENTAL_RAY_TRACING_PIPELINES),
+                features.contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY),
+                features.contains(wgpu::Features::PRIMITIVE_INDEX),
+            )));
+        }
+        let device_limits = device.limits();
+        let max_recursion_depth = device_limits.max_ray_recursion_depth.min(2);
+        if max_recursion_depth == 0 {
+            return Err(HwRtError::Unsupported(format!(
+                "device on adapter '{adapter_name}' reports max_ray_recursion_depth 0"
+            )));
+        }
         let error_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let storage = |read_only: bool| wgpu::BindingType::Buffer {
             ty: wgpu::BufferBindingType::Storage { read_only },
@@ -841,13 +922,15 @@ impl Shared {
         if let Some(error) = error_scope.pop().await {
             return Err(HwRtError::Validation(error.to_string()));
         }
+        static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         Ok(std::sync::Arc::new(Self {
+            id: NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             device,
             queue,
-            adapter_name: info.name.clone(),
-            backend: format!("{:?}", info.backend),
+            adapter_name,
+            backend,
             max_recursion_depth,
-            max_blas_primitive_count: adapter_limits.max_blas_primitive_count,
+            max_blas_primitive_count: device_limits.max_blas_primitive_count,
             layout,
             pipeline,
             tex_cache: std::sync::Mutex::new(Vec::new()),
@@ -895,7 +978,7 @@ struct Pending {
 /// only when scene inputs change), so steady-state live frames
 /// do no CPU geometry, upload, or AS work.
 pub struct HwRtRenderer {
-    shared: std::sync::Arc<Shared>,
+    context: std::sync::Arc<HwContext>,
     level_blocks: f32,
     textures_present: bool,
     cells: usize,
@@ -939,31 +1022,32 @@ pub struct HwRtRenderer {
 }
 
 impl HwRtRenderer {
-    /// Build the renderer for `geometry` + `spec`. All the
-    /// expensive work (adapter/device, BLAS build, texture
-    /// upload with CPU mip chains, pipeline compile) happens
+    /// Build the renderer for `geometry` + `spec` on
+    /// `context`'s device. All the expensive work (BLAS
+    /// build, texture upload with CPU mip chains) happens
     /// here, once.
     pub fn new(
+        context: std::sync::Arc<HwContext>,
         geometry: &HwGeometry,
         spec: Option<&TextureSpec>,
         level_blocks: f32,
     ) -> Result<Self, HwRtError> {
-        pollster::block_on(Self::new_async(geometry, spec, level_blocks))
+        pollster::block_on(Self::new_async(context, geometry, spec, level_blocks))
     }
 
     async fn new_async(
+        context: std::sync::Arc<HwContext>,
         geometry: &HwGeometry,
         spec: Option<&TextureSpec>,
         level_blocks: f32,
     ) -> Result<Self, HwRtError> {
-        let shared = shared()?;
-        let device = &shared.device;
-        let queue = &shared.queue;
+        let device = &context.device;
+        let queue = &context.queue;
         let triangles = geometry.triangle_count();
-        if triangles as u64 > shared.max_blas_primitive_count as u64 {
+        if triangles as u64 > context.max_blas_primitive_count as u64 {
             return Err(HwRtError::Unsupported(format!(
                 "scene has {triangles} triangles, adapter BLAS limit is {}",
-                shared.max_blas_primitive_count
+                context.max_blas_primitive_count
             )));
         }
         let error_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
@@ -989,7 +1073,7 @@ impl HwRtRenderer {
         let mut chunks_built = 0usize;
         let mut chunks_reused = 0usize;
         {
-            let cache = shared.blas_cache.lock().expect("blas cache lock");
+            let cache = context.blas_cache.lock().expect("blas cache lock");
             for (i, chunk) in geometry.chunks.iter().enumerate() {
                 let hash = chunk_hash(geometry, chunk);
                 if let Some(cached) = cache.get(&hash) {
@@ -1062,7 +1146,7 @@ impl HwRtRenderer {
         // Publish fresh chunks to the cache (bounded: clear
         // when it grows past a few scenes' worth).
         {
-            let mut cache = shared.blas_cache.lock().expect("blas cache lock");
+            let mut cache = context.blas_cache.lock().expect("blas cache lock");
             if cache.len() > 1024 {
                 cache.clear();
             }
@@ -1139,14 +1223,14 @@ impl HwRtRenderer {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let textures = shared.textures_for(spec)?;
+        let textures = context.textures_for(spec)?;
 
         if let Some(error) = error_scope.pop().await {
             return Err(HwRtError::Validation(error.to_string()));
         }
 
         Ok(Self {
-            shared,
+            context,
             level_blocks,
             textures_present: spec.is_some(),
             cells: geometry.cells,
@@ -1187,30 +1271,28 @@ impl HwRtRenderer {
         // plus vec2 motion vectors (8 B/px) and f32 reactive
         // alpha (4 B/px) only when FSR is on; one combined
         // staging buffer per slot.
-        let color = create_output_buffer(&self.shared.device, "hwrt-color-out", pixel_count * 4);
-        let depth = create_output_buffer(&self.shared.device, "hwrt-depth-out", pixel_count * 4);
+        let color = create_output_buffer(&self.context.device, "hwrt-color-out", pixel_count * 4);
+        let depth = create_output_buffer(&self.context.device, "hwrt-depth-out", pixel_count * 4);
         let motion = create_output_buffer(
-            &self.shared.device,
+            &self.context.device,
             "hwrt-motion-out",
             if mv_enabled { pixel_count * 8 } else { 8 },
         );
         let reactive = create_output_buffer(
-            &self.shared.device,
+            &self.context.device,
             "hwrt-reactive-out",
             if mv_enabled { pixel_count * 4 } else { 4 },
         );
-        let staging = self.shared.device.create_buffer(&wgpu::BufferDescriptor {
+        let staging = self.context.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("hwrt-readback"),
             size: pixel_count * if mv_enabled { 20 } else { 8 },
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
-        let bind_group = self
-            .shared
-            .device
+        let bind_group = self.context.device
             .create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("hwrt-bind-group"),
-                layout: &self.shared.layout,
+                layout: &self.context.layout,
                 entries: &[
                     wgpu::BindGroupEntry {
                         binding: 0,
@@ -1318,14 +1400,14 @@ impl HwRtRenderer {
     ) -> Pending {
         // The shadow ray is the second nested traceRay; without
         // depth 2 the primary path still runs, unshadowed.
-        let shadows_active = config.shadows && self.shared.max_recursion_depth >= 2;
+        let shadows_active = config.shadows && self.context.max_recursion_depth >= 2;
         // RTAO rays are nested traceRays from closest-hit,
         // same recursion constraint as shadow rays: without
         // depth 2 RayTraced falls back to occupancy. None
         // (GTAO mode) holds regardless — shade AO off.
         let ao_mode = match config.ao {
             treebuild::render::AoShade::RayTraced
-                if self.shared.max_recursion_depth < 2 =>
+                if self.context.max_recursion_depth < 2 =>
             {
                 treebuild::render::AoShade::Occupancy.as_u32()
             }
@@ -1333,7 +1415,7 @@ impl HwRtRenderer {
         };
         // Queue-ordered ahead of this submit, so sharing one
         // uniform buffer across in-flight traces is safe.
-        self.shared.queue.write_buffer(
+        self.context.queue.write_buffer(
             &self.uniform_buffer,
             0,
             bytemuck::bytes_of(&uniforms(
@@ -1348,12 +1430,12 @@ impl HwRtRenderer {
                 self.textures_present,
             )),
         );
-        self.shared.queue.write_buffer(
+        self.context.queue.write_buffer(
             &self.emitter_buffer,
             0,
             bytemuck::cast_slice(&config.emitters.as_rows()),
         );
-        self.shared.queue.write_buffer(
+        self.context.queue.write_buffer(
             &self.sky_buffer,
             0,
             bytemuck::cast_slice(&config.sky.as_rows()),
@@ -1370,14 +1452,14 @@ impl HwRtRenderer {
             // instead of classifying a truncated grid.
             bg_uniforms.mode = lighting::BackgroundMode::ForceBlack.as_u32();
         } else if self.bg_grid_version != bg_grid.version || bg_grid.version == 0 {
-            self.shared.queue.write_buffer(
+            self.context.queue.write_buffer(
                 &self.bg_grid_buffer,
                 0,
                 bytemuck::cast_slice(&bg_grid.packed()),
             );
             self.bg_grid_version = bg_grid.version;
         }
-        self.shared.queue.write_buffer(
+        self.context.queue.write_buffer(
             &self.bg_uniform_buffer,
             0,
             bytemuck::cast_slice(&bg_uniforms.as_rows()),
@@ -1387,8 +1469,7 @@ impl HwRtRenderer {
         let slot = self.slots[slot_index].as_ref().expect("slot ensured");
         let pixel_count = size.0 as u64 * size.1 as u64;
         let mut encoder =
-            self.shared
-                .device
+            self.context.device
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                     label: Some("hwrt-trace"),
                 });
@@ -1396,7 +1477,7 @@ impl HwRtRenderer {
             let mut pass = encoder.begin_ray_tracing_pass(&wgpu::RayTracingPassDescriptor {
                 label: Some("hwrt-ray-tracing-pass"),
             });
-            pass.set_pipeline(&self.shared.pipeline);
+            pass.set_pipeline(&self.context.pipeline);
             pass.set_bind_group(0, &slot.bind_group, &[]);
             pass.trace_rays(size.0, size.1, 1);
         }
@@ -1425,7 +1506,7 @@ impl HwRtRenderer {
             );
         }
         let submitted = Instant::now();
-        self.shared.queue.submit([encoder.finish()]);
+        self.context.queue.submit([encoder.finish()]);
         let (tx, rx) = std::sync::mpsc::channel();
         slot.staging
             .slice(..pixel_count * if mv_enabled { 20 } else { 8 })
@@ -1449,7 +1530,7 @@ impl HwRtRenderer {
     /// Wait for a submitted frame and build it from the mapped
     /// staging buffer.
     fn collect(&mut self, pending: Pending) -> Result<HwRtFrame, HwRtError> {
-        let _ = self.shared.device.poll(wgpu::PollType::wait_indefinitely());
+        let _ = self.context.device.poll(wgpu::PollType::wait_indefinitely());
         pending
             .rx
             .recv()
@@ -1493,14 +1574,14 @@ impl HwRtRenderer {
                 cells: self.cells,
                 faces: self.faces,
                 triangles: self.triangles,
-                adapter_name: self.shared.adapter_name.clone(),
-                backend: self.shared.backend.clone(),
+                adapter_name: self.context.adapter_name.clone(),
+                backend: self.context.backend.clone(),
                 blas_build_ms: self.blas_build_ms,
                 chunks_built: self.chunks_built,
                 chunks_reused: self.chunks_reused,
                 trace_ms: pending.submitted.elapsed().as_secs_f64() * 1000.0,
                 shadows_active: pending.shadows_active,
-                max_recursion_depth: self.shared.max_recursion_depth,
+                max_recursion_depth: self.context.max_recursion_depth,
             },
         })
     }
@@ -1589,9 +1670,11 @@ impl HwRtRenderer {
     }
 }
 
-/// One-shot render: build a renderer, trace once, drop it.
-/// The live path holds an [`HwRtRenderer`] instead.
+/// One-shot render on `context`: build a renderer, trace
+/// once, drop it. The live path holds an [`HwRtRenderer`]
+/// instead.
 pub fn render(
+    context: std::sync::Arc<HwContext>,
     config: &HwRtConfig,
     geometry: &HwGeometry,
     spec: Option<&TextureSpec>,
@@ -1599,5 +1682,67 @@ pub fn render(
     camera: &HwRtCamera,
     size: (u32, u32),
 ) -> Result<HwRtFrame, HwRtError> {
-    HwRtRenderer::new(geometry, spec, level_blocks)?.render(config, camera, size)
+    HwRtRenderer::new(context, geometry, spec, level_blocks)?.render(config, camera, size)
+}
+
+impl std::fmt::Debug for HwContext {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HwContext")
+            .field("id", &self.id)
+            .field("adapter_name", &self.adapter_name)
+            .field("backend", &self.backend)
+            .field("max_recursion_depth", &self.max_recursion_depth)
+            .finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Step 2 gate (readback-removal plan): the union limits
+    /// meet both the engine's and the HW pipeline's needs
+    /// and never exceed the adapter's maxima.
+    #[test]
+    fn union_limits_meet_both_sets_within_adapter_maxima() {
+        // A generous adapter: every union value is granted.
+        let mut adapter = wgpu::Limits::default()
+            .using_acceleration_structure_values(wgpu::Limits::default())
+            .using_minimum_supported_ray_tracing_pipeline_values();
+        adapter.max_storage_buffers_per_shader_stage = 32;
+        adapter.max_texture_array_layers = 4096;
+        adapter.max_buffer_size = 2 * 1024 * 1024 * 1024;
+        adapter.max_storage_buffer_binding_size = 1024 * 1024 * 1024;
+        adapter.max_ray_recursion_depth = 8;
+        adapter.max_ray_dispatch_count = 1 << 30;
+        adapter.max_blas_primitive_count = 1 << 28;
+        let limits = union_limits(&adapter);
+        // Engine needs.
+        assert_eq!(limits.max_storage_buffers_per_shader_stage, 16);
+        assert_eq!(limits.max_texture_array_layers, 2048);
+        // HW needs: AS values + recursion capped at 2.
+        assert_eq!(limits.max_ray_recursion_depth, 2);
+        assert_eq!(
+            limits.max_blas_primitive_count,
+            adapter.max_blas_primitive_count
+        );
+        assert_eq!(limits.max_buffer_size, adapter.max_buffer_size);
+        assert_eq!(
+            limits.max_storage_buffer_binding_size,
+            adapter.max_storage_buffer_binding_size
+        );
+        // Within adapter maxima everywhere.
+        assert!(limits.check_limits(&adapter));
+
+        // A stingy adapter: clamped, never above its maxima.
+        let mut stingy = adapter.clone();
+        stingy.max_storage_buffers_per_shader_stage = 8;
+        stingy.max_texture_array_layers = 512;
+        stingy.max_ray_recursion_depth = 1;
+        let limits = union_limits(&stingy);
+        assert_eq!(limits.max_storage_buffers_per_shader_stage, 8);
+        assert_eq!(limits.max_texture_array_layers, 512);
+        assert_eq!(limits.max_ray_recursion_depth, 1);
+        assert!(limits.check_limits(&stingy));
+    }
 }

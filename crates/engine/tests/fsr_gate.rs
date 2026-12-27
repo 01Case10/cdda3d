@@ -24,33 +24,25 @@ static GPU_LOCK: Mutex<()> = Mutex::new(());
 
 const DISPLAY: (u32, u32) = (320, 180);
 
-fn gpu() -> Option<(wgpu::Device, wgpu::Queue)> {
-    let gpu = pollster::block_on(async {
-        let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
-        desc.backends = wgpu::Backends::all();
-        let instance = wgpu::Instance::new(desc);
-        let adapter = instance
-            .request_adapter(&wgpu::RequestAdapterOptions::default())
-            .await
-            .ok()?;
-        adapter
-            .request_device(&wgpu::DeviceDescriptor {
-                default_queue: wgpu::QueueDescriptor { label: None },
-                label: Some("fsr-gate"),
-                required_features: wgpu::Features::empty(),
-                required_limits: treebuild::render::rt_device_limits(),
-                memory_hints: Default::default(),
-                experimental_features: wgpu::ExperimentalFeatures::disabled(),
-                trace: wgpu::Trace::Off,
-            })
-            .await
-            .ok()
-    });
+fn gpu() -> Option<(
+    wgpu::Device,
+    wgpu::Queue,
+    Option<std::sync::Arc<hwrt::HwContext>>,
+)> {
+    let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
+    desc.backends = wgpu::Backends::all();
+    let instance = wgpu::Instance::new(desc);
+    let gpu = engine::gpu::create_device(&instance, None, "fsr-gate");
     assert!(
         gpu.is_some() || !hwrt::require_hw_rt(),
         "CDDA_VOXEL_REQUIRE_HW_RT=1 but no wgpu adapter/device"
     );
-    gpu
+    let gpu = gpu?;
+    assert!(
+        gpu.hw_context.is_some() || !hwrt::require_hw_rt(),
+        "CDDA_VOXEL_REQUIRE_HW_RT=1 but no HW RT context on the shared device"
+    );
+    Some((gpu.device, gpu.queue, gpu.hw_context))
 }
 
 fn ultica_dir() -> PathBuf {
@@ -162,11 +154,12 @@ fn read_texture_bytes(
 #[test]
 fn fsr_quality_frame_builds_inputs_and_upscales() {
     let _guard = GPU_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let Some((device, queue)) = gpu() else {
+    let Some((device, queue, hw_context)) = gpu() else {
         eprintln!("no wgpu adapter; skipping FSR gate");
         return;
     };
     let mut args = composed_args();
+    args.hw_context = hw_context.clone();
     args.fsr_mode = FsrMode::Quality;
     // D4=A: render_scale must not stack with FSR.
     args.render_scale = 2;
@@ -308,13 +301,14 @@ fn fsr_quality_frame_builds_inputs_and_upscales() {
 #[test]
 fn fsr_raster_and_software_fall_back_to_native() {
     let _guard = GPU_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let Some((device, queue)) = gpu() else {
+    let Some((device, queue, hw_context)) = gpu() else {
         eprintln!("no wgpu adapter; skipping FSR fallback gate");
         return;
     };
     // Raster + FSR: native composition, no Upscale pass, no
     // FSR info, display size out.
     let mut args = composed_args();
+    args.hw_context = hw_context.clone();
     args.renderer = RendererKind::Raster;
     args.fsr_mode = FsrMode::Quality;
     let mut cache = None;
@@ -331,6 +325,7 @@ fn fsr_raster_and_software_fall_back_to_native() {
     // Software tracer forced + FSR: native re-render, latch
     // set so later frames skip the render-res attempt.
     let mut args = composed_args();
+    args.hw_context = hw_context.clone();
     args.fsr_mode = FsrMode::Quality;
     let mut cache = None;
     let mut scratch = FrameScratch::new();
@@ -350,13 +345,14 @@ fn fsr_raster_and_software_fall_back_to_native() {
 #[test]
 fn fsr_off_and_render_scale_frames_unchanged() {
     let _guard = GPU_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let Some((device, queue)) = gpu() else {
+    let Some((device, queue, hw_context)) = gpu() else {
         eprintln!("no wgpu adapter; skipping FSR-off gate");
         return;
     };
     // FSR off (default): no Upscale, no FSR info, deterministic
     // byte-identical re-render through the same cache/scratch.
-    let args = composed_args();
+    let mut args = composed_args();
+    args.hw_context = hw_context.clone();
     assert_eq!(args.fsr_mode, FsrMode::Off);
     let mut cache = None;
     let mut scratch = FrameScratch::new();
@@ -373,6 +369,7 @@ fn fsr_off_and_render_scale_frames_unchanged() {
     // render_scale path (FSR off): integer upscale, still no
     // FSR/Upscale pass, display size out, deterministic.
     let mut args = composed_args();
+    args.hw_context = hw_context.clone();
     args.render_scale = 2;
     let mut cache = None;
     let mut scratch = FrameScratch::new();

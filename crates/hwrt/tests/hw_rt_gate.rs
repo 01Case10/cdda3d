@@ -19,6 +19,24 @@ use treebuild::world::{VoxelCell, VoxelWorld};
 /// An `Unsupported` result is a skip only when HW RT is not
 /// required; under `CDDA_VOXEL_REQUIRE_HW_RT=1` it fails the
 /// gate, naming what was missing.
+/// One own-device context for the whole gate binary (the
+/// BLAS/texture caches live on it, as they did on the old
+/// process-wide shared state).
+fn hw_context() -> Result<std::sync::Arc<hwrt::HwContext>, HwRtError> {
+    static CONTEXT: std::sync::OnceLock<Result<std::sync::Arc<hwrt::HwContext>, String>> =
+        std::sync::OnceLock::new();
+    match CONTEXT.get_or_init(|| hwrt::own_device_context().map_err(|e| e.to_string())) {
+        Ok(context) => Ok(context.clone()),
+        Err(message) => Err(HwRtError::Unsupported(message.clone())),
+    }
+}
+
+fn renderer_for(
+    world: &VoxelWorld,
+) -> Result<hwrt::HwRtRenderer, HwRtError> {
+    hwrt::renderer_for_scene(hw_context()?, world, None, None, 3.0)
+}
+
 fn skip_unsupported(msg: &str) {
     assert!(
         !hwrt::require_hw_rt(),
@@ -235,7 +253,7 @@ fn textured_scene_with_fine_model_traces_or_fails_gracefully() {
 #[test]
 fn persistent_renderer_reuses_scene_across_frames_and_resize() {
     let config = HwRtConfig::default();
-    match hwrt::renderer_for_scene(&scene(), None, None, 3.0) {
+    match renderer_for(&scene()) {
         Ok(mut renderer) => {
             let first = renderer
                 .render(&config, &camera(), (64, 64))
@@ -325,7 +343,7 @@ fn gpu_mips_average_distant_checkerboard() {
 #[test]
 fn async_ring_returns_previous_frame_camera() {
     let config = HwRtConfig::default();
-    match hwrt::renderer_for_scene(&scene(), None, None, 3.0) {
+    match renderer_for(&scene()) {
         Ok(mut renderer) => {
             let cam_a = camera();
             let mut cam_b = camera();
@@ -409,7 +427,7 @@ fn second_renderer_reuses_all_chunk_blas() {
         fov_y_deg: 55.0,
         aspect: 1.0,
     };
-    match hwrt::renderer_for_scene(&world, None, None, 3.0) {
+    match renderer_for(&world) {
         Ok(mut first) => {
             let frame = first.render(&config, &cam, (64, 64)).expect("first");
             let total = frame.stats.chunks_built + frame.stats.chunks_reused;
@@ -417,7 +435,7 @@ fn second_renderer_reuses_all_chunk_blas() {
             // Rebuild over the unchanged scene: every chunk
             // BLAS comes from the content-hash cache.
             let mut second =
-                hwrt::renderer_for_scene(&world, None, None, 3.0).expect("second renderer");
+                renderer_for(&world).expect("second renderer");
             let frame2 = second.render(&config, &cam, (64, 64)).expect("second");
             assert_eq!(frame2.stats.chunks_built, 0, "unchanged scene rebuilt BLAS");
             assert_eq!(frame2.stats.chunks_reused, total);
@@ -434,7 +452,7 @@ fn second_renderer_reuses_all_chunk_blas() {
 #[test]
 fn fsr_motion_vectors_static_zero_and_pan_consistent() {
     let mut config = HwRtConfig::default();
-    match hwrt::renderer_for_scene(&scene(), None, None, 3.0) {
+    match renderer_for(&scene()) {
         Ok(mut renderer) => {
             // FSR off (D1 default): no MV/reactive readback, no
             // jitter. First frame of the renderer: reset.
