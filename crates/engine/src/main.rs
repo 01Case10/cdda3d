@@ -375,6 +375,29 @@ fn apply_scene_flags(
         scene.seat_companions(cap);
         cap.emitters = Some(scene);
     }
+    // Volumetric fog (slice 1, plan 2026-12-26; D1
+    // world grid): --fog off|world, else CDDA_VOXEL_FOG,
+    // else Off (plan D3). --fog-sigma / --fog-beam are
+    // the AD sweep knobs. CLI/env only; slice 2 seats
+    // the Options row.
+    if let Ok(v) = std::env::var("CDDA_VOXEL_FOG") {
+        cap.fog.mode = engine::fog::FogMode::parse(&v)
+            .ok_or_else(|| format!("bad CDDA_VOXEL_FOG '{v}' (off|world)"))?;
+    }
+    if let Some(v) = value_after(args, "--fog") {
+        cap.fog.mode = engine::fog::FogMode::parse(&v)
+            .ok_or_else(|| format!("bad --fog '{v}' (off|world)"))?;
+    }
+    if let Some(v) = value_after(args, "--fog-sigma") {
+        cap.fog.sigma_scale = v
+            .parse()
+            .map_err(|_| format!("bad --fog-sigma '{v}'"))?;
+    }
+    if let Some(v) = value_after(args, "--fog-beam") {
+        cap.fog.beam_strength = v
+            .parse()
+            .map_err(|_| format!("bad --fog-beam '{v}'"))?;
+    }
     if args.iter().any(|a| a == "--ui-stub") {
         let (store, note) = engine::frame::stub_ui_store(ui_size.0, ui_size.1, false)?;
         cap.ui = Some(engine::frame::prepare_ui(&store, &note)?);

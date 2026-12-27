@@ -147,6 +147,11 @@ pub struct CaptureArgs {
     /// `video::VideoSettings::live_emitters`).
     /// `render_frame` is pure in this field.
     pub live_emitters_enabled: bool,
+    /// Volumetric fog (plan 2026-12-26, slice 1):
+    /// default Off = byte-identical frame (plan D3).
+    /// Seated by `--fog` / `CDDA_VOXEL_FOG` in `main`;
+    /// `render_frame` is pure in this field.
+    pub fog: crate::fog::FogSettings,
     /// Phase 2h.2: billboard scene drawn between the fields and
     /// the post. `None` = no billboard pass.
     pub billboards: Option<crate::frame::BillboardScene>,
@@ -291,6 +296,7 @@ impl Default for CaptureArgs {
             emitters: None,
             live_emitters: Vec::new(),
             live_emitters_enabled: false,
+            fog: crate::fog::FogSettings::default(),
             billboards: None,
             ui: None,
             blitz_ui: None,

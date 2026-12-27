@@ -876,6 +876,10 @@ pub struct RtFrameOut {
     pub jitter: [f32; 2],
     pub fsr_mode: hwrt::FsrMode,
     pub reset: bool,
+    /// Fog gate: true only when the
+    /// hardware RT pipeline produced this frame; false
+    /// for the software tracer (including HW fallback).
+    pub hw_ran: bool,
     pub leaves: usize,
     pub nodes: usize,
     /// Phase 9 (9.5): fine-tree leaf/node counts when the frame
@@ -1167,6 +1171,7 @@ fn try_render_hw_rt(
         jitter: frame.jitter,
         fsr_mode: frame.fsr_mode,
         reset: frame.reset,
+        hw_ran: true,
         leaves: built.leaves,
         nodes: built.nodes,
         fine_leaves: built.fine_leaves,
@@ -1300,6 +1305,7 @@ fn render_built_rt(
         jitter: [0.0, 0.0],
         fsr_mode: hwrt::FsrMode::Off,
         reset: true,
+        hw_ran: false,
         leaves: built.leaves,
         nodes: built.nodes,
         fine_leaves: built.fine_leaves,
