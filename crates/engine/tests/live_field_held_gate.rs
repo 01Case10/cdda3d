@@ -125,11 +125,13 @@ fn held_flashlight_depicts_and_lens_glows_only_when_on() {
         return;
     }
     let atlas = billboard::atlas::SpriteAtlas::load(&pack).expect("pack atlas");
-    // The active form resolves through the base overlay entry.
-    assert_eq!(
+    // The active form depicts: exact overlay entry if the
+    // pack carries one (live pack gained flashlight_on_wielded
+    // after this gate was written), else the base-form fallback.
+    assert!(matches!(
         atlas.resolve("overlay_male_wielded_flashlight_on"),
-        Some("flashlight_wielded")
-    );
+        Some("flashlight_on_wielded") | Some("flashlight_wielded")
+    ));
     let overlays = vec!["overlay_male_wielded_flashlight_on".to_string()];
     let mut cache = billboard::composite::CompositeCache::new();
     let (off, missing) = cache.get_or_compose_with_glow(
