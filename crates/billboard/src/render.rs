@@ -402,6 +402,7 @@ pub struct BillboardPass {
     shadow_layout: wgpu::BindGroupLayout,
     bind_group: Option<wgpu::BindGroup>,
     shadow_bind_group: Option<wgpu::BindGroup>,
+    fog_bind_group: Option<wgpu::BindGroup>,
     count: u32,
     shadow_count: u32,
 }
@@ -453,6 +454,80 @@ fn reactive_target(format: wgpu::TextureFormat) -> wgpu::ColorTargetState {
     }
 }
 
+/// Volumetric-fog overlay injection (fog plan slice 1,
+/// §7.6): the engine owns the fog volume and hands this
+/// pass a WGSL snippet defining group(1) bindings plus
+/// `fog_apply_premul` / `fog_apply_alpha` /
+/// `fog_apply_shadow` — march the volume to the
+/// fragment's own world position. This crate stays
+/// fog-agnostic: it only derives shader variants
+/// (anchored edits, panics on a missing anchor like
+/// [`reactive_shader`]) and binds group 1. `None` = the
+/// pre-fog shaders and pipeline layouts, byte-identical.
+pub struct FogOverlay<'a> {
+    pub wgsl: &'a str,
+    pub layout: &'a wgpu::BindGroupLayout,
+    pub bind_group: &'a wgpu::BindGroup,
+}
+
+/// Derive the fog variant of a billboard shader: add the
+/// world varying (anchored edits), rename `fs_main` to a
+/// helper, append the engine's fog snippet, and wrap so
+/// the fragment colour is fogged by its own world
+/// position. Compose BEFORE [`reactive_shader`].
+fn fog_shader(
+    shader: &str,
+    snippet: &str,
+    apply_fn: &str,
+    world_anchors: &[(&str, &str)],
+) -> String {
+    let mut s = shader.to_string();
+    for (from, to) in world_anchors {
+        assert!(s.contains(from), "fog shader anchor missing: {from}");
+        s = s.replacen(from, to, 1);
+    }
+    let anchor = "@fragment fn fs_main(";
+    assert!(s.contains(anchor), "fog shader anchor missing");
+    s = s.replacen(anchor, "fn fs_unfogged(", 1);
+    let ret = "-> @location(0) vec4<f32>";
+    assert!(s.contains(ret), "fog shader return anchor missing");
+    s = s.replacen(ret, "-> vec4<f32>", 1);
+    s.push_str(snippet);
+    s.push_str(&format!(
+        r#"
+@fragment fn fs_main(input: VsOut) -> @location(0) vec4<f32> {{
+    return {apply_fn}(fs_unfogged(input), input.world, input.clip.xy);
+}}
+"#
+    ));
+    s
+}
+
+/// World-varying anchors for the sprite shaders
+/// (blend + cutout share the VsOut line).
+const SPRITE_WORLD_ANCHORS: &[(&str, &str)] = &[
+    (
+        "struct VsOut { @builtin(position) clip: vec4<f32>, @location(0) uv: vec2<f32>, @location(1) tint: vec4<f32> };",
+        "struct VsOut { @builtin(position) clip: vec4<f32>, @location(0) uv: vec2<f32>, @location(1) tint: vec4<f32>, @location(2) world: vec3<f32> };",
+    ),
+    (
+        "    out.tint = inst.tint;",
+        "    out.tint = inst.tint;\n    out.world = world;",
+    ),
+];
+
+/// World-varying anchors for the ground-shadow shader.
+const SHADOW_WORLD_ANCHORS: &[(&str, &str)] = &[
+    (
+        "struct VsOut { @builtin(position) clip: vec4<f32>, @location(0) local: vec2<f32>, @location(1) strength: f32 };",
+        "struct VsOut { @builtin(position) clip: vec4<f32>, @location(0) local: vec2<f32>, @location(1) strength: f32, @location(2) world: vec3<f32> };",
+    ),
+    (
+        "    out.strength = s.strength;",
+        "    out.strength = s.strength;\n    out.world = world;",
+    ),
+];
+
 impl BillboardPass {
     pub fn new(
         device: &wgpu::Device,
@@ -471,6 +546,22 @@ impl BillboardPass {
         depth_format: wgpu::TextureFormat,
         reactive_format: Option<wgpu::TextureFormat>,
     ) -> Self {
+        Self::new_with_reactive_and_fog(device, color_format, depth_format, reactive_format, None)
+    }
+
+    /// [`new_with_reactive`](Self::new_with_reactive) plus
+    /// volumetric fog (slice 1): sprite fragments march
+    /// the fog volume to their own world position
+    /// (premultiplied blend / opaque cutout forms), and
+    /// ground shadows take the shadow form so they do not
+    /// darken the fog in-scatter over the ground.
+    pub fn new_with_reactive_and_fog(
+        device: &wgpu::Device,
+        color_format: wgpu::TextureFormat,
+        depth_format: wgpu::TextureFormat,
+        reactive_format: Option<wgpu::TextureFormat>,
+        fog: Option<FogOverlay<'_>>,
+    ) -> Self {
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("bb-layout"),
             entries: &[
@@ -480,66 +571,84 @@ impl BillboardPass {
                 wgpu::BindGroupLayoutEntry { binding: 3, visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None }, count: None },
             ],
         });
-        let mk =
-            |shader_src: &str, blend: Option<wgpu::BlendState>, depth_write: bool, label: &str| {
-                let shader_owned;
-                let shader_src = match reactive_format {
-                    Some(_) => {
-                        shader_owned = reactive_shader(shader_src);
-                        &shader_owned
-                    }
-                    None => shader_src,
-                };
-                let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                    label: Some(label),
-                    source: wgpu::ShaderSource::Wgsl(shader_src.into()),
-                });
-                let mut targets = vec![Some(wgpu::ColorTargetState {
-                    format: color_format,
-                    blend,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })];
-                if let Some(format) = reactive_format {
-                    targets.push(Some(reactive_target(format)));
+        let mk = |shader_src: &str,
+                  blend: Option<wgpu::BlendState>,
+                  depth_write: bool,
+                  label: &str,
+                  apply_fn: &str| {
+            let fog_owned;
+            let shader_src = match &fog {
+                Some(f) => {
+                    fog_owned = fog_shader(shader_src, f.wgsl, apply_fn, SPRITE_WORLD_ANCHORS);
+                    &fog_owned
                 }
-                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                    label: Some(label),
-                    layout: Some(
-                        &device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                            label: Some(label),
-                            bind_group_layouts: &[Some(&layout)],
-                            immediate_size: 0,
-                        }),
-                    ),
-                    vertex: wgpu::VertexState {
-                        module: &shader,
-                        entry_point: Some("vs_main"),
-                        buffers: &[],
-                        compilation_options: Default::default(),
-                    },
-                    fragment: Some(wgpu::FragmentState {
-                        module: &shader,
-                        entry_point: Some("fs_main"),
-                        targets: &targets,
-                        compilation_options: Default::default(),
-                    }),
-                    primitive: wgpu::PrimitiveState {
-                        topology: wgpu::PrimitiveTopology::TriangleList,
-                        cull_mode: None,
-                        ..Default::default()
-                    },
-                    depth_stencil: Some(wgpu::DepthStencilState {
-                        format: depth_format,
-                        depth_write_enabled: Some(depth_write),
-                        depth_compare: Some(wgpu::CompareFunction::LessEqual),
-                        stencil: Default::default(),
-                        bias: Default::default(),
-                    }),
-                    multisample: Default::default(),
-                    multiview_mask: None,
-                    cache: None,
-                })
+                None => shader_src,
             };
+            let shader_owned;
+            let shader_src = match reactive_format {
+                Some(_) => {
+                    shader_owned = reactive_shader(shader_src);
+                    &shader_owned
+                }
+                None => shader_src,
+            };
+            let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some(label),
+                source: wgpu::ShaderSource::Wgsl(shader_src.into()),
+            });
+            let mut targets = vec![Some(wgpu::ColorTargetState {
+                format: color_format,
+                blend,
+                write_mask: wgpu::ColorWrites::ALL,
+            })];
+            if let Some(format) = reactive_format {
+                targets.push(Some(reactive_target(format)));
+            }
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(
+                    &device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                        label: Some(label),
+                        bind_group_layouts: &{
+                            let mut layouts: Vec<Option<&wgpu::BindGroupLayout>> =
+                                vec![Some(&layout)];
+                            if let Some(f) = &fog {
+                                layouts.push(Some(f.layout));
+                            }
+                            layouts
+                        },
+                        immediate_size: 0,
+                    }),
+                ),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs_main"),
+                    buffers: &[],
+                    compilation_options: Default::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("fs_main"),
+                    targets: &targets,
+                    compilation_options: Default::default(),
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    cull_mode: None,
+                    ..Default::default()
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: depth_format,
+                    depth_write_enabled: Some(depth_write),
+                    depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: Default::default(),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
         let blend_pipeline = mk(
             BILLBOARD_SHADER,
             Some(wgpu::BlendState {
@@ -556,8 +665,15 @@ impl BillboardPass {
             }),
             false,
             "bb-blend",
+            "fog_apply_premul",
         );
-        let cutout_pipeline = mk(BILLBOARD_CUTOUT_SHADER, None, true, "bb-cutout");
+        let cutout_pipeline = mk(
+            BILLBOARD_CUTOUT_SHADER,
+            None,
+            true,
+            "bb-cutout",
+            "fog_apply_alpha",
+        );
 
         let shadow_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("bb-shadow-layout"),
@@ -566,13 +682,22 @@ impl BillboardPass {
                 wgpu::BindGroupLayoutEntry { binding: 1, visibility: wgpu::ShaderStages::VERTEX, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None }, count: None },
             ],
         });
+        let shadow_fog_owned;
+        let shadow_base = match &fog {
+            Some(f) => {
+                shadow_fog_owned =
+                    fog_shader(SHADOW_SHADER, f.wgsl, "fog_apply_shadow", SHADOW_WORLD_ANCHORS);
+                &shadow_fog_owned
+            }
+            None => SHADOW_SHADER,
+        };
         let shadow_shader_owned;
         let shadow_src = match reactive_format {
             Some(_) => {
-                shadow_shader_owned = reactive_shader(SHADOW_SHADER);
+                shadow_shader_owned = reactive_shader(shadow_base);
                 &shadow_shader_owned
             }
-            None => SHADOW_SHADER,
+            None => shadow_base,
         };
         let shadow_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("bb-shadow-shader"),
@@ -591,7 +716,14 @@ impl BillboardPass {
             layout: Some(
                 &device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                     label: Some("bb-shadow-pl"),
-                    bind_group_layouts: &[Some(&shadow_layout)],
+                    bind_group_layouts: &{
+                        let mut layouts: Vec<Option<&wgpu::BindGroupLayout>> =
+                            vec![Some(&shadow_layout)];
+                        if let Some(f) = &fog {
+                            layouts.push(Some(f.layout));
+                        }
+                        layouts
+                    },
                     immediate_size: 0,
                 }),
             ),
@@ -623,7 +755,7 @@ impl BillboardPass {
             multiview_mask: None,
             cache: None,
         });
-        BillboardPass { blend_pipeline, cutout_pipeline, shadow_pipeline, layout, shadow_layout, bind_group: None, shadow_bind_group: None, count: 0, shadow_count: 0 }
+        BillboardPass { blend_pipeline, cutout_pipeline, shadow_pipeline, layout, shadow_layout, bind_group: None, shadow_bind_group: None, fog_bind_group: fog.map(|f| f.bind_group.clone()), count: 0, shadow_count: 0 }
     }
 
     /// Upload this frame's uniforms, atlas texture (premultiplied
@@ -763,6 +895,9 @@ impl BillboardPass {
             if let Some(bg) = &self.shadow_bind_group {
                 rpass.set_pipeline(&self.shadow_pipeline);
                 rpass.set_bind_group(0, bg, &[]);
+                if let Some(fog_bg) = &self.fog_bind_group {
+                    rpass.set_bind_group(1, fog_bg, &[]);
+                }
                 rpass.draw(0..6, 0..self.shadow_count);
             }
         }
@@ -770,6 +905,9 @@ impl BillboardPass {
             if let Some(bg) = &self.bind_group {
                 rpass.set_pipeline(match mode { AlphaMode::Blend => &self.blend_pipeline, AlphaMode::Cutout => &self.cutout_pipeline });
                 rpass.set_bind_group(0, bg, &[]);
+                if let Some(fog_bg) = &self.fog_bind_group {
+                    rpass.set_bind_group(1, fog_bg, &[]);
+                }
                 rpass.draw(0..6, 0..self.count);
             }
         }
@@ -984,4 +1122,37 @@ async fn render_frame_async(req: &CaptureRequest<'_>) -> Result<CaptureOutput, B
     let frame_ms = t0.elapsed().as_secs_f64() * 1000.0;
     let image = RgbaImage::from_raw(width, height, pixels).ok_or_else(|| BillboardError::Readback("pixel buffer size mismatch".into()))?;
     Ok(CaptureOutput { image, frame_ms })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fog_shader_derivation_anchors_hold() {
+        // Slice 1: sprite + shadow shaders gain the world
+        // varying via anchored edits; fog composes before
+        // reactive (exactly one fragment entry point).
+        let snippet = "fn fog_apply_premul(c: vec4<f32>, w: vec3<f32>, px: vec2<f32>) -> vec4<f32> { return c; }";
+        for base in [BILLBOARD_SHADER, BILLBOARD_CUTOUT_SHADER] {
+            let fogged = fog_shader(base, snippet, "fog_apply_premul", SPRITE_WORLD_ANCHORS);
+            assert!(fogged.contains("@location(2) world: vec3<f32>"));
+            assert!(fogged.contains("out.world = world;"));
+            assert!(fogged.contains(
+                "fog_apply_premul(fs_unfogged(input), input.world, input.clip.xy)"
+            ));
+            assert_eq!(fogged.matches("@fragment").count(), 1);
+            let both = reactive_shader(&fogged);
+            assert_eq!(both.matches("@fragment").count(), 1);
+        }
+        let shadow = fog_shader(
+            SHADOW_SHADER,
+            "fn fog_apply_shadow(c: vec4<f32>, w: vec3<f32>, px: vec2<f32>) -> vec4<f32> { return c; }",
+            "fog_apply_shadow",
+            SHADOW_WORLD_ANCHORS,
+        );
+        assert!(shadow.contains("@location(2) world: vec3<f32>"));
+        assert!(shadow.contains("out.world = world;"));
+        assert_eq!(shadow.matches("@fragment").count(), 1);
+    }
 }

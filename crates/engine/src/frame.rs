@@ -108,16 +108,13 @@ pub enum FramePass {
     /// their input is present); when it runs it sits between
     /// Billboards and Post, in canonical position.
     EffectQuads,
-    /// Volumetric fog spike (plan 2026-12-26, slice 0b):
+    /// Volumetric fog (plan 2026-12-26, slice 1):
     /// conditional (fog mode != Off), so NOT in
-    /// [`FRAME_ORDER`]; when it runs it composites over
-    /// world+fields+billboards+effect-quads by final
-    /// depth, before look cursor / upscale / Post / TAA.
-    /// Deviation from plan §7.1 (fog right after GTAO)
-    /// with evidence in `crate::fog` module docs: fields
-    /// and blended billboards write no depth, so the
-    /// spike fogs the composed frame; slice 1 decides
-    /// the in-shader march.
+    /// [`FRAME_ORDER`]; when it runs it sits right after
+    /// GTAO (plan §7.1), fogging the world colour by
+    /// world depth before fields/billboards/effect-quads,
+    /// which march the same volume in-shader to their
+    /// own fragment depth (§7.6).
     Fog,
     /// FSR upscale (dispatch plan slice 1): render-resolution
     /// composition -> display resolution. Conditional like
@@ -1558,6 +1555,10 @@ pub struct FrameScratch {
     /// FSR input textures + pipelines, pooled across frames
     /// (dispatch plan slice 1; see `crate::fsr::FsrScratch`).
     pub fsr: crate::fsr::FsrScratch,
+    /// Volumetric fog pipelines + pooled textures (slice
+    /// 1), created lazily on the first fog-on frame so
+    /// fog-off frames allocate nothing.
+    pub fog: Option<crate::fog::FogPass>,
 }
 
 impl FrameScratch {
@@ -1602,11 +1603,11 @@ pub struct FrameStats {
     /// re-renders at display size and latches the fallback in
     /// the scratch. Internal signal, not a presented frame.
     pub fsr_fell_back: bool,
-    /// Fog spike (slice 0b): measured fog pass wall ms
+    /// Volumetric fog (slice 1): measured fog pass wall ms
     /// when `FogSettings::measure` was seated; `None`
     /// otherwise (including fog Off).
     pub fog_ms: Option<f64>,
-    /// Fog spike gate (slice 0b): the hardware RT
+    /// Fog gate: the hardware RT
     /// pipeline produced the world frame (false on
     /// raster / software RT / HW fallback).
     pub hw_rt_ran: bool,
@@ -2917,7 +2918,8 @@ fn composite_world_overlays(
     // one-shot callers get fresh locals, as before.
     let mut owned_fields = Vec::new();
     let mut owned_quads = Vec::new();
-    let (field_instances, quad_instances, billboard_pack, atlas_cache) = match scratch {
+    let mut owned_fog: Option<crate::fog::FogPass> = None;
+    let (field_instances, quad_instances, billboard_pack, atlas_cache, fog_slot) = match scratch {
         Some(s) => {
             s.field_instances.clear();
             s.quad_instances.clear();
@@ -2926,6 +2928,7 @@ fn composite_world_overlays(
                 &mut s.quad_instances,
                 Some(&mut s.billboard_pack),
                 Some(&mut s.atlas_cache),
+                &mut s.fog,
             )
         }
         None => (
@@ -2933,7 +2936,34 @@ fn composite_world_overlays(
             &mut owned_quads,
             None,
             None,
+            &mut owned_fog,
         ),
+    };
+
+    // -- Volumetric fog (slice 1, plan §7.1): right after
+    // GTAO, before fields/billboards/effect-quads. The
+    // world colour is fogged by world depth here; the
+    // overlay passes below march the same injected
+    // volume in-shader to their own fragment depth
+    // (§7.6). Fog Off = nothing runs, nothing allocates,
+    // overlay shaders are the pre-fog variants.
+    let fog_volume = if args.fog.mode != crate::fog::FogMode::Off {
+        let (_, depth_view) = depth
+            .expect("fog requires world depth (raster depth texture or converted RT depth)");
+        let sky = args
+            .sky
+            .as_ref()
+            .map(|scene| scene.uniforms())
+            .unwrap_or_else(lighting::SkyUniforms::neutral);
+        let pass = fog_slot.get_or_insert_with(|| crate::fog::FogPass::new(device));
+        let volume = pass.prepare(device, queue, args, camera, &sky, size);
+        let (fogged, ms) = pass.composite_world(device, queue, &volume, &current, depth_view);
+        current = fogged;
+        stats.fog_ms = ms;
+        stats.passes.push(FramePass::Fog);
+        Some(volume)
+    } else {
+        None
     };
 
     // -- Fields (soft-particle volumes over the world) -----------
@@ -3044,11 +3074,14 @@ fn composite_world_overlays(
                 queue.submit([encoder.finish()]);
 
                 let color_view = current.create_view(&Default::default());
-                let pass = fx::passes::FieldPass::new_with_reactive(
+                let pass = fx::passes::FieldPass::new_with_reactive_and_fog(
                     device,
                     CAPTURE_FORMAT,
                     render::DEPTH_FORMAT,
                     reactive.map(|_| wgpu::TextureFormat::R8Unorm),
+                    fog_volume
+                        .as_ref()
+                        .map(|v| v.fx_overlay(fog_slot.as_ref().expect("fog pass seated"))),
                 );
                 let uniforms = fx::passes::FieldUniforms::new(
                     view_proj,
@@ -3091,6 +3124,9 @@ fn composite_world_overlays(
             taa_jitter,
             reactive,
             args.live_emitters_enabled,
+            fog_volume
+                .as_ref()
+                .map(|v| v.billboard_overlay(fog_slot.as_ref().expect("fog pass seated"))),
         )?;
         stats.passes.push(FramePass::Billboards);
     }
@@ -3111,11 +3147,14 @@ fn composite_world_overlays(
                 "effect quads require world depth (raster depth texture or converted RT depth)",
             );
             let color_view = current.create_view(&Default::default());
-            let pass = fx::passes::EffectQuadPass::new_with_reactive(
+            let pass = fx::passes::EffectQuadPass::new_with_reactive_and_fog(
                 device,
                 CAPTURE_FORMAT,
                 render::DEPTH_FORMAT,
                 reactive.map(|_| wgpu::TextureFormat::R8Unorm),
+                fog_volume
+                    .as_ref()
+                    .map(|v| v.fx_overlay(fog_slot.as_ref().expect("fog pass seated"))),
             );
             let uniforms = fx::passes::FieldUniforms::new(
                 view_proj,
@@ -3130,25 +3169,11 @@ fn composite_world_overlays(
         }
     }
 
-    // -- Volumetric fog spike (slice 0b): composite over
-    // world+fields+billboards+effect-quads by final
-    // depth (deviation from plan §7.1, evidence in
-    // `crate::fog`). Fog Off = this block does not run
-    // and the frame is byte-identical.
-    if args.fog.mode != crate::fog::FogMode::Off {
-        let (_, depth_view) = depth
-            .expect("fog requires world depth (raster depth texture or converted RT depth)");
-        let sky = args
-            .sky
-            .as_ref()
-            .map(|scene| scene.uniforms())
-            .unwrap_or_else(lighting::SkyUniforms::neutral);
-        let (fogged, ms) = crate::fog::apply(
-            device, queue, args, camera, &sky, &current, depth_view, size,
-        );
-        current = fogged;
-        stats.fog_ms = ms;
-        stats.passes.push(FramePass::Fog);
+    // Fog volume textures return to the pass pool for
+    // the next frame (overlay draws already submitted;
+    // their bind groups hold the resources by handle).
+    if let Some(volume) = fog_volume {
+        volume.recycle(fog_slot.as_mut().expect("fog pass seated"));
     }
 
     // -- Look cursor (translucent highlight box + edge outline
@@ -3527,6 +3552,7 @@ fn draw_billboards(
     jitter: Option<[f32; 2]>,
     reactive: Option<&wgpu::TextureView>,
     held_glow_enabled: bool,
+    fog: Option<billboard::render::FogOverlay<'_>>,
 ) -> Result<usize, CaptureError> {
     // Instance generation (sorting, bob, shadows) reads the eye
     // through billboard's camera type; the projection the pass
@@ -3580,11 +3606,12 @@ fn draw_billboards(
         None => camera.view_projection(aspect),
     };
     let eye = camera.eye();
-    let mut pass = billboard::render::BillboardPass::new_with_reactive(
+    let mut pass = billboard::render::BillboardPass::new_with_reactive_and_fog(
         device,
         CAPTURE_FORMAT,
         render::DEPTH_FORMAT,
         reactive.map(|_| wgpu::TextureFormat::R8Unorm),
+        fog,
     );
     let mut count = 0usize;
 

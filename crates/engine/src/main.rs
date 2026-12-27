@@ -375,18 +375,18 @@ fn apply_scene_flags(
         scene.seat_companions(cap);
         cap.emitters = Some(scene);
     }
-    // Volumetric fog spike (slice 0b, plan 2026-12-26):
-    // --fog off|world|froxel, else CDDA_VOXEL_FOG, else
-    // Off (plan D3). --fog-sigma / --fog-beam are the AD
-    // sweep knobs. Spike switch only; slice 2 seats the
-    // Options row.
+    // Volumetric fog (slice 1, plan 2026-12-26; D1
+    // world grid): --fog off|world, else CDDA_VOXEL_FOG,
+    // else Off (plan D3). --fog-sigma / --fog-beam are
+    // the AD sweep knobs. CLI/env only; slice 2 seats
+    // the Options row.
     if let Ok(v) = std::env::var("CDDA_VOXEL_FOG") {
         cap.fog.mode = engine::fog::FogMode::parse(&v)
-            .ok_or_else(|| format!("bad CDDA_VOXEL_FOG '{v}' (off|world|froxel)"))?;
+            .ok_or_else(|| format!("bad CDDA_VOXEL_FOG '{v}' (off|world)"))?;
     }
     if let Some(v) = value_after(args, "--fog") {
         cap.fog.mode = engine::fog::FogMode::parse(&v)
-            .ok_or_else(|| format!("bad --fog '{v}' (off|world|froxel)"))?;
+            .ok_or_else(|| format!("bad --fog '{v}' (off|world)"))?;
     }
     if let Some(v) = value_after(args, "--fog-sigma") {
         cap.fog.sigma_scale = v

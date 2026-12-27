@@ -876,7 +876,7 @@ pub struct RtFrameOut {
     pub jitter: [f32; 2],
     pub fsr_mode: hwrt::FsrMode,
     pub reset: bool,
-    /// Fog spike gate (slice 0b): true only when the
+    /// Fog gate: true only when the
     /// hardware RT pipeline produced this frame; false
     /// for the software tracer (including HW fallback).
     pub hw_ran: bool,

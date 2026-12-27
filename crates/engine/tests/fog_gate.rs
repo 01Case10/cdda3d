@@ -1,25 +1,25 @@
-//! Volumetric fog spike gate (plan 2026-12-26 §8, slice
-//! 0b). A/B region luminance, not pixel goldens:
-//! - beam brightens the pool (world grid + froxel,
-//!   raster + SW RT);
+//! Volumetric fog gate (plan 2026-12-26 §8, slice 1;
+//! D1 world grid). A/B region luminance, not pixel
+//! goldens:
+//! - beam brightens the pool (raster + SW RT);
 //! - DARK never brightens;
 //! - memorized / black (BLANK) regions byte-identical to
 //!   fog-off; enclosed interior identical;
 //! - sealed-room lamp adds nothing outdoors (CPU
 //!   shadowcast occlusion);
-//! - zoom invariance at fixed pitch/yaw (world grid;
-//!   froxel measured and printed as D1 evidence);
+//! - zoom invariance at fixed pitch/yaw;
+//! - blended billboard fogged by its own depth, not the
+//!   background depth (slice-1 in-shader march);
 //! - fog-off byte-identical across two renders and no
 //!   Fog pass recorded.
 //!
 //! GPU note: unlike the house vacuous-pass pattern, this
-//! gate PANICS without an adapter — the spike task
-//! requires genuinely-run GPU gates (llvmpipe via
-//! VK_ICD_FILENAMES on this VM).
+//! gate PANICS without an adapter — genuinely-run GPU
+//! gates only (llvmpipe via VK_ICD_FILENAMES on this VM).
 
 use engine::capture::{CaptureArgs, RendererKind};
 use engine::fog::{FogMode, FogSettings};
-use engine::frame::{readback_rgba, render_frame, EmitterScene, FramePass, LightingScene, SkyScene};
+use engine::frame::{readback_rgba, render_frame, EmitterScene, FramePass, SkyScene};
 
 fn gpu() -> (wgpu::Device, wgpu::Queue, String) {
     let mut instance_desc = wgpu::InstanceDescriptor::new_without_display_handle();
@@ -196,7 +196,7 @@ fn fog_beam_brightens_and_dark_never_brightens() {
         assert_eq!(off.as_raw(), off2.as_raw(), "fog-off renders differ ({renderer:?})");
         let pool_off = pool_lum(&off_args, &off);
         let dark_off = disc_lum(&off_args, &off, (11, 18), 3);
-        for mode in [FogMode::WorldGrid, FogMode::Froxel] {
+        for mode in [FogMode::WorldGrid] {
             let args = headlight_args(mode, renderer);
             let (img, stats) = render(&device, &queue, &args);
             assert!(stats.passes.contains(&FramePass::Fog), "{mode:?} pass not recorded");
@@ -235,7 +235,7 @@ fn fog_memorized_and_black_identical() {
     }
     base.camera_target = (16.0, 18.0);
     let (off, _) = render(&device, &queue, &base);
-    for mode in [FogMode::WorldGrid, FogMode::Froxel] {
+    for mode in [FogMode::WorldGrid] {
         let mut args = base.clone();
         args.fog.mode = mode;
         let (img, _) = render(&device, &queue, &args);
@@ -273,7 +273,7 @@ fn fog_enclosed_surface_identical() {
     }
     base.camera_target = (16.0, 18.0);
     let (off, _) = render(&device, &queue, &base);
-    for mode in [FogMode::WorldGrid, FogMode::Froxel] {
+    for mode in [FogMode::WorldGrid] {
         let mut args = base.clone();
         args.fog.mode = mode;
         let (img, _) = render(&device, &queue, &args);
@@ -368,11 +368,10 @@ fn fog_sealed_room_lamp_adds_nothing_outdoors() {
 #[test]
 fn fog_zoom_invariance() {
     let (device, queue, _name) = gpu();
-    // Same scene/pitch/yaw, distance 14 vs 56: world-grid
-    // pool luminance should barely move (the volume is
-    // world-anchored); froxel drift is printed as D1
-    // evidence (camera-anchored slices).
-    for mode in [FogMode::WorldGrid, FogMode::Froxel] {
+    // Same scene/pitch/yaw, distance 14 vs 56: pool
+    // luminance should barely move (the volume is
+    // world-anchored, plan §4.5).
+    for mode in [FogMode::WorldGrid] {
         let mut lums = Vec::new();
         for distance in [14.0f32, 56.0] {
             let mut args = headlight_args(mode, RendererKind::Raster);
@@ -383,10 +382,108 @@ fn fog_zoom_invariance() {
         }
         let drift = (lums[0] - lums[1]).abs();
         eprintln!("{mode:?} zoom pool lum {:.4} (d14) vs {:.4} (d56), drift {drift:.4}", lums[0], lums[1]);
-        if mode == FogMode::WorldGrid {
-            assert!(drift < 0.03, "world-grid zoom drift too large: {drift:.4}");
+        assert!(drift < 0.03, "world-grid zoom drift too large: {drift:.4}");
+    }
+}
+
+fn disc_lum_h(
+    args: &CaptureArgs,
+    img: &image::RgbaImage,
+    tile: (f32, f32),
+    height_blocks: f32,
+    radius: i32,
+) -> f64 {
+    let (cx, cy) = project(args, tile, height_blocks);
+    let mut sum = 0.0;
+    let mut n = 0usize;
+    for dy in -radius..=radius {
+        for dx in -radius..=radius {
+            if dx * dx + dy * dy > radius * radius {
+                continue;
+            }
+            let (x, y) = (cx + dx, cy + dy);
+            if x < 0 || y < 0 || x >= img.width() as i32 || y >= img.height() as i32 {
+                continue;
+            }
+            sum += lum(img.get_pixel(x as u32, y as u32).0);
+            n += 1;
         }
     }
+    assert!(n >= 8, "disc too small");
+    sum / n as f64
+}
+
+#[test]
+fn fog_billboard_fogged_by_own_depth_not_background() {
+    // Slice-1 regression gate for the spike's named
+    // deviation: composite-after-overlays fogged blended
+    // billboards by the depth BEHIND them (measured on
+    // spike code: contrast ratio 0.000, creature washed
+    // exactly into the background). Geometry is chosen
+    // from the optical depths: creature 5 tiles from a
+    // pitch-25 camera at sigma_scale 2 (sigma ~= 0.60)
+    // has tau ~= 1.65, T ~= 0.19 to its torso; the ground
+    // behind it in the same disc is ~3 tiles farther
+    // along the ray, tau ~= 2.6, T ~= 0.07. Fogged by its
+    // own depth the creature keeps ~0.19 of its fog-off
+    // contrast in the idealised math (measured 0.122 —
+    // disc dilution and the lid cap eat some); fogged by
+    // the background depth it would keep ~0.07 idealised,
+    // ~0.045 at the same dilution. Threshold 0.08 sits
+    // between the two with margin on both sides.
+    // sigma_scale 2 pins the optical depth regardless of
+    // AD recalibration.
+    let (device, queue, _name) = gpu();
+    let creature_scene = |with_creature: bool| {
+        let mut scene = engine::frame::BillboardScene::fixture_crowd();
+        scene.entities = if with_creature {
+            vec![billboard::instance::FakeEntity::creature(
+                1,
+                "mon_zombie",
+                [14, 20, 0],
+            )]
+        } else {
+            Vec::new()
+        };
+        scene.items = None;
+        scene.decorations = Vec::new();
+        scene
+    };
+    let mk = |mode: FogMode, with_creature: bool| {
+        let mut args = headlight_args(mode, RendererKind::Raster);
+        args.camera_target = (14.0, 20.0);
+        args.distance = 5.0;
+        args.pitch_deg = 25.0;
+        args.size = (640, 480);
+        args.fog.sigma_scale = 2.0;
+        args.billboards = Some(creature_scene(with_creature));
+        args
+    };
+    let off_args = mk(FogMode::Off, true);
+    let (off, _) = render(&device, &queue, &off_args);
+    let (off_bg, _) = render(&device, &queue, &mk(FogMode::Off, false));
+    let fog_args = mk(FogMode::WorldGrid, true);
+    let (fog, _) = render(&device, &queue, &fog_args);
+    let (fog_bg, _) = render(&device, &queue, &mk(FogMode::WorldGrid, false));
+    // Creature torso disc vs the same disc without it.
+    let c_off = disc_lum_h(&off_args, &off, (14.5, 20.5), 1.2, 8);
+    let b_off = disc_lum_h(&off_args, &off_bg, (14.5, 20.5), 1.2, 8);
+    let c_fog = disc_lum_h(&fog_args, &fog, (14.5, 20.5), 1.2, 8);
+    let b_fog = disc_lum_h(&fog_args, &fog_bg, (14.5, 20.5), 1.2, 8);
+    let contrast_off = (c_off - b_off).abs();
+    let contrast_fog = (c_fog - b_fog).abs();
+    eprintln!(
+        "billboard own-depth: creature {c_off:.4}->{c_fog:.4}, bg {b_off:.4}->{b_fog:.4}, contrast {contrast_off:.4}->{contrast_fog:.4} (ratio {:.3})",
+        contrast_fog / contrast_off.max(1e-9)
+    );
+    assert!(
+        contrast_off > 0.01,
+        "scene invalid: creature has no fog-off contrast ({contrast_off:.4})"
+    );
+    assert!(
+        contrast_fog > 0.08 * contrast_off,
+        "billboard washed into background (fogged by background depth): contrast {contrast_off:.4} -> {contrast_fog:.4}"
+    );
 }
 
 #[test]

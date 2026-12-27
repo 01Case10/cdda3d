@@ -212,11 +212,63 @@ pub fn reactive_target(format: wgpu::TextureFormat) -> wgpu::ColorTargetState {
     }
 }
 
+/// Volumetric-fog overlay injection (fog plan slice 1,
+/// §7.6): the engine owns the fog volume and hands the
+/// overlay passes a WGSL snippet defining group(1)
+/// bindings plus `fog_apply_alpha(c, world)` — march the
+/// volume to the fragment's own world position and return
+/// the fogged fragment. This crate stays fog-agnostic:
+/// it only derives the shader variant (anchored edits,
+/// panics on a missing anchor like [`soft_field_shader`])
+/// and binds group 1. `None` = the pre-fog shader and
+/// pipeline layout, byte-identical.
+pub struct FogOverlay<'a> {
+    pub wgsl: &'a str,
+    pub layout: &'a wgpu::BindGroupLayout,
+    pub bind_group: &'a wgpu::BindGroup,
+}
+
+/// Derive the fog variant of an overlay shader: rename
+/// `fs_main` to a helper, append the engine's fog snippet,
+/// and wrap so the fragment colour is fogged by its own
+/// world position (`input.world` — `world_anchors` adds
+/// that varying where the base shader lacks it). Compose
+/// BEFORE [`reactive_shader`] so the reactive alpha is
+/// the fogged fragment's alpha.
+pub fn fog_shader(
+    shader: &str,
+    snippet: &str,
+    apply_fn: &str,
+    world_anchors: &[(&str, &str)],
+) -> String {
+    let mut s = shader.to_string();
+    for (from, to) in world_anchors {
+        assert!(s.contains(from), "fog shader anchor missing: {from}");
+        s = s.replacen(from, to, 1);
+    }
+    let anchor = "@fragment fn fs_main(";
+    assert!(s.contains(anchor), "fog shader anchor missing");
+    s = s.replacen(anchor, "fn fs_unfogged(", 1);
+    let ret = "-> @location(0) vec4<f32>";
+    assert!(s.contains(ret), "fog shader return anchor missing");
+    s = s.replacen(ret, "-> vec4<f32>", 1);
+    s.push_str(snippet);
+    s.push_str(&format!(
+        r#"
+@fragment fn fs_main(input: VsOut) -> @location(0) vec4<f32> {{
+    return {apply_fn}(fs_unfogged(input), input.world, input.clip.xy);
+}}
+"#
+    ));
+    s
+}
+
 /// The instanced field-volume pass (soft-particle variant),
 /// drawn into an existing color+depth pair with Load ops.
 pub struct FieldPass {
     pipeline: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
+    fog_bind_group: Option<wgpu::BindGroup>,
 }
 
 /// A prepared field draw: instance bind group + instance count.
@@ -241,6 +293,20 @@ impl FieldPass {
         color_format: wgpu::TextureFormat,
         depth_format: wgpu::TextureFormat,
         reactive_format: Option<wgpu::TextureFormat>,
+    ) -> Self {
+        Self::new_with_reactive_and_fog(device, color_format, depth_format, reactive_format, None)
+    }
+
+    /// [`new_with_reactive`](Self::new_with_reactive) plus
+    /// volumetric fog (slice 1): fragments march the fog
+    /// volume to their own world position (`VsOut.world`
+    /// already exists in the field shader).
+    pub fn new_with_reactive_and_fog(
+        device: &wgpu::Device,
+        color_format: wgpu::TextureFormat,
+        depth_format: wgpu::TextureFormat,
+        reactive_format: Option<wgpu::TextureFormat>,
+        fog: Option<FogOverlay<'_>>,
     ) -> Self {
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("fx-field-soft-layout"),
@@ -277,9 +343,14 @@ impl FieldPass {
                 },
             ],
         });
+        let base = soft_field_shader();
+        let base = match &fog {
+            Some(f) => fog_shader(&base, f.wgsl, "fog_apply_alpha", &[]),
+            None => base,
+        };
         let shader_src = match reactive_format {
-            Some(_) => reactive_shader(&soft_field_shader()),
-            None => soft_field_shader(),
+            Some(_) => reactive_shader(&base),
+            None => base,
         };
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("fx-field-soft-shader"),
@@ -293,11 +364,15 @@ impl FieldPass {
         if let Some(format) = reactive_format {
             targets.push(Some(reactive_target(format)));
         }
+        let mut layouts: Vec<Option<&wgpu::BindGroupLayout>> = vec![Some(&layout)];
+        if let Some(f) = &fog {
+            layouts.push(Some(f.layout));
+        }
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("fx-field-soft-pipeline"),
             layout: Some(&device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("fx-field-soft-pl"),
-                bind_group_layouts: &[Some(&layout)],
+                bind_group_layouts: &layouts,
                 immediate_size: 0,
             })),
             vertex: wgpu::VertexState {
@@ -328,7 +403,11 @@ impl FieldPass {
             multiview_mask: None,
             cache: None,
         });
-        Self { pipeline, layout }
+        Self {
+            pipeline,
+            layout,
+            fog_bind_group: fog.map(|f| f.bind_group.clone()),
+        }
     }
 
     /// Upload instances + uniforms and bind the scene-depth copy.
@@ -471,6 +550,9 @@ impl FieldPass {
             });
             rpass.set_pipeline(&self.pipeline);
             rpass.set_bind_group(0, &prepared.bind_group, &[]);
+            if let Some(bg) = &self.fog_bind_group {
+                rpass.set_bind_group(1, bg, &[]);
+            }
             rpass.draw(0..36, 0..prepared.count);
         }
         queue.submit([encoder.finish()]);
@@ -492,6 +574,7 @@ pub struct PreparedQuads {
 pub struct EffectQuadPass {
     pipeline: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
+    fog_bind_group: Option<wgpu::BindGroup>,
 }
 
 impl EffectQuadPass {
@@ -510,6 +593,20 @@ impl EffectQuadPass {
         color_format: wgpu::TextureFormat,
         depth_format: wgpu::TextureFormat,
         reactive_format: Option<wgpu::TextureFormat>,
+    ) -> Self {
+        Self::new_with_reactive_and_fog(device, color_format, depth_format, reactive_format, None)
+    }
+
+    /// [`new_with_reactive`](Self::new_with_reactive) plus
+    /// volumetric fog (slice 1): the quad shader gains a
+    /// world varying (anchored edits) and fragments march
+    /// the fog volume to their own world position.
+    pub fn new_with_reactive_and_fog(
+        device: &wgpu::Device,
+        color_format: wgpu::TextureFormat,
+        depth_format: wgpu::TextureFormat,
+        reactive_format: Option<wgpu::TextureFormat>,
+        fog: Option<FogOverlay<'_>>,
     ) -> Self {
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("fx-effect-quad-layout"),
@@ -536,9 +633,27 @@ impl EffectQuadPass {
                 },
             ],
         });
-        let shader_src = match reactive_format {
-            Some(_) => reactive_shader(crate::render::EFFECT_QUAD_SHADER),
+        let base = match &fog {
+            Some(f) => fog_shader(
+                crate::render::EFFECT_QUAD_SHADER,
+                f.wgsl,
+                "fog_apply_alpha",
+                &[
+                    (
+                        "    @location(4) shape: f32,\n};",
+                        "    @location(4) shape: f32,\n    @location(5) world: vec3<f32>,\n};",
+                    ),
+                    (
+                        "    out.shape = q.shape;",
+                        "    out.shape = q.shape;\n    out.world = world;",
+                    ),
+                ],
+            ),
             None => crate::render::EFFECT_QUAD_SHADER.to_string(),
+        };
+        let shader_src = match reactive_format {
+            Some(_) => reactive_shader(&base),
+            None => base,
         };
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("fx-effect-quad-shader"),
@@ -556,7 +671,13 @@ impl EffectQuadPass {
             label: Some("fx-effect-quad-pipeline"),
             layout: Some(&device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("fx-effect-quad-pl"),
-                bind_group_layouts: &[Some(&layout)],
+                bind_group_layouts: &{
+                    let mut layouts: Vec<Option<&wgpu::BindGroupLayout>> = vec![Some(&layout)];
+                    if let Some(f) = &fog {
+                        layouts.push(Some(f.layout));
+                    }
+                    layouts
+                },
                 immediate_size: 0,
             })),
             vertex: wgpu::VertexState {
@@ -587,7 +708,11 @@ impl EffectQuadPass {
             multiview_mask: None,
             cache: None,
         });
-        Self { pipeline, layout }
+        Self {
+            pipeline,
+            layout,
+            fog_bind_group: fog.map(|f| f.bind_group.clone()),
+        }
     }
 
     /// Upload quads + uniforms. The uniforms are the field
@@ -718,6 +843,9 @@ impl EffectQuadPass {
             });
             rpass.set_pipeline(&self.pipeline);
             rpass.set_bind_group(0, &prepared.bind_group, &[]);
+            if let Some(bg) = &self.fog_bind_group {
+                rpass.set_bind_group(1, bg, &[]);
+            }
             rpass.draw(0..6, 0..prepared.count);
         }
         queue.submit([encoder.finish()]);
@@ -926,6 +1054,38 @@ mod tests {
             // Exactly one fragment entry point remains.
             assert_eq!(reactive.matches("@fragment").count(), 1);
         }
+    }
+
+    #[test]
+    fn fog_shader_derivation_anchors_hold() {
+        // Slice 1: field shader already carries VsOut.world;
+        // effect-quad shader gains it via anchored edits.
+        // Fog composes before reactive (one entry point).
+        let snippet = "fn fog_apply_alpha(c: vec4<f32>, w: vec3<f32>, px: vec2<f32>) -> vec4<f32> { return c; }";
+        let field = fog_shader(&soft_field_shader(), snippet, "fog_apply_alpha", &[]);
+        assert!(field.contains("fn fs_unfogged("));
+        assert!(field.contains("fog_apply_alpha(fs_unfogged(input), input.world, input.clip.xy)"));
+        assert_eq!(field.matches("@fragment").count(), 1);
+        let quad = fog_shader(
+            crate::render::EFFECT_QUAD_SHADER,
+            snippet,
+            "fog_apply_alpha",
+            &[
+                (
+                    "    @location(4) shape: f32,\n};",
+                    "    @location(4) shape: f32,\n    @location(5) world: vec3<f32>,\n};",
+                ),
+                (
+                    "    out.shape = q.shape;",
+                    "    out.shape = q.shape;\n    out.world = world;",
+                ),
+            ],
+        );
+        assert!(quad.contains("@location(5) world: vec3<f32>"));
+        assert!(quad.contains("out.world = world;"));
+        let both = reactive_shader(&quad);
+        assert_eq!(both.matches("@fragment").count(), 1);
+        assert!(both.contains("@location(1) reactive: f32"));
     }
 
     #[test]
