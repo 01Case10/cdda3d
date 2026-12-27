@@ -53,7 +53,7 @@ pub use generated::cdda::ipc::{
     EnvironmentUpdateT, EnvelopeT, Facing, FieldOnTileT, HelloAckT, HelloT, InputKind, InputT,
     HudLogEntryT, HudLogSegmentT, HudViewT, ItemStackOnTileT, ItemStackT, LightEmitterT,
     LightUpdateT,
-    LitLevel, MenuDetailT, MenuEquipSlotT, MenuGridCellT, MenuGridT, MenuGroupT, MenuLineT,
+    LitLevel, LiveEmittersMode, MenuDetailT, MenuEquipSlotT, MenuGridCellT, MenuGridT, MenuGroupT, MenuLineT,
     MenuRowKind, MenuRowT, MenuViewT,
     MsgCategory, MsgSegKind,
     MessageT, PickResultT, PingT, PongT, ResizeT, ResyncRequestT, ShutdownT, SnapshotT,

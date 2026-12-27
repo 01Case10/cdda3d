@@ -648,6 +648,7 @@ pub fn validate_request(
     resolution: (u32, u32),
     ao: Option<AoMode>,
     aa: Option<AaMode>,
+    live_emitters: Option<bool>,
     modes: &[ModeSpec],
 ) -> VideoSettings {
     let sane = resolution.0 > 0
@@ -678,7 +679,11 @@ pub fn validate_request(
         aa: aa.unwrap_or(current.aa),
         // Wall cutaway has no wire pick yet: keep current.
         wall_cutaway: current.wall_cutaway,
-        live_emitters: current.live_emitters,
+        // Live-emitters pick (Options-row lane): same
+        // contract as AO/AA — `None` keeps the current
+        // setting, any explicit pick is always
+        // applicable (no keep/revert).
+        live_emitters: live_emitters.unwrap_or(current.live_emitters),
     }
 }
 
@@ -819,6 +824,29 @@ pub fn aa_from_wire(aa: proto::AaMode) -> Option<AaMode> {
     }
 }
 
+/// The wire form of the live-emitters setting
+/// (Options-row lane, 2026-12-26).
+pub fn live_emitters_to_wire(on: bool) -> proto::LiveEmittersMode {
+    if on {
+        proto::LiveEmittersMode::On
+    } else {
+        proto::LiveEmittersMode::Off
+    }
+}
+
+/// A wire live-emitters pick: `Some` for an explicit
+/// On/Off, `None` for Unspecified (a sender predating
+/// the field) or an unknown future value — the engine
+/// then keeps its current setting. Never a panic
+/// (open enum).
+pub fn live_emitters_from_wire(mode: proto::LiveEmittersMode) -> Option<bool> {
+    match mode {
+        proto::LiveEmittersMode::On => Some(true),
+        proto::LiveEmittersMode::Off => Some(false),
+        _ => None,
+    }
+}
+
 /// AO environment override (AO-modes lane, assistant
 /// defaults): `CDDA_VOXEL_AO=base|gtao|rt` sits ABOVE
 /// the persisted setting for rendering (the row still
@@ -873,9 +901,31 @@ pub fn wall_cutaway_env_override() -> Option<bool> {
 /// enables, `0|off|false` disables, above the persisted setting
 /// (the wall-cutaway env shape). Invalid = ignored.
 pub fn live_emitters_env_override() -> Option<bool> {
-    wall_cutaway_env_override_from(
+    live_emitters_env_override_from(
         std::env::var("CDDA_VOXEL_LIVE_EMITTERS").ok().as_deref(),
     )
+}
+
+/// [`live_emitters_env_override`] over an explicit
+/// value (pure, testable — the AO env shape).
+pub fn live_emitters_env_override_from(v: Option<&str>) -> Option<bool> {
+    wall_cutaway_env_override_from(v)
+}
+
+/// The live-emitters value actually seated for
+/// rendering: the env override wins over the
+/// persisted/row setting (the row still shows and
+/// persists the setting; the env is an A/B switch,
+/// like `CDDA_VOXEL_AO`). Pure over the override so
+/// the precedence is unit-testable.
+pub fn live_emitters_effective_from(setting: bool, env: Option<bool>) -> bool {
+    env.unwrap_or(setting)
+}
+
+/// [`live_emitters_effective_from`] over the real
+/// environment.
+pub fn live_emitters_effective(setting: bool) -> bool {
+    live_emitters_effective_from(setting, live_emitters_env_override())
 }
 
 /// Build the authoritative `VideoState` echo (slice 2) from
@@ -920,6 +970,7 @@ pub fn video_state(
     state.confirm_remaining_ms = confirm_remaining_ms.unwrap_or(0);
     state.ao = settings.ao.into();
     state.aa = settings.aa.into();
+    state.live_emitters = live_emitters_to_wire(settings.live_emitters);
     state
 }
 
@@ -1281,15 +1332,15 @@ mod tests {
         // A size the monitor cannot do exclusively clamps
         // to the nearest real mode (the echo then corrects
         // the row — slice 2's visible correction).
-        let got = validate_request(current, WindowMode::Fullscreen, (1680, 1050), None, None, &modes);
+        let got = validate_request(current, WindowMode::Fullscreen, (1680, 1050), None, None, None, &modes);
         assert_eq!(got.mode, WindowMode::Fullscreen);
         assert_eq!(got.resolution, (1920, 1080));
         // An exact size passes through.
-        let got = validate_request(current, WindowMode::Fullscreen, (2560, 1440), None, None, &modes);
+        let got = validate_request(current, WindowMode::Fullscreen, (2560, 1440), None, None, None, &modes);
         assert_eq!(got.resolution, (2560, 1440));
         // No modes known: the pick stands (apply falls
         // back to borderless/windowed and corrects mode).
-        let got = validate_request(current, WindowMode::Fullscreen, (1680, 1050), None, None, &[]);
+        let got = validate_request(current, WindowMode::Fullscreen, (1680, 1050), None, None, None, &[]);
         assert_eq!(got.resolution, (1680, 1050));
     }
 
@@ -1301,7 +1352,7 @@ mod tests {
             windowed_size: Some((1600, 900)),
             ..VideoSettings::default()
         };
-        let got = validate_request(current, WindowMode::Borderless, (800, 600), None, None, &[]);
+        let got = validate_request(current, WindowMode::Borderless, (800, 600), None, None, None, &[]);
         assert_eq!(got.mode, WindowMode::Borderless);
         assert_eq!(got.resolution, (1920, 1080));
         assert_eq!(got.windowed_size, Some((1600, 900)));
@@ -1311,11 +1362,11 @@ mod tests {
     fn validate_request_rejects_insane_sizes() {
         let current = VideoSettings::default();
         for bad in [(0, 720), (1280, 0), (99999, 720), (1280, 99999)] {
-            let got = validate_request(current, WindowMode::Windowed, bad, None, None, &[]);
+            let got = validate_request(current, WindowMode::Windowed, bad, None, None, None, &[]);
             assert_eq!(got.resolution, (1280, 720), "input: {bad:?}");
         }
         // A sane windowed pick passes through as-is.
-        let got = validate_request(current, WindowMode::Windowed, (1680, 1050), None, None, &[]);
+        let got = validate_request(current, WindowMode::Windowed, (1680, 1050), None, None, None, &[]);
         assert_eq!(got.resolution, (1680, 1050));
     }
 
@@ -1490,7 +1541,7 @@ mod tests {
             ..VideoSettings::default()
         };
         // Unspecified (old sender): AO kept.
-        let got = validate_request(current, WindowMode::Windowed, (1280, 720), None, None, &[]);
+        let got = validate_request(current, WindowMode::Windowed, (1280, 720), None, None, None, &[]);
         assert_eq!(got.ao, AoMode::Gtao);
         // Explicit pick applies.
         let got = validate_request(
@@ -1498,6 +1549,7 @@ mod tests {
             WindowMode::Windowed,
             (1280, 720),
             Some(AoMode::Base),
+            None,
             None,
             &[],
         );
@@ -1590,6 +1642,7 @@ mod tests {
             (1280, 720),
             None,
             None,
+            None,
             &[],
         );
         assert_eq!(got.aa, AaMode::Taa);
@@ -1600,6 +1653,7 @@ mod tests {
             (1280, 720),
             None,
             Some(AaMode::Off),
+            None,
             &[],
         );
         assert_eq!(got.aa, AaMode::Off);
@@ -1619,6 +1673,87 @@ mod tests {
             ..current
         };
         assert!(!needs_confirm(&current, &applied));
+    }
+
+    #[test]
+    fn live_emitters_validate_echo_wire_and_env_precedence() {
+        // Default ON (Joey's explicit exception); a
+        // settings file predating the row, an invalid
+        // value, and a wrong-typed value all read On.
+        assert!(VideoSettings::default().live_emitters);
+        assert!(
+            VideoSettings::from_json(r#"{"window_mode":"borderless"}"#).live_emitters
+        );
+        assert!(!VideoSettings::from_json(r#"{"live_emitters":false}"#).live_emitters);
+        assert!(VideoSettings::from_json(r#"{"live_emitters":"off"}"#).live_emitters);
+        let current = VideoSettings {
+            live_emitters: false,
+            ..VideoSettings::default()
+        };
+        // Unspecified (old sender): setting kept — an
+        // old sim's mode/resolution pick cannot reset
+        // the toggle either way.
+        let got = validate_request(
+            current,
+            WindowMode::Windowed,
+            (1280, 720),
+            None,
+            None,
+            None,
+            &[],
+        );
+        assert!(!got.live_emitters);
+        // Explicit pick applies.
+        let got = validate_request(
+            current,
+            WindowMode::Windowed,
+            (1280, 720),
+            None,
+            None,
+            Some(true),
+            &[],
+        );
+        assert!(got.live_emitters);
+        // Echo carries the confirmed setting.
+        assert_eq!(
+            video_state(&got, &[], None, None).live_emitters,
+            proto::LiveEmittersMode::On
+        );
+        assert_eq!(
+            video_state(&current, &[], None, None).live_emitters,
+            proto::LiveEmittersMode::Off
+        );
+        // Wire conversion: explicit values round-trip,
+        // Unspecified is None (keep current).
+        for on in [true, false] {
+            assert_eq!(live_emitters_from_wire(live_emitters_to_wire(on)), Some(on));
+        }
+        assert_eq!(
+            live_emitters_from_wire(proto::LiveEmittersMode::Unspecified),
+            None
+        );
+        // An emitters-only change never needs the
+        // keep/revert confirm (fullscreen-only, D7).
+        assert!(!needs_confirm(&current, &got));
+        // Env precedence for seating: env wins over the
+        // row/setting both ways; invalid/absent env
+        // falls through to the setting.
+        assert!(!live_emitters_effective_from(
+            true,
+            live_emitters_env_override_from(Some("0"))
+        ));
+        assert!(live_emitters_effective_from(
+            false,
+            live_emitters_env_override_from(Some("on"))
+        ));
+        assert!(live_emitters_effective_from(
+            true,
+            live_emitters_env_override_from(Some("banana"))
+        ));
+        assert!(!live_emitters_effective_from(
+            false,
+            live_emitters_env_override_from(None)
+        ));
     }
 
     #[test]
