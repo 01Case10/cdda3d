@@ -84,6 +84,7 @@ fn make_model(
     PropModelData {
         size,
         palette,
+        emissive_palette: Vec::new(),
         voxels,
     }
 }
