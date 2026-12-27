@@ -131,6 +131,10 @@ async fn create_device_async(
             Ok((device, queue)) => {
                 match hwrt::HwContext::new(device.clone(), queue.clone(), Some(&info)) {
                     Ok(hw_context) => {
+                        // Step 4: device loss logs + exits
+                        // (plan choice; no rebuild). Installed
+                        // once here, on the shared device.
+                        hwrt::install_device_lost_exit_handler(&device);
                         return Some(GpuDevice {
                             adapter,
                             device,
@@ -175,6 +179,7 @@ async fn create_device_async(
         })
         .await
         .ok()?;
+    hwrt::install_device_lost_exit_handler(&device);
     Some(GpuDevice {
         adapter,
         device,

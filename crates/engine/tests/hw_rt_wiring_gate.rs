@@ -252,3 +252,55 @@ fn blitz_menu_and_hw_trace_share_one_device_inner() {
         "validation error on shared device: {error:?}"
     );
 }
+
+/// Step 4 gate: three consecutive injected HW render
+/// errors disable HW RT for the session; software frames
+/// continue throughout. Two errors + a success resets the
+/// count (the breaker is consecutive, not cumulative).
+#[test]
+fn three_consecutive_hw_errors_disable_hw_and_sw_continues() {
+    let _guard = GPU_LOCK.lock().unwrap();
+    let Some((device, queue, hw_context)) = gpu() else {
+        eprintln!("no wgpu adapter; skipping circuit-breaker gate");
+        return;
+    };
+    let Some(context) = hw_context else {
+        assert!(
+            !hwrt::require_hw_rt(),
+            "CDDA_VOXEL_REQUIRE_HW_RT=1 but no HW RT context"
+        );
+        eprintln!("no HW RT context; skipping circuit-breaker gate");
+        return;
+    };
+    let mut args = args();
+    args.hw_context = Some(context.clone());
+    let mut cache = None;
+    let mut frame = |cache: &mut Option<engine::rt::RtSceneCache>| {
+        render_rt_frame_cached_live(&device, &queue, &args, None, None, cache)
+            .expect("frame renders (HW or SW)")
+    };
+    // Baseline HW frame.
+    assert!(frame(&mut cache).hw_traced, "baseline frame is HW-traced");
+    // Two errors: SW frames, breaker not yet tripped.
+    context.inject_render_error();
+    context.inject_render_error();
+    assert!(!frame(&mut cache).hw_traced, "injected error 1 -> SW");
+    assert!(!frame(&mut cache).hw_traced, "injected error 2 -> SW");
+    assert!(!context.hw_disabled(), "2 errors must not disable HW");
+    // Success resets the consecutive count.
+    assert!(frame(&mut cache).hw_traced, "HW recovers after 2 errors");
+    // Three consecutive errors trip the breaker.
+    for i in 1..=3 {
+        context.inject_render_error();
+        assert!(!frame(&mut cache).hw_traced, "injected error {i} -> SW");
+    }
+    assert!(context.hw_disabled(), "3 consecutive errors disable HW");
+    // HW stays off; software frames keep coming.
+    let sw = frame(&mut cache);
+    assert!(!sw.hw_traced, "HW stays off after the breaker trips");
+    assert_eq!(sw.size, (64, 64));
+    assert!(
+        distinct_colors(&read_color(&device, &queue, &sw)) > 4,
+        "software frame after breaker is a sane image"
+    );
+}

@@ -920,6 +920,25 @@ enum HwState {
     Failed,
 }
 
+/// Lock the HW state, recovering from poison (plan Step 4):
+/// a panic while holding the lock must not panic every
+/// later frame. The recovered state resets to `Failed`, so
+/// the next frame renders in software and HW stays off for
+/// this scene instead of trusting a half-updated renderer.
+fn lock_hw_state(
+    hw: &std::sync::Mutex<HwState>,
+) -> std::sync::MutexGuard<'_, HwState> {
+    match hw.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => {
+            eprintln!("[hwrt] HW state lock poisoned; HW RT off for this scene, software tracer takes over");
+            let mut guard = poisoned.into_inner();
+            *guard = HwState::Failed;
+            guard
+        }
+    }
+}
+
 pub struct BuiltRtScene {
     renderer: RtRenderer,
     scene: treebuild::render::RtScene,
@@ -938,7 +957,7 @@ pub struct BuiltRtScene {
     level_blocks: f32,
     /// Persistent hardware renderer for this scene, built
     /// lazily on the first hw frame (BLAS + texture upload
-    /// once; frames are uniform write + trace + readback).
+    /// once; frames are uniform write + trace, GPU handover).
     /// A failed build is cached so the software fallback does
     /// not retry GPU setup every frame.
     hw: std::sync::Mutex<HwState>,
@@ -1095,7 +1114,7 @@ fn try_render_hw_rt(
         }
     }
     let frame = {
-        let mut hw = built.hw.lock().expect("hw state lock");
+        let mut hw = lock_hw_state(&built.hw);
         // A seated context from a different device than the
         // cached renderer's rebuilds the renderer; no seated
         // context reuses the cached one, and the first frame
@@ -1242,10 +1261,9 @@ fn render_built_rt(
                 log_hw_rt_fallback_once(&error);
                 // A software frame presents instead: the next
                 // HW frame must reset temporal history.
-                if let Ok(mut hw) = built.hw.lock() {
-                    if let HwState::Ready { renderer, .. } = &mut *hw {
-                        renderer.note_software_fallback();
-                    }
+                let mut hw = lock_hw_state(&built.hw);
+                if let HwState::Ready { renderer, .. } = &mut *hw {
+                    renderer.note_software_fallback();
                 }
             }
         }
@@ -3432,4 +3450,35 @@ mod rt_measure_tests {
 /// pipeline shader itself is validated in hwrt's gate.
 pub fn shader_sources() -> Vec<(&'static str, String)> {
     vec![("rt-blit", BLIT_WGSL.to_string())]
+}
+
+#[cfg(test)]
+mod hw_state_lock_tests {
+    use super::*;
+
+    /// Step 4 gate: a panic while holding the HW state lock
+    /// poisons it; the next lock recovers with the state
+    /// reset to `Failed` (software frames) instead of
+    /// panicking every later frame.
+    #[test]
+    fn poisoned_hw_lock_recovers_to_failed() {
+        let hw = std::sync::Arc::new(std::sync::Mutex::new(HwState::NotTried));
+        let holder = hw.clone();
+        let panicked = std::thread::spawn(move || {
+            let _guard = holder.lock().expect("first lock");
+            panic!("simulated panic holding the HW state lock");
+        })
+        .join();
+        assert!(panicked.is_err(), "holder thread must panic");
+        assert!(hw.lock().is_err(), "lock must be poisoned");
+        let guard = lock_hw_state(&hw);
+        assert!(
+            matches!(*guard, HwState::Failed),
+            "poisoned lock must reset HW state to Failed (software)"
+        );
+        drop(guard);
+        // And it stays usable: later frames lock normally.
+        let guard = lock_hw_state(&hw);
+        assert!(matches!(*guard, HwState::Failed));
+    }
 }

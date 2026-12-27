@@ -49,7 +49,10 @@ use treebuild::world::VoxelWorld;
 pub use caps::{caps_from_inputs, fsr_dll_path, CapsInputs, FsrSupport, HwCaps};
 pub use fsr::FsrMode;
 pub use geometry::{geometry_from_world, geometry_from_worlds, FaceRecord, HwChunk, HwGeometry};
-pub use pipeline::{own_device_context, probe_caps, union_limits, HwContext, HwRtRenderer, REQUIRED_FEATURES};
+pub use pipeline::{
+    install_device_lost_exit_handler, install_device_lost_handler, own_device_context, probe_caps,
+    union_limits, HwContext, HwRtRenderer, REQUIRED_FEATURES,
+};
 /// The wgpu version this crate's GPU handles belong to
 /// (the whole engine is on wgpu 31 since Step 1).
 pub use wgpu;

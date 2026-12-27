@@ -568,6 +568,15 @@ pub struct HwContext {
     pipeline: wgpu::RayTracingPipeline,
     tex_cache: std::sync::Mutex<Vec<(u64, std::sync::Arc<HwTextureSet>)>>,
     blas_cache: std::sync::Mutex<std::collections::HashMap<u64, std::sync::Arc<ChunkBlas>>>,
+    /// Step 4 circuit breaker: consecutive render errors on
+    /// this context. At 3, HW RT disables itself for the
+    /// context's lifetime (the session, on the shared
+    /// device) and the caller presents software frames.
+    consecutive_render_errors: std::sync::atomic::AtomicU32,
+    /// Test seam: queued injected render errors, consumed
+    /// one per `render` call through the same recording
+    /// path as a real validation failure.
+    injected_render_errors: std::sync::atomic::AtomicU32,
 }
 
 fn spec_hash(spec: Option<&TextureSpec>) -> u64 {
@@ -751,6 +760,51 @@ impl HwContext {
 
     pub fn queue(&self) -> &wgpu::Queue {
         &self.queue
+    }
+
+    /// True once 3 consecutive render errors have disabled
+    /// HW RT on this context for its lifetime (plan Step 4).
+    pub fn hw_disabled(&self) -> bool {
+        self.consecutive_render_errors
+            .load(std::sync::atomic::Ordering::Relaxed)
+            >= 3
+    }
+
+    /// Queue one injected render error for the next
+    /// `render` call (Step 4 gate seam). It flows through
+    /// the same recording path as a real render failure.
+    #[doc(hidden)]
+    pub fn inject_render_error(&self) {
+        self.injected_render_errors
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    fn record_render_success(&self) {
+        self.consecutive_render_errors
+            .store(0, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    fn record_render_error(&self) {
+        let count = self
+            .consecutive_render_errors
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            + 1;
+        if count == 3 {
+            eprintln!(
+                "[hwrt] 3 consecutive render errors on '{}';                  HW RT disabled for the session, software tracer takes over",
+                self.adapter_name
+            );
+        }
+    }
+
+    fn take_injected_error(&self) -> bool {
+        self.injected_render_errors
+            .fetch_update(
+                std::sync::atomic::Ordering::Relaxed,
+                std::sync::atomic::Ordering::Relaxed,
+                |n| n.checked_sub(1),
+            )
+            .is_ok()
     }
 
     async fn new_async(
@@ -948,6 +1002,8 @@ impl HwContext {
             pipeline,
             tex_cache: std::sync::Mutex::new(Vec::new()),
             blas_cache: std::sync::Mutex::new(std::collections::HashMap::new()),
+            consecutive_render_errors: std::sync::atomic::AtomicU32::new(0),
+            injected_render_errors: std::sync::atomic::AtomicU32::new(0),
         }))
     }
 }
@@ -1271,6 +1327,20 @@ impl HwRtRenderer {
         camera: &HwRtCamera,
         size: (u32, u32),
     ) -> Result<HwRtFrame, HwRtError> {
+        // Step 4 circuit breaker: after 3 consecutive render
+        // errors HW RT stays off for the session; the caller
+        // presents software frames instead.
+        if self.context.hw_disabled() {
+            return Err(HwRtError::Unsupported(
+                "HW RT disabled after 3 consecutive render errors".into(),
+            ));
+        }
+        if self.context.take_injected_error() {
+            self.context.record_render_error();
+            return Err(HwRtError::Validation(
+                "injected render error (test seam)".into(),
+            ));
+        }
         // Reset semantics: first frame, resize, background
         // flip, FSR mode change, or a software fallback frame
         // in between all invalidate temporal history (motion
@@ -1501,6 +1571,7 @@ impl HwRtRenderer {
             pass.trace_rays(size.0, size.1, 1);
         }
         queue.submit([encoder.finish()]);
+        self.context.record_render_success();
         self.prev_camera = Some(*camera);
         self.prev_fsr_mode = Some(config.fsr_mode);
         self.last_size = Some(size);
@@ -1536,6 +1607,38 @@ impl HwRtRenderer {
             },
         })
     }
+}
+
+/// Install the device-lost + uncaptured-error handlers on
+/// `device` (plan Step 4): a lost device logs clearly and
+/// exits the process — a full rebuild is a separate
+/// project, and on the shared device a GPU fault takes
+/// presentation and menus with it, so limping on would
+/// present garbage. Uncaptured errors log; the render
+/// circuit breaker handles repeated HW failures.
+/// Installed once per device by the engine's device helper
+/// (the device-lost slot is single; temporary contexts must
+/// not override it).
+pub fn install_device_lost_exit_handler(device: &wgpu::Device) {
+    install_device_lost_handler(device, |reason, message| {
+        eprintln!(
+            "[gpu] device lost ({reason:?}): {message} — exiting;              restart the game (device rebuild is not implemented)"
+        );
+        std::process::exit(1);
+    });
+}
+
+/// [`install_device_lost_exit_handler`] with a custom
+/// device-lost callback (the destroy gate records instead
+/// of exiting). Also installs the uncaptured-error logger.
+pub fn install_device_lost_handler(
+    device: &wgpu::Device,
+    on_lost: impl Fn(wgpu::DeviceLostReason, String) + Send + 'static,
+) {
+    device.set_device_lost_callback(on_lost);
+    device.on_uncaptured_error(std::sync::Arc::new(|error: wgpu::Error| {
+        eprintln!("[gpu] uncaptured error: {error}");
+    }));
 }
 
 /// One-shot render on `context`: build a renderer, trace

@@ -1348,3 +1348,44 @@ fn miss() {}
         "storage textures in ray_generation: rgba8unorm + rg32float + r32float OK on {adapter_name}"
     );
 }
+
+/// Step 4 gate: `device.destroy()` fires the device-lost
+/// callback installed by `install_device_lost_handler`
+/// (the production handler logs and exits; this records).
+#[test]
+fn device_destroy_fires_device_lost_callback() {
+    use hwrt::wgpu;
+    let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
+    desc.backends = wgpu::Backends::all();
+    let instance = wgpu::Instance::new(desc);
+    let adapters = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::all()));
+    let Some(adapter) = adapters.into_iter().next() else {
+        assert!(
+            !hwrt::require_hw_rt(),
+            "CDDA_VOXEL_REQUIRE_HW_RT=1 but no wgpu adapter"
+        );
+        eprintln!("device-lost gate: no adapter — NOT RUN");
+        return;
+    };
+    let (device, _queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        label: Some("device-lost-gate"),
+        required_features: wgpu::Features::empty(),
+        required_limits: wgpu::Limits::default(),
+        default_queue: wgpu::QueueDescriptor { label: None },
+        experimental_features: wgpu::ExperimentalFeatures::disabled(),
+        memory_hints: wgpu::MemoryHints::default(),
+        trace: wgpu::Trace::Off,
+    }))
+    .expect("plain device for destroy gate");
+    let (tx, rx) = std::sync::mpsc::channel();
+    hwrt::install_device_lost_handler(&device, move |reason, message| {
+        let _ = tx.send((reason, message));
+    });
+    device.destroy();
+    let _ = device.poll(wgpu::PollType::wait_indefinitely());
+    let (reason, message) = rx
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .expect("device-lost callback must fire after destroy()");
+    assert_eq!(reason, wgpu::DeviceLostReason::Destroyed);
+    eprintln!("device-lost callback fired: {reason:?} {message}");
+}

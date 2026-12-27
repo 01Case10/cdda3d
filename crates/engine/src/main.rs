@@ -806,7 +806,10 @@ struct GpuState {
     queue: wgpu::Queue,
     /// HW RT context on the shared device (Step 2), seated
     /// into `frame_args.hw_context` at device creation.
-    /// `None` on the plain fallback device.
+    /// `None` on the plain fallback device. Owned here for
+    /// the session (plan: `GpuState` owns it); the frame
+    /// path reads the seated clone.
+    #[allow(dead_code)]
     hw_context: Option<std::sync::Arc<hwrt::HwContext>>,
     config: wgpu::SurfaceConfiguration,
     blit: engine::frame::PresentBlit,
@@ -2219,10 +2222,25 @@ impl App {
         };
         let world = self.render_world_frame(&device, &queue);
         let Some(gpu) = &self.gpu else { return };
-        let frame = match gpu.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(f)
-            | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
-            _ => return,
+        // Step 4: an Outdated/Lost surface (resize race,
+        // minimize/restore) reconfigures with the current
+        // config and skips this frame instead of silently
+        // never presenting again; Suboptimal presents, then
+        // reconfigures for the next frame.
+        let (frame, suboptimal) = match gpu.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(f) => (f, false),
+            wgpu::CurrentSurfaceTexture::Suboptimal(f) => (f, true),
+            wgpu::CurrentSurfaceTexture::Outdated
+            | wgpu::CurrentSurfaceTexture::Lost => {
+                gpu.surface.configure(&gpu.device, &gpu.config);
+                return;
+            }
+            wgpu::CurrentSurfaceTexture::Timeout
+            | wgpu::CurrentSurfaceTexture::Occluded => return,
+            wgpu::CurrentSurfaceTexture::Validation => {
+                eprintln!("voxel-engine: surface validation error; skipping frame");
+                return;
+            }
         };
         let view = frame
             .texture
@@ -2235,6 +2253,9 @@ impl App {
             Err(e) => eprintln!("voxel-engine: frame failed: {e}"),
         }
         gpu.queue.present(frame);
+        if suboptimal {
+            gpu.surface.configure(&gpu.device, &gpu.config);
+        }
         self.overlay.fps = self.fps_counter.tick(Instant::now());
         let scene_label = if self.live_share.is_some() {
             "live session"
