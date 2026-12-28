@@ -290,6 +290,10 @@ pub struct CaptureArgs {
     /// Source textures (atlases, texture arrays, the
     /// Blitz menu texture) never take this format.
     pub scene_format: wgpu::TextureFormat,
+    /// Display headroom for the HDR output pass (phase 3),
+    /// seated live. 0.0 (default) = no output pass
+    /// (offscreen HDR keeps raw highlights). Live >= 1.
+    pub hdr_headroom: f32,
 }
 
 impl CaptureArgs {
@@ -347,6 +351,7 @@ impl Default for CaptureArgs {
             wall_cutaway: true,
             wall_eye_dir: [1, -1],
             scene_format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            hdr_headroom: 0.0,
         }
     }
 }

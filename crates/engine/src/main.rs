@@ -239,6 +239,28 @@ fn main() -> ExitCode {
         _ => None,
     };
     let light_hour = value_after(&args, "--light-hour").and_then(|s| s.parse().ok());
+    // HDR phase 3: --hdr auto|off (default off),
+    // --paper-white <nits>.
+    let hdr_mode = match value_after(&args, "--hdr") {
+        Some(h) => match engine::hdr::HdrMode::parse(&h) {
+            Some(mode) => mode,
+            None => {
+                eprintln!("voxel-engine: --hdr must be auto|off (got '{h}')");
+                return ExitCode::from(2);
+            }
+        },
+        None => engine::hdr::HdrMode::Off,
+    };
+    let paper_white_nits = match value_after(&args, "--paper-white") {
+        Some(v) => match v.parse::<f32>() {
+            Ok(n) if n > 0.0 => Some(n),
+            _ => {
+                eprintln!("voxel-engine: --paper-white must be nits > 0 (got '{v}')");
+                return ExitCode::from(2);
+            }
+        },
+        None => None,
+    };
     let code = windowed_main(WindowConfig {
         renderer_kind: kind,
         textures_dir: textures,
@@ -254,6 +276,9 @@ fn main() -> ExitCode {
             .filter(|&v| v >= 1)
             .unwrap_or(1),
         fine_props: args.iter().any(|a| a == "--fine-props"),
+        hdr_mode,
+        paper_white_nits,
+        hdr_test_pattern: args.iter().any(|a| a == "--hdr-test-pattern"),
         video_launch: VideoLaunch::resolve(video_overrides),
         live: live_link,
     });
@@ -806,6 +831,9 @@ struct WindowConfig {
     transient_fixture_ms: Option<u64>,
     render_scale: u32,
     fine_props: bool,
+    hdr_mode: engine::hdr::HdrMode,
+    paper_white_nits: Option<f32>,
+    hdr_test_pattern: bool,
     /// Video options (slice 1): resolved settings (settings
     /// file + CLI overrides) the window opens with, plus where
     /// later changes persist.
@@ -838,6 +866,7 @@ struct GpuState {
     config: wgpu::SurfaceConfiguration,
     blit: engine::frame::PresentBlit,
     size: (u32, u32),
+    hdr_choice: engine::hdr::SurfaceChoice,
 }
 
 /// The live Blitz menu (slice 1B follow-up): the document
@@ -877,6 +906,9 @@ struct LiveBlitzHud {
 
 struct App {
     gpu: Option<GpuState>,
+    hdr_mode: engine::hdr::HdrMode,
+    paper_white_nits: Option<f32>,
+    hdr_requery_pending: std::cell::Cell<bool>,
     /// The frame template `render_frame` runs each redraw; camera,
     /// cutaway, size and animation time are synced into it in
     /// place (no per-frame clone — the billboard atlas is an
@@ -1207,6 +1239,9 @@ impl App {
         }
         Self {
             gpu: None,
+            hdr_mode: cfg.hdr_mode,
+            paper_white_nits: cfg.paper_white_nits,
+            hdr_requery_pending: std::cell::Cell::new(false),
             frame_args,
             camera,
             cutaway: CutawayState::default(),
@@ -2227,6 +2262,44 @@ impl App {
         Ok(outcome)
     }
 
+    /// HDR phase 3: re-query caps + display info;
+    /// rebuild present blit only on format/space change.
+    fn requery_surface(&mut self, why: &str) {
+        if self.hdr_mode == engine::hdr::HdrMode::Off {
+            return;
+        }
+        let choice = {
+            let Some(gpu) = &self.gpu else { return };
+            let caps = gpu.surface.get_capabilities(&gpu.adapter);
+            let info = gpu.surface.display_hdr_info(&gpu.adapter);
+            engine::hdr::choose_surface(
+                self.hdr_mode,
+                &caps,
+                &info,
+                self.paper_white_nits,
+                cfg!(windows),
+            )
+        };
+        let Some(gpu) = &mut self.gpu else { return };
+        let changed = choice.format != gpu.config.format
+            || choice.color_space != gpu.config.color_space;
+        if changed {
+            gpu.config.format = choice.format;
+            gpu.config.color_space = choice.color_space;
+            gpu.blit = engine::frame::PresentBlit::new(&gpu.device, choice.format);
+        }
+        gpu.config.width = gpu.size.0.max(1);
+        gpu.config.height = gpu.size.1.max(1);
+        gpu.surface.configure(&gpu.device, &gpu.config);
+        if changed || choice != gpu.hdr_choice {
+            eprintln!("[hdr] surface re-query ({why}): {}", choice.reason);
+        }
+        gpu.hdr_choice = choice.clone();
+        self.frame_args.scene_format = choice.scene_format;
+        self.frame_args.hdr_headroom = if choice.hdr { choice.headroom } else { 0.0 };
+        self.pacer.mark_world_dirty();
+    }
+
     fn render(&mut self) {
         let Some(size) = self.gpu.as_ref().map(|g| g.size) else {
             return;
@@ -2257,6 +2330,7 @@ impl App {
             wgpu::CurrentSurfaceTexture::Outdated
             | wgpu::CurrentSurfaceTexture::Lost => {
                 gpu.surface.configure(&gpu.device, &gpu.config);
+                self.hdr_requery_pending.set(true);
                 return;
             }
             wgpu::CurrentSurfaceTexture::Timeout
@@ -2271,14 +2345,25 @@ impl App {
             .create_view(&wgpu::TextureViewDescriptor::default());
         match world {
             Ok(outcome) => {
-                gpu.blit
-                    .draw(&gpu.device, &gpu.queue, &outcome.texture, &view);
+                if gpu.hdr_choice.hdr {
+                    gpu.blit.draw_scaled(
+                        &gpu.device,
+                        &gpu.queue,
+                        &outcome.texture,
+                        &view,
+                        gpu.hdr_choice.white_scale,
+                    );
+                } else {
+                    gpu.blit
+                        .draw(&gpu.device, &gpu.queue, &outcome.texture, &view);
+                }
             }
             Err(e) => eprintln!("voxel-engine: frame failed: {e}"),
         }
         gpu.queue.present(frame);
         if suboptimal {
             gpu.surface.configure(&gpu.device, &gpu.config);
+            self.hdr_requery_pending.set(true);
         }
         self.overlay.fps = self.fps_counter.tick(Instant::now());
         let scene_label = if self.live_share.is_some() {
@@ -2802,13 +2887,18 @@ impl ApplicationHandler for App {
         // hardware, capped on software rasterisers (llvmpipe's
         // large-dispatch segfault — see treebuild::render).
         self.rt_dispatch_cap = treebuild::render::dispatch_cap_for_adapter(&adapter.get_info());
+        // HDR phase 3 surface choice (logged).
         let caps = surface.get_capabilities(&adapter);
-        let format = caps
-            .formats
-            .iter()
-            .copied()
-            .find(|f| f.has_srgb_suffix())
-            .unwrap_or(caps.formats[0]);
+        let info = surface.display_hdr_info(&adapter);
+        let choice = engine::hdr::choose_surface(
+            self.hdr_mode,
+            &caps,
+            &info,
+            self.paper_white_nits,
+            cfg!(windows),
+        );
+        eprintln!("[hdr] surface: {}", choice.reason);
+        let format = choice.format;
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format,
@@ -2818,10 +2908,12 @@ impl ApplicationHandler for App {
             alpha_mode: caps.alpha_modes[0],
             view_formats: vec![],
             desired_maximum_frame_latency: 2,
-            color_space: wgpu::SurfaceColorSpace::Auto,
+            color_space: choice.color_space,
         };
         surface.configure(&device, &config);
         let blit = engine::frame::PresentBlit::new(&device, format);
+        self.frame_args.scene_format = choice.scene_format;
+        self.frame_args.hdr_headroom = if choice.hdr { choice.headroom } else { 0.0 };
         self.gpu = Some(GpuState {
             window,
             surface,
@@ -2833,6 +2925,7 @@ impl ApplicationHandler for App {
             config,
             blit,
             size,
+            hdr_choice: choice,
         });
         self.remesh();
         self.gpu.as_ref().unwrap().window.request_redraw();
@@ -2845,6 +2938,10 @@ impl ApplicationHandler for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if self.hdr_requery_pending.get() {
+            self.hdr_requery_pending.set(false);
+            self.requery_surface("surface outdated/lost");
+        }
         // Live session: poll the session's shared slots and
         // dirty the pacer when the sim published anything —
         // `ControlFlow::Wait` alone would sleep until the next
@@ -2950,8 +3047,13 @@ impl ApplicationHandler for App {
                         gpu.size = (width, height);
                         gpu.surface.configure(&gpu.device, &gpu.config);
                         self.pacer.mark_world_dirty();
+                        self.hdr_requery_pending.set(true);
                     }
                 }
+            }
+            WindowEvent::Moved(_) => self.requery_surface("monitor move"),
+            WindowEvent::ScaleFactorChanged { .. } => {
+                self.requery_surface("scale factor / monitor change")
             }
             WindowEvent::RedrawRequested => self.render(),
             WindowEvent::CursorMoved { position, .. } => {
@@ -3974,6 +4076,9 @@ mod app_wiring_tests {
             transient_fixture_ms: None,
             render_scale: 1,
             fine_props: false,
+            hdr_mode: engine::hdr::HdrMode::Off,
+            paper_white_nits: None,
+            hdr_test_pattern: false,
             video_launch: VideoLaunch::default(),
             live: None,
         });
@@ -4019,6 +4124,9 @@ mod app_wiring_tests {
             transient_fixture_ms: None,
             render_scale: 1,
             fine_props: false,
+            hdr_mode: engine::hdr::HdrMode::Off,
+            paper_white_nits: None,
+            hdr_test_pattern: false,
             video_launch: VideoLaunch::default(),
             live: Some(LiveWindowLink {
                 share: share.clone(),
@@ -4388,6 +4496,9 @@ mod app_wiring_tests {
             transient_fixture_ms: None,
             render_scale: 1,
             fine_props: false,
+            hdr_mode: engine::hdr::HdrMode::Off,
+            paper_white_nits: None,
+            hdr_test_pattern: false,
             video_launch: VideoLaunch::default(),
             live: Some(LiveWindowLink {
                 share: share.clone(),
@@ -4462,6 +4573,9 @@ mod app_wiring_tests {
             transient_fixture_ms: None,
             render_scale: 1,
             fine_props: false,
+            hdr_mode: engine::hdr::HdrMode::Off,
+            paper_white_nits: None,
+            hdr_test_pattern: false,
             video_launch: VideoLaunch::default(),
             live: Some(LiveWindowLink {
                 share: std::sync::Arc::new(std::sync::Mutex::new(None)),
@@ -4497,6 +4611,9 @@ mod app_wiring_tests {
             transient_fixture_ms: None,
             render_scale: 1,
             fine_props: false,
+            hdr_mode: engine::hdr::HdrMode::Off,
+            paper_white_nits: None,
+            hdr_test_pattern: false,
             video_launch: VideoLaunch::default(),
             live: None,
         });
@@ -4555,6 +4672,9 @@ mod app_wiring_tests {
             transient_fixture_ms: None,
             render_scale: 1,
             fine_props: false,
+            hdr_mode: engine::hdr::HdrMode::Off,
+            paper_white_nits: None,
+            hdr_test_pattern: false,
             video_launch: VideoLaunch::default(),
             live: Some(LiveWindowLink {
                 share: share.clone(),
@@ -4622,6 +4742,9 @@ mod app_wiring_tests {
             transient_fixture_ms: None,
             render_scale: 1,
             fine_props: false,
+            hdr_mode: engine::hdr::HdrMode::Off,
+            paper_white_nits: None,
+            hdr_test_pattern: false,
             video_launch: VideoLaunch::default(),
             live: Some(LiveWindowLink {
                 share: share.clone(),
@@ -4699,6 +4822,9 @@ mod app_wiring_tests {
             transient_fixture_ms: None,
             render_scale: 1,
             fine_props: false,
+            hdr_mode: engine::hdr::HdrMode::Off,
+            paper_white_nits: None,
+            hdr_test_pattern: false,
             video_launch: VideoLaunch::default(),
             live: Some(LiveWindowLink {
                 share: share.clone(),
@@ -4767,6 +4893,9 @@ mod app_wiring_tests {
             transient_fixture_ms: None,
             render_scale: 1,
             fine_props: false,
+            hdr_mode: engine::hdr::HdrMode::Off,
+            paper_white_nits: None,
+            hdr_test_pattern: false,
             video_launch: VideoLaunch::default(),
             live: Some(LiveWindowLink {
                 share: share2.clone(),
@@ -5087,6 +5216,9 @@ mod app_wiring_tests {
             transient_fixture_ms: None,
             render_scale: 1,
             fine_props: false,
+            hdr_mode: engine::hdr::HdrMode::Off,
+            paper_white_nits: None,
+            hdr_test_pattern: false,
             video_launch: VideoLaunch::default(),
             live: Some(LiveWindowLink {
                 share: std::sync::Arc::new(std::sync::Mutex::new(None)),
@@ -5114,6 +5246,9 @@ mod app_wiring_tests {
             transient_fixture_ms: None,
             render_scale: 1,
             fine_props: false,
+            hdr_mode: engine::hdr::HdrMode::Off,
+            paper_white_nits: None,
+            hdr_test_pattern: false,
             video_launch: VideoLaunch::default(),
             live: None,
         });
@@ -5204,6 +5339,9 @@ mod app_wiring_tests {
             transient_fixture_ms: None,
             render_scale: 1,
             fine_props: false,
+            hdr_mode: engine::hdr::HdrMode::Off,
+            paper_white_nits: None,
+            hdr_test_pattern: false,
             video_launch: VideoLaunch::default(),
             live: Some(LiveWindowLink {
                 share,
@@ -5268,6 +5406,9 @@ mod app_wiring_tests {
             transient_fixture_ms: None,
             render_scale: 1,
             fine_props: false,
+            hdr_mode: engine::hdr::HdrMode::Off,
+            paper_white_nits: None,
+            hdr_test_pattern: false,
             video_launch: VideoLaunch::default(),
             live: Some(LiveWindowLink {
                 share: std::sync::Arc::new(std::sync::Mutex::new(None)),
@@ -5374,6 +5515,9 @@ mod app_wiring_tests {
             transient_fixture_ms: None,
             render_scale: 1,
             fine_props: false,
+            hdr_mode: engine::hdr::HdrMode::Off,
+            paper_white_nits: None,
+            hdr_test_pattern: false,
             video_launch: VideoLaunch {
                 settings: confirmed,
                 settings_path: Some(path.clone()),

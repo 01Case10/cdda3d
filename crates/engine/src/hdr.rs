@@ -124,6 +124,298 @@ pub fn log_once(flag: &'static std::sync::atomic::AtomicBool, message: &str) {
     }
 }
 
+
+/// What the live loop configures the surface as, and what
+/// the frame seats from it (plan phase 3).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SurfaceChoice {
+    pub format: wgpu::TextureFormat,
+    pub color_space: wgpu::SurfaceColorSpace,
+    pub hdr: bool,
+    pub scene_format: wgpu::TextureFormat,
+    /// Display tone-map headroom (unknown = 1; SDR = 1).
+    pub headroom: f32,
+    /// Reference-white scale for the present blit.
+    pub white_scale: f32,
+    /// Why this choice (logged).
+    pub reason: String,
+}
+
+fn sdr_choice(caps: &wgpu::SurfaceCapabilities, reason: String) -> SurfaceChoice {
+    // Today's choice, exactly.
+    let format = caps
+        .formats
+        .iter()
+        .copied()
+        .find(|f| f.has_srgb_suffix())
+        .unwrap_or(caps.formats[0]);
+    SurfaceChoice {
+        format,
+        color_space: wgpu::SurfaceColorSpace::Auto,
+        hdr: false,
+        scene_format: SDR_FORMAT,
+        headroom: 1.0,
+        white_scale: 1.0,
+        reason,
+    }
+}
+
+/// Choose the surface for `--hdr auto|off` (plan phase 3).
+/// Pure over queried capabilities (mock-tested).
+/// Auto: `Rgba16Float`+`ExtendedSrgbLinear` when
+/// `format_capabilities` advertises it, else clean SDR
+/// fallback. A definitively-SDR display also falls back
+/// (assistant default, unratified). Headroom unknown = 1.
+/// White scale: `--paper-white` wins (nits/80); else
+/// absolute scRGB (Windows) reported SDR white/80; else 1.
+pub fn choose_surface(
+    mode: HdrMode,
+    caps: &wgpu::SurfaceCapabilities,
+    info: &wgpu::DisplayHdrInfo,
+    paper_white_nits: Option<f32>,
+    sc_rgb_absolute: bool,
+) -> SurfaceChoice {
+    if mode == HdrMode::Off {
+        return sdr_choice(caps, "--hdr off: SDR surface".into());
+    }
+    let advertised = caps.format_capabilities.iter().any(|fc| {
+        fc.format == HDR_FORMAT
+            && fc
+                .color_spaces
+                .contains(wgpu::SurfaceColorSpaces::EXTENDED_SRGB_LINEAR)
+    });
+    if !advertised {
+        return sdr_choice(
+            caps,
+            "--hdr auto: no Rgba16Float+ExtendedSrgbLinear in format_capabilities; SDR fallback"
+                .into(),
+        );
+    }
+    if info.coarse.as_ref().and_then(|c| c.high_dynamic_range) == Some(false) {
+        return sdr_choice(
+            caps,
+            "--hdr auto: display reports definitively SDR; SDR fallback".into(),
+        );
+    }
+    let headroom = info.tone_map_headroom().unwrap_or(1.0).max(1.0);
+    let white_scale = match paper_white_nits {
+        Some(nits) if nits > 0.0 => nits / 80.0,
+        _ if sc_rgb_absolute => info
+            .luminance
+            .as_ref()
+            .and_then(|l| l.sdr_white_nits)
+            .filter(|n| *n > 0.0)
+            .map(|n| n / 80.0)
+            .unwrap_or(1.0),
+        _ => 1.0,
+    };
+    SurfaceChoice {
+        format: HDR_FORMAT,
+        color_space: wgpu::SurfaceColorSpace::ExtendedSrgbLinear,
+        hdr: true,
+        scene_format: HDR_FORMAT,
+        headroom,
+        white_scale,
+        reason: format!(
+            "--hdr auto: scRGB Rgba16Float+ExtendedSrgbLinear, headroom {headroom:.2}, white_scale {white_scale:.3}"
+        ),
+    }
+}
+
+/// The plan's roll-off (CPU mirror of the output WGSL):
+/// identity at/below reference white, exponential approach
+/// to headroom `h` above, hue preserved, never above `h`.
+pub fn roll_off(c: [f32; 3], h: f32) -> [f32; 3] {
+    let m = c[0].max(c[1]).max(c[2]);
+    if m <= 1.0 || h <= 1.001 {
+        let cap = h.max(1.0);
+        return [c[0].clamp(0.0, cap), c[1].clamp(0.0, cap), c[2].clamp(0.0, cap)];
+    }
+    let r = h - 1.0;
+    let mapped = 1.0 + r * (1.0 - (-(m - 1.0) / r).exp());
+    let scale = mapped / m;
+    [c[0].max(0.0) * scale, c[1].max(0.0) * scale, c[2].max(0.0) * scale]
+}
+
+const OUTPUT_WGSL: &str = r#"
+struct U { headroom: f32, _pad0: f32, _pad1: f32, _pad2: f32 }
+@group(0) @binding(0) var<uniform> u: U;
+@group(0) @binding(1) var src_tex: texture_2d<f32>;
+fn roll_off(c: vec3<f32>, h: f32) -> vec3<f32> {
+    let m = max(c.r, max(c.g, c.b));
+    if m <= 1.0 || h <= 1.001 {
+        return clamp(c, vec3<f32>(0.0), vec3<f32>(max(h, 1.0)));
+    }
+    let r = h - 1.0;
+    let mapped = 1.0 + r * (1.0 - exp(-(m - 1.0) / r));
+    return max(c, vec3<f32>(0.0)) * (mapped / m);
+}
+@vertex fn vs_main(@builtin(vertex_index) vi: u32) -> @builtin(position) vec4<f32> {
+    let x = f32(i32(vi) - 1) * 2.0;
+    let y = f32(i32(vi & 1u)) * 4.0 - 1.0;
+    return vec4<f32>(x, y, 0.0, 1.0);
+}
+@fragment fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    let c = textureLoad(src_tex, vec2<i32>(pos.xy), 0);
+    return vec4<f32>(roll_off(c.rgb, u.headroom), c.a);
+}
+"#;
+
+/// Output pass (plan phase 3): after post, before UI,
+/// HDR only; UI white is never tone-mapped.
+pub struct OutputPass {
+    pipeline: wgpu::RenderPipeline,
+    layout: wgpu::BindGroupLayout,
+}
+
+impl OutputPass {
+    pub fn new(device: &wgpu::Device) -> Self {
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("hdr-output-layout"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("hdr-output-shader"),
+            source: wgpu::ShaderSource::Wgsl(OUTPUT_WGSL.into()),
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("hdr-output-pipeline-layout"),
+            bind_group_layouts: &[Some(&layout)],
+            immediate_size: 0,
+        });
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("hdr-output-pipeline"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_main"),
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_main"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: HDR_FORMAT,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                ..Default::default()
+            },
+            depth_stencil: None,
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        Self { pipeline, layout }
+    }
+
+    pub fn apply(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        src: &wgpu::Texture,
+        size: (u32, u32),
+        headroom: f32,
+    ) -> wgpu::Texture {
+        use wgpu::util::DeviceExt;
+        let out = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
+            label: Some("hdr-output"),
+            size: wgpu::Extent3d {
+                width: size.0.max(1),
+                height: size.1.max(1),
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: HDR_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::COPY_DST
+                | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let uniforms = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("hdr-output-uniforms"),
+            contents: bytemuck::cast_slice(&[headroom, 0.0, 0.0, 0.0]),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let src_view = src.create_view(&Default::default());
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("hdr-output-bg"),
+            layout: &self.layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniforms.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&src_view),
+                },
+            ],
+        });
+        let out_view = out.create_view(&Default::default());
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("hdr-output-encoder"),
+        });
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("hdr-output-pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &out_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(0, &bind_group, &[]);
+            pass.draw(0..3, 0..1);
+        }
+        queue.submit([encoder.finish()]);
+        out
+    }
+}
+
+pub fn shader_sources() -> Vec<(&'static str, String)> {
+    vec![("hdr-output", OUTPUT_WGSL.to_string())]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -167,5 +459,103 @@ mod tests {
         assert_eq!(f16_to_f32(0xbc00), -1.0);
         assert!((f16_to_f32(0x3555) - 0.33325).abs() < 1e-3);
         assert!(f16_to_f32(0x7c00).is_infinite());
+    }
+
+    fn mock_caps(hdr: bool) -> wgpu::SurfaceCapabilities {
+        let mut format_capabilities = vec![wgpu::SurfaceFormatCapabilities {
+            format: wgpu::TextureFormat::Bgra8UnormSrgb,
+            color_spaces: wgpu::SurfaceColorSpaces::SRGB,
+        }];
+        if hdr {
+            format_capabilities.push(wgpu::SurfaceFormatCapabilities {
+                format: wgpu::TextureFormat::Rgba16Float,
+                color_spaces: wgpu::SurfaceColorSpaces::EXTENDED_SRGB_LINEAR,
+            });
+        }
+        wgpu::SurfaceCapabilities {
+            formats: vec![wgpu::TextureFormat::Bgra8UnormSrgb],
+            format_capabilities,
+            present_modes: vec![wgpu::PresentMode::Fifo],
+            alpha_modes: vec![wgpu::CompositeAlphaMode::Opaque],
+            usages: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        }
+    }
+
+    fn mock_info() -> wgpu::DisplayHdrInfo {
+        wgpu::DisplayHdrInfo {
+            luminance: Some(wgpu::DisplayLuminance {
+                max_nits: Some(1000.0),
+                max_full_frame_nits: None,
+                min_nits: None,
+                sdr_white_nits: Some(200.0),
+            }),
+            headroom: None,
+            chromaticity: None,
+            coarse: None,
+            bits_per_color: None,
+        }
+    }
+
+    #[test]
+    fn surface_choice_hdr_sdr_only_and_off() {
+        let c = choose_surface(HdrMode::Auto, &mock_caps(true), &mock_info(), None, true);
+        assert!(c.hdr);
+        assert_eq!(c.format, wgpu::TextureFormat::Rgba16Float);
+        assert_eq!(c.color_space, wgpu::SurfaceColorSpace::ExtendedSrgbLinear);
+        assert_eq!(c.scene_format, HDR_FORMAT);
+        assert!((c.headroom - 5.0).abs() < 1e-6);
+        assert!((c.white_scale - 2.5).abs() < 1e-6);
+        let c = choose_surface(HdrMode::Auto, &mock_caps(true), &mock_info(), None, false);
+        assert_eq!(c.white_scale, 1.0);
+        let c = choose_surface(HdrMode::Auto, &mock_caps(true), &mock_info(), Some(160.0), false);
+        assert!((c.white_scale - 2.0).abs() < 1e-6);
+        let c = choose_surface(HdrMode::Auto, &mock_caps(false), &mock_info(), None, true);
+        assert!(!c.hdr);
+        assert_eq!(c.format, wgpu::TextureFormat::Bgra8UnormSrgb);
+        assert_eq!(c.color_space, wgpu::SurfaceColorSpace::Auto);
+        assert_eq!(c.scene_format, SDR_FORMAT);
+        let c = choose_surface(HdrMode::Off, &mock_caps(true), &mock_info(), None, true);
+        assert!(!c.hdr);
+        assert_eq!(c.format, wgpu::TextureFormat::Bgra8UnormSrgb);
+        let mut info = mock_info();
+        info.coarse = Some(wgpu::DisplayCoarseRange {
+            high_dynamic_range: Some(false),
+            gamut: None,
+        });
+        let c = choose_surface(HdrMode::Auto, &mock_caps(true), &info, None, true);
+        assert!(!c.hdr);
+        let info = wgpu::DisplayHdrInfo {
+            luminance: None,
+            headroom: None,
+            chromaticity: None,
+            coarse: None,
+            bits_per_color: None,
+        };
+        let c = choose_surface(HdrMode::Auto, &mock_caps(true), &info, None, true);
+        assert!(c.hdr);
+        assert_eq!(c.headroom, 1.0);
+        assert_eq!(c.white_scale, 1.0);
+    }
+
+    #[test]
+    fn roll_off_identity_monotonic_capped() {
+        for h in [1.0f32, 2.0, 5.0, 10.0] {
+            for v in [0.0f32, 0.18, 0.5, 1.0] {
+                assert_eq!(roll_off([v, v * 0.5, 0.0], h), [v, v * 0.5, 0.0]);
+            }
+            let mut prev = 0.0f32;
+            for i in 0..=200 {
+                let v = i as f32 * 0.1;
+                let out = roll_off([v, v * 0.5, v * 0.25], h);
+                assert!(out[0] >= prev, "h={h} v={v}");
+                assert!(out[0] <= h + 1e-6, "h={h} v={v} out={}", out[0]);
+                if v > 0.0 {
+                    assert!((out[1] / out[0] - 0.5).abs() < 1e-5);
+                }
+                prev = out[0];
+            }
+            assert!(roll_off([100.0, 0.0, 0.0], h)[0] <= h);
+        }
+        assert_eq!(roll_off([4.0, 2.0, 0.5], 1.0), [1.0, 1.0, 0.5]);
     }
 }

@@ -116,6 +116,9 @@ pub enum FramePass {
     /// which march the same volume in-shader to their
     /// own fragment depth (§7.6).
     Fog,
+    /// HDR output roll-off (phase 3): conditional, not in
+    /// FRAME_ORDER; after Post/TAA, before UI.
+    HdrOutput,
     /// FSR upscale (dispatch plan slice 1): render-resolution
     /// composition -> display resolution. Conditional like
     /// [`FramePass::EffectQuads`] (FSR off = no upscale pass),
@@ -3417,6 +3420,14 @@ fn composite_post_ui(
         stats.passes.push(FramePass::Taa);
     }
 
+    // -- HDR output (phase 3): roll off after post,
+    // before UI. SDR never runs it.
+    if args.hdr() && args.hdr_headroom >= 1.0 {
+        let pass = crate::hdr::OutputPass::new(device);
+        current = pass.apply(device, queue, &current, size, args.hdr_headroom);
+        stats.passes.push(FramePass::HdrOutput);
+    }
+
     // -- UI (last pass, over the post-processed world) -----------
     // Slice 8 (Joey's rule): in Modern the sim publishes
     // DATA, never pixels — when a Blitz HUD or menu is
@@ -3897,6 +3908,35 @@ fn fs_main(input: VsOut) -> @location(0) vec4<f32> {
 }
 "#;
 
+/// HDR present variant: identity blit x white_scale.
+const BLIT_SCALED_WGSL: &str = r#"
+@group(0) @binding(0) var tex: texture_2d<f32>;
+struct U { white_scale: f32, _p0: f32, _p1: f32, _p2: f32 }
+@group(0) @binding(2) var<uniform> u: U;
+@group(0) @binding(1) var samp: sampler;
+
+struct VsOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+};
+
+@vertex
+fn vs_main(@builtin(vertex_index) vi: u32) -> VsOut {
+    var out: VsOut;
+    let x = f32(i32(vi & 1u) * 4 - 1);
+    let y = f32(i32(vi & 2u) * 2 - 1);
+    out.clip = vec4<f32>(x, y, 0.0, 1.0);
+    out.uv = vec2<f32>(x * 0.5 + 0.5, 0.5 - y * 0.5);
+    return out;
+}
+
+@fragment
+fn fs_main(input: VsOut) -> @location(0) vec4<f32> {
+    let c = textureSample(tex, samp, input.uv);
+    return vec4<f32>(c.rgb * u.white_scale, c.a);
+}
+"#;
+
 /// Fullscreen-triangle present of a composed frame texture onto a
 /// surface. The composed texture is `Rgba8UnormSrgb`: sampling it
 /// decodes sRGB → linear and the sRGB surface encodes on write, so
@@ -3908,6 +3948,8 @@ pub struct PresentBlit {
     pipeline: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
+    format: wgpu::TextureFormat,
+    scaled: std::sync::Mutex<Option<(wgpu::RenderPipeline, wgpu::BindGroupLayout)>>,
 }
 
 impl PresentBlit {
@@ -3980,7 +4022,147 @@ impl PresentBlit {
             pipeline,
             layout,
             sampler,
+            format: surface_format,
+            scaled: std::sync::Mutex::new(None),
         }
+    }
+
+    /// HDR present (phase 3): identity blit x white_scale.
+    /// Only the final surface present scales.
+    pub fn draw_scaled(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        src: &wgpu::Texture,
+        dst_view: &wgpu::TextureView,
+        white_scale: f32,
+    ) {
+        use wgpu::util::DeviceExt;
+        let (pipeline, layout) = {
+            let mut slot = self.scaled.lock().expect("scaled blit lock");
+            if slot.is_none() {
+                let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                    label: Some("present-blit-scaled-layout"),
+                    entries: &[
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 0,
+                            visibility: wgpu::ShaderStages::FRAGMENT,
+                            ty: wgpu::BindingType::Texture {
+                                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                                view_dimension: wgpu::TextureViewDimension::D2,
+                                multisampled: false,
+                            },
+                            count: None,
+                        },
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 1,
+                            visibility: wgpu::ShaderStages::FRAGMENT,
+                            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                            count: None,
+                        },
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 2,
+                            visibility: wgpu::ShaderStages::FRAGMENT,
+                            ty: wgpu::BindingType::Buffer {
+                                ty: wgpu::BufferBindingType::Uniform,
+                                has_dynamic_offset: false,
+                                min_binding_size: None,
+                            },
+                            count: None,
+                        },
+                    ],
+                });
+                let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: Some("present-blit-scaled-shader"),
+                    source: wgpu::ShaderSource::Wgsl(BLIT_SCALED_WGSL.into()),
+                });
+                let pipeline_layout =
+                    device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                        label: Some("present-blit-scaled-pipeline-layout"),
+                        bind_group_layouts: &[Some(&layout)],
+                        immediate_size: 0,
+                    });
+                let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some("present-blit-scaled-pipeline"),
+                    layout: Some(&pipeline_layout),
+                    vertex: wgpu::VertexState {
+                        module: &shader,
+                        entry_point: Some("vs_main"),
+                        buffers: &[],
+                        compilation_options: Default::default(),
+                    },
+                    fragment: Some(wgpu::FragmentState {
+                        module: &shader,
+                        entry_point: Some("fs_main"),
+                        targets: &[Some(wgpu::ColorTargetState {
+                            format: self.format,
+                            blend: None,
+                            write_mask: wgpu::ColorWrites::ALL,
+                        })],
+                        compilation_options: Default::default(),
+                    }),
+                    primitive: wgpu::PrimitiveState {
+                        topology: wgpu::PrimitiveTopology::TriangleList,
+                        ..Default::default()
+                    },
+                    depth_stencil: None,
+                    multisample: Default::default(),
+                    multiview_mask: None,
+                    cache: None,
+                });
+                *slot = Some((pipeline, layout));
+            }
+            slot.as_ref().unwrap().clone()
+        };
+        let uniforms = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("present-blit-scaled-uniforms"),
+            contents: bytemuck::cast_slice(&[white_scale, 0.0, 0.0, 0.0]),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let src_view = src.create_view(&Default::default());
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("present-blit-scaled-bg"),
+            layout: &layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&src_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: uniforms.as_entire_binding(),
+                },
+            ],
+        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("present-blit-scaled-encoder"),
+        });
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("present-blit-scaled-pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: dst_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(&pipeline);
+            pass.set_bind_group(0, &bind_group, &[]);
+            pass.draw(0..3, 0..1);
+        }
+        queue.submit([encoder.finish()]);
     }
 
     pub fn draw(
@@ -4036,5 +4218,8 @@ impl PresentBlit {
 /// Every WGSL module this module hands to wgpu, for the
 /// naga validation gate (readback-removal Step 1).
 pub fn shader_sources() -> Vec<(&'static str, String)> {
-    vec![("frame-blit", BLIT_WGSL.to_string())]
+    vec![
+        ("frame-blit", BLIT_WGSL.to_string()),
+        ("frame-blit-scaled", BLIT_SCALED_WGSL.to_string()),
+    ]
 }
