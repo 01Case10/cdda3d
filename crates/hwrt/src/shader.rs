@@ -80,6 +80,34 @@ pub fn hw_rt_wgsl() -> String {
     )
 }
 
+/// HDR variant (plan phase 2): same display-encoded
+/// shading, stored to `rgba16float` after one
+/// extended-sRGB decode at the final colour store (after
+/// the transparent-overlay mix, so the mix stays in the
+/// encoded space both payloads were shaded in). Derived
+/// by anchored replacement; anchors asserted.
+pub fn hw_rt_wgsl_hdr() -> String {
+    let mut src = hw_rt_wgsl();
+    let storage =
+        "@group(0) @binding(3) var color_out: texture_storage_2d<rgba8unorm, write>;";
+    assert!(src.contains(storage), "HDR HW-RT anchor missing: storage");
+    src = src.replacen(
+        storage,
+        "@group(0) @binding(3) var color_out: texture_storage_2d<rgba16float, write>;",
+        1,
+    );
+    let store = "textureStore(color_out, vec2<i32>(id.xy), payload.color);";
+    assert!(src.contains(store), "HDR HW-RT anchor missing: final store");
+    src = src.replacen(
+        store,
+        "textureStore(color_out, vec2<i32>(id.xy), vec4<f32>(srgb_to_linear_ext(payload.color.rgb), payload.color.a));",
+        1,
+    );
+    // Appended, not prepended: the module starts with
+    // `enable` directives, which must stay first.
+    format!("{src}\n{}", treebuild::render::SRGB_TO_LINEAR_EXT_WGSL)
+}
+
 const HW_RT_WGSL_BODY: &str = r#"
 struct Uniforms {
     cam_pos: vec4<f32>,

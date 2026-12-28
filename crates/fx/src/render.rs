@@ -861,6 +861,25 @@ fn lum(c: vec3<f32>) -> f32 { return dot(c, vec3<f32>(0.299, 0.587, 0.114)); }
 }
 "#;
 
+/// HDR variant of the post grade (plan phase 2): the warm
+/// grade's upper clamp is removed so highlights above
+/// reference white survive the stack (bloom already sees
+/// them). Derived by anchored replacement; the SDR shader
+/// is byte-unchanged.
+pub fn post_shader_hdr() -> String {
+    let anchor =
+        "col = clamp(col * vec3<f32>(1.07, 1.01, 0.93) * vig, vec3<f32>(0.0), vec3<f32>(1.0));";
+    assert!(
+        POST_SHADER.contains(anchor),
+        "HDR post-shader derivation anchor missing"
+    );
+    POST_SHADER.replacen(
+        anchor,
+        "col = max(col * vec3<f32>(1.07, 1.01, 0.93) * vig, vec3<f32>(0.0));",
+        1,
+    )
+}
+
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 pub struct PostUniforms {

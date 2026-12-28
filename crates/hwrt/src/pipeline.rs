@@ -566,6 +566,10 @@ pub struct HwContext {
     max_blas_primitive_count: u32,
     layout: wgpu::BindGroupLayout,
     pipeline: wgpu::RayTracingPipeline,
+    /// HDR pipeline (rgba16float colour), built lazily on
+    /// the first HDR frame (plan phase 2) so SDR sessions
+    /// never pay the second RT compile.
+    hdr: std::sync::Mutex<Option<(wgpu::BindGroupLayout, wgpu::RayTracingPipeline)>>,
     tex_cache: std::sync::Mutex<Vec<(u64, std::sync::Arc<HwTextureSet>)>>,
     blas_cache: std::sync::Mutex<std::collections::HashMap<u64, std::sync::Arc<ChunkBlas>>>,
     /// Step 4 circuit breaker: consecutive render errors on
@@ -617,6 +621,163 @@ fn spec_hash(spec: Option<&TextureSpec>) -> u64 {
         }
     }
     hash
+}
+
+/// The RT bind-group layout; `color_format` is the only
+/// difference between the SDR (`Rgba8Unorm`) and HDR
+/// (`Rgba16Float`) pipelines (plan phase 2).
+fn hw_layout(
+    device: &wgpu::Device,
+    color_format: wgpu::TextureFormat,
+) -> wgpu::BindGroupLayout {
+let storage = |read_only: bool| wgpu::BindingType::Buffer {
+    ty: wgpu::BufferBindingType::Storage { read_only },
+    has_dynamic_offset: false,
+    min_binding_size: None,
+};
+let texture_ty = wgpu::BindingType::Texture {
+    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+    view_dimension: wgpu::TextureViewDimension::D2Array,
+    multisampled: false,
+};
+let closest = wgpu::ShaderStages::CLOSEST_HIT;
+let entry = |binding: u32, visibility: wgpu::ShaderStages, ty: wgpu::BindingType| {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility,
+        ty,
+        count: None,
+    }
+};
+device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+    label: Some("hwrt-bind-group-layout"),
+    entries: &[
+        entry(
+            0,
+            wgpu::ShaderStages::RAY_GENERATION | closest,
+            wgpu::BindingType::AccelerationStructure {
+                vertex_return: false,
+            },
+        ),
+        entry(
+            1,
+            wgpu::ShaderStages::RAY_GENERATION | closest | wgpu::ShaderStages::MISS,
+            wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+        ),
+        entry(2, closest, storage(true)),
+        entry(
+            3,
+            wgpu::ShaderStages::RAY_GENERATION,
+            wgpu::BindingType::StorageTexture {
+                access: wgpu::StorageTextureAccess::WriteOnly,
+                format: color_format,
+                view_dimension: wgpu::TextureViewDimension::D2,
+            },
+        ),
+        entry(4, wgpu::ShaderStages::RAY_GENERATION, storage(false)),
+        entry(5, closest, texture_ty),
+        entry(
+            6,
+            closest,
+            wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+        ),
+        entry(7, closest, storage(true)),
+        entry(8, closest, texture_ty),
+        entry(9, closest, storage(true)),
+        entry(10, closest, storage(true)),
+        entry(11, closest, storage(true)),
+        entry(12, closest, storage(true)),
+        entry(
+            13,
+            wgpu::ShaderStages::RAY_GENERATION,
+            wgpu::BindingType::StorageTexture {
+                access: wgpu::StorageTextureAccess::WriteOnly,
+                format: wgpu::TextureFormat::Rg32Float,
+                view_dimension: wgpu::TextureViewDimension::D2,
+            },
+        ),
+        entry(
+            16,
+            wgpu::ShaderStages::RAY_GENERATION,
+            wgpu::BindingType::StorageTexture {
+                access: wgpu::StorageTextureAccess::WriteOnly,
+                format: wgpu::TextureFormat::R32Float,
+                view_dimension: wgpu::TextureViewDimension::D2,
+            },
+        ),
+        entry(
+            15,
+            closest | wgpu::ShaderStages::MISS,
+            wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+        ),
+        entry(
+            14,
+            closest,
+            wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+        ),
+        // Black-unseen: background classifier, miss
+        // stage only (primary miss; shadow miss
+        // returns before reading it).
+        entry(
+            17,
+            wgpu::ShaderStages::MISS,
+            wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+        ),
+        entry(18, wgpu::ShaderStages::MISS, storage(true)),
+    ],
+})
+}
+
+/// One RT pipeline from a layout + WGSL source.
+fn hw_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    wgsl: String,
+    max_recursion_depth: u32,
+    label: &'static str,
+) -> wgpu::RayTracingPipeline {
+    let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("hwrt-pipeline-layout"),
+        bind_group_layouts: &[Some(layout)],
+        immediate_size: 0,
+    });
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some(label),
+        source: wgpu::ShaderSource::Wgsl(wgsl.into()),
+    });
+    let stage = |entry_point: &'static str| wgpu::RayTracingStage {
+        module: &module,
+        entry_point: Some(entry_point),
+        compilation_options: wgpu::PipelineCompilationOptions::default(),
+    };
+    device.create_ray_tracing_pipeline(&wgpu::RayTracingPipelineDescriptor {
+        label: Some(label),
+        layout: Some(&pipeline_layout),
+        ray_generation: stage("ray_generation"),
+        miss: stage("miss"),
+        intersections: &[wgpu::RayTracingIntersectionDescriptor::Triangle {
+            closest_hit: stage("closest_hit"),
+            any_hit: None,
+        }],
+        max_recursion_depth,
+        cache: None,
+    })
 }
 
 impl HwContext {
@@ -764,6 +925,37 @@ impl HwContext {
 
     /// True once 3 consecutive render errors have disabled
     /// HW RT on this context for its lifetime (plan Step 4).
+    /// The HDR layout+pipeline, built on first use under a
+    /// validation error scope (the SDR pair is built the
+    /// same way at context creation).
+    fn hdr_pipeline(
+        &self,
+    ) -> Result<(wgpu::BindGroupLayout, wgpu::RayTracingPipeline), HwRtError> {
+        let mut slot = self.hdr.lock().expect("hdr pipeline lock");
+        if let Some(pair) = slot.as_ref() {
+            return Ok(pair.clone());
+        }
+        let scope = self
+            .device
+            .push_error_scope(wgpu::ErrorFilter::Validation);
+        let layout = hw_layout(&self.device, wgpu::TextureFormat::Rgba16Float);
+        let pipeline = hw_pipeline(
+            &self.device,
+            &layout,
+            crate::shader::hw_rt_wgsl_hdr(),
+            self.max_recursion_depth,
+            "hwrt-pipeline-hdr",
+        );
+        if let Some(error) = pollster::block_on(scope.pop()) {
+            return Err(HwRtError::Validation(format!(
+                "HDR pipeline: {error}"
+            )));
+        }
+        let pair = (layout, pipeline);
+        *slot = Some(pair.clone());
+        Ok(pair)
+    }
+
     pub fn hw_disabled(&self) -> bool {
         self.consecutive_render_errors
             .load(std::sync::atomic::Ordering::Relaxed)
@@ -835,157 +1027,14 @@ impl HwContext {
             )));
         }
         let error_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let storage = |read_only: bool| wgpu::BindingType::Buffer {
-            ty: wgpu::BufferBindingType::Storage { read_only },
-            has_dynamic_offset: false,
-            min_binding_size: None,
-        };
-        let texture_ty = wgpu::BindingType::Texture {
-            sample_type: wgpu::TextureSampleType::Float { filterable: true },
-            view_dimension: wgpu::TextureViewDimension::D2Array,
-            multisampled: false,
-        };
-        let closest = wgpu::ShaderStages::CLOSEST_HIT;
-        let entry = |binding: u32, visibility: wgpu::ShaderStages, ty: wgpu::BindingType| {
-            wgpu::BindGroupLayoutEntry {
-                binding,
-                visibility,
-                ty,
-                count: None,
-            }
-        };
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("hwrt-bind-group-layout"),
-            entries: &[
-                entry(
-                    0,
-                    wgpu::ShaderStages::RAY_GENERATION | closest,
-                    wgpu::BindingType::AccelerationStructure {
-                        vertex_return: false,
-                    },
-                ),
-                entry(
-                    1,
-                    wgpu::ShaderStages::RAY_GENERATION | closest | wgpu::ShaderStages::MISS,
-                    wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                ),
-                entry(2, closest, storage(true)),
-                entry(
-                    3,
-                    wgpu::ShaderStages::RAY_GENERATION,
-                    wgpu::BindingType::StorageTexture {
-                        access: wgpu::StorageTextureAccess::WriteOnly,
-                        format: wgpu::TextureFormat::Rgba8Unorm,
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                    },
-                ),
-                entry(4, wgpu::ShaderStages::RAY_GENERATION, storage(false)),
-                entry(5, closest, texture_ty),
-                entry(
-                    6,
-                    closest,
-                    wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                ),
-                entry(7, closest, storage(true)),
-                entry(8, closest, texture_ty),
-                entry(9, closest, storage(true)),
-                entry(10, closest, storage(true)),
-                entry(11, closest, storage(true)),
-                entry(12, closest, storage(true)),
-                entry(
-                    13,
-                    wgpu::ShaderStages::RAY_GENERATION,
-                    wgpu::BindingType::StorageTexture {
-                        access: wgpu::StorageTextureAccess::WriteOnly,
-                        format: wgpu::TextureFormat::Rg32Float,
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                    },
-                ),
-                entry(
-                    16,
-                    wgpu::ShaderStages::RAY_GENERATION,
-                    wgpu::BindingType::StorageTexture {
-                        access: wgpu::StorageTextureAccess::WriteOnly,
-                        format: wgpu::TextureFormat::R32Float,
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                    },
-                ),
-                entry(
-                    15,
-                    closest | wgpu::ShaderStages::MISS,
-                    wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                ),
-                entry(
-                    14,
-                    closest,
-                    wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                ),
-                // Black-unseen: background classifier, miss
-                // stage only (primary miss; shadow miss
-                // returns before reading it).
-                entry(
-                    17,
-                    wgpu::ShaderStages::MISS,
-                    wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                ),
-                entry(18, wgpu::ShaderStages::MISS, storage(true)),
-            ],
-        });
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("hwrt-pipeline-layout"),
-            bind_group_layouts: &[Some(&layout)],
-            immediate_size: 0,
-        });
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("hwrt-shader"),
-            source: wgpu::ShaderSource::Wgsl(hw_rt_wgsl().into()),
-        });
-        let compilation = module.get_compilation_info().await;
-        let errors: Vec<&str> = compilation
-            .messages
-            .iter()
-            .filter(|m| m.message_type == wgpu::CompilationMessageType::Error)
-            .map(|m| m.message.as_str())
-            .collect();
-        if !errors.is_empty() {
-            return Err(HwRtError::Validation(format!(
-                "shader compilation: {}",
-                errors.join("; ")
-            )));
-        }
-        let stage = |entry_point: &'static str| wgpu::RayTracingStage {
-            module: &module,
-            entry_point: Some(entry_point),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-        };
-        let pipeline = device.create_ray_tracing_pipeline(&wgpu::RayTracingPipelineDescriptor {
-            label: Some("hwrt-pipeline"),
-            layout: Some(&pipeline_layout),
-            ray_generation: stage("ray_generation"),
-            miss: stage("miss"),
-            intersections: &[wgpu::RayTracingIntersectionDescriptor::Triangle {
-                closest_hit: stage("closest_hit"),
-                any_hit: None,
-            }],
+        let layout = hw_layout(&device, wgpu::TextureFormat::Rgba8Unorm);
+        let pipeline = hw_pipeline(
+            &device,
+            &layout,
+            crate::shader::hw_rt_wgsl(),
             max_recursion_depth,
-            cache: None,
-        });
+            "hwrt-pipeline",
+        );
         if let Some(error) = error_scope.pop().await {
             return Err(HwRtError::Validation(error.to_string()));
         }
@@ -1000,6 +1049,7 @@ impl HwContext {
             max_blas_primitive_count: device_limits.max_blas_primitive_count,
             layout,
             pipeline,
+            hdr: std::sync::Mutex::new(None),
             tex_cache: std::sync::Mutex::new(Vec::new()),
             blas_cache: std::sync::Mutex::new(std::collections::HashMap::new()),
             consecutive_render_errors: std::sync::atomic::AtomicU32::new(0),
@@ -1060,6 +1110,7 @@ pub struct HwRtRenderer {
     /// Last submitted FSR mode; a change invalidates motion
     /// history (reset + jitter phase restart), like a resize.
     prev_fsr_mode: Option<crate::FsrMode>,
+    prev_hdr: Option<bool>,
     /// Submitted-frame counter driving the jitter sequence.
     frame_index: u64,
 }
@@ -1298,6 +1349,7 @@ impl HwRtRenderer {
             reset_next: false,
             prev_camera: None,
             prev_fsr_mode: None,
+            prev_hdr: None,
             frame_index: 0,
         })
     }
@@ -1352,7 +1404,8 @@ impl HwRtRenderer {
         let resized = self.last_size.is_some() && self.last_size != Some(size);
         let mode_changed =
             self.prev_fsr_mode.is_some() && self.prev_fsr_mode != Some(config.fsr_mode);
-        if flipped || resized || mode_changed {
+        let hdr_changed = self.prev_hdr.is_some() && self.prev_hdr != Some(config.hdr);
+        if flipped || resized || mode_changed || hdr_changed {
             self.prev_camera = None;
             self.frame_index = 0;
         }
@@ -1457,7 +1510,26 @@ impl HwRtRenderer {
                 view_formats: &[],
             })
         };
-        let color = output_texture("hwrt-color-out", wgpu::TextureFormat::Rgba8Unorm, size);
+        let (hdr_layout, hdr_pipeline) = if config.hdr {
+            match self.context.hdr_pipeline() {
+                Ok(pair) => (Some(pair.0), Some(pair.1)),
+                Err(e) => {
+                    self.context.record_render_error();
+                    return Err(e);
+                }
+            }
+        } else {
+            (None, None)
+        };
+        let color = output_texture(
+            "hwrt-color-out",
+            if config.hdr {
+                wgpu::TextureFormat::Rgba16Float
+            } else {
+                wgpu::TextureFormat::Rgba8Unorm
+            },
+            size,
+        );
         let mv_extent = if mv_enabled { size } else { (1, 1) };
         let motion = output_texture("hwrt-motion-out", wgpu::TextureFormat::Rg32Float, mv_extent);
         let reactive = output_texture(
@@ -1478,7 +1550,7 @@ impl HwRtRenderer {
         let reactive_view = reactive.create_view(&Default::default());
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("hwrt-bind-group"),
-            layout: &self.context.layout,
+            layout: hdr_layout.as_ref().unwrap_or(&self.context.layout),
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
@@ -1566,7 +1638,9 @@ impl HwRtRenderer {
             let mut pass = encoder.begin_ray_tracing_pass(&wgpu::RayTracingPassDescriptor {
                 label: Some("hwrt-ray-tracing-pass"),
             });
-            pass.set_pipeline(&self.context.pipeline);
+            pass.set_pipeline(
+                hdr_pipeline.as_ref().unwrap_or(&self.context.pipeline),
+            );
             pass.set_bind_group(0, &bind_group, &[]);
             pass.trace_rays(size.0, size.1, 1);
         }
@@ -1574,6 +1648,7 @@ impl HwRtRenderer {
         self.context.record_render_success();
         self.prev_camera = Some(*camera);
         self.prev_fsr_mode = Some(config.fsr_mode);
+        self.prev_hdr = Some(config.hdr);
         self.last_size = Some(size);
         self.frame_index += 1;
         Ok(HwRtFrame {

@@ -991,6 +991,7 @@ struct U {
 
 fn build_sharpen_pipeline(
     device: &wgpu::Device,
+    format: wgpu::TextureFormat,
 ) -> (wgpu::RenderPipeline, wgpu::BindGroupLayout) {
     let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("taa-sharpen-layout"),

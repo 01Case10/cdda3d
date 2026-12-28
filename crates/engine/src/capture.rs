@@ -292,6 +292,14 @@ pub struct CaptureArgs {
     pub scene_format: wgpu::TextureFormat,
 }
 
+impl CaptureArgs {
+    /// This frame is the HDR frame (linear `Rgba16Float`
+    /// scene; see `crate::hdr`).
+    pub fn hdr(&self) -> bool {
+        crate::hdr::is_hdr(self.scene_format)
+    }
+}
+
 impl Default for CaptureArgs {
     fn default() -> Self {
         Self {
@@ -393,6 +401,14 @@ pub struct CaptureOutcome {
     pub rt_build_ms: f64,
     pub rt_culled_chunks: usize,
     pub distinct_colors: usize,
+    /// HDR captures only: the float readback's maximum RGB
+    /// channel and how many pixels hold a channel above
+    /// reference white (1.0). `None` on the SDR path. The
+    /// PNG written is the 8-bit sRGB encode (clamped), so
+    /// these numbers are the highlight evidence a PNG
+    /// cannot show.
+    pub hdr_max_rgb: Option<f32>,
+    pub hdr_pixels_over_white: Option<usize>,
 }
 
 /// Save a capture image to `args.out` (creating parent dirs).
@@ -491,6 +507,44 @@ async fn run_capture_async(args: &CaptureArgs) -> Result<CaptureOutcome, Capture
     } else {
         crate::frame::render_frame(&device, &queue, args)?
     };
+    if args.hdr() {
+        // Offscreen HDR capture (plan phase 2): float
+        // readback, PNG is the clamped 8-bit encode, the
+        // outcome carries the >1.0 evidence numerically.
+        let pixels =
+            crate::frame::readback_rgba_f32(&device, &queue, &frame.texture, frame.size)?;
+        let mut max_rgb = 0.0f32;
+        let mut over_white = 0usize;
+        let mut bytes = Vec::with_capacity(pixels.len() * 4);
+        for px in &pixels {
+            max_rgb = max_rgb.max(px[0]).max(px[1]).max(px[2]);
+            if px[0] > 1.0 || px[1] > 1.0 || px[2] > 1.0 {
+                over_white += 1;
+            }
+            bytes.push(crate::hdr::encode_u8(px[0]));
+            bytes.push(crate::hdr::encode_u8(px[1]));
+            bytes.push(crate::hdr::encode_u8(px[2]));
+            bytes.push((px[3].clamp(0.0, 1.0) * 255.0).round() as u8);
+        }
+        let distinct: std::collections::HashSet<[u8; 4]> = bytes
+            .chunks_exact(4)
+            .map(|c| [c[0], c[1], c[2], c[3]])
+            .collect();
+        let img = image::RgbaImage::from_raw(frame.size.0, frame.size.1, bytes)
+            .ok_or_else(|| CaptureError::Readback("pixel buffer size mismatch".into()))?;
+        save_capture(args, &img)?;
+        return Ok(CaptureOutcome {
+            out: args.out.clone(),
+            size: frame.size,
+            quads: frame.quads,
+            rt_nodes: frame.rt_nodes,
+            rt_build_ms: frame.rt_build_ms,
+            rt_culled_chunks: frame.rt_culled_chunks,
+            distinct_colors: distinct.len(),
+            hdr_max_rgb: Some(max_rgb),
+            hdr_pixels_over_white: Some(over_white),
+        });
+    }
     let (img, distinct) = crate::frame::readback_rgba(&device, &queue, &frame.texture, frame.size)?;
     save_capture(args, &img)?;
     Ok(CaptureOutcome {
@@ -501,5 +555,7 @@ async fn run_capture_async(args: &CaptureArgs) -> Result<CaptureOutcome, Capture
         rt_build_ms: frame.rt_build_ms,
         rt_culled_chunks: frame.rt_culled_chunks,
         distinct_colors: distinct,
+        hdr_max_rgb: None,
+        hdr_pixels_over_white: None,
     })
 }

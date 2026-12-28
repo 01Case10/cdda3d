@@ -857,6 +857,10 @@ pub struct RtCapture {
 /// textures, so it needs the frame, not just its pixels).
 pub struct RtFrameOut {
     pub color: wgpu::Texture,
+    /// Colour texture format: SDR `Rgba8Unorm` (encoded
+    /// bytes) or HDR `Rgba16Float` (linear, highlights
+    /// above 1.0). The frame copy keys on it.
+    pub color_format: wgpu::TextureFormat,
     pub depth: wgpu::Buffer,
     pub max_dist: f32,
     pub camera: RtCamera,
@@ -1069,6 +1073,7 @@ fn try_render_hw_rt(
     fsr_mode: hwrt::FsrMode,
     background: &lighting::BackgroundPolicy,
     background_grid: &std::sync::Arc<lighting::BackgroundGrid>,
+    hdr: bool,
 ) -> Result<RtFrameOut, hwrt::HwRtError> {
     let mut config = hwrt::HwRtConfig {
         // Match the software tracer's miss depth (treebuild
@@ -1093,6 +1098,7 @@ fn try_render_hw_rt(
     // renderer drains its ring on an inside/outside flip).
     config.background = *background;
     config.background_grid = background_grid.clone();
+    config.hdr = hdr;
     log_hw_caps_once();
     // FSR (dispatch plan slice 1): the caller resolved the
     // mode (CaptureArgs, CDDA_VOXEL_FSR override first) and
@@ -1167,6 +1173,11 @@ fn try_render_hw_rt(
     // on this device; composition consumes them directly.
     Ok(RtFrameOut {
         color: frame.color,
+        color_format: if hdr {
+            wgpu::TextureFormat::Rgba16Float
+        } else {
+            wgpu::TextureFormat::Rgba8Unorm
+        },
         depth: frame.depth,
         max_dist: config.max_distance,
         camera: RtCamera {
@@ -1255,6 +1266,7 @@ fn render_built_rt(
             args.fsr_mode,
             &bg_policy,
             &bg_grid,
+            args.hdr(),
         ) {
             Ok(out) => return out,
             Err(error) => {
@@ -1269,7 +1281,18 @@ fn render_built_rt(
         }
     }
     let trace_t0 = Instant::now();
-    let frame = if args.macro_debug_height {
+    // HDR: the macro-debug view has no HDR variant; the
+    // HDR frame wins (a byte copy into the float scene
+    // would be invalid), logged once.
+    if args.hdr() && args.macro_debug_height {
+        static LOGGED: std::sync::atomic::AtomicBool =
+            std::sync::atomic::AtomicBool::new(false);
+        crate::hdr::log_once(
+            &LOGGED,
+            "macro-debug-height ignored in HDR (no HDR variant)",
+        );
+    }
+    let frame = if args.macro_debug_height && !args.hdr() {
         built.renderer.render_macro_debug_height(
             device,
             queue,
@@ -1280,16 +1303,29 @@ fn render_built_rt(
     } else {
         // TAA lane: the SW tracer samples at pixel
         // centre + jitter, the HW convention.
-        built.renderer.render_ao_jittered(
-            device,
-            queue,
-            &built.scene,
-            &camera,
-            (width, height),
-            true,
-            ao_shade(args.ao_mode),
-            jitter.unwrap_or([0.0; 2]),
-        )
+        if args.hdr() {
+            built.renderer.render_ao_jittered_hdr(
+                device,
+                queue,
+                &built.scene,
+                &camera,
+                (width, height),
+                true,
+                ao_shade(args.ao_mode),
+                jitter.unwrap_or([0.0; 2]),
+            )
+        } else {
+            built.renderer.render_ao_jittered(
+                device,
+                queue,
+                &built.scene,
+                &camera,
+                (width, height),
+                true,
+                ao_shade(args.ao_mode),
+                jitter.unwrap_or([0.0; 2]),
+            )
+        }
     };
     let _ = device.poll(wgpu::PollType::wait_indefinitely());
     if rt_measure_enabled() {
@@ -1315,6 +1351,11 @@ fn render_built_rt(
     }
     RtFrameOut {
         color: frame.color,
+        color_format: if args.hdr() {
+            wgpu::TextureFormat::Rgba16Float
+        } else {
+            wgpu::TextureFormat::Rgba8Unorm
+        },
         depth: frame.depth,
         max_dist: frame.max_dist,
         camera,

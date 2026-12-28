@@ -2028,6 +2028,12 @@ pub struct RtRenderer {
     query_pipeline: wgpu::ComputePipeline,
     render_group1_layout: wgpu::BindGroupLayout,
     query_group1_layout: wgpu::BindGroupLayout,
+    /// Manager layouts kept for the lazy HDR pipeline build
+    /// (HDR plan phase 2: built on first HDR frame so SDR
+    /// scenes never pay the second compile).
+    manager_layout: wgpu::BindGroupLayout,
+    fine_layout: wgpu::BindGroupLayout,
+    hdr: std::sync::Mutex<Option<(wgpu::BindGroupLayout, wgpu::ComputePipeline)>>,
     /// Per-dispatch workgroup cap (see [`SOFTWARE_DISPATCH_CAP`]).
     /// Defaults to the software cap; production callers raise it
     /// for hardware adapters via [`dispatch_cap_for_adapter`].
@@ -2118,88 +2124,96 @@ fn uniform_layout_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
     }
 }
 
+fn render_group1_layout(
+    device: &wgpu::Device,
+    format: wgpu::TextureFormat,
+) -> wgpu::BindGroupLayout {
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("rt-render-group1"),
+        entries: &[
+            side_layout_entry(0),
+            uniform_layout_entry(1),
+            wgpu::BindGroupLayoutEntry {
+                binding: 2,
+                visibility: wgpu::ShaderStages::COMPUTE,
+                ty: wgpu::BindingType::StorageTexture {
+                    access: wgpu::StorageTextureAccess::WriteOnly,
+                    format,
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 3,
+                visibility: wgpu::ShaderStages::COMPUTE,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: false },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 4,
+                visibility: wgpu::ShaderStages::COMPUTE,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2Array,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 5,
+                visibility: wgpu::ShaderStages::COMPUTE,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            },
+            side_layout_entry(6),
+            wgpu::BindGroupLayoutEntry {
+                binding: 7,
+                visibility: wgpu::ShaderStages::COMPUTE,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2Array,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            side_layout_entry(8),
+            // Phase 9 fine tree: side table + uniforms.
+            side_layout_entry(9),
+            uniform_layout_entry(10),
+            // Stage F part 2: per-material blend entries.
+            side_layout_entry(11),
+            // Phase 10 (10.4): shared sky uniforms — render
+            // pipeline only (the query layout below is
+            // unchanged, so its buffer layout stays stable).
+            uniform_layout_entry(12),
+            // Addendum 11 (emitter prototype): shared
+            // emitter uniforms — render pipeline only, same
+            // reasoning as the sky block at 12.
+            uniform_layout_entry(13),
+            // Brick-face plan: per-material axis-split
+            // side layers — render pipeline only, same
+            // reasoning as the blocks at 12/13.
+            side_layout_entry(14),
+            // Black-unseen: background classifier —
+            // render pipeline only, same reasoning.
+            uniform_layout_entry(15),
+            side_layout_entry(16),
+        ],
+    })
+}
+
 impl RtRenderer {
     pub fn new(
         device: &wgpu::Device,
         manager_layout: &wgpu::BindGroupLayout,
         fine_layout: &wgpu::BindGroupLayout,
     ) -> Self {
-        let render_group1_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("rt-render-group1"),
-            entries: &[
-                side_layout_entry(0),
-                uniform_layout_entry(1),
-                wgpu::BindGroupLayoutEntry {
-                    binding: 2,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::StorageTexture {
-                        access: wgpu::StorageTextureAccess::WriteOnly,
-                        format: wgpu::TextureFormat::Rgba8Unorm,
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 3,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Storage { read_only: false },
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 4,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2Array,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 5,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
-                side_layout_entry(6),
-                wgpu::BindGroupLayoutEntry {
-                    binding: 7,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2Array,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                side_layout_entry(8),
-                // Phase 9 fine tree: side table + uniforms.
-                side_layout_entry(9),
-                uniform_layout_entry(10),
-                // Stage F part 2: per-material blend entries.
-                side_layout_entry(11),
-                // Phase 10 (10.4): shared sky uniforms — render
-                // pipeline only (the query layout below is
-                // unchanged, so its buffer layout stays stable).
-                uniform_layout_entry(12),
-                // Addendum 11 (emitter prototype): shared
-                // emitter uniforms — render pipeline only, same
-                // reasoning as the sky block at 12.
-                uniform_layout_entry(13),
-                // Brick-face plan: per-material axis-split
-                // side layers — render pipeline only, same
-                // reasoning as the blocks at 12/13.
-                side_layout_entry(14),
-                // Black-unseen: background classifier —
-                // render pipeline only, same reasoning.
-                uniform_layout_entry(15),
-                side_layout_entry(16),
-            ],
-        });
+        let render_group1_layout =
+            render_group1_layout(device, wgpu::TextureFormat::Rgba8Unorm);
         let query_group1_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("rt-query-group1"),
             entries: &[
@@ -2262,6 +2276,9 @@ impl RtRenderer {
             query_pipeline,
             render_group1_layout,
             query_group1_layout,
+            manager_layout: manager_layout.clone(),
+            fine_layout: fine_layout.clone(),
+            hdr: std::sync::Mutex::new(None),
             max_dispatch_workgroups: SOFTWARE_DISPATCH_CAP,
         }
     }
@@ -2459,7 +2476,7 @@ impl RtRenderer {
         shadows: bool,
         ao: AoShade,
     ) -> RtFrame {
-        self.render_impl(device, queue, scene, camera, size, shadows, 0, 0, ao, [0.0; 2])
+        self.render_impl(device, queue, scene, camera, size, shadows, 0, 0, ao, [0.0; 2], false)
     }
 
     /// Render with a sub-pixel jitter offset in pixels
@@ -2478,7 +2495,7 @@ impl RtRenderer {
         ao: AoShade,
         jitter: [f32; 2],
     ) -> RtFrame {
-        self.render_impl(device, queue, scene, camera, size, shadows, 0, 0, ao, jitter)
+        self.render_impl(device, queue, scene, camera, size, shadows, 0, 0, ao, jitter, false)
     }
 
     /// Render with the legacy 4-cell occupancy AO instead of
@@ -2507,7 +2524,7 @@ impl RtRenderer {
         camera: &RtCamera,
         size: (u32, u32),
     ) -> RtFrame {
-        self.render_impl(device, queue, scene, camera, size, false, 1, 0, AoShade::RayTraced, [0.0; 2])
+        self.render_impl(device, queue, scene, camera, size, false, 1, 0, AoShade::RayTraced, [0.0; 2], false)
     }
 
     /// Render with the Stage F macro height debug view: top faces
@@ -2522,7 +2539,65 @@ impl RtRenderer {
         camera: &RtCamera,
         size: (u32, u32),
     ) -> RtFrame {
-        self.render_impl(device, queue, scene, camera, size, true, 0, 1, AoShade::RayTraced, [0.0; 2])
+        self.render_impl(device, queue, scene, camera, size, true, 0, 1, AoShade::RayTraced, [0.0; 2], false)
+    }
+
+    /// The HDR render pipeline (rgba16float storage, decode
+    /// at the final store), built lazily on the first HDR
+    /// frame and cached.
+    fn hdr_pipeline(
+        &self,
+        device: &wgpu::Device,
+    ) -> (wgpu::BindGroupLayout, wgpu::ComputePipeline) {
+        let mut slot = self.hdr.lock().expect("hdr pipeline lock");
+        if let Some(pair) = slot.as_ref() {
+            return pair.clone();
+        }
+        let layout = render_group1_layout(device, wgpu::TextureFormat::Rgba16Float);
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("rt-render-shader-hdr"),
+            source: wgpu::ShaderSource::Wgsl(render_wgsl_hdr().into()),
+        });
+        let pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("rt-render-layout-hdr"),
+                bind_group_layouts: &[
+                    Some(&self.manager_layout),
+                    Some(&layout),
+                    Some(&self.fine_layout),
+                ],
+                immediate_size: 0,
+            });
+        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("rt-render-pipeline-hdr"),
+            layout: Some(&pipeline_layout),
+            module: &module,
+            entry_point: Some("render_main"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let pair = (layout, pipeline);
+        *slot = Some(pair.clone());
+        pair
+    }
+
+    /// HDR frame (plan phase 2): same shading, linear
+    /// `Rgba16Float` colour with highlights above 1.0.
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_ao_jittered_hdr(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        scene: &RtScene,
+        camera: &RtCamera,
+        size: (u32, u32),
+        shadows: bool,
+        ao: AoShade,
+        jitter: [f32; 2],
+    ) -> RtFrame {
+        self.render_impl(
+            device, queue, scene, camera, size, shadows, 0, 0, ao, jitter, true,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2538,6 +2613,7 @@ impl RtRenderer {
         macro_debug_height: u32,
         ao: AoShade,
         jitter: [f32; 2],
+        hdr: bool,
     ) -> RtFrame {
         let (width, height) = (size.0.max(1), size.1.max(1));
         let origin = Vec3::new(
@@ -2572,7 +2648,11 @@ impl RtRenderer {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
+            format: if hdr {
+                wgpu::TextureFormat::Rgba16Float
+            } else {
+                wgpu::TextureFormat::Rgba8Unorm
+            },
             usage: wgpu::TextureUsages::STORAGE_BINDING
                 | wgpu::TextureUsages::COPY_SRC
                 | wgpu::TextureUsages::TEXTURE_BINDING,
@@ -2586,9 +2666,15 @@ impl RtRenderer {
         });
         let color_view = color.create_view(&Default::default());
         let bg_grid_buffer = scene.bg_grid_buffer.borrow();
+        let (hdr_layout, hdr_pipeline) = if hdr {
+            let (l, pl) = self.hdr_pipeline(device);
+            (Some(l), Some(pl))
+        } else {
+            (None, None)
+        };
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("rt-render-bg"),
-            layout: &self.render_group1_layout,
+            layout: hdr_layout.as_ref().unwrap_or(&self.render_group1_layout),
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
@@ -2686,7 +2772,9 @@ impl RtRenderer {
                     label: Some("rt-render-pass"),
                     timestamp_writes: None,
                 });
-                pass.set_pipeline(&self.render_pipeline);
+                pass.set_pipeline(
+                    hdr_pipeline.as_ref().unwrap_or(&self.render_pipeline),
+                );
                 pass.set_bind_group(0, &scene.manager.contree_bind_group, &[]);
                 pass.set_bind_group(1, &bind_group, &[]);
                 pass.set_bind_group(2, &scene.fine_manager.contree_bind_group, &[]);
@@ -2879,12 +2967,52 @@ mod dispatch_cap_tests {
 /// exactly as the pipelines compose them, for the engine's
 /// naga validation gate (readback-removal Step 1: all WGSL
 /// must parse + validate under naga 31).
+/// Extended sRGB decode injected into both RT tracers' HDR
+/// variants (plan phase 2): decode once at the final store,
+/// past 1.0, so emissive boosts (1.6/2.2 encoded) become
+/// ~2.9/~6 linear highlights with no retune.
+pub const SRGB_TO_LINEAR_EXT_WGSL: &str = r#"
+fn srgb_to_linear_ext(c: vec3<f32>) -> vec3<f32> {
+    let lo = c / 12.92;
+    let hi = pow((max(c, vec3<f32>(0.0)) + 0.055) / 1.055, vec3<f32>(2.4));
+    return select(hi, lo, c <= vec3<f32>(0.04045));
+}
+"#;
+
+/// HDR variant of the software-RT render shader: the same
+/// display-encoded shading, stored to `rgba16float` after
+/// one extended-sRGB decode at the final store. Derived by
+/// anchored replacement from the SDR assembly; anchors are
+/// asserted so a drifted SDR shader fails loudly instead of
+/// silently shipping encoded bytes into a float target.
+pub fn render_wgsl_hdr() -> String {
+    let mut src = format!(
+        "{TRAVERSAL_WGSL}\n{SKY_WGSL}\n{EMITTER_WGSL}\n{BACKGROUND_WGSL}\n{RENDER_WGSL}"
+    );
+    let storage = "var color_out: texture_storage_2d<rgba8unorm, write>;";
+    assert!(src.contains(storage), "HDR SW-RT anchor missing: storage");
+    src = src.replacen(
+        storage,
+        "var color_out: texture_storage_2d<rgba16float, write>;",
+        1,
+    );
+    let store = "textureStore(color_out, vec2<i32>(i32(gid.x), i32(py)), vec4<f32>(col, 1.0));";
+    assert!(src.contains(store), "HDR SW-RT anchor missing: final store");
+    src = src.replacen(
+        store,
+        "textureStore(color_out, vec2<i32>(i32(gid.x), i32(py)), vec4<f32>(srgb_to_linear_ext(col), 1.0));",
+        1,
+    );
+    format!("{SRGB_TO_LINEAR_EXT_WGSL}\n{src}")
+}
+
 pub fn shader_sources() -> Vec<(&'static str, String)> {
     vec![
         (
             "treebuild-rt-render",
             format!("{TRAVERSAL_WGSL}\n{SKY_WGSL}\n{EMITTER_WGSL}\n{BACKGROUND_WGSL}\n{RENDER_WGSL}"),
         ),
+        ("treebuild-rt-render-hdr", render_wgsl_hdr()),
         (
             "treebuild-rt-query",
             format!("{TRAVERSAL_WGSL}\n{QUERY_WGSL}"),

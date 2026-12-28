@@ -899,9 +899,16 @@ impl PostPass {
                 },
             ],
         });
+        // HDR plan phase 2: a float output target takes
+        // the grade variant without the upper clamp.
+        let post_src = if out_format == wgpu::TextureFormat::Rgba16Float {
+            crate::render::post_shader_hdr()
+        } else {
+            POST_SHADER.to_string()
+        };
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("fx-post-shader"),
-            source: wgpu::ShaderSource::Wgsl(POST_SHADER.into()),
+            source: wgpu::ShaderSource::Wgsl(post_src.into()),
         });
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("fx-post-pipeline"),
@@ -1140,5 +1147,6 @@ pub fn shader_sources() -> Vec<(&'static str, String)> {
             reactive_shader(crate::render::EFFECT_QUAD_SHADER),
         ),
         ("fx-post", POST_SHADER.to_string()),
+        ("fx-post-hdr", crate::render::post_shader_hdr()),
     ]
 }

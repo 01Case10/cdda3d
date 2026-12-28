@@ -1611,6 +1611,13 @@ pub struct FrameStats {
     /// pipeline produced the world frame (false on
     /// raster / software RT / HW fallback).
     pub hw_rt_ran: bool,
+    /// HDR frame: TAA was requested but forced off (plan
+    /// phase 2 — history/sharpening assume 0..1). The
+    /// forced-off is also logged once per process.
+    pub hdr_taa_forced_off: bool,
+    /// HDR frame: FSR was requested but forced off (same
+    /// reasoning); the frame rendered native.
+    pub hdr_fsr_forced_off: bool,
 }
 
 /// What the FSR branch did this frame (gate + log surface).
@@ -1628,6 +1635,10 @@ pub struct FsrFrameInfo {
 pub struct FrameOutcome {
     pub texture: wgpu::Texture,
     pub size: (u32, u32),
+    /// The composed texture's format (`args.scene_format`):
+    /// SDR `Rgba8UnormSrgb` or HDR `Rgba16Float`. Readback
+    /// and present key on it.
+    pub format: wgpu::TextureFormat,
     /// Raster: mesh quads drawn. RT: tree leaves (voxels) traced.
     pub quads: usize,
     /// RT only (0 / 0.0 on the raster path): tree nodes,
@@ -1761,6 +1772,82 @@ pub fn readback_rgba(
     let img = image::RgbaImage::from_raw(width, height, pixels)
         .ok_or_else(|| CaptureError::Readback("pixel buffer size mismatch".into()))?;
     Ok((img, distinct.len()))
+}
+
+/// Read an HDR (`Rgba16Float`) offscreen texture back as
+/// linear f32 pixels (plan phase 2: offscreen HDR capture
+/// with float readback, so tests need no HDR monitor).
+pub fn readback_rgba_f32(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    texture: &wgpu::Texture,
+    size: (u32, u32),
+) -> Result<Vec<[f32; 4]>, CaptureError> {
+    let (width, height) = size;
+    let unpadded = width * 8; // rgba16float: 4 channels x 2 bytes
+    let padded = unpadded.div_ceil(256) * 256;
+    let staging = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("frame-staging-hdr"),
+        size: (padded * height) as u64,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("frame-copy-hdr"),
+    });
+    encoder.copy_texture_to_buffer(
+        wgpu::TexelCopyTextureInfo {
+            texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        wgpu::TexelCopyBufferInfo {
+            buffer: &staging,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(padded),
+                rows_per_image: Some(height),
+            },
+        },
+        wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+    );
+    queue.submit([encoder.finish()]);
+    let _ = device.poll(wgpu::PollType::wait_indefinitely());
+    let slice = staging.slice(..);
+    let (tx, rx) = std::sync::mpsc::channel();
+    slice.map_async(wgpu::MapMode::Read, move |r| {
+        let _ = tx.send(r);
+    });
+    let _ = device.poll(wgpu::PollType::wait_indefinitely());
+    let map_result: Result<(), wgpu::BufferAsyncError> = rx
+        .recv()
+        .map_err(|_| CaptureError::Readback("map channel closed".into()))?;
+    map_result.map_err(|e| CaptureError::Readback(e.to_string()))?;
+    let mut pixels = Vec::with_capacity((width * height) as usize);
+    {
+        let data = slice
+            .get_mapped_range()
+            .map_err(|e| CaptureError::Readback(e.to_string()))?;
+        for row in 0..height as usize {
+            let start = row * padded as usize;
+            for x in 0..width as usize {
+                let o = start + x * 8;
+                let mut px = [0.0f32; 4];
+                for (c, slot) in px.iter_mut().enumerate() {
+                    let bits = u16::from_le_bytes([data[o + c * 2], data[o + c * 2 + 1]]);
+                    *slot = crate::hdr::f16_to_f32(bits);
+                }
+                pixels.push(px);
+            }
+        }
+    }
+    staging.unmap();
+    Ok(pixels)
 }
 
 // ---------------------------------------------------------------------
@@ -1976,7 +2063,23 @@ fn render_frame_scaled(
     // renderer, a latched fallback, or a software-tracer
     // frame (signalled via stats.fsr_fell_back) forces the
     // native path, logged once.
+    // HDR plan phase 2: FSR forced off in HDR (its colour
+    // format/history assume 0..1); native render, logged.
     let fsr_mode = crate::fsr::effective_mode(args.fsr_mode);
+    if args.hdr() && fsr_mode.is_on() {
+        static LOGGED: std::sync::atomic::AtomicBool =
+            std::sync::atomic::AtomicBool::new(false);
+        crate::hdr::log_once(
+            &LOGGED,
+            "FSR forced off in HDR (this version); rendering native",
+        );
+        let mut native_args = args.clone();
+        native_args.fsr_mode = hwrt::FsrMode::Off;
+        let mut outcome =
+            render_frame_scaled(device, queue, &native_args, rt_cache, scratch, hw_preferred)?;
+        outcome.stats.hdr_fsr_forced_off = true;
+        return Ok(outcome);
+    }
     if fsr_mode.is_on() {
         let latched = scratch.as_deref().is_some_and(|s| s.fsr.native_fallback);
         if args.renderer != RendererKind::Rt {
@@ -2079,6 +2182,7 @@ fn render_frame_scaled(
     Ok(FrameOutcome {
         texture,
         size: (width, height),
+        format: args.scene_format,
         quads: inner.quads,
         rt_nodes: inner.rt_nodes,
         rt_build_ms: inner.rt_build_ms,
@@ -2111,7 +2215,19 @@ fn render_frame_inner(
     // without scratch get a fresh state: a single
     // jittered reset frame, honestly. AA Off clears
     // any held history, so toggling back on resets.
-    let taa_on = fsr_display.is_none()
+    // HDR plan phase 2: TAA forced off in HDR (history and
+    // sharpening assume 0..1); logged once, flagged in stats.
+    if args.hdr() && args.aa_mode != crate::video::AaMode::Off {
+        static LOGGED: std::sync::atomic::AtomicBool =
+            std::sync::atomic::AtomicBool::new(false);
+        crate::hdr::log_once(
+            &LOGGED,
+            "TAA forced off in HDR (this version)",
+        );
+        stats.hdr_taa_forced_off = true;
+    }
+    let taa_on = !args.hdr()
+        && fsr_display.is_none()
         && crate::video::taa_effective(
             args.aa_mode,
             args.render_scale,
@@ -2302,6 +2418,18 @@ fn render_frame_inner(
                 | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         });
+        // HDR plan phase 2: SDR copies encoded bytes
+        // (Rgba8Unorm -> Rgba8UnormSrgb, reinterpreted);
+        // HDR copies float-to-float (Rgba16Float ->
+        // Rgba16Float, linear highlights preserved).
+        debug_assert_eq!(
+            frame.color_format,
+            if args.hdr() {
+                wgpu::TextureFormat::Rgba16Float
+            } else {
+                wgpu::TextureFormat::Rgba8Unorm
+            }
+        );
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("frame-rt-copy"),
         });
@@ -2389,6 +2517,7 @@ fn render_frame_inner(
                 return Ok(FrameOutcome {
                     texture: color_texture,
                     size: (width, height),
+                    format: args.scene_format,
                     quads: frame.leaves,
                     rt_nodes: frame.nodes,
                     rt_build_ms: frame.build_ms,
@@ -2466,6 +2595,7 @@ fn render_frame_inner(
             return Ok(FrameOutcome {
                 texture,
                 size: display_size,
+                format: args.scene_format,
                 quads: frame.leaves,
                 rt_nodes: frame.nodes,
                 rt_build_ms: frame.build_ms,
@@ -2502,6 +2632,7 @@ fn render_frame_inner(
         return Ok(FrameOutcome {
             texture,
             size: (width, height),
+            format: args.scene_format,
             quads: frame.leaves,
             rt_nodes: frame.nodes,
             rt_build_ms: frame.build_ms,
@@ -2765,6 +2896,7 @@ fn render_frame_inner(
     Ok(FrameOutcome {
         texture,
         size: (width, height),
+        format: args.scene_format,
         quads,
         rt_nodes: 0,
         rt_build_ms: 0.0,

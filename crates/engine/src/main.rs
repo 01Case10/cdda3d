@@ -639,6 +639,23 @@ fn headless_main(args: &[String]) -> ExitCode {
     if let Some(e) = value_after(args, "--effects") {
         cap.effects = Some(e.into());
     }
+    // HDR plan: --hdr auto|off, default off. Headless
+    // `auto` renders the offscreen HDR frame (no surface
+    // to query; float readback, PNG is the clamped
+    // encode). The windowed loop chooses from the
+    // surface's format_capabilities (phase 3).
+    if let Some(h) = value_after(args, "--hdr") {
+        match engine::hdr::HdrMode::parse(&h) {
+            Some(engine::hdr::HdrMode::Auto) => {
+                cap.scene_format = engine::hdr::HDR_FORMAT;
+            }
+            Some(engine::hdr::HdrMode::Off) => {}
+            None => {
+                eprintln!("headless-capture: --hdr must be auto|off (got '{h}')");
+                return ExitCode::from(2);
+            }
+        }
+    }
     if args.iter().any(|a| a == "--macro-debug-height") {
         cap.macro_debug_height = true;
     }
@@ -752,6 +769,13 @@ fn headless_main(args: &[String]) -> ExitCode {
                     outcome.size.1,
                     outcome.quads,
                     outcome.distinct_colors
+                );
+            }
+            if let (Some(max_rgb), Some(over)) =
+                (outcome.hdr_max_rgb, outcome.hdr_pixels_over_white)
+            {
+                println!(
+                    "headless-capture: hdr float readback max_rgb={max_rgb:.3} pixels_over_white={over}"
                 );
             }
             ExitCode::SUCCESS
