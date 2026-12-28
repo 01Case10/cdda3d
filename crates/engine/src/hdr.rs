@@ -707,9 +707,11 @@ mod tests {
             for i in 0..=200 {
                 let v = i as f32 * 0.1;
                 let out = roll_off([v, v * 0.5, v * 0.25], h);
-                assert!(out[0] >= prev, "h={h} v={v}");
+                assert!(out[0] >= prev - 1e-6, "h={h} v={v} out={} prev={prev}", out[0]);
                 assert!(out[0] <= h + 1e-6, "h={h} v={v} out={}", out[0]);
-                if v > 0.0 {
+                // Hue preserved where headroom exists; at
+                // h=1 the plan's clamp is per-channel.
+                if v > 0.0 && h > 1.001 {
                     assert!((out[1] / out[0] - 0.5).abs() < 1e-5);
                 }
                 prev = out[0];

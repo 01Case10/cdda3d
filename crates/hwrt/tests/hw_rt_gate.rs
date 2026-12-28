@@ -179,7 +179,9 @@ fn camera() -> HwRtCamera {
 
 #[test]
 fn wgsl_parses_and_validates_with_rt_capabilities() {
-    let module = naga::front::wgsl::parse_str(&hw_rt_wgsl())
+    // SDR and HDR variants both (HDR plan phase 2).
+    for src in [hw_rt_wgsl(), hwrt::shader::hw_rt_wgsl_hdr()] {
+    let module = naga::front::wgsl::parse_str(&src)
         .unwrap_or_else(|e| panic!("WGSL parse failed: {e}"));
     let mut validator = naga::valid::Validator::new(
         naga::valid::ValidationFlags::all(),
@@ -197,6 +199,7 @@ fn wgsl_parses_and_validates_with_rt_capabilities() {
     assert!(stages.contains(&("ray_generation", naga::ShaderStage::RayGeneration)));
     assert!(stages.contains(&("closest_hit", naga::ShaderStage::ClosestHit)));
     assert!(stages.contains(&("miss", naga::ShaderStage::Miss)));
+    }
 }
 
 #[test]
