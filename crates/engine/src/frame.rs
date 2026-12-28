@@ -119,6 +119,8 @@ pub enum FramePass {
     /// HDR output roll-off (phase 3): conditional, not in
     /// FRAME_ORDER; after Post/TAA, before UI.
     HdrOutput,
+    /// Phase 4 debug pattern (conditional).
+    HdrTestPattern,
     /// FSR upscale (dispatch plan slice 1): render-resolution
     /// composition -> display resolution. Conditional like
     /// [`FramePass::EffectQuads`] (FSR off = no upscale pass),
@@ -3353,13 +3355,24 @@ fn composite_post_ui(
     let (width, height) = size;
     let mut current = color;
 
+    // -- HDR test pattern (phase 4): replaces the world,
+    // skips post/TAA, still through output + UI.
+    if args.hdr_test_pattern {
+        let pass = crate::hdr::PatternPass::new(device, args.scene_format);
+        current = pass.draw(device, queue, size);
+        stats.passes.push(FramePass::HdrTestPattern);
+    }
+
     // -- Post (HD-2D stack; the final world pass) ----------------
     if let Some(_defs) = defs {
         // Post runs only when effects were seated explicitly
         // (`--effects` / test defs): the live auto-load above
         // exists for field volumes, and silently grading the
         // live world would change its look unasked.
-        if args.fx_post && (args.effects.is_some() || args.effects_defs.is_some()) {
+        if !args.hdr_test_pattern
+            && args.fx_post
+            && (args.effects.is_some() || args.effects_defs.is_some())
+        {
             let depth_view = depth_view.expect("post requires world depth");
             let out_tex = device.create_texture(&wgpu::TextureDescriptor {
                 texture_binding_view_dimension: None,
@@ -3401,7 +3414,7 @@ fn composite_post_ui(
     // -- TAA resolve (TAA lane): history accumulation over
     // the composed world frame (post included), before
     // UI/HUD/menu compositing — AA never touches text.
-    if let Some((state, plan)) = taa {
+    if let Some((state, plan)) = taa.filter(|_| !args.hdr_test_pattern) {
         let depth_view = depth_view
             .expect("TAA requires world depth (raster depth texture or converted RT depth)");
         current = state.resolve(

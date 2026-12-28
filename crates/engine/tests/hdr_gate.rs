@@ -245,3 +245,41 @@ fn hdr_forces_taa_and_fsr_off() {
     assert!(outcome.stats.hdr_fsr_forced_off, "FSR not flagged forced off");
     assert_eq!(outcome.format, engine::hdr::HDR_FORMAT);
 }
+
+#[test]
+fn hdr_test_pattern_values_and_roll_off() {
+    let _lock = gpu_lock();
+    let Some(gpu) = gpu() else {
+        eprintln!("hdr_gate: NOT RUN — no wgpu adapter (not a pass)");
+        return;
+    };
+    // Raw pattern: patch centres read back exact values.
+    let mut args = base_args(&gpu, RendererKind::Raster, true);
+    args.hdr_test_pattern = true;
+    let outcome = frame::render_frame(&gpu.device, &gpu.queue, &args).expect("pattern frame");
+    let px = frame::readback_rgba_f32(&gpu.device, &gpu.queue, &outcome.texture, outcome.size)
+        .expect("pattern readback");
+    let (w, h) = outcome.size;
+    for (i, want) in engine::hdr::TEST_PATTERN_VALUES.iter().enumerate() {
+        let x = ((i as f32 + 0.5) / 5.0 * w as f32) as u32;
+        let got = px[(h / 2 * w + x) as usize][0];
+        println!("pattern patch {i}: want {want}, got {got:.4}");
+        assert!((got - want).abs() < 0.01, "patch {i}: want {want}, got {got}");
+    }
+    // Through the output pass at headroom 4: identity to
+    // white, 8 rolls off below 4, monotonic.
+    args.hdr_headroom = 4.0;
+    let outcome = frame::render_frame(&gpu.device, &gpu.queue, &args).expect("pattern+output");
+    let px = frame::readback_rgba_f32(&gpu.device, &gpu.queue, &outcome.texture, outcome.size)
+        .expect("readback");
+    let mut prev = 0.0f32;
+    for (i, want) in engine::hdr::TEST_PATTERN_VALUES.iter().enumerate() {
+        let x = ((i as f32 + 0.5) / 5.0 * w as f32) as u32;
+        let got = px[(h / 2 * w + x) as usize][0];
+        let expect = engine::hdr::roll_off([*want, *want, *want], 4.0)[0];
+        println!("pattern+output h=4 patch {i}: want {expect:.4}, got {got:.4}");
+        assert!((got - expect).abs() < 0.02, "patch {i}");
+        assert!(got >= prev && got <= 4.0);
+        prev = got;
+    }
+}

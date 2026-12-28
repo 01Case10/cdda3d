@@ -294,6 +294,9 @@ pub struct CaptureArgs {
     /// seated live. 0.0 (default) = no output pass
     /// (offscreen HDR keeps raw highlights). Live >= 1.
     pub hdr_headroom: f32,
+    /// Phase 4 debug pattern replaces the world frame
+    /// (still through output roll-off + UI + present).
+    pub hdr_test_pattern: bool,
 }
 
 impl CaptureArgs {
@@ -352,6 +355,7 @@ impl Default for CaptureArgs {
             wall_eye_dir: [1, -1],
             scene_format: wgpu::TextureFormat::Rgba8UnormSrgb,
             hdr_headroom: 0.0,
+            hdr_test_pattern: false,
         }
     }
 }

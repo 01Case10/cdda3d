@@ -664,6 +664,21 @@ fn headless_main(args: &[String]) -> ExitCode {
     if let Some(e) = value_after(args, "--effects") {
         cap.effects = Some(e.into());
     }
+    if args.iter().any(|a| a == "--hdr-test-pattern") {
+        cap.hdr_test_pattern = true;
+    }
+    // Assistant default: seat an output headroom headless
+    // (pattern/roll-off verification); live seats the
+    // display's. Default 0 = raw highlights.
+    if let Some(h) = value_after(args, "--hdr-headroom") {
+        match h.parse::<f32>() {
+            Ok(v) if v >= 1.0 => cap.hdr_headroom = v,
+            _ => {
+                eprintln!("headless-capture: --hdr-headroom must be >= 1 (got '{h}')");
+                return ExitCode::from(2);
+            }
+        }
+    }
     // HDR plan: --hdr auto|off, default off. Headless
     // `auto` renders the offscreen HDR frame (no surface
     // to query; float readback, PNG is the clamped
@@ -1095,6 +1110,7 @@ impl App {
         // Follow target: house center tile (6,6) -> world (6, top, -6).
         let camera = OrbitCamera::new(Vec3::new(6.0, 1.0, -6.0));
         let mut frame_args = CaptureArgs {
+            hdr_test_pattern: cfg.hdr_test_pattern,
             renderer: cfg.renderer_kind,
             render_scale: cfg.render_scale,
             // TAA lane: the persisted AA row seats the
