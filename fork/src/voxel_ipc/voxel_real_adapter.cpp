@@ -124,6 +124,33 @@ EmitterVal make_emitter( float px, float py, float pz,
     return e;
 }
 
+// Tier 1 per-id emitter colours (Joey 2026-12-28;
+// ASSISTANT DEFAULTS awaiting his ratification) so
+// code-3 source voxels recolour to the depicted source
+// colour. Values are deepened past the depicted
+// albedo: code-3 recolour is x2.2 unlit, and pale
+// values clip to white in captures (2026-12-28
+// capture loop). Keep in sync with sim
+// crates/sim/src/world.rs colour_for_id in
+// World::emitters_wire.
+struct EmitterColour { float r, g, b; };
+EmitterColour emitter_colour_for_id( const std::string &id )
+{
+    if( id == "t_lava" ) { return { 1.0f, 0.45f, 0.12f }; }
+    if( id == "f_console" ) { return { 0.10f, 0.85f, 0.25f }; }
+    if( id == "f_alien_tendril" ) { return { 0.20f, 0.35f, 0.95f }; }
+    if( id == "f_alien_anemone" ) { return { 0.10f, 0.80f, 0.60f }; }
+    if( id == "f_alien_pod_organ" ) { return { 0.55f, 0.35f, 0.45f }; }
+    if( id == "f_alien_table" ) { return { 0.60f, 0.35f, 0.40f }; }
+    if( id == "t_nm_ichor_sh" ) { return { 0.32f, 0.27f, 0.04f }; }
+    if( id == "f_exodii_lamp" || id == "f_nl_exodii_lamp" ) {
+        return { 0.35f, 0.90f, 0.50f };
+    }
+    if( id == "f_glowingbulb" ) { return { 0.45f, 1.00f, 0.55f }; }
+    if( id == "f_firefly_terrarium" ) { return { 0.80f, 1.00f, 0.45f }; }
+    return { 1.0f, 0.9f, 0.75f }; // warm white
+}
+
 } // namespace
 
 void RealAdapter::prepare_visibility( int z )
@@ -529,15 +556,18 @@ std::vector<EmitterVal> RealAdapter::emitters()
                 if( !here_.inbounds( p ) ) { continue; }
                 const float cx = x + 0.5f, cy = y + 0.5f;
                 if( here_.ter( p )->light_emitted > 0 ) {
-                    const bool lava = here_.ter( p ).id().str() == "t_lava";
+                    const EmitterColour c =
+                        emitter_colour_for_id( here_.ter( p ).id().str() );
                     out.push_back( make_emitter( cx, cy, z + 0.15f, 0, 0, 1, 180.0f,
                                                  static_cast<float>( here_.ter( p )->light_emitted ),
-                                                 1.0f, lava ? 0.45f : 0.9f, lava ? 0.12f : 0.75f, 0 ) );
+                                                 c.r, c.g, c.b, 0 ) );
                 }
                 if( here_.furn( p )->light_emitted > 0 ) {
+                    const EmitterColour c =
+                        emitter_colour_for_id( here_.furn( p ).id().str() );
                     out.push_back( make_emitter( cx, cy, z + 0.7f, 0, 0, -1, 180.0f,
                                                  static_cast<float>( here_.furn( p )->light_emitted ),
-                                                 1.0f, 0.9f, 0.75f, 0 ) );
+                                                 c.r, c.g, c.b, 0 ) );
                 }
                 for( const auto &[type_id, entry] : here_.field_at( p ) ) {
                     if( !entry.is_field_alive() ) { continue; }

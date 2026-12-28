@@ -169,6 +169,38 @@ fn flashlight_transform_is_the_on_state() {
 }
 
 #[test]
+fn emitter_colours_per_id() {
+    // Tier 1 (Joey 2026-12-28): per-id emitter colours so
+    // code-3 source voxels recolour to the depicted source
+    // colour, not warm white. Colours are ASSISTANT
+    // DEFAULTS awaiting Joey's ratification; keep in sync
+    // with fork voxel_real_adapter.cpp RealAdapter::emitters.
+    let (reg, mut world) = build("street_block");
+    let console = reg.id_of(Kind::Furniture, "f_console");
+    assert!(console != 0 && world.set_furniture([4, 4, 0], console));
+    let exodii = reg.id_of(Kind::Furniture, "f_exodii_lamp");
+    assert!(exodii != 0 && world.set_furniture([5, 4, 0], exodii));
+    let tendril = reg.id_of(Kind::Furniture, "f_alien_tendril");
+    assert!(tendril != 0 && world.set_furniture([6, 4, 0], tendril));
+    let ichor = reg.id_of(Kind::Terrain, "t_nm_ichor_sh");
+    assert!(ichor != 0 && world.set_terrain([7, 4, 0], ichor));
+    // Warm-white control: overhead-light floor.
+    let olight = reg.id_of(Kind::Terrain, "t_floor_olight");
+    assert!(olight != 0 && world.set_terrain([8, 4, 0], olight));
+    let emitters = world.emitters_wire(&reg);
+    let colour_at = |tile: [i32; 3]| {
+        let e = at_tile(&emitters, tile);
+        assert_eq!(e.len(), 1, "one emitter at {tile:?}");
+        [e[0].color_r, e[0].color_g, e[0].color_b]
+    };
+    assert_eq!(colour_at([4, 4, 0]), [0.10, 0.85, 0.25], "console green");
+    assert_eq!(colour_at([5, 4, 0]), [0.35, 0.90, 0.50], "exodii greenish");
+    assert_eq!(colour_at([6, 4, 0]), [0.20, 0.35, 0.95], "tendril blue");
+    assert_eq!(colour_at([7, 4, 0]), [0.32, 0.27, 0.04], "ichor yellow");
+    assert_eq!(colour_at([8, 4, 0]), [1.00, 0.90, 0.75], "olight warm white");
+}
+
+#[test]
 fn emitter_heights_per_source_type() {
     // Joey 2026-12-26: light must originate where the source
     // physically is. Seated game-z fraction per source type.
