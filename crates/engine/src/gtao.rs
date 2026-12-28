@@ -44,7 +44,6 @@
 //! post pass darkens direct/emissive too and cannot
 //! scope to the indirect term the way shade AO does.
 
-use crate::render::CAPTURE_FORMAT;
 
 /// Assistant default: GTAO radius in cells (~RTAO reach).
 pub const GTAO_RADIUS_CELLS: f32 = 2.0;
@@ -214,10 +213,14 @@ struct GtaoUniforms {
 pub struct GtaoPass {
     pipeline: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
+    /// Scene format the pipeline targets and `apply`
+    /// allocates (HDR plan phase 1: threaded, SDR
+    /// `Rgba8UnormSrgb` by default).
+    format: wgpu::TextureFormat,
 }
 
 impl GtaoPass {
-    pub fn new(device: &wgpu::Device) -> Self {
+    pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("gtao-layout"),
             entries: &[
@@ -274,7 +277,7 @@ impl GtaoPass {
                 module: &shader,
                 entry_point: Some("fs_main"),
                 targets: &[Some(wgpu::ColorTargetState {
-                    format: CAPTURE_FORMAT,
+                    format,
                     blend: None,
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
@@ -289,7 +292,7 @@ impl GtaoPass {
             multiview_mask: None,
             cache: None,
         });
-        Self { pipeline, layout }
+        Self { pipeline, layout, format }
     }
 
     /// Apply GTAO to world `color` using world `depth`
@@ -318,7 +321,7 @@ impl GtaoPass {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: CAPTURE_FORMAT,
+            format: self.format,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                 | wgpu::TextureUsages::COPY_SRC
                 | wgpu::TextureUsages::COPY_DST

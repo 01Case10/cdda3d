@@ -57,7 +57,6 @@
 
 use crate::camera::OrbitCamera;
 use crate::capture::CaptureArgs;
-use crate::render::CAPTURE_FORMAT;
 
 // ---------------------------------------------------------------------
 // Settings (CLI/env switch; slice 2 productises into Options)
@@ -1039,6 +1038,11 @@ fn dummy_3d(device: &wgpu::Device) -> wgpu::Texture {
 /// fog-on frames create no pipelines; one-shot callers
 /// build one per `render_frame` (only when fog is on).
 pub struct FogPass {
+    /// Scene format the composite pipeline targets and
+    /// `composite_world` allocates (HDR plan phase 1).
+    /// The frame scratch keys its pooled pass on this:
+    /// a format flip rebuilds the pass.
+    pub scene_format: wgpu::TextureFormat,
     layout: wgpu::BindGroupLayout,
     overlay_layout: wgpu::BindGroupLayout,
     overlay_wgsl: String,
@@ -1059,7 +1063,7 @@ pub struct FogPass {
 }
 
 impl FogPass {
-    pub fn new(device: &wgpu::Device) -> Self {
+    pub fn new(device: &wgpu::Device, scene_format: wgpu::TextureFormat) -> Self {
         let layout = fog_layout(device);
         let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("fog-pl"),
@@ -1116,7 +1120,7 @@ impl FogPass {
             &[wgpu::TextureFormat::Rgba16Float, wgpu::TextureFormat::R32Float],
         );
         let composite_pipeline =
-            render_pipeline(FOG_COMPOSITE_WGSL, "composite_main", &[CAPTURE_FORMAT]);
+            render_pipeline(FOG_COMPOSITE_WGSL, "composite_main", &[scene_format]);
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("fog-sampler"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,
@@ -1130,6 +1134,7 @@ impl FogPass {
         let (_dummy_depth_tex, dummy_depth_view) =
             crate::render::create_depth_texture(device, (1, 1));
         Self {
+            scene_format,
             overlay_layout: overlay_layout(device),
             overlay_wgsl: overlay_wgsl(),
             layout,
@@ -1138,7 +1143,7 @@ impl FogPass {
             composite_pipeline,
             sampler,
             dummy_grid_view: dummy_3d(device).create_view(&Default::default()),
-            dummy_color_view: dummy_2d(device, CAPTURE_FORMAT).create_view(&Default::default()),
+            dummy_color_view: dummy_2d(device, scene_format).create_view(&Default::default()),
             dummy_half_view: dummy_2d(device, wgpu::TextureFormat::Rgba16Float)
                 .create_view(&Default::default()),
             dummy_half_depth_view: dummy_2d(device, wgpu::TextureFormat::R32Float)
@@ -1600,7 +1605,7 @@ impl FogPass {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: CAPTURE_FORMAT,
+            format: self.scene_format,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                 | wgpu::TextureUsages::COPY_SRC
                 | wgpu::TextureUsages::COPY_DST

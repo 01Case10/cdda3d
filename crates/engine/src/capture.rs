@@ -276,6 +276,20 @@ pub struct CaptureArgs {
     /// cardinal boundary rebuilds the scene once, not per
     /// frame. Default NE, the yaw-45 default view.
     pub wall_eye_dir: [i32; 2],
+    /// HDR output (plan 2026-12-28): the composed scene
+    /// texture's format, threaded through every pass that
+    /// targets it (world, GTAO, fog composite, fields,
+    /// billboards, effect quads, look cursor, post,
+    /// upscale, UI). `Rgba8UnormSrgb`
+    /// (`render::CAPTURE_FORMAT`, the default) is the SDR
+    /// frame, byte-identical to the pre-HDR composition;
+    /// `Rgba16Float` is the HDR frame (linear values,
+    /// highlights above 1.0). Seated by the live loop from
+    /// the surface choice and by headless capture from
+    /// `--hdr`; `render_frame` is pure in this field.
+    /// Source textures (atlases, texture arrays, the
+    /// Blitz menu texture) never take this format.
+    pub scene_format: wgpu::TextureFormat,
 }
 
 impl Default for CaptureArgs {
@@ -324,6 +338,7 @@ impl Default for CaptureArgs {
             background_grid: None,
             wall_cutaway: true,
             wall_eye_dir: [1, -1],
+            scene_format: wgpu::TextureFormat::Rgba8UnormSrgb,
         }
     }
 }

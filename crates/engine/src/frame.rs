@@ -82,7 +82,7 @@ use crate::capture::{CaptureArgs, CaptureError, RendererKind};
 use crate::cutaway::CutawayMode;
 use crate::frustum::Frustum;
 use crate::overlay::MeshStats;
-use crate::render::{self, Renderer, CAPTURE_FORMAT};
+use crate::render::{self, Renderer};
 
 // ---------------------------------------------------------------------
 // Pass order (gate 2h.1: asserted in code structure)
@@ -2068,14 +2068,14 @@ fn render_frame_scaled(
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: CAPTURE_FORMAT,
+        format: args.scene_format,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT
             | wgpu::TextureUsages::COPY_SRC
             | wgpu::TextureUsages::TEXTURE_BINDING,
         view_formats: &[],
     });
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-    PresentBlit::new(device, CAPTURE_FORMAT).draw(device, queue, &inner.texture, &view);
+    PresentBlit::new(device, args.scene_format).draw(device, queue, &inner.texture, &view);
     Ok(FrameOutcome {
         texture,
         size: (width, height),
@@ -2295,7 +2295,7 @@ fn render_frame_inner(
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: CAPTURE_FORMAT,
+            format: args.scene_format,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                 | wgpu::TextureUsages::COPY_SRC
                 | wgpu::TextureUsages::COPY_DST
@@ -2401,7 +2401,7 @@ fn render_frame_inner(
                 .expect("FSR branch requires a FrameScratch for pooled inputs");
             scratch_ref
                 .fsr
-                .prepare_inputs(device, queue, &frame, display_size, CAPTURE_FORMAT);
+                .prepare_inputs(device, queue, &frame, display_size, args.scene_format);
             let reactive_view = scratch_ref
                 .fsr
                 .inputs
@@ -2437,7 +2437,7 @@ fn render_frame_inner(
                 queue,
                 &composed,
                 display_size,
-                CAPTURE_FORMAT,
+                args.scene_format,
             );
             stats.passes.push(FramePass::Upscale);
             let display_depth_view = depth.as_ref().map(|(_, view)| {
@@ -2447,7 +2447,7 @@ fn render_frame_inner(
                     view,
                     (width, height),
                     display_size,
-                    CAPTURE_FORMAT,
+                    args.scene_format,
                 )
             });
             let texture = composite_post_ui(
@@ -2515,7 +2515,7 @@ fn render_frame_inner(
     // remesh (`scene_prep`), and with a lighting scene it is the
     // lit preparation (visibility mask + per-vertex bake, 2h.3).
     let visible = CutawayMode::HideAbove(0).visible_levels(args.cutaway_z);
-    let mut renderer = Renderer::new(device, CAPTURE_FORMAT);
+    let mut renderer = Renderer::new(device, args.scene_format);
     // Slice 3 (plan D1=A, mesh-time culling): the camera is
     // built BEFORE the `prepare_raster_*` dispatch (it was
     // built after meshing before this slice) and its frustum
@@ -2691,7 +2691,7 @@ fn render_frame_inner(
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: CAPTURE_FORMAT,
+        format: args.scene_format,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT
             | wgpu::TextureUsages::COPY_SRC
             | wgpu::TextureUsages::TEXTURE_BINDING,
@@ -2880,7 +2880,7 @@ fn composite_world_overlays(
         let (_, depth_view) = depth
             .as_ref()
             .expect("GTAO requires world depth (raster depth texture or converted RT depth)");
-        let pass = crate::gtao::GtaoPass::new(device);
+        let pass = crate::gtao::GtaoPass::new(device, args.scene_format);
         current = pass.apply(device, queue, &current, depth_view, size);
         stats.passes.push(FramePass::Gtao);
     }
@@ -2928,7 +2928,17 @@ fn composite_world_overlays(
             .as_ref()
             .map(|scene| scene.uniforms())
             .unwrap_or_else(lighting::SkyUniforms::neutral);
-        let pass = fog_slot.get_or_insert_with(|| crate::fog::FogPass::new(device));
+        // HDR plan phase 1: the pooled fog pass is keyed
+        // on the scene format — a flip rebuilds it (its
+        // composite pipeline targets the format).
+        if fog_slot
+            .as_ref()
+            .is_some_and(|pass| pass.scene_format != args.scene_format)
+        {
+            *fog_slot = None;
+        }
+        let pass = fog_slot
+            .get_or_insert_with(|| crate::fog::FogPass::new(device, args.scene_format));
         let volume = pass.prepare(device, queue, args, camera, &sky, size);
         let (fogged, ms) = pass.composite_world(device, queue, &volume, &current, depth_view);
         current = fogged;
@@ -3050,7 +3060,7 @@ fn composite_world_overlays(
                 let color_view = current.create_view(&Default::default());
                 let pass = fx::passes::FieldPass::new_with_reactive_and_fog(
                     device,
-                    CAPTURE_FORMAT,
+                    args.scene_format,
                     render::DEPTH_FORMAT,
                     reactive.map(|_| wgpu::TextureFormat::R8Unorm),
                     fog_volume
@@ -3101,6 +3111,7 @@ fn composite_world_overlays(
             fog_volume
                 .as_ref()
                 .map(|v| v.billboard_overlay(fog_slot.as_ref().expect("fog pass seated"))),
+            args.scene_format,
         )?;
         stats.passes.push(FramePass::Billboards);
     }
@@ -3123,7 +3134,7 @@ fn composite_world_overlays(
             let color_view = current.create_view(&Default::default());
             let pass = fx::passes::EffectQuadPass::new_with_reactive_and_fog(
                 device,
-                CAPTURE_FORMAT,
+                args.scene_format,
                 render::DEPTH_FORMAT,
                 reactive.map(|_| wgpu::TextureFormat::R8Unorm),
                 fog_volume
@@ -3164,7 +3175,7 @@ fn composite_world_overlays(
         let color_view = current.create_view(&Default::default());
         let pass = crate::cursor::CursorPass::new_with_reactive(
             device,
-            CAPTURE_FORMAT,
+            args.scene_format,
             render::DEPTH_FORMAT,
             reactive.map(|_| wgpu::TextureFormat::R8Unorm),
         );
@@ -3226,7 +3237,7 @@ fn composite_post_ui(
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
-                format: CAPTURE_FORMAT,
+                format: args.scene_format,
                 // TEXTURE_BINDING: the post output can be the
                 // final frame texture, which PresentBlit samples.
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT
@@ -3236,7 +3247,7 @@ fn composite_post_ui(
             });
             let out_view = out_tex.create_view(&Default::default());
             let color_view = current.create_view(&Default::default());
-            let post = fx::passes::PostPass::new(device, CAPTURE_FORMAT);
+            let post = fx::passes::PostPass::new(device, args.scene_format);
             post.draw(
                 device,
                 queue,
@@ -3269,6 +3280,7 @@ fn composite_post_ui(
             args.renderer,
             &taa_scene_key(args),
             plan,
+            args.scene_format,
         );
         stats.passes.push(FramePass::Taa);
     }
@@ -3293,7 +3305,7 @@ fn composite_post_ui(
         // 4.12 budgets; GPU completion is the present's wait,
         // not the UI stage's.
         let t0 = Instant::now();
-        let mut pass = ui_share::UiPass::new(device, CAPTURE_FORMAT);
+        let mut pass = ui_share::UiPass::new(device, args.scene_format);
         if !modern_blitz {
             if let Some(ui) = &args.ui {
                 pass.upload(device, queue, &ui.tight, ui.size, None);
@@ -3524,6 +3536,7 @@ fn draw_billboards(
     reactive: Option<&wgpu::TextureView>,
     held_glow_enabled: bool,
     fog: Option<billboard::render::FogOverlay<'_>>,
+    scene_format: wgpu::TextureFormat,
 ) -> Result<usize, CaptureError> {
     // Instance generation (sorting, bob, shadows) reads the eye
     // through billboard's camera type; the projection the pass
@@ -3579,7 +3592,7 @@ fn draw_billboards(
     let eye = camera.eye();
     let mut pass = billboard::render::BillboardPass::new_with_reactive_and_fog(
         device,
-        CAPTURE_FORMAT,
+        scene_format,
         render::DEPTH_FORMAT,
         reactive.map(|_| wgpu::TextureFormat::R8Unorm),
         fog,
