@@ -291,15 +291,57 @@ pub fn fine_z_origin(scale: WorldScale, level: u32) -> i32 {
 pub struct PropModelCells<'a> {
     /// The furniture material's prop model.
     pub model: &'a PropModelData,
-    /// Colour -> stamped block resolver.
-    pub block_for: &'a dyn Fn([u8; 3]) -> Block,
+    /// One stamped block per palette entry, resolved once
+    /// in `new`. The resolver linear-searches the scene
+    /// colour set, so resolving per CELL made wall-density
+    /// stamping quadratic in colour-set size (W1 dense-city
+    /// measurement, 2026-12-28: ~41k cells per composed
+    /// wall tile against a several-hundred-entry set).
+    /// Emissive codes are per palette entry, so the cached
+    /// block carries the marker too -- byte-identical to
+    /// the per-cell resolution it replaces.
+    palette_blocks: Vec<Block>,
 }
 
 impl<'a> PropModelCells<'a> {
     /// An adapter for `model` resolving colours via
     /// `block_for`.
     pub fn new(model: &'a PropModelData, block_for: &'a dyn Fn([u8; 3]) -> Block) -> Self {
-        Self { model, block_for }
+        let palette_blocks = model
+            .palette
+            .iter()
+            .enumerate()
+            .map(|(i, &rgb)| {
+                let mut block = block_for(rgb);
+                // Card-reader emissive: stamp the alpha
+                // marker both renderers key on.
+                match model.emissive_palette.get(i).copied().unwrap_or(0) {
+                    1 => block.color[3] = mesher::block::EMISSIVE_ALPHA,
+                    2 => block.color[3] = mesher::block::EMISSIVE_SLOT_ALPHA,
+                    // Dormant light source (code 3): marker
+                    // only; apply_emitter_source_glow
+                    // recolours it when a live emitter seats.
+                    3 => block.color[3] = mesher::block::SOURCE_POTENTIAL_ALPHA,
+                    // Translucent model voxels (flat-quality
+                    // pass 2): real opacity in the
+                    // transparent pass -- water / glass.
+                    5 => {
+                        block.pass = Pass::Transparent;
+                        block.color[3] = mesher::block::TRANSLUCENT_VOLUME_ALPHA;
+                    }
+                    6 => {
+                        block.pass = Pass::Transparent;
+                        block.color[3] = mesher::block::TRANSLUCENT_GLASS_ALPHA;
+                    }
+                    _ => {}
+                }
+                block
+            })
+            .collect();
+        Self {
+            model,
+            palette_blocks,
+        }
     }
 }
 
@@ -309,32 +351,16 @@ impl ModelCells for PropModelCells<'_> {
     }
 
     fn cell(&self, x: u32, y: u32, z: u32) -> Option<Block> {
-        self.model.get(x, y, z).map(|rgb| {
-            let mut block = (self.block_for)(rgb);
-            // Card-reader emissive: stamp the alpha marker
-            // both renderers key on (window vs slot).
-            match self.model.emissive_code_at(x, y, z) {
-                1 => block.color[3] = mesher::block::EMISSIVE_ALPHA,
-                2 => block.color[3] = mesher::block::EMISSIVE_SLOT_ALPHA,
-                // Dormant light source (code 3): marker only;
-                // scene_prep::apply_emitter_source_glow
-                // recolours it when a live emitter seats here.
-                3 => block.color[3] = mesher::block::SOURCE_POTENTIAL_ALPHA,
-                // Translucent model voxels (flat-quality
-                // pass 2): real opacity in the transparent
-                // pass -- water volume / glass pane.
-                5 => {
-                    block.pass = Pass::Transparent;
-                    block.color[3] = mesher::block::TRANSLUCENT_VOLUME_ALPHA;
-                }
-                6 => {
-                    block.pass = Pass::Transparent;
-                    block.color[3] = mesher::block::TRANSLUCENT_GLASS_ALPHA;
-                }
-                _ => {}
-            }
-            block
-        })
+        let [w, h, d] = self.model.size;
+        if x >= w || y >= h || z >= d {
+            return None;
+        }
+        let idx = self.model.voxels[((y * d + z) * w + x) as usize];
+        if idx == PropModelData::EMPTY {
+            None
+        } else {
+            self.palette_blocks.get(idx as usize).copied()
+        }
     }
 }
 

@@ -554,18 +554,52 @@ pub fn stamp_model_rotated(
 /// The fine sampler: the unified read path over a coarse
 /// [`VoxelSampler`] (in practice the world `ChunkMap`) plus a
 /// [`FineLayer`]. Slice 2's fine mesher reads through this.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct FineSampler<'a> {
     /// The coarse world (block-resolution sampler).
     pub coarse: &'a dyn VoxelSampler,
     /// The fine layer laid over it.
     pub layer: &'a FineLayer,
+    /// Last tile resolved + its volumes. Meshing walks
+    /// cells tile-by-tile and probes 6 neighbours + 5
+    /// occlusion cells per visible face, nearly all in
+    /// the same tile; without the cache every probe paid
+    /// a BTreeMap lookup (W1 dense-city measurement
+    /// 2026-12-28: ~128M lookups, 45s mesh for 480 wall
+    /// tiles). Behaviour-identical: same volumes, same
+    /// order.
+    cache: std::cell::Cell<Option<((i32, i32), &'a [FineVolume])>>,
+    /// Last coarse block resolved (tile + block z): air
+    /// probes beside a stamped face fall through to the
+    /// coarse world repeatedly for the same tile.
+    coarse_cache: std::cell::Cell<Option<((i32, i32, i32), Block)>>,
 }
 
 impl<'a> FineSampler<'a> {
     /// A sampler over `coarse` with `layer` stamped on top.
     pub fn new(coarse: &'a dyn VoxelSampler, layer: &'a FineLayer) -> Self {
-        Self { coarse, layer }
+        Self {
+            coarse,
+            layer,
+            cache: std::cell::Cell::new(None),
+            coarse_cache: std::cell::Cell::new(None),
+        }
+    }
+
+    fn stamped_at(&self, fx: i32, fy: i32, fz: i32) -> Option<Block> {
+        let tile = (fx.div_euclid(FINE), fy.div_euclid(FINE));
+        let volumes: &'a [FineVolume] = match self.cache.get() {
+            Some((t, v)) if t == tile => v,
+            _ => {
+                let v = self.layer.volumes_for_tile(tile);
+                self.cache.set(Some((tile, v)));
+                v
+            }
+        };
+        let vol = volumes
+            .iter()
+            .find(|v| fz >= v.z0 && fz < v.z0 + v.depth_z)?;
+        vol.get(fx.rem_euclid(FINE), fy.rem_euclid(FINE), fz)
     }
 
     /// Resolve absolute fine coordinate `(fx, fy, fz)`:
@@ -575,14 +609,22 @@ impl<'a> FineSampler<'a> {
     /// `coarse.block_at(fx / FINE, fy / FINE, fz / FINE)` with
     /// Euclidean division, exact for negative coordinates.
     pub fn block_at_fine(&self, fx: i32, fy: i32, fz: i32) -> Block {
-        if let Some(b) = self.layer.block_at_fine(fx, fy, fz) {
+        if let Some(b) = self.stamped_at(fx, fy, fz) {
             return b;
         }
-        self.coarse.block_at(
+        let key = (
             fx.div_euclid(FINE),
             fy.div_euclid(FINE),
             fz.div_euclid(FINE),
-        )
+        );
+        if let Some((k, b)) = self.coarse_cache.get() {
+            if k == key {
+                return b;
+            }
+        }
+        let b = self.coarse.block_at(key.0, key.1, key.2);
+        self.coarse_cache.set(Some((key, b)));
+        b
     }
 
     /// Whether fine cell `(fx, fy, fz)` is a STAMPED cell
@@ -590,7 +632,7 @@ impl<'a> FineSampler<'a> {
     /// to a coarse-expanded one — the distinction slice 2's
     /// mesher needs at fine/coarse boundaries.
     pub fn is_stamped(&self, fx: i32, fy: i32, fz: i32) -> bool {
-        self.layer.block_at_fine(fx, fy, fz).is_some()
+        self.stamped_at(fx, fy, fz).is_some()
     }
 }
 
