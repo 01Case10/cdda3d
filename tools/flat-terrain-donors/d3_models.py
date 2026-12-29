@@ -162,6 +162,11 @@ BRICK_LT = (194, 117, 78)
 BRICK_MID = (142, 71, 54)
 BRICK_DK = (110, 52, 45)
 MORTAR = (76, 35, 34)
+# Light mortar (f_fireplace palette tone): pass-2 brick
+# read -- dark mortar merged the courses into one red
+# slab at 1x; pale joints separate every brick.
+MORTAR_LT = (129, 105, 98)
+FIRE_BRICK_PALE = (194, 117, 78)  # = BRICK_LT, fire_brick
 
 
 def nanofab():
@@ -413,62 +418,75 @@ def reactor():
 
 def brick_oven_base():
     """Flat stacked-brick assembly (not yet an oven):
-    low platform of brick courses with mortar lines,
-    staggered joints, incomplete top course with a
-    shallow central hollow where the oven mouth will
-    be. Height 11."""
+    low platform of brick courses with LIGHT mortar
+    joints (pass 2: dark mortar read as one red slab),
+    staggered per-brick tones on every face, paved top
+    with mortar grid, incomplete top course of separate
+    gapped bricks with a front gap where the mouth will
+    open, loose brick stack. No firebox/ash: the def
+    has no FIRE_CONTAINER and is "not quite an oven"
+    (that is t_brick_oven). Height 11."""
     m = Model(11)
-    # Courses y0..8 full footprint x2..29 z2..29, brick
-    # pattern per face; top course y9..10 partial.
     tones = [BRICK, BRICK_MID, BRICK_LT, BRICK_DK]
     m.box(2, 29, 0, 8, 2, 29, BRICK_MID)
+    # Three courses of 2-high bricks + 1 mortar line,
+    # staggered joints, per-brick tone variation.
     for y in range(9):
         course = y // 3
         if y % 3 == 2:
-            # Mortar line course on every face.
-            m.box(2, 29, y, y, 29, 29, MORTAR)
-            m.box(2, 29, y, y, 2, 2, MORTAR)
-            m.box(2, 2, y, y, 2, 29, MORTAR)
-            m.box(29, 29, y, y, 2, 29, MORTAR)
+            m.box(2, 29, y, y, 29, 29, MORTAR_LT)
+            m.box(2, 29, y, y, 2, 2, MORTAR_LT)
+            m.box(2, 2, y, y, 2, 29, MORTAR_LT)
+            m.box(29, 29, y, y, 2, 29, MORTAR_LT)
             continue
-        # Brick faces with staggered vertical joints.
         off = 3 if course % 2 else 0
         for x in range(2, 30):
             joint = (x + off) % 7 == 0
-            tone = MORTAR if joint else tones[(x // 7 + course) % 4]
-            m.set(x, y, 29, tone)
-            m.set(x, y, 2, MORTAR if (x + 3 + off) % 7 == 0
+            m.set(x, y, 29, MORTAR_LT if joint
+                  else tones[(x // 7 + course) % 4])
+            m.set(x, y, 2, MORTAR_LT if (x + 3 + off) % 7 == 0
                   else tones[(x // 7 + course + 1) % 4])
         for z in range(2, 30):
             joint = (z + off) % 7 == 0
-            tone = MORTAR if joint else tones[(z // 7 + course + 2) % 4]
-            m.set(2, y, z, tone)
-            m.set(29, y, z, MORTAR if (z + 3 + off) % 7 == 0
+            m.set(2, y, z, MORTAR_LT if joint
+                  else tones[(z // 7 + course + 2) % 4])
+            m.set(29, y, z, MORTAR_LT if (z + 3 + off) % 7 == 0
                   else tones[(z // 7 + course + 3) % 4])
-    # Top surface: brick paving with joints, shallow
-    # central hollow (one course down) -- the unfinished
-    # oven floor.
+    # Paved top: brick grid with light mortar joints and
+    # a pale worn centre (the future oven floor).
     for z in range(2, 30):
         for x in range(2, 30):
             joint = x % 7 == 0 or z % 7 == 0
-            tone = MORTAR if joint else tones[(x // 7 + z // 7) % 4]
+            if joint:
+                tone = MORTAR_LT
+            elif 11 <= x <= 20 and 11 <= z <= 20:
+                tone = FIRE_BRICK_PALE
+            else:
+                tone = tones[(x // 7 + z // 7) % 4]
             m.set(x, 8, z, tone)
-    # Incomplete top course: perimeter ring one brick
-    # high on three sides, gap at the front where the
-    # mouth will open, a few loose bricks stacked at a
-    # corner.
-    for x in range(3, 29):
-        m.box(x, x, 9, 10, 3, 5, tones[(x // 7) % 4])
-        if x < 11 or x > 20:
-            m.box(x, x, 9, 10, 26, 28, tones[(x // 7 + 1) % 4])
-    for z in range(3, 29):
-        m.box(3, 5, 9, 10, z, z, tones[(z // 7 + 2) % 4])
-        m.box(26, 28, 9, 10, z, z, tones[(z // 7 + 3) % 4])
-    # Mortar cap line on the ring top edge + loose stack.
-    m.box(23, 27, 9, 9, 22, 25, BRICK_LT)
-    m.box(24, 26, 10, 10, 23, 24, BRICK)
+    # Incomplete top course: SEPARATE bricks (mortar gaps
+    # between them) on three sides, wide front gap where
+    # the mouth will open, one brick laid askew.
+    def ring_brick(x0, z0, along_x, tone):
+        if along_x:
+            m.box(x0, x0 + 5, 9, 10, z0, z0 + 2, tone)
+            m.box(x0, x0 + 5, 10, 10, z0, z0, MORTAR_LT)
+        else:
+            m.box(x0, x0 + 2, 9, 10, z0, z0 + 5, tone)
+            m.box(x0, x0, 10, 10, z0, z0 + 5, MORTAR_LT)
+    for i, x in enumerate((3, 10, 17, 24)):
+        ring_brick(x, 3, True, tones[i % 4])          # back
+    for i, x in enumerate((3, 22)):
+        ring_brick(x, 26, True, tones[(i + 1) % 4])   # front stubs
+    for i, z in enumerate((10, 17)):
+        ring_brick(3, z, False, tones[(i + 2) % 4])   # west
+        ring_brick(26, z, False, tones[(i + 3) % 4])  # east
+    # Loose stack + single bricks waiting on the paving.
+    m.box(22, 27, 9, 9, 20, 22, BRICK_LT)
+    m.box(23, 27, 10, 10, 20, 22, BRICK)
+    m.box(6, 11, 9, 9, 20, 22, BRICK_MID)
+    m.box(13, 17, 9, 9, 24, 26, BRICK_DK)
     return m
-
 
 BUILDERS = {
     "t_nanofab_body": nanofab,

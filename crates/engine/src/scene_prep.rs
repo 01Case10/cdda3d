@@ -1199,7 +1199,7 @@ const VEG_TERRAIN_MODEL_IDS: [&str; 16] = [
 /// line have no fence-kind neighbours. Not panel ids:
 /// wall cutaway does not chop them (D6 Full analogue --
 /// a gate in a chopped run stands whole, deliberate).
-const B3_FENCE_IDS: [&str; 13] = [
+const B3_FENCE_IDS: [&str; 14] = [
     "t_privacy_fencegate_c",
     "t_bars",
     "t_palisade_gate",
@@ -1218,13 +1218,22 @@ const B3_FENCE_IDS: [&str; 13] = [
     "t_portcullis",
     "t_gate_metal_c",
     "t_vitrified_fence_barbed",
+    // Flat-quality pass 2 (2026-12-28): lowered boom
+    // arm tiles seat their own striped fence-kind arm
+    // segment (donor generator), not the t_guardrail
+    // looks_like clone; barrier connections join the
+    // arm to its controls housing / rest wall.
+    "t_boom_barrier_lowered",
 ];
-const B3_GATE_LEAF_IDS: [&str; 5] = [
+const B3_GATE_LEAF_IDS: [&str; 6] = [
     "t_privacy_fencegate_c",
     "t_palisade_gate",
     "t_retractable_gate_l",
     "t_retractable_gate_c",
     "t_gate_metal_c",
+    // Flat-quality pass 2: a portcullis at a wall-run
+    // end is a whole lowered grid, never a half leaf.
+    "t_portcullis",
 ];
 const B3_STANDING_IDS: [&str; 5] = [
     "t_privacy_fencegate_o",
@@ -5326,7 +5335,7 @@ mod b3_gates_gate {
 
     #[test]
     fn b3_allowlists() {
-        assert_eq!(B3_FENCE_IDS.len(), 13);
+        assert_eq!(B3_FENCE_IDS.len(), 14);
         assert_eq!(B3_STANDING_IDS.len(), 5);
         for id in B3_FENCE_IDS.iter().chain(B3_STANDING_IDS.iter()) {
             assert!(!is_panel_terrain_id(id), "{id} must not take panel cutaway");
@@ -5342,6 +5351,14 @@ mod b3_gates_gate {
         for id in B3_GATE_LEAF_IDS {
             assert!(B3_FENCE_IDS.contains(&id));
         }
+        // Flat-quality pass 2 props (2026-12-28): the
+        // portcullis is a gate leaf (a run-end portcullis
+        // is a whole grid, never a half leaf with a
+        // walk-through gap), and the lowered boom arm
+        // seats as a barrier segment (its own striped
+        // model, not the t_guardrail looks_like clone).
+        assert!(B3_GATE_LEAF_IDS.contains(&"t_portcullis"));
+        assert!(B3_FENCE_IDS.contains(&"t_boom_barrier_lowered"));
     }
 }
 

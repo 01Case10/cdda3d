@@ -588,6 +588,159 @@ def column(tones):
     return m
 
 
+# --- Flat-quality pass 2 props (2026-12-28, lane C) ---
+# Accent tones are existing pack palette entries, D3
+# precedent (no sprite art invented): arm red + hazard
+# yellow + lamp green from t_sai_box, arm white from
+# t_guardrail, rust scrap from t_junk_palisade.
+ARM_RED = (170, 40, 40)
+ARM_WHITE = (224, 224, 224)
+HAZARD = (210, 170, 40)
+LAMP_GREEN = (40, 140, 70)
+RUST = (119, 90, 80)
+RUST_DK = (87, 65, 58)
+
+
+def portcullis(tones):
+    """Makeshift portcullis (def: "immense gateway cobbled
+    together from various bits of steel and metal scraps",
+    TRANSPARENT/PERMEABLE, no open state -- lowered grid).
+    Fence-kind WEST HALF (x0..16) composed by connection
+    mask like t_bars, but a real grid: frame posts, top
+    beam, vertical bars with ground spikes, horizontal
+    rails, real see-through gaps, scrap-rust patches and
+    a diagonal brace (makeshift). The t_bars clone it
+    replaces is a solid 6-thick slab half (occ 4272),
+    hence the dark column read."""
+    m = Model(60)
+    dark, mid, light = tones["dark"], tones["mid"], tones["light"]
+    # Frame: wall post (west) + meeting stile (centre),
+    # 4 deep so the frame stands proud of the grid.
+    m.box(0, 1, 0, 59, 14, 17, mid)
+    m.box(15, 16, 0, 59, 14, 17, mid)
+    # Post caps + rivet bands.
+    m.box(0, 1, 58, 59, 13, 18, light)
+    m.box(15, 16, 58, 59, 13, 18, light)
+    for y in (10, 28, 46):
+        m.box(0, 1, y, y + 1, 13, 18, mid)
+        m.box(15, 16, y, y + 1, 13, 18, mid)
+    # Top beam the grid hangs from, with chain falls.
+    m.box(0, 16, 55, 58, 14, 17, light)
+    m.box(0, 16, 59, 59, 15, 16, dark)
+    for x in (4, 12):
+        for y in range(47, 55):
+            if y % 2 == 0:
+                m.set(x, y, 18, light)
+    # Vertical bars (2 wide, 2 deep) with pointed spikes
+    # reaching the ground: lowered, not raised.
+    for i, x in enumerate((4, 8, 12)):
+        tone = RUST_DK if i == 1 else light
+        m.box(x, x + 1, 2, 54, 15, 16, tone)
+        m.box(x, x + 1, 1, 1, 15, 16, dark)
+        m.set(x, 0, 15, dark)
+        m.set(x + 1, 0, 16, dark)
+    # Horizontal rails; one scrap-rust rail segment.
+    for j, y in enumerate((6, 16, 26, 36, 46)):
+        m.box(2, 14, y, y + 1, 15, 16, mid if j % 2 else light)
+        if j == 2:
+            m.box(8, 11, y, y + 1, 15, 16, RUST)
+    # Diagonal scrap brace on the front face + rivets at
+    # bar/rail crossings.
+    m.beam(3, 8, 17, 13, 34, 17, RUST, thick=0)
+    m.beam(3, 9, 17, 13, 35, 17, RUST_DK, thick=0)
+    for x in (4, 8, 12):
+        for y in (6, 16, 26, 36, 46):
+            m.set(x, y, 17, light)
+    return m
+
+
+def _striped_arm(m, x0, x1, phase=0):
+    """Red/white striped boom arm bar, y22..26, z14..17
+    (barrier height: above a car bonnet, below a cab).
+    Stripe width 4 along x; top row lit, bottom shaded."""
+    for x in range(x0, x1 + 1):
+        base = ARM_RED if ((x + phase) // 4) % 2 == 0 else ARM_WHITE
+        for z in range(14, 18):
+            m.set(x, 22, z, _shade(base, 0.72))
+            m.box(x, x, 23, 25, z, z, base)
+            m.set(x, 26, z, _shade(base, 1.12))
+
+
+def boom_arm(tones):
+    """Lowered boom barrier segment (def
+    t_boom_barrier_lowered: THIN_OBSTACLE/CLIMBABLE,
+    light_red, wooden 2x4 -- a painted timber arm).
+    Fence-kind west half so arm tiles compose across a
+    road like the t_guardrail looks_like they replace;
+    the arm floats at barrier height, no ground post
+    (it hangs from the controls pivot / rest)."""
+    m = Model(28)
+    _striped_arm(m, 0, 16)
+    # Worn timber edge: dark end grain at the meeting
+    # stile and a scuffed underside patch.
+    m.box(16, 16, 22, 26, 14, 17, RUST_DK)
+    m.box(5, 7, 22, 22, 14, 17, tones["dark"])
+    return m
+
+
+def boom_controls(tones):
+    """Boom barrier controls (def t_gates_boom_barrier:
+    "Controls for a boom barrier... raise or lower a
+    nearby boom barrier", cyan_red, THIN_OBSTACLE):
+    pivot housing cabinet with the striped arm root
+    lowered across the tile toward the road (+x when
+    the panel faces south/oncoming traffic), continuing
+    into t_boom_barrier_lowered tiles. Control panel,
+    lever, buttons and warning lamp on the front (+z);
+    identity (pivot disc, vents, hazard plinth) on
+    every side."""
+    m = Model(34)
+    dark, mid, light = tones["dark"], tones["mid"], tones["light"]
+    accent = tones["accent"]
+    # Plinth with hazard stripe, cabinet body.
+    m.box(1, 12, 0, 1, 8, 23, dark)
+    for x in range(1, 13):
+        c = HAZARD if (x // 2) % 2 else dark
+        m.set(x, 1, 23, c)
+        m.set(x, 1, 8, c)
+    m.box(2, 11, 2, 27, 9, 22, light)
+    m.box(2, 11, 28, 28, 9, 22, dark)  # lid
+    # Corner posts proud (no flat slab faces).
+    for x0, z0 in [(1, 8), (11, 8), (1, 22), (11, 22)]:
+        m.box(x0, x0 + 1, 2, 27, z0, z0 + 1, dark)
+    # Pivot discs front + back (arm axis along z) with
+    # hub bolts; arm root + counterweight through them.
+    for z in (23, 8):
+        m.disc_z(7, 24, 4.2, z, dark)
+        m.disc_z(7, 24, 2.2, z, mid)
+        m.set(7, 24, z, light)
+    _striped_arm(m, 3, 31, phase=1)
+    m.box(0, 2, 21, 27, 13, 18, dark)  # counterweight
+    # Diagonal support strut housing -> arm underside.
+    m.beam(11, 12, 15, 20, 21, 15, dark, thick=0)
+    m.beam(11, 12, 16, 20, 21, 16, dark, thick=0)
+    # Front control panel: plate, lever, buttons, lamp.
+    m.box(4, 10, 10, 19, 23, 23, dark)
+    m.box(5, 9, 16, 18, 23, 23, light)
+    m.set(5, 17, 23, ARM_RED, emissive=1)
+    m.set(7, 17, 23, LAMP_GREEN, emissive=1)
+    m.set(9, 17, 23, HAZARD, emissive=1)
+    m.beam(7, 11, 24, 9, 15, 24, dark, thick=0)  # lever
+    m.set(9, 16, 24, ARM_RED)  # lever knob
+    m.box(5, 6, 12, 13, 23, 23, accent)
+    # Warning lamp on the lid (depicted lit, assistant
+    # default emissive like B4/D3 status lights).
+    m.box(6, 8, 29, 29, 14, 17, dark)
+    m.box(6, 8, 30, 32, 14, 17, ARM_RED, emissive=1)
+    m.box(6, 8, 33, 33, 14, 17, dark)
+    # Side vents + door seam on the back.
+    for y in (6, 9, 12, 15):
+        m.box(12, 12, y, y, 12, 19, dark)
+        m.box(1, 1, y, y, 12, 19, dark)
+    m.box(4, 10, 4, 20, 8, 8, _shade(light, 0.85))
+    m.set(10, 12, 8, light)  # back door handle
+    return m
+
 BUILDERS = {
     "stairs_up": lambda t: stairs(t, down=False),
     "stairs_down": lambda t: stairs(t, down=True),
@@ -605,11 +758,23 @@ BUILDERS = {
     "column": column,
     "warped_floor": warped_floor,
     "bone_floor": bone_floor,
+    "portcullis": portcullis,
+    "boom_controls": boom_controls,
+    "boom_arm": boom_arm,
 }
+
+
+# Fence-kind seat models are WEST HALVES composed by
+# connection mask (compose_fence_models), like the
+# voxelizer fence panels they replace.
+FENCE_SEAT_MODELS = {"portcullis", "boom_arm"}
 
 
 def build_seat_entry(name, tones, material_index):
     builder = BUILDERS.get(name)
     if builder is None:
         return None
-    return builder(tones).to_entry(material_index)
+    entry = builder(tones).to_entry(material_index)
+    if name in FENCE_SEAT_MODELS:
+        entry["kind"] = "fence"
+    return entry

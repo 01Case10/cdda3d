@@ -471,7 +471,8 @@
   "group": "D8",
   "tint": null,
   "shape": "clone",
-  "side_from_sprite": true
+  "side_from_sprite": true,
+  "seat_model": "boom_controls"
  },
  {
   "id": "t_grass_grazed",
@@ -492,6 +493,15 @@
   "donor": "t_bars",
   "group": "D8",
   "tint": "iron_dark",
-  "shape": "clone"
+  "shape": "clone",
+  "seat_model": "portcullis"
+ },
+ {
+  "id": "t_boom_barrier_lowered",
+  "donor": "t_guardrail",
+  "group": "D8",
+  "tint": null,
+  "shape": "clone",
+  "seat_model": "boom_arm"
  }
 ]
