@@ -124,8 +124,8 @@ def main():
         donor_mat = {m["id"]: m for m in mats}
         tinted = next(d for d in clone if d["tint"] == "black_glass")
         pal = models_by_idx[by_id[tinted["id"]]["material_index"]]["palette"]
-        check("black-glass palette darkened",
-              all(sum(c) < 300 for c in pal), str(pal))
+        check("black-glass palette darkened + desaturated",
+              all(sum(c) < 540 and max(c) - min(c) < 25 for c in pal), str(pal))
         plain = next(d for d in clone if not d["tint"] and d["group"] != "D3")
         pal2 = models_by_idx[by_id[plain["id"]]["material_index"]]["palette"]
         check("untinted palette identical to donor",
@@ -159,6 +159,65 @@ def main():
                              "--pack", out, "--out", os.path.join(td, "out2")],
                             capture_output=True, text=True)
         check("refuses already-installed pack (no override)", r2.returncode != 0)
+
+
+        # --- quality rework (2026-12-28, sub-lane B) ---
+        by_donor = {d["id"]: d for d in donors}
+        check("D3 entries untouched by materials lane",
+              all(by_donor[i]["tint"] is None and by_donor[i]["shape"] == "clone"
+                  and "alpha" not in by_donor[i]
+                  and "side_from_sprite" not in by_donor[i]
+                  for i in ("t_nanofab_body", "t_cvdbody", "t_milking_machine",
+                            "t_nuclear_reactor", "t_brick_oven_base")))
+        check("metal gates borrow chaingate (metal, not wood fencegate)",
+              by_donor["t_gate_metal_c"]["donor"] == "t_chaingate_c"
+              and by_donor["t_gate_metal_o"]["donor"] == "t_chaingate_o")
+        check("bark floors borrow root floor (floor, not wall sprite)",
+              by_donor["t_barkfloor"]["donor"] == "t_root_floor"
+              and by_donor["t_barkfloor"]["shape"] == "clone")
+        check("warped walls borrow brick wall (textured facade)",
+              by_donor["t_wall_warped"]["donor"] == "t_brick_wall")
+        boom = by_id["t_gates_boom_barrier"]
+        check("side_from_sprite: boom side face is the control sprite",
+              boom["side_layer"] == boom["sprite_layer"])
+        heli = by_id["t_sunkenhelicopter_floor"]
+        check("water-cube ids are transparent material (alpha water volume)",
+              heli["transparency"] == "transparent" and heli["transparent"])
+        try:
+            from PIL import Image
+            px = Image.open(os.path.join(
+                out, "blocks", f"layer_{heli['top_layer']:04d}.png")).convert("RGBA")
+            alphas = {p[3] for p in px.getdata()}
+            check("water-cube layer alpha is partial, not opaque/blown",
+                  alphas and max(alphas) < 220 and min(alphas) > 60, str(alphas))
+        except ImportError:
+            check("water-cube layer alpha (PIL available)", False, "no PIL")
+        import generate as gen
+        dark = gen.tint_rgb([30, 32, 36], "black_glass")
+        light = gen.tint_rgb([200, 220, 230], "black_glass")
+        check("black glass lifts dark donors (texture survives)",
+              sum(dark) > 70, str(dark))
+        check("black glass still darkens light glass",
+              sum(light) < 400 and sum(light) > sum(dark) + 200, str(light))
+        mag_dark = gen.tint_rgb([90, 70, 55], "magenta_warped")
+        mag_light = gen.tint_rgb([225, 215, 200], "magenta_warped")
+        check("magenta warped keeps shading contrast",
+              mag_light[0] - mag_dark[0] > 70, f"{mag_dark} {mag_light}")
+        from PIL import Image as PILImage
+        img = PILImage.new("RGBA", (32, 32), (120, 110, 100, 255))
+        for yy in range(4, 10):
+            for xx in range(10, 22):
+                img.putpixel((xx, yy), (40, 220, 40, 255))
+        cut = PILImage.new("RGBA", (32, 32), (10, 10, 10, 0))
+        for yy in range(32):
+            cut.putpixel((16, yy), (180, 180, 180, 255))
+        filled = gen.tint_image(cut, "black_glass", fill=True)
+        check("fill_alpha makes cutout layers opaque (no white blowout)",
+              all(p[3] == 255 for p in filled.getdata()))
+        stripped = gen.strip_chevron(img)
+        greens = [p for p in stripped.getdata() if p[1] > p[0] + 40]
+        check("chevron strip removes green arrow pixels", not greens,
+              str(greens[:3]))
 
     print(f"{'ALL PASS' if not FAIL else 'FAILURES: ' + ', '.join(FAIL)}")
     return 1 if FAIL else 0

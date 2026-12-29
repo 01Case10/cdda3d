@@ -45,6 +45,55 @@ as a machinery-textured pillar. Their material still
 clones the donor (fallback coarse texture), with
 height_voxels 1 / non-multitile / no sub_model like the
 B4 machine materials. Non-D3 output is unchanged.
+
+Quality rework (2026-12-28, sub-lane B; Joey: "All of the new
+assets look really bad ... For the others we need to update the
+materials"). Root causes found in labelled captures + def flags
+(tools/sim-defs/generated/defs.json) + engine seating code:
+
+- Coarse-column faces: a terrain id whose def is not FLAT (and
+  not SWIMMABLE/LIQUID) fills its whole z-level
+  (hardcases::openair::is_ground_slab; snapshot_world
+  build_columns), and only fence-kind models plus an explicit
+  standing allowlist seat fine models on the wire path
+  (scene_prep extend_prop_scene_with_wire_terrain). Every other
+  clone therefore reads through its coarse faces: top_layer on
+  top, side_layer (or the multitile subtile layer) on the sides.
+  Several donors' side_layer is a plain/dark streak texture
+  because the donor itself seats a fine model or is a floor;
+  cloned onto a column it reads as a featureless slab. Per-id
+  "side_from_sprite" puts the donor's own depiction (sprite
+  layer) on the column sides instead. "no_multitile" drops
+  subtile side selection where it would override that.
+- Sunken-helicopter floor/roof/rotor carry WATER_CUBE, which
+  overrides FLAT in is_ground_slab: full-height column by the
+  game's own definition (a cube of water over the aisle). An
+  opaque metal texture on that column is the "huge teal block".
+  Pack-side mitigation: partial-alpha layers + transparent
+  material, so the column reads as a water volume with the
+  metal floor texture inside it. The seating itself is engine
+  territory (not changed here).
+- floor_material_only top was always the donor sprite; for
+  t_nether_glass_floor_basalt the sprite is plain, the side
+  layer is the rock texture, so "floor_top_from": "side".
+  Bark floors no longer use a wall donor at all: t_root_floor
+  is a real floor depicting roots in dirt.
+- Ramp/slope donor sprites carry a bright green direction
+  chevron (a UI marker). Tinted earth/root versions strip it
+  ("strip_chevron": green-dominant pixels inpainted from their
+  non-green neighbours, all donor-derived) so the tile reads as
+  earth/root, not as a sign.
+- Cutout donor layers (barbed fence side/subtiles, alpha 0
+  between wires) render blown white on the coarse column, whose
+  faces do not alpha-test like the seated fence model.
+  "fill_alpha" composites each layer over its own median opaque
+  colour (the D3 filled-layer precedent) before tinting.
+- Tint curves: black_glass v1 (value x0.45) crushed already-dark
+  donors to near-black featureless slabs. v2 is an affine value
+  curve (lift + scale) so dark texture survives while light
+  glass still darkens to black glass. Magenta/cyan mixes are
+  reduced and deepened with a contrast stretch so donor shading
+  survives at 1x beside existing walls/floors.
 """
 import argparse
 import colorsys
@@ -58,19 +107,70 @@ sys.path.insert(0, HERE)
 from d3_models import build_model_entry  # noqa: E402
 
 # --- tint transforms (assistant defaults, Joey to ratify) ---
-# black_glass: HSV saturation x0.20, value x0.45 (x0.32
-# crushed dark donors to near-black on the mockup sheet).
-# magenta_warped / earth_brown / cyan_waterlogged: mix the
-# colour toward (luminance x target hue) so donor shading and
-# texture survive under the family colour.
+# Kinds:
+# - "hsv": saturation x saturation_scale, then value curve
+#   v' = value_lift + v * value_scale (affine, so dark donors
+#   keep texture instead of crushing to black).
+# - "lum_mix": optional pre_desaturate, mix toward
+#   (luminance x hue_rgb), then value x value_scale.
+# Both then apply an optional contrast stretch around
+# contrast_pivot. Per-id "alpha" (donors.json) sets layer alpha
+# for the water-cube ids; palette colours stay opaque RGB.
 TINTS = {
-    "black_glass": {"kind": "hsv", "saturation_scale": 0.20, "value_scale": 0.45},
-    "magenta_warped": {"kind": "lum_mix", "mix": 0.65, "hue_rgb": [1.0, 0.15, 1.0]},
-    "earth_brown": {"kind": "lum_mix", "mix": 0.65, "hue_rgb": [0.55, 0.35, 0.18], "pre_desaturate": 0.10},
-    "cyan_waterlogged": {"kind": "lum_mix", "mix": 0.55, "hue_rgb": [0.10, 0.75, 0.85]},
-    # Windshield donor (t_window_frame) is mostly white; the
-    # standard cyan mix leaves it blown white in capture.
-    "cyan_waterlogged_strong": {"kind": "lum_mix", "mix": 0.80, "hue_rgb": [0.10, 0.75, 0.85]},
+    "black_glass": {"kind": "hsv", "saturation_scale": 0.18,
+                    "value_lift": 0.04, "value_scale": 0.45},
+    # Floor variant: dark floor donors in dim scene light need
+    # more lift than walls/glass to keep texture at 1x.
+    "black_glass_floor": {"kind": "hsv", "saturation_scale": 0.18,
+                          "value_lift": 0.08, "value_scale": 0.52},
+    "magenta_warped": {"kind": "lum_mix", "mix": 0.58,
+                       "hue_rgb": [0.95, 0.10, 0.95], "lift": 0.22,
+                       "contrast": 1.25, "contrast_pivot": 0.32},
+    "earth_brown": {"kind": "lum_mix", "mix": 0.60,
+                    "hue_rgb": [0.55, 0.36, 0.18], "lift": 0.14,
+                    "pre_desaturate": 0.10,
+                    "contrast": 1.15, "contrast_pivot": 0.35},
+    "root_brown": {"kind": "lum_mix", "mix": 0.55,
+                   "hue_rgb": [0.48, 0.30, 0.16], "lift": 0.08,
+                   "pre_desaturate": 0.15,
+                   "contrast": 1.15, "contrast_pivot": 0.35},
+    "cyan_waterlogged": {"kind": "lum_mix", "mix": 0.65,
+                         "hue_rgb": [0.05, 0.60, 0.68], "lift": 0.03,
+                         "value_scale": 0.75,
+                         "contrast": 1.15, "contrast_pivot": 0.35},
+    # Windshield donor (t_window_frame) is mostly white; a
+    # stronger, deeper mix keeps it from blowing white.
+    "cyan_waterlogged_strong": {"kind": "lum_mix", "mix": 0.55,
+                                "hue_rgb": [0.08, 0.55, 0.62],
+                                "value_scale": 0.85,
+                                "contrast": 1.15, "contrast_pivot": 0.35},
+    "bark_broken": {"kind": "hsv", "saturation_scale": 0.70,
+                    "value_lift": 0.0, "value_scale": 0.72},
+    "bark_chipped": {"kind": "hsv", "saturation_scale": 0.85,
+                     "value_lift": 0.03, "value_scale": 0.90},
+    "bramble": {"kind": "hsv", "saturation_scale": 1.15,
+                "value_lift": 0.0, "value_scale": 0.82},
+    "rust_dark": {"kind": "lum_mix", "mix": 0.45,
+                  "hue_rgb": [0.45, 0.26, 0.14], "lift": 0.04,
+                  "value_scale": 0.85,
+                  "contrast": 1.15, "contrast_pivot": 0.35},
+    "fungus": {"kind": "hsv", "saturation_scale": 1.10,
+               "value_lift": 0.0, "value_scale": 0.95},
+    "bone": {"kind": "lum_mix", "mix": 0.72,
+             "hue_rgb": [0.95, 0.90, 0.80],
+             "pre_desaturate": 0.15,
+             "contrast": 1.20, "contrast_pivot": 0.40},
+    "paper_hard": {"kind": "hsv", "saturation_scale": 0.80,
+                   "value_lift": 0.02, "value_scale": 0.88},
+    "weathered": {"kind": "hsv", "saturation_scale": 0.85,
+                  "value_lift": 0.0, "value_scale": 0.90},
+    "rad_yellow": {"kind": "lum_mix", "mix": 0.42,
+                   "hue_rgb": [0.90, 0.72, 0.18], "lift": 0.14,
+                   "contrast": 1.15, "contrast_pivot": 0.35},
+    "grazed": {"kind": "hsv", "saturation_scale": 0.45,
+               "value_lift": 0.04, "value_scale": 1.0},
+    "iron_dark": {"kind": "hsv", "saturation_scale": 0.60,
+                  "value_lift": 0.0, "value_scale": 0.75},
 }
 
 
@@ -81,8 +181,9 @@ def tint_rgb(rgb, tint_name):
     r, g, b = (c / 255.0 for c in rgb)
     if t["kind"] == "hsv":
         h, s, v = colorsys.rgb_to_hsv(r, g, b)
+        v = t.get("value_lift", 0.0) + v * t.get("value_scale", 1.0)
         r, g, b = colorsys.hsv_to_rgb(
-            h, s * t["saturation_scale"], v * t["value_scale"])
+            h, min(1.0, s * t["saturation_scale"]), v)
     else:
         if t.get("pre_desaturate") is not None:
             h, s, v = colorsys.rgb_to_hsv(r, g, b)
@@ -92,13 +193,119 @@ def tint_rgb(rgb, tint_name):
         r = (1 - m) * r + m * lum * t["hue_rgb"][0]
         g = (1 - m) * g + m * lum * t["hue_rgb"][1]
         b = (1 - m) * b + m * lum * t["hue_rgb"][2]
+        vs = t.get("value_scale", 1.0)
+        r, g, b = r * vs, g * vs, b * vs
+        lift = t.get("lift", 0.0)
+        if lift:
+            # Dark donors (brick, ramp asphalt) would otherwise
+            # mix to near-black family colour; lift toward the
+            # hue in proportion to darkness, preserving shading.
+            k = lift * (1.0 - lum)
+            r += k * t["hue_rgb"][0]
+            g += k * t["hue_rgb"][1]
+            b += k * t["hue_rgb"][2]
+    contrast = t.get("contrast")
+    if contrast:
+        pivot = t.get("contrast_pivot", 0.35)
+        r = pivot + (r - pivot) * contrast
+        g = pivot + (g - pivot) * contrast
+        b = pivot + (b - pivot) * contrast
     return [max(0, min(255, round(c * 255))) for c in (r, g, b)]
 
 
-def tint_image(img, tint_name):
+def strip_chevron(img):
+    """Remove a donor sprite's bright green direction chevron.
+
+    Green-dominant pixels are inpainted by iterative neighbour
+    averaging from the surrounding non-green donor pixels, so
+    every output pixel still derives from the donor sprite.
+    Alpha is preserved."""
     from PIL import Image
 
     img = img.convert("RGBA")
+    w, h = img.size
+    px = list(img.getdata())
+
+    def is_chevron(p):
+        return p[3] > 0 and p[1] > p[0] + 25 and p[1] > p[2] + 25
+
+    bad = [is_chevron(p) for p in px]
+    if not any(bad):
+        return img
+    out = list(px)
+    # Mirror fill first: ramp/slope sprites are roughly
+    # left-right symmetric, so the mirrored donor pixel keeps
+    # texture and shading where neighbour averaging would leave
+    # a flat chevron-shaped ghost.
+    for i, b in enumerate(bad):
+        if b:
+            x, y = i % w, i // w
+            # Vertical donor sample first: the chevron is
+            # left-right symmetric, so mirroring copies the
+            # chevron's own pale anti-alias ring; the same
+            # column above/below carries the slope shading.
+            for j in (y - 10) * w + x if y >= 10 else -1, \
+                    (y + 10) * w + x if y + 10 < h else -1, \
+                    y * w + (w - 1 - x):
+                if 0 <= j < len(px) and not bad[j]:
+                    out[i] = px[j]
+                    bad[i] = False
+                    break
+    remaining = {i for i, b in enumerate(bad) if b}
+    while remaining:
+        filled = []
+        for i in remaining:
+            x, y = i % w, i // w
+            neigh = []
+            for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                nx, ny = x + dx, y + dy
+                if 0 <= nx < w and 0 <= ny < h:
+                    j = ny * w + nx
+                    if j not in remaining:
+                        neigh.append(out[j])
+            if neigh:
+                filled.append((i, tuple(
+                    sum(p[c] for p in neigh) // len(neigh)
+                    for c in range(4))))
+        if not filled:  # whole image is chevron; leave as-is
+            break
+        for i, p in filled:
+            out[i] = p
+            remaining.discard(i)
+    # Blend filled pixels toward their local non-chevron mean so
+    # the mirror fill does not leave a pale chevron ghost.
+    orig_bad = [is_chevron(p) for p in px]
+    blended = list(out)
+    for i, b in enumerate(orig_bad):
+        if not b:
+            continue
+        x, y = i % w, i // w
+        neigh = [px[ny * w + nx]
+                 for ny in range(max(0, y - 3), min(h, y + 4))
+                 for nx in range(max(0, x - 3), min(w, x + 4))
+                 if not orig_bad[ny * w + nx]]
+        if neigh:
+            mean = [sum(p[c] for p in neigh) / len(neigh) for c in range(3)]
+            blended[i] = tuple(
+                round(0.45 * out[i][c] + 0.55 * mean[c]) for c in range(3)
+            ) + (out[i][3],)
+    result = Image.new("RGBA", img.size)
+    result.putdata(blended)
+    return result
+
+
+def tint_image(img, tint_name, alpha=None, strip=False, fill=False):
+    from PIL import Image
+
+    img = img.convert("RGBA")
+    if fill:
+        opaque = sorted(p for p in img.getdata() if p[3] > 200)
+        median = opaque[len(opaque) // 2][:3] if opaque else (64, 64, 64)
+        base = Image.new("RGBA", img.size, median + (255,))
+        base.alpha_composite(img)
+        img = base
+    if strip:
+        img = strip_chevron(img)
     lut_cache = {}
     px = []
     for r, g, b, a in img.getdata():
@@ -106,7 +313,7 @@ def tint_image(img, tint_name):
         if key not in lut_cache:
             lut_cache[key] = tuple(tint_rgb([r, g, b], tint_name))
         nr, ng, nb = lut_cache[key]
-        px.append((nr, ng, nb, a))
+        px.append((nr, ng, nb, a if alpha is None else min(a, alpha)))
     out = Image.new("RGBA", img.size)
     out.putdata(px)
     return out
@@ -145,17 +352,17 @@ def main():
     layer_map = {}
     manifest = []
 
-    def remap_layer(layer, tint):
+    def remap_layer(layer, tint, alpha=None, strip=False, fill=False):
         nonlocal next_layer
-        if tint is None:
+        if tint is None and alpha is None and not strip and not fill:
             return layer
-        key = (layer, tint)
+        key = (layer, tint, alpha, strip, fill)
         if key in layer_map:
             return layer_map[key]
         from PIL import Image
 
         src = os.path.join(args.pack, "blocks", f"layer_{layer:04d}.png")
-        img = tint_image(Image.open(src), tint)
+        img = tint_image(Image.open(src), tint, alpha=alpha, strip=strip, fill=fill)
         dst = os.path.join(args.out, "blocks", f"layer_{next_layer:04d}.png")
         img.save(dst)
         layer_map[key] = next_layer
@@ -203,28 +410,48 @@ def main():
         mat["resolution"] = "exact"
         mat["material_index"] = next_mi
         tint = d["tint"]
+        alpha = d.get("alpha")
+        strip = bool(d.get("strip_chevron"))
+        fill = bool(d.get("fill_alpha"))
         for field in ("top_layer", "side_layer", "bottom_layer", "sprite_layer"):
             if field in mat:
-                mat[field] = remap_layer(mat[field], tint)
+                mat[field] = remap_layer(mat[field], tint, alpha, strip, fill)
+        if d.get("side_from_sprite"):
+            # Coarse-column sides carry the donor's depiction,
+            # not its plain/streak side texture (see docstring).
+            mat["side_layer"] = mat["sprite_layer"]
+        if d.get("no_multitile"):
+            mat["multitile"] = False
+            mat["subtile_layers"] = {}
+        if alpha is not None:
+            mat["transparency"] = "transparent"
+            mat["transparent"] = True
+            mat["cutout"] = False
         if donor["id"].startswith("f_") and donor.get("transparency") == "cutout":
             filled = filled_layer(donor, tint)
             mat["top_layer"] = mat["side_layer"] = mat["bottom_layer"] = filled
             mat["transparency"] = "opaque"
             mat["transparent"] = False
             mat["cutout"] = False
-        mat["subtile_layers"] = {
-            k: [remap_layer(l, tint) for l in v]
-            for k, v in donor.get("subtile_layers", {}).items()
-        }
+        if not d.get("no_multitile"):
+            mat["subtile_layers"] = {
+                k: [remap_layer(l, tint, alpha, strip, fill) for l in v]
+                for k, v in donor.get("subtile_layers", {}).items()
+            }
         entry = {"id": d["id"], "donor": d["donor"], "group": d["group"],
-                  "tint": tint, "shape": d["shape"], "material_index": next_mi}
+                  "tint": tint, "shape": d["shape"], "material_index": next_mi,
+                  "alpha": alpha, "strip_chevron": strip,
+                  "fill_alpha": fill,
+                  "side_from_sprite": bool(d.get("side_from_sprite"))}
         if d["shape"] == "floor_material_only":
             # Standing wall donor on a FLAT floor tile: no model
             # clone, donor sprite becomes the floor top.
             mat["height_voxels"] = 1
             mat["multitile"] = False
             mat["subtile_layers"] = {}
-            mat["top_layer"] = mat["sprite_layer"]
+            mat["top_layer"] = mat[
+                "side_layer" if d.get("floor_top_from") == "side"
+                else "sprite_layer"]
             mat["transparency"] = "opaque"
             mat["transparent"] = False
             mat["cutout"] = False
