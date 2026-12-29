@@ -800,6 +800,7 @@ pub(crate) fn extend_prop_scene_with_terrain(
                 &fence,
                 &fence,
                 ComposeMode::Legacy,
+                &std::collections::BTreeSet::new(),
                 &mut next_id,
                 &mut out.models,
                 &mut out.placements,
@@ -859,12 +860,17 @@ fn compose_fence_models(
     tiles: &std::collections::BTreeSet<(i32, i32, i32)>,
     connections: &std::collections::BTreeSet<(i32, i32, i32)>,
     mode: ComposeMode,
+    stub_tiles: &std::collections::BTreeSet<(i32, i32, i32)>,
     next_id: &mut u32,
     out_models: &mut Vec<(u32, materials::PropModelData)>,
     out_placements: &mut Vec<FurniturePlacement>,
     suppress: &mut Vec<(i32, i32, i32)>,
 ) {
-    let mut by_mask: std::collections::HashMap<u8, u32> = Default::default();
+    // W1 wall-line (2026-12-28): a tile the wall cutaway
+    // stubbed composes the same mask model truncated to
+    // the 1-block stub height with a capped cut top
+    // (stub-as-fine, D4) -- shared per (mask, stub).
+    let mut by_mask: std::collections::HashMap<(u8, bool), u32> = Default::default();
     for &(x, y, level) in tiles {
         // The mask reads the CONNECTION set, not the
         // material's own tiles: a gate in a fence row
@@ -901,7 +907,8 @@ fn compose_fence_models(
                 _ => 2,
             };
         }
-        let id = match by_mask.get(&mask) {
+        let stub = stub_tiles.contains(&(x, y, level));
+        let id = match by_mask.get(&(mask, stub)) {
             Some(id) => *id,
             None => {
                 let mut composed = materials::PropModelData {
@@ -915,10 +922,13 @@ fn compose_fence_models(
                         composed.union_from(&half.rotated(turns));
                     }
                 }
+                if stub {
+                    composed = wall_line_stub_model(&composed);
+                }
                 let id = *next_id;
                 *next_id += 1;
                 out_models.push((id, composed));
-                by_mask.insert(mask, id);
+                by_mask.insert((mask, stub), id);
                 id
             }
         };
@@ -1253,6 +1263,165 @@ const B3_STANDING_IDS: [&str; 5] = [
     "t_backboard_in",
 ];
 
+/// W1 wall-line prototype (2026-12-28, Joey All A
+/// D1-D10 + mockup set v3): house core, 21 ids. Walls
+/// seat as mask-composed panel halves (Fence kind,
+/// GateLeaf compose semantics: isolated/end tiles
+/// complete the axis so the panel end is flush, corner/T
+/// stay mask-faithful); doors/windows seat as full-tile
+/// Standing models oriented by run axis + interior side.
+/// Seating is allowlist by RESOLVED material id, so the
+/// 45 terrain looks_like inheritors of these ids (pane-
+/// glass family -> domestic/no-curtains/open, corrugated
+/// metal door -> door c/o, locked alarms -> locked,
+/// mdoor/secret-door-open -> frame) seat through their
+/// donors exactly as their textures resolve. Default OFF
+/// behind `CDDA_VOXEL_WALL_LINE=1` (D8: the default call
+/// waits for the dense-city measurement + Joey's PC
+/// frame-time; walls were not pre-granted a default-on
+/// exception). With the gate off these ids keep their
+/// coarse columns exactly as before -- in particular the
+/// wall halves must never seat as legacy fences.
+const W1_WALL_IDS: [&str; 13] = [
+    "t_wall",
+    "t_wall_w",
+    "t_wall_r",
+    "t_wall_b",
+    "t_wall_y",
+    "t_wall_p",
+    "t_wall_P",
+    "t_wall_g",
+    "t_wall_gray",
+    "t_wall_black",
+    "t_wall_brown",
+    "t_wall_cyan",
+    "t_wall_orange",
+];
+const W1_OPENING_IDS: [&str; 8] = [
+    "t_window_domestic",
+    "t_window_no_curtains",
+    "t_window_open",
+    "t_window_boarded",
+    "t_door_c",
+    "t_door_o",
+    "t_door_locked",
+    "t_door_frame",
+];
+
+fn is_w1_wall_id(name: &str) -> bool {
+    W1_WALL_IDS.contains(&name)
+}
+
+fn is_w1_opening_id(name: &str) -> bool {
+    W1_OPENING_IDS.contains(&name)
+}
+
+/// `CDDA_VOXEL_WALL_LINE=1|on|true` enables W1 seating;
+/// anything else (including unset) is off (D8 default).
+fn wall_line_enabled_from(v: Option<&str>) -> bool {
+    matches!(v, Some("1") | Some("on") | Some("true"))
+}
+
+fn wall_line_enabled() -> bool {
+    wall_line_enabled_from(std::env::var("CDDA_VOXEL_WALL_LINE").ok().as_deref())
+}
+
+/// Cutaway stub height for wall-line models: 1 coarse
+/// block above the floor slab (32 fine cells), capped.
+const WALL_LINE_STUB_H: u32 = 32;
+
+/// The stub-as-fine variant of a wall-line model (D4):
+/// truncated to [`WALL_LINE_STUB_H`] with the top layer
+/// recoloured toward the pale cut tone (hue kept, cut
+/// shading read) so the chopped run caps instead of
+/// showing the wall face colour on top. A stub door
+/// keeps jambs + gap + the 90-degree leaf fin at stub
+/// height; a stub window chops through sill/glass/boards.
+fn wall_line_stub_model(model: &materials::PropModelData) -> materials::PropModelData {
+    let mut stub = model.clone();
+    let h = stub.size[1].min(WALL_LINE_STUB_H);
+    stub.voxels
+        .truncate((stub.size[0] * h * stub.size[2]) as usize);
+    stub.size[1] = h;
+    if h == 0 {
+        return stub;
+    }
+    let (w, d) = (stub.size[0], stub.size[2]);
+    let top = h - 1;
+    let mut cap_of: std::collections::HashMap<u16, u16> = Default::default();
+    for z in 0..d {
+        for x in 0..w {
+            let i = ((top * d + z) * w + x) as usize;
+            let v = stub.voxels[i];
+            if v == materials::PropModelData::EMPTY {
+                continue;
+            }
+            let cap = *cap_of.entry(v).or_insert_with(|| {
+                let c = stub
+                    .palette
+                    .get(v as usize)
+                    .copied()
+                    .unwrap_or([205, 198, 185]);
+                let blend = |a: u8, b: u8| {
+                    (a as f32 * 0.45 + b as f32 * 0.55).round() as u8
+                };
+                let code = stub.emissive_palette.get(v as usize).copied().unwrap_or(0);
+                if stub.emissive_palette.len() < stub.palette.len() {
+                    stub.emissive_palette.resize(stub.palette.len(), 0);
+                }
+                stub.palette
+                    .push([blend(c[0], 205), blend(c[1], 198), blend(c[2], 185)]);
+                stub.emissive_palette.push(code);
+                (stub.palette.len() - 1) as u16
+            });
+            stub.voxels[i] = cap;
+        }
+    }
+    stub
+}
+
+/// Quarter turns for a door/window model whose interior
+/// face is +z (south) at turns 0. Run axis from the
+/// connection mask (`conn` = [N, E, S, W] wall-line /
+/// wall neighbours): a pure N-S run rotates the panel
+/// into the line; the interior side is the enclosed /
+/// open side perpendicular to the axis (panel scoring).
+/// Corner/T/isolated tiles take the E-W axis (a door in
+/// a corner is mapgen-rare; named assistant default).
+fn wall_line_quarter_turns(conn: [bool; 4], n: [PanelNeighbour; 4]) -> u8 {
+    let ns = conn[0] || conn[2];
+    let ew = conn[1] || conn[3];
+    let score = |f: usize| {
+        let mut s = 0;
+        if n[f].enclosed {
+            s += 4;
+        }
+        if n[f].open {
+            s += 2;
+        }
+        if n[f].wall {
+            s -= 6;
+        }
+        s
+    };
+    if ns && !ew {
+        // Interior east (turns 3) vs west (turns 1).
+        if score(1) >= score(3) {
+            3
+        } else {
+            1
+        }
+    } else {
+        // Interior south (turns 0) vs north (turns 2);
+        // south is the freestanding fallback.
+        if score(2) >= score(0) {
+            0
+        } else {
+            2
+        }
+    }
+}
+
 /// B7 shelters/structures batch (2026-12-26, Joey D1
 /// allowlist): shaped structure models seat by resolved
 /// material id. Directional members (downspout against
@@ -1576,6 +1745,7 @@ pub(crate) fn extend_prop_scene_with_wire_terrain(
         scale,
         props,
         PanelCutawayMode::from_env(),
+        wall_line_enabled(),
     )
 }
 
@@ -1586,6 +1756,7 @@ pub(crate) fn extend_prop_scene_with_wire_terrain_mode(
     scale: mesher::scale::WorldScale,
     props: &crate::frame::PropScene,
     panel_cutaway: PanelCutawayMode,
+    wall_line: bool,
 ) -> Result<crate::frame::PropScene, String> {
     use std::collections::{BTreeMap, BTreeSet};
     let Some(ids) = &wire.material_ids else {
@@ -1610,6 +1781,12 @@ pub(crate) fn extend_prop_scene_with_wire_terrain_mode(
     // tile whose column rises opaque above its slab (wall,
     // palisade, door, tree) or carries a cutaway stub.
     let mut barrier: BTreeSet<(i32, i32, i32)> = BTreeSet::new();
+    // W1 wall-line: connection targets (W1 tiles + any
+    // full-height wall material, height_voxels >= 3, so a
+    // W1 panel meets a coarse concrete/brick run flush)
+    // and cutaway-stubbed tiles (stub-as-fine, D4).
+    let mut wall_connect: BTreeSet<(i32, i32, i32)> = BTreeSet::new();
+    let mut wall_stub: BTreeSet<(i32, i32, i32)> = BTreeSet::new();
     // Flat-quality floor surfaces: air the column, keep slab.
     let mut slab_surfaces: BTreeSet<(i32, i32, i32)> = BTreeSet::new();
     for (coord, chunk) in &map.chunks {
@@ -1624,6 +1801,13 @@ pub(crate) fn extend_prop_scene_with_wire_terrain_mode(
                             || blk.is_cut_stub()
                         {
                             barrier.insert((
+                                coord[0] * mesher::chunk::CHUNK_W as i32 + lx,
+                                coord[1] * mesher::chunk::CHUNK_H as i32 + ly,
+                                level,
+                            ));
+                        }
+                        if blk.is_cut_stub() {
+                            wall_stub.insert((
                                 coord[0] * mesher::chunk::CHUNK_W as i32 + lx,
                                 coord[1] * mesher::chunk::CHUNK_H as i32 + ly,
                                 level,
@@ -1644,6 +1828,13 @@ pub(crate) fn extend_prop_scene_with_wire_terrain_mode(
                         }
                         let x = coord[0] * mesher::chunk::CHUNK_W as i32 + lx;
                         let y = coord[1] * mesher::chunk::CHUNK_H as i32 + ly;
+                        if wall_line
+                            && (mat.height_voxels >= 3
+                                || is_w1_wall_id(name)
+                                || is_w1_opening_id(name))
+                        {
+                            wall_connect.insert((x, y, level));
+                        }
                         if b == 0
                             && matches!(mat.model_kind, materials::ModelKind::Ground)
                             && mat
@@ -1652,7 +1843,13 @@ pub(crate) fn extend_prop_scene_with_wire_terrain_mode(
                                 .is_some_and(|m| m.emissive_palette.contains(&3))
                         {
                             ground.entry(name.clone()).or_default().insert((x, y, level));
-                        } else if matches!(mat.model_kind, materials::ModelKind::Fence) {
+                        } else if matches!(mat.model_kind, materials::ModelKind::Fence)
+                            && (wall_line || !is_w1_wall_id(name))
+                        {
+                            // W1 wall halves seat only behind
+                            // the D8 env gate; off, they keep
+                            // their coarse columns and must
+                            // never compose as legacy fences.
                             groups.entry(name.clone()).or_default().insert((x, y, level));
                         } else if matches!(mat.model_kind, materials::ModelKind::Standing)
                             && (STANDING_TERRAIN_MODEL_IDS.contains(&name.as_str())
@@ -1667,7 +1864,8 @@ pub(crate) fn extend_prop_scene_with_wire_terrain_mode(
                                 || B8_TERRAIN_MODEL_IDS.contains(&name.as_str())
                                 || FLAT_QUALITY_TERRAIN_MODEL_IDS.contains(&name.as_str())
                                 || FLAT_QUALITY_LOW_STAIR_IDS.contains(&name.as_str())
-                                || FLAT_QUALITY_FLOOR_RELIEF_IDS.contains(&name.as_str()))
+                                || FLAT_QUALITY_FLOOR_RELIEF_IDS.contains(&name.as_str())
+                                || (wall_line && is_w1_opening_id(name)))
                         {
                             standing
                                 .entry(name.clone())
@@ -1690,19 +1888,28 @@ pub(crate) fn extend_prop_scene_with_wire_terrain_mode(
     // stand on a grass slab just because the scene also
     // contains a yard.
     let find_ground = |names: &[&str]| -> Option<mesher::block::Block> {
-        let want_id = names.iter().find_map(|want| {
-            ids.iter()
-                .find(|(_, s)| s.as_str() == *want)
+        // Every wire id resolving to a wanted name is a
+        // candidate, in `names` order: several ids can map
+        // to one material (looks_like aliases), and picking
+        // one arbitrary HashMap entry made the search fail
+        // whenever that alias was absent from the map --
+        // W1 walls then kept coarse columns at random
+        // (2026-12-28 capture flake).
+        for want in names {
+            let want_ids: Vec<u32> = ids
+                .iter()
+                .filter(|(_, s)| s.as_str() == *want)
                 .map(|(id, _)| *id)
-        })?;
-        for chunk in map.chunks.values() {
-            let size = chunk.grid.size;
-            for bz in 0..size[2] as i32 {
-                for by in 0..size[1] as i32 {
-                    for bx in 0..size[0] as i32 {
-                        let b = chunk.grid.get(bx, by, bz);
-                        if b.id == want_id && !b.is_air() {
-                            return Some(b);
+                .collect();
+            for chunk in map.chunks.values() {
+                let size = chunk.grid.size;
+                for bz in 0..size[2] as i32 {
+                    for by in 0..size[1] as i32 {
+                        for bx in 0..size[0] as i32 {
+                            let b = chunk.grid.get(bx, by, bz);
+                            if want_ids.contains(&b.id) && !b.is_air() {
+                                return Some(b);
+                            }
                         }
                     }
                 }
@@ -1746,29 +1953,45 @@ pub(crate) fn extend_prop_scene_with_wire_terrain_mode(
         }
         for (name, tiles) in &groups {
             let is_b3 = B3_FENCE_IDS.contains(&name.as_str());
+            let is_w1 = is_w1_wall_id(name);
             // Legacy fences keep the grass-only rule; B3
-            // barriers also seat indoors (bars in a prison
-            // have no grass to dress the slab with).
-            let slab = if is_b3 { panel_ground } else { grass_block };
+            // barriers and W1 walls also seat indoors.
+            let slab = if is_b3 || is_w1 { panel_ground } else { grass_block };
             let Some(slab) = slab else { continue };
             let half = table
                 .get(name)
                 .and_then(|m| m.model.clone())
                 .expect("fence group resolved to a model above");
-            let mode = if B3_GATE_LEAF_IDS.contains(&name.as_str()) {
+            // W1 walls take GateLeaf compose semantics
+            // (isolated/end completes the axis, corner/T
+            // mask-faithful) against the wall connection
+            // set, stubbing as fine in a chopped run.
+            let mode = if is_w1 || B3_GATE_LEAF_IDS.contains(&name.as_str()) {
                 ComposeMode::GateLeaf
             } else if is_b3 {
                 ComposeMode::Barrier
             } else {
                 ComposeMode::Legacy
             };
-            let connections = if is_b3 { &b3_connections } else { &fence_family };
+            let connections = if is_w1 {
+                &wall_connect
+            } else if is_b3 {
+                &b3_connections
+            } else {
+                &fence_family
+            };
+            let stubs = if is_w1 {
+                &wall_stub
+            } else {
+                &BTreeSet::new()
+            };
             let mut fence_suppress: Vec<(i32, i32, i32)> = Vec::new();
             compose_fence_models(
                 &half,
                 tiles,
                 connections,
                 mode,
+                stubs,
                 &mut next_id,
                 &mut out.models,
                 &mut out.placements,
@@ -1900,7 +2123,25 @@ pub(crate) fn extend_prop_scene_with_wire_terrain_mode(
         let mut stub_id: Option<u32> = None;
         for &(x, y, level) in tiles {
             let mut furn_id = id;
-            let quarter_turns = if B3_STANDING_IDS.contains(&name.as_str())
+            let quarter_turns = if is_w1_opening_id(name) {
+                // W1 door/window: run axis + interior side;
+                // a stubbed tile stubs as fine (jambs + gap
+                // + leaf fin / chopped window, D4).
+                if wall_stub.contains(&(x, y, level)) {
+                    furn_id = *stub_id.get_or_insert_with(|| {
+                        let stub = wall_line_stub_model(&model);
+                        let sid = next_id;
+                        next_id += 1;
+                        out.models.push((sid, stub));
+                        sid
+                    });
+                }
+                const DIRS: [(i32, i32); 4] = [(0, -1), (1, 0), (0, 1), (-1, 0)];
+                let conn = DIRS.map(|(dx, dy)| {
+                    wall_connect.contains(&(x + dx, y + dy, level))
+                });
+                wall_line_quarter_turns(conn, panel_neighbours(x, y, level))
+            } else if B3_STANDING_IDS.contains(&name.as_str())
                 && !matches!(name.as_str(), "t_backboard" | "t_backboard_in")
             {
                 // Open gate: panel plane along its run
@@ -3356,6 +3597,16 @@ pub fn prepare_raster_wire(
     )
 }
 
+/// Env-gated scene-prep phase timing
+/// (`CDDA_VOXEL_SCENE_PROFILE=1`): the W1 dense-city
+/// measurement needed the extend/stamp/mesh/bake split
+/// (2026-12-28); off by default, one env read per call.
+pub(crate) fn scene_profile_enabled() -> bool {
+    std::env::var("CDDA_VOXEL_SCENE_PROFILE")
+        .map(|v| !v.is_empty() && v != "0")
+        .unwrap_or(false)
+}
+
 pub fn prepare_raster_wire_eye(
     visible_levels: &[i32],
     wire: &crate::wire::WireScene,
@@ -3479,6 +3730,8 @@ pub fn prepare_raster_wire_eye(
     // the lit arm, the same slab kept-filter) as the
     // furniture placements. Untextured wire worlds have
     // no table and therefore no models to seat.
+    let prof = scene_profile_enabled();
+    let prof_t0 = std::time::Instant::now();
     let extended_props;
     let props = match tex_ids {
         Some((dir, _)) => {
@@ -3545,6 +3798,16 @@ pub fn prepare_raster_wire_eye(
     };
     let textured = spec_opt.is_some();
     let prep = prep_prop_spec(&color_scene, &mut spec_opt);
+    if prof {
+        eprintln!(
+            "[scene-profile] extend+spec {:.1}ms placements={} models={} colors={}",
+            prof_t0.elapsed().as_secs_f64() * 1000.0,
+            props.placements.len(),
+            props.models.len(),
+            prep.colors.len()
+        );
+    }
+    let prof_t1 = std::time::Instant::now();
     // stamp_tex_layers runs only against a real texture spec:
     // the prop-only spec's synthetic ids share the numeric
     // space with wire terrain ids (base 1000), so stamping
@@ -3657,9 +3920,30 @@ pub fn prepare_raster_wire_eye(
         )?;
     }
     apply_emitter_source_glow(&mut layer, source_emitters);
+    if prof {
+        eprintln!(
+            "[scene-profile] mask+stamp {:.1}ms kept={}",
+            prof_t1.elapsed().as_secs_f64() * 1000.0,
+            kept.len()
+        );
+    }
+    let prof_t2 = std::time::Instant::now();
     let (mut meshes, stats) = mesh_filtered_fine(&filtered, &layer, frustum);
+    if prof {
+        eprintln!(
+            "[scene-profile] mesh {:.1}ms stats={stats:?}",
+            prof_t2.elapsed().as_secs_f64() * 1000.0
+        );
+    }
+    let prof_t3 = std::time::Instant::now();
     lighting::bake_pass_meshes(&mut meshes, &lit.grid, lit.env, scale, lit.min_game_z);
     refine_sky_factor_alpha(&mut meshes, lit, scale);
+    if prof {
+        eprintln!(
+            "[scene-profile] bake {:.1}ms",
+            prof_t3.elapsed().as_secs_f64() * 1000.0
+        );
+    }
     Ok((meshes, stats, spec_opt))
 }
 
@@ -5008,6 +5292,7 @@ mod panel_orientation_gate {
                 scale,
                 &empty,
                 mode,
+                false,
             )
             .expect("wire extend");
             let p = scene.placements.iter().find(|p| p.x == 6 && p.y == 6);
@@ -5245,7 +5530,13 @@ mod flat_quality_seating_gate {
             ground_placements: Vec::new(),
         };
         let scene = extend_prop_scene_with_wire_terrain_mode(
-            &mut map, &wire, &dir, scale, &empty, PanelCutawayMode::Full,
+            &mut map,
+            &wire,
+            &dir,
+            scale,
+            &empty,
+            PanelCutawayMode::Full,
+            false,
         )
         .expect("wire extend");
         let placed = |x: i32, y: i32| {
@@ -5345,6 +5636,7 @@ mod b3_gates_gate {
             &tiles,
             &conns,
             mode,
+            &BTreeSet::new(),
             &mut next,
             &mut models,
             &mut placements,
@@ -5724,5 +6016,204 @@ mod ground_stamping_gate {
             .expect("lava top cell after glow");
         assert_eq!(top.emissive_code(), 4, "active source marker after glow");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod w1_wall_line_gate {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    /// Hermetic W1 wall west half: x 0..=25, panel z 6..=25,
+    /// y 0..=3 (shape only; height irrelevant to masks).
+    fn half() -> materials::PropModelData {
+        let mut voxels = vec![materials::PropModelData::EMPTY; 32 * 4 * 32];
+        for y in 0..4usize {
+            for x in 0..=25usize {
+                for z in 6..=25usize {
+                    voxels[(y * 32 + z) * 32 + x] = 0;
+                }
+            }
+        }
+        materials::PropModelData {
+            size: [32, 4, 32],
+            palette: vec![[228, 220, 205]],
+            emissive_palette: Vec::new(),
+            voxels,
+        }
+    }
+
+    fn compose(
+        conns: &[(i32, i32, i32)],
+        stubs: &[(i32, i32, i32)],
+    ) -> materials::PropModelData {
+        let tiles: BTreeSet<_> = [(5, 5, 0)].into_iter().collect();
+        let conns: BTreeSet<_> = conns.iter().copied().collect();
+        let stubs: BTreeSet<_> = stubs.iter().copied().collect();
+        let (mut models, mut placements, mut suppress) = (Vec::new(), Vec::new(), Vec::new());
+        let mut next = 0;
+        compose_fence_models(
+            &half(),
+            &tiles,
+            &conns,
+            ComposeMode::GateLeaf,
+            &stubs,
+            &mut next,
+            &mut models,
+            &mut placements,
+            &mut suppress,
+        );
+        assert_eq!(placements.len(), 1);
+        models.into_iter().next().unwrap().1
+    }
+
+    fn solid(m: &materials::PropModelData, x: u32, z: u32) -> bool {
+        m.get(x, 1, z).is_some()
+    }
+
+    #[test]
+    fn w1_compose_masks() {
+        // Straight E-W: full panel, reveals north/south.
+        let m = compose(&[(4, 5, 0), (6, 5, 0)], &[]);
+        assert!(solid(&m, 0, 15) && solid(&m, 31, 15), "straight spans tile");
+        assert!(!solid(&m, 15, 5) && !solid(&m, 15, 26), "panel reveals");
+        assert!(solid(&m, 15, 6) && solid(&m, 15, 25), "panel 20 deep");
+        // Corner W+N: L arms, corner square filled, no
+        // protrusion east/south past the panel faces.
+        let m = compose(&[(4, 5, 0), (5, 4, 0)], &[]);
+        assert!(solid(&m, 0, 15) && solid(&m, 15, 0), "corner arms");
+        assert!(solid(&m, 20, 20), "corner square filled");
+        assert!(!solid(&m, 30, 15), "no east protrusion");
+        assert!(!solid(&m, 15, 30), "no south protrusion");
+        assert!(!solid(&m, 30, 30), "notch empty");
+        // T W+E+S: bar + stem.
+        let m = compose(&[(4, 5, 0), (6, 5, 0), (5, 6, 0)], &[]);
+        assert!(solid(&m, 0, 15) && solid(&m, 31, 15) && solid(&m, 15, 31));
+        assert!(!solid(&m, 15, 0), "no north arm");
+        // Free end (W only) completes the axis: panel end
+        // flush with the tile edge. Isolated: full E-W.
+        let m = compose(&[(4, 5, 0)], &[]);
+        assert!(solid(&m, 31, 15), "end flush east");
+        let m = compose(&[], &[]);
+        assert!(solid(&m, 0, 15) && solid(&m, 31, 15), "isolated full panel");
+        // N-S end completes north-south.
+        let m = compose(&[(5, 4, 0)], &[]);
+        assert!(solid(&m, 15, 0) && solid(&m, 15, 31), "ns end flush");
+        assert!(!solid(&m, 0, 15), "no west arm");
+    }
+
+    #[test]
+    fn w1_stub_as_fine() {
+        // Stubbed straight wall: truncated + capped top
+        // (top layer colour differs from the face colour).
+        let mut tall = half();
+        tall.size = [32, 64, 32];
+        tall.voxels = vec![materials::PropModelData::EMPTY; 32 * 64 * 32];
+        for y in 0..64usize {
+            for x in 0..=25usize {
+                for z in 6..=25usize {
+                    tall.voxels[(y * 32 + z) * 32 + x] = 0;
+                }
+            }
+        }
+        let tiles: BTreeSet<_> = [(5, 5, 0)].into_iter().collect();
+        let conns: BTreeSet<_> = [(4, 5, 0), (6, 5, 0)].into_iter().collect();
+        let stubs: BTreeSet<_> = [(5, 5, 0)].into_iter().collect();
+        let (mut models, mut placements, mut suppress) = (Vec::new(), Vec::new(), Vec::new());
+        let mut next = 0;
+        compose_fence_models(
+            &tall,
+            &tiles,
+            &conns,
+            ComposeMode::GateLeaf,
+            &stubs,
+            &mut next,
+            &mut models,
+            &mut placements,
+            &mut suppress,
+        );
+        let m = &models[0].1;
+        assert_eq!(m.size[1], WALL_LINE_STUB_H, "stub 1 block");
+        assert!(m.get(15, 31, 15).is_some(), "stub solid to cap");
+        assert_ne!(
+            m.get(15, 31, 15),
+            m.get(15, 30, 15),
+            "cap recoloured toward cut tone"
+        );
+        // Stub door model: jambs + gap + fin survive the
+        // truncation (hermetic: posts x2/x28, fin x5 z28).
+        let mut door = materials::PropModelData {
+            size: [32, 64, 32],
+            palette: vec![[225, 218, 210], [140, 95, 55]],
+            emissive_palette: Vec::new(),
+            voxels: vec![materials::PropModelData::EMPTY; 32 * 64 * 32],
+        };
+        for y in 0..56usize {
+            for z in 6..=25usize {
+                door.voxels[(y * 32 + z) * 32 + 2] = 0;
+                door.voxels[(y * 32 + z) * 32 + 28] = 0;
+            }
+            for z in 8..=31usize {
+                door.voxels[(y * 32 + z) * 32 + 5] = 1;
+            }
+        }
+        let stub = wall_line_stub_model(&door);
+        assert_eq!(stub.size[1], 32);
+        assert!(stub.get(2, 20, 15).is_some(), "stub jamb");
+        assert!(stub.get(28, 20, 15).is_some(), "stub jamb east");
+        assert!(stub.get(15, 20, 15).is_none(), "stub gap empty");
+        assert!(stub.get(5, 20, 28).is_some(), "stub leaf fin into room");
+    }
+
+    #[test]
+    fn w1_orientation_and_gate() {
+        let enclosed = PanelNeighbour {
+            open: true,
+            enclosed: true,
+            ..Default::default()
+        };
+        let bare = PanelNeighbour::default();
+        // E-W run, room south -> interior south (0);
+        // room north -> 2. N-S run, room east -> 3,
+        // room west -> 1. Freestanding -> south fallback.
+        assert_eq!(
+            wall_line_quarter_turns([false, true, false, true], [bare, bare, enclosed, bare]),
+            0
+        );
+        assert_eq!(
+            wall_line_quarter_turns([false, true, false, true], [enclosed, bare, bare, bare]),
+            2
+        );
+        assert_eq!(
+            wall_line_quarter_turns([true, false, true, false], [bare, enclosed, bare, bare]),
+            3
+        );
+        assert_eq!(
+            wall_line_quarter_turns([true, false, true, false], [bare, bare, bare, enclosed]),
+            1
+        );
+        assert_eq!(
+            wall_line_quarter_turns([false; 4], [bare; 4]),
+            0
+        );
+        // D8 gate: default off, explicit on only.
+        assert!(!wall_line_enabled_from(None));
+        assert!(!wall_line_enabled_from(Some("0")));
+        assert!(!wall_line_enabled_from(Some("off")));
+        assert!(wall_line_enabled_from(Some("1")));
+        assert!(wall_line_enabled_from(Some("on")));
+        // Allowlists: 13 + 8, disjoint from other batches.
+        assert_eq!(W1_WALL_IDS.len(), 13);
+        assert_eq!(W1_OPENING_IDS.len(), 8);
+        for id in W1_WALL_IDS.iter().chain(W1_OPENING_IDS.iter()) {
+            assert!(!is_panel_terrain_id(id), "{id} not panel");
+            assert!(!B3_FENCE_IDS.contains(id), "{id} not B3 fence");
+            assert!(!B3_STANDING_IDS.contains(id), "{id} not B3 standing");
+            assert!(!PANEL_TERRAIN_MODEL_IDS.contains(id), "{id} not B1/B2");
+        }
+        // Neighbour batches stay out of W1.
+        for id in ["t_concrete_wall", "t_wall_wood", "t_door_metal_c", "t_curtains"] {
+            assert!(!is_w1_wall_id(id) && !is_w1_opening_id(id), "{id} not W1");
+        }
     }
 }

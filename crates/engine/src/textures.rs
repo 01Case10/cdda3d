@@ -714,6 +714,12 @@ pub const PALETTE_CAPACITY: usize = 4096;
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct PropColorSet {
     colors: Vec<[u8; 3]>,
+    /// Colour -> index, mirroring `colors` (first-
+    /// appearance order is the Vec's; this only makes
+    /// lookup O(1) -- wall-density scenes stamp ~41k
+    /// cells per tile and build the set over ~65k-voxel
+    /// composed models, W1 measurement 2026-12-28).
+    index: std::collections::HashMap<[u8; 3], usize>,
 }
 
 impl PropColorSet {
@@ -746,8 +752,10 @@ impl PropColorSet {
         if let Some(i) = self.index_of(rgb) {
             return i;
         }
+        let i = self.colors.len();
         self.colors.push(rgb);
-        self.colors.len() - 1
+        self.index.insert(rgb, i);
+        i
     }
 
     /// The distinct colours, in first-appearance order.
@@ -767,7 +775,7 @@ impl PropColorSet {
 
     /// Colour index of `rgb`, if the set contains it.
     pub fn index_of(&self, rgb: [u8; 3]) -> Option<usize> {
-        self.colors.iter().position(|&c| c == rgb)
+        self.index.get(&rgb).copied()
     }
 
     /// The synthetic material id for `rgb` under `base_id`:

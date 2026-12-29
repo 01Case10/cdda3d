@@ -10595,6 +10595,41 @@ fn terrain_model_for_inner(
         }
         _ => {}
     }
+    // W1 wall-line prototype (2026-12-28): shaped panel
+    // builders routed by exact id before the door/window
+    // family routes (extrusions) and the wall shell. Walls
+    // are mask-composed west halves (Fence kind); doors and
+    // windows are full-tile Standing. Engine seating is
+    // allowlist + default-off env gate (D8); an id enters
+    // only with its builder in the same merge.
+    match id {
+        "t_wall" | "t_wall_w" | "t_wall_r" | "t_wall_b" | "t_wall_y" | "t_wall_p"
+        | "t_wall_P" | "t_wall_g" | "t_wall_gray" | "t_wall_black" | "t_wall_brown"
+        | "t_wall_cyan" | "t_wall_orange" => {
+            return Some((w1_wall_half(sprite), TerrainModelKind::Fence, None))
+        }
+        "t_door_c" => return Some((w1_door(sprite, "closed"), TerrainModelKind::Standing, None)),
+        "t_door_locked" => {
+            return Some((w1_door(sprite, "locked"), TerrainModelKind::Standing, None))
+        }
+        "t_door_o" => return Some((w1_door(sprite, "open"), TerrainModelKind::Standing, None)),
+        "t_door_frame" => {
+            return Some((w1_door(sprite, "frame"), TerrainModelKind::Standing, None))
+        }
+        "t_window_domestic" => {
+            return Some((w1_window(sprite, "domestic"), TerrainModelKind::Standing, None))
+        }
+        "t_window_no_curtains" => {
+            return Some((w1_window(sprite, "no_curtains"), TerrainModelKind::Standing, None))
+        }
+        "t_window_open" => {
+            return Some((w1_window(sprite, "open"), TerrainModelKind::Standing, None))
+        }
+        "t_window_boarded" => {
+            return Some((w1_window(sprite, "boarded"), TerrainModelKind::Standing, None))
+        }
+        _ => {}
+    }
     // Terrain drive (2026-11-17, Joey: models for every
     // tile, all seasons): family routing by id pattern;
     // season variants are separate ids and route with
@@ -14658,6 +14693,458 @@ fn gate_backboard(sprite: &RgbaImage) -> PropModel {
                 }
             }
         }
+    }
+    m
+}
+
+// ---------------------------------------------------------------------
+// W1 wall-line prototype builders (2026-12-28, Joey All A
+// D1-D10 + mockup set v3 approved as build target).
+// Sprite study: ~/workspace/your_files/wall-line-w1-2026-12-28/
+// sprite-study-w1.png. Panel language: 20/32 deep centred
+// (z 6..=25), height 64 above the floor slab (the storey
+// band; the mockup's 3-block wall counts the slab block, so
+// sprite proportions scale by 2/3: window sill 0.47/3*64 =
+// y10, head 2.34/3*64 = y50, door leaf 84/32*2/3*32 = 56).
+// Front (+z) is the INTERIOR face: curtains and the open
+// leaf's swing live there, boards proud of the exterior
+// (-z). Walls are WEST HALVES (x 0..=25, reaching the
+// perpendicular band's far face) composed by the engine's
+// connection mask into straight/corner/T/end; doors/windows
+// are full tiles. Solid cross-section throughout (no hollow
+// shell): the cutaway stub truncates the solid and the
+// engine caps the cut face. Colours sampled from each
+// sprite; jambs are the pale frame trim sampled from
+// t_door_frame cols 0-1 (225,218,210) on EVERY face --
+// never the sprite's brown opening fill (Joey v3 catch).
+
+const W1_H: u32 = 64;
+const W1_Z0: u32 = 6;
+const W1_Z1: u32 = 25;
+const W1_JAMB: (u8, u8, u8) = (225, 218, 210);
+/// Pale plaster for door/window wall segments: the t_wall
+/// modal tone. A coloured-wall run's door tile keeps pale
+/// segments (the builder cannot know the run's colour) --
+/// named assistant default.
+const W1_PLASTER: (u8, u8, u8) = (228, 220, 205);
+
+fn w1_blend(a: Rgba<u8>, b: (u8, u8, u8), t: f32) -> Rgba<u8> {
+    let m = |x: u8, y: u8| (x as f32 * (1.0 - t) + y as f32 * t).round() as u8;
+    rgb(m(a[0], b.0), m(a[1], b.1), m(a[2], b.2))
+}
+
+/// Solid wall-panel fill x0..=x1, y0..=y1 at panel depth,
+/// with the wall sprite's identity on both faces: pale
+/// skirting at the base, mottled foot, dark crown band +
+/// pale cap at the top (the edge sprite's roof trim),
+/// subtle plaster mottle. Face shading is baked lightly;
+/// the renderers shade by face on top.
+fn w1_wall_fill(m: &mut PropModel, x0: u32, x1: u32, y0: u32, y1: u32, base: Rgba<u8>) {
+    for x in x0..=x1 {
+        for y in y0..=y1 {
+            for z in W1_Z0..=W1_Z1 {
+                let mut c = base;
+                if y <= 2 {
+                    c = w1_blend(base, (242, 240, 234), 0.65); // skirting
+                } else if y <= 6
+                    && z != W1_Z0
+                    && z != W1_Z1
+                    && hash01(x * 13 + y, z) < 0.35
+                {
+                    c = shade(base, 0.86); // mottled foot
+                }
+                if y1 == W1_H - 1 && (58..=62).contains(&y) {
+                    // Crown band (edge sprite top rows).
+                    c = w1_blend(base, (74, 60, 44), 0.72);
+                    if y == 58 && x % 4 == 0 {
+                        c = shade(c, 1.35); // dentils
+                    }
+                }
+                if y == W1_H - 1 {
+                    c = w1_blend(base, (212, 204, 190), 0.55); // cap
+                    if x % 8 == 0 {
+                        c = shade(c, 0.88); // cap seam
+                    }
+                }
+                // Both broad faces bake the SAME factor:
+                // a darker north face bands every composed
+                // tile (the rotated east half presents its
+                // north-baked face south). The renderers
+                // shade by face on top.
+                let face = if z == W1_Z1 || z == W1_Z0 {
+                    1.0
+                } else {
+                    0.96
+                };
+                // Mottle ONLY on interior voxels: per-cell
+                // face colour defeats greedy meshing (every
+                // face cell its own quad -- W1 dense-city
+                // measurement: 1.94M quads, 45s mesh for
+                // 480 tiles). Faces carry the flat band
+                // colour and merge into a handful of quads
+                // per tile; the cut stub top still mottles.
+                let mottle = if z == W1_Z1 || z == W1_Z0 {
+                    1.0
+                } else {
+                    let mh = hash01(x * 7 + y * 3, z * 5);
+                    if mh < 0.33 {
+                        0.985
+                    } else if mh < 0.66 {
+                        1.0
+                    } else {
+                        1.015
+                    }
+                };
+                m.set(x, y, z, Some(shade(c, face * mottle)));
+            }
+        }
+    }
+}
+
+/// Wall west half: x 0..=25 (far face of the perpendicular
+/// band, so mask unions fill corner/T squares without
+/// protruding past the panel faces), panel depth, full
+/// storey. Colour from the sprite (coloured walls arrive
+/// desaturated by the voxelizer recolour, as their coarse
+/// faces do).
+fn w1_wall_half(sprite: &RgbaImage) -> PropModel {
+    let base = sample_pct(sprite, |_| true, 0.55, rgb(W1_PLASTER.0, W1_PLASTER.1, W1_PLASTER.2));
+    let mut m = PropModel::new([32, W1_H, 32]);
+    w1_wall_fill(&mut m, 0, 25, 0, W1_H - 1, base);
+    m
+}
+
+/// Pale jamb post, full panel depth, every face pale trim.
+fn w1_jamb(m: &mut PropModel, x0: u32, x1: u32, y1: u32) {
+    let jamb = rgb(W1_JAMB.0, W1_JAMB.1, W1_JAMB.2);
+    for x in x0..=x1 {
+        for y in 0..=y1 {
+            for z in W1_Z0..=W1_Z1 {
+                let face = if z == W1_Z1 {
+                    1.0
+                } else if z == W1_Z0 {
+                    0.9
+                } else {
+                    0.94
+                };
+                m.set(x, y, z, Some(shade(jamb, face)));
+            }
+        }
+    }
+}
+
+/// Shared opening-tile shell: side wall segments, header
+/// with crown, architrave trim proud of both faces.
+fn w1_opening_shell(m: &mut PropModel, header_y0: u32) {
+    let plaster = rgb(W1_PLASTER.0, W1_PLASTER.1, W1_PLASTER.2);
+    w1_wall_fill(m, 0, 1, 0, W1_H - 1, plaster);
+    w1_wall_fill(m, 30, 31, 0, W1_H - 1, plaster);
+    w1_wall_fill(m, 2, 29, header_y0, W1_H - 1, plaster);
+    let jamb = rgb(W1_JAMB.0, W1_JAMB.1, W1_JAMB.2);
+    for x in 2..=29u32 {
+        for z in [W1_Z0 - 1, W1_Z1 + 1] {
+            m.set(x, header_y0, z, Some(jamb));
+        }
+    }
+}
+
+/// Paneled wood leaf in the panel plane (closed/locked):
+/// x 5..=26, y 0..=55, thickness z 20..=23 flush toward
+/// the interior face, raised rails + panel insets on both
+/// broad faces, knob proud at the east free edge (sprite
+/// knob cols 26-28; hinge west).
+fn w1_door_leaf_closed(m: &mut PropModel, sprite: &RgbaImage, locked: bool) {
+    let wood = warm_wood(sprite, 0.55);
+    let dark = warm_wood(sprite, 0.22);
+    let light = warm_wood(sprite, 0.82);
+    for x in 5..=26u32 {
+        for y in 0..=55u32 {
+            for z in 20..=23u32 {
+                // Grain interior only (greedy-mesh face
+                // merging, see w1_wall_fill).
+                let grain = if (21..=22).contains(&z) && hash01(x * 31 + y, 3) < 0.10 {
+                    0.82
+                } else {
+                    1.0
+                };
+                m.set(x, y, z, Some(shade(wood, grain)));
+            }
+            // Panel insets: darker field, raised inner panel.
+            let inset = (8..=23).contains(&x)
+                && ((5..=24).contains(&y) || (31..=50).contains(&y));
+            let raised = (10..=21).contains(&x)
+                && ((7..=22).contains(&y) || (33..=48).contains(&y));
+            if inset {
+                m.set(x, y, 23, Some(shade(dark, 1.05)));
+                m.set(x, y, 20, Some(shade(dark, 0.95)));
+            }
+            if raised {
+                m.set(x, y, 24, Some(light));
+                m.set(x, y, 19, Some(shade(light, 0.9)));
+            }
+            // Rails/stiles proud of both faces.
+            let rail = x <= 6 || x >= 25 || y <= 3 || (26..=29).contains(&y) || y >= 52;
+            if rail && !inset {
+                m.set(x, y, 24, Some(shade(wood, 1.08)));
+                m.set(x, y, 19, Some(shade(wood, 0.98)));
+            }
+        }
+    }
+    // Knob at the east free edge, both faces.
+    let iron = rgb(56, 54, 58);
+    for x in 24..=26u32 {
+        for y in 27..=29u32 {
+            m.set(x, y, 25, Some(shade(iron, 1.25)));
+            m.set(x, y, 18, Some(iron));
+        }
+    }
+    m.set(25, 28, 24, Some(iron));
+    m.set(25, 28, 19, Some(iron));
+    if locked {
+        // Sprite hardware only, sized to read at 1x: hasp
+        // plate + brass padlock under the knob, both faces
+        // (the locked sprite's yellow-green lock).
+        let brass = rgb(196, 164, 62);
+        let steel = grey_steel(sprite, 0.5);
+        for x in 23..=27u32 {
+            for y in 30..=33u32 {
+                m.set(x, y, 24, Some(steel));
+                m.set(x, y, 19, Some(shade(steel, 0.9)));
+            }
+        }
+        for x in 23..=26u32 {
+            for y in 23..=28u32 {
+                m.set(x, y, 25, Some(brass));
+                m.set(x, y, 26, Some(shade(brass, 1.08)));
+                m.set(x, y, 18, Some(shade(brass, 0.92)));
+                m.set(x, y, 17, Some(shade(brass, 0.85)));
+            }
+        }
+        for x in 24..=25u32 {
+            m.set(x, 29, 25, Some(iron));
+            m.set(x, 29, 18, Some(iron));
+        }
+    }
+}
+
+fn w1_door(sprite: &RgbaImage, state: &str) -> PropModel {
+    let mut m = PropModel::new([32, W1_H, 32]);
+    w1_opening_shell(&mut m, 57);
+    // Architrave trim proud of BOTH faces: the leaf sits
+    // flush interior, so from the street the opening is a
+    // deep reveal whose leaf hides in header shadow
+    // (2026-12-28 exterior capture) -- the trim frame is
+    // what marks the door at a glance from outside.
+    let jamb = rgb(W1_JAMB.0, W1_JAMB.1, W1_JAMB.2);
+    for x in (2..=4u32).chain(27..=29) {
+        for y in 0..=56u32 {
+            for z in [4u32, 5, 26, 27] {
+                m.set(x, y, z, Some(shade(jamb, if z >= 26 { 1.0 } else { 0.94 })));
+            }
+        }
+    }
+    for x in 2..=29u32 {
+        for y in 57..=58u32 {
+            for z in [4u32, 5, 26, 27] {
+                m.set(x, y, z, Some(shade(jamb, if z >= 26 { 1.0 } else { 0.94 })));
+            }
+        }
+    }
+    match state {
+        "closed" | "locked" => {
+            w1_jamb(&mut m, 2, 4, 56);
+            w1_jamb(&mut m, 27, 29, 56);
+            w1_door_leaf_closed(&mut m, sprite, state == "locked");
+        }
+        "open" => {
+            w1_jamb(&mut m, 2, 4, 56);
+            w1_jamb(&mut m, 27, 29, 56);
+            // Leaf swung 90 deg into the room (Joey pick B;
+            // flat-on-wall rejected -- reads closed + frame).
+            // Hinge west at the jamb; the leaf plane runs
+            // south from the panel, knob at the free south
+            // end. The model is tile-confined, so the fin
+            // reaches z31 (6/32 proud of the interior face)
+            // rather than the mockup's 0.84 tile into the
+            // next tile -- named engine constraint.
+            let wood = warm_wood(sprite, 0.55);
+            let dark = warm_wood(sprite, 0.22);
+            let light = warm_wood(sprite, 0.82);
+            for z in 8..=31u32 {
+                for y in 0..=55u32 {
+                    for x in 5..=8u32 {
+                        let grain = if (6..=7).contains(&x) && hash01(z * 31 + y, 5) < 0.10 {
+                            0.82
+                        } else {
+                            1.0
+                        };
+                        m.set(x, y, z, Some(shade(wood, grain)));
+                    }
+                    let inset = (11..=26).contains(&z)
+                        && ((5..=24).contains(&y) || (31..=50).contains(&y));
+                    let raised = (13..=24).contains(&z)
+                        && ((7..=22).contains(&y) || (33..=48).contains(&y));
+                    if inset {
+                        m.set(8, y, z, Some(shade(dark, 1.05)));
+                        m.set(5, y, z, Some(shade(dark, 0.95)));
+                    }
+                    if raised {
+                        m.set(9, y, z, Some(light));
+                        m.set(4, y, z, Some(shade(light, 0.9)));
+                    }
+                    let rail = z <= 9 || z >= 29 || y <= 3 || (26..=29).contains(&y) || y >= 52;
+                    if rail && !inset {
+                        m.set(9, y, z, Some(shade(wood, 1.08)));
+                        m.set(4, y, z, Some(shade(wood, 0.98)));
+                    }
+                }
+            }
+            // Hinge straps at the jamb; knob at free end.
+            let iron = rgb(56, 54, 58);
+            for y in [10u32, 11, 44, 45] {
+                for x in 5..=9u32 {
+                    m.set(x, y, 8, Some(iron));
+                }
+            }
+            for z in 28..=30u32 {
+                for y in 27..=29u32 {
+                    m.set(10, y, z, Some(shade(iron, 1.25)));
+                    m.set(3, y, z, Some(iron));
+                }
+            }
+        }
+        _ => {
+            // Frame: wider pale jambs, empty opening, wood
+            // header trim from the sprite's top band. The
+            // sprite's brown plank fill is the opening
+            // depiction, never geometry (Joey v3 catch).
+            w1_jamb(&mut m, 2, 5, 56);
+            w1_jamb(&mut m, 26, 29, 56);
+            let wood = warm_wood(sprite, 0.5);
+            for x in 2..=29u32 {
+                for y in 57..=58u32 {
+                    m.set(x, y, W1_Z1, Some(wood));
+                    m.set(x, y, W1_Z0, Some(shade(wood, 0.9)));
+                }
+            }
+        }
+    }
+    m
+}
+
+fn w1_window(sprite: &RgbaImage, state: &str) -> PropModel {
+    let mut m = PropModel::new([32, W1_H, 32]);
+    let plaster = rgb(W1_PLASTER.0, W1_PLASTER.1, W1_PLASTER.2);
+    w1_opening_shell(&mut m, 51);
+    // Sill wall below the sprite-proportioned sill (y10).
+    w1_wall_fill(&mut m, 2, 29, 0, 9, plaster);
+    // Frame jambs + sill ledge proud of both faces.
+    let frame = rgb(238, 235, 228);
+    for x in [2u32, 3, 28, 29] {
+        for y in 10..=50u32 {
+            for z in 8..=23u32 {
+                m.set(x, y, z, Some(shade(frame, if z >= 22 { 1.0 } else { 0.92 })));
+            }
+        }
+    }
+    for x in 1..=30u32 {
+        for z in 4..=27u32 {
+            m.set(x, 10, z, Some(frame));
+            if z <= 5 || z >= 26 {
+                m.set(x, 9, z, Some(shade(frame, 0.9)));
+            }
+        }
+    }
+    for x in 2..=29u32 {
+        for z in 8..=23u32 {
+            m.set(x, 50, z, Some(frame));
+        }
+    }
+    // Glass inset toward the exterior face, diagonal shine
+    // stripes from the sprite, translucent-glass code 6.
+    let glass = sample_pct(
+        sprite,
+        |c| c[2] > c[0].saturating_add(20),
+        0.55,
+        rgb(168, 206, 226),
+    );
+    let (gy0, gy1) = if state == "open" { (33, 49) } else { (11, 49) };
+    for x in 4..=27u32 {
+        for y in gy0..=gy1 {
+            let shine = (x + y) % 16 < 3;
+            let mut c = if shine { shade(glass, 1.18) } else { glass };
+            if state == "boarded" {
+                c = shade(c, 0.78); // dim behind boards
+            }
+            for z in 9..=10u32 {
+                m.set(x, y, z, Some(c));
+                m.set_emissive(x, y, z, 6);
+            }
+        }
+    }
+    // Horizontal muntin / sash rail.
+    let rail_y = if state == "open" { 30..=32 } else { 29..=30 };
+    for x in 4..=27u32 {
+        for y in rail_y.clone() {
+            for z in 8..=11u32 {
+                m.set(x, y, z, Some(frame));
+            }
+        }
+    }
+    match state {
+        "domestic" => {
+            // Grey curtains on the interior face, folded,
+            // pinched at the tieback (sprite drape sides).
+            let curtain = sample_pct(
+                sprite,
+                |c| (c[0] as i32 - c[2] as i32).abs() < 24 && (70..=190).contains(&c[0]),
+                0.55,
+                rgb(150, 152, 156),
+            );
+            for x in (2..=7u32).chain(24..=29) {
+                for y in 12..=50u32 {
+                    let fold = if x % 2 == 0 { 1.10 } else { 0.72 };
+                    let pinch = (26..=28).contains(&y);
+                    m.set(x, y, 24, Some(shade(curtain, fold * 0.9)));
+                    m.set(x, y, 25, Some(shade(curtain, fold)));
+                    if !pinch {
+                        m.set(x, y, 26, Some(shade(curtain, fold * 1.05)));
+                    }
+                }
+            }
+        }
+        "open" => {
+            // Black gap strip under the raised sash (sprite).
+            for x in 4..=27u32 {
+                for z in 9..=10u32 {
+                    m.set(x, 11, z, Some(rgb(28, 28, 30)));
+                }
+            }
+        }
+        "boarded" => {
+            // Three planks proud of the exterior face, gaps
+            // showing dim glass, nail heads at the ends.
+            let board = warm_wood(sprite, 0.55);
+            let dark = warm_wood(sprite, 0.25);
+            for band in [(13u32, 19u32), (25, 31), (37, 43)] {
+                for x in 2..=29u32 {
+                    for y in band.0..=band.1 {
+                        for z in 3..=5u32 {
+                            let grain = if z == 4 && hash01(x * 17 + y, band.0) < 0.14 {
+                                0.78
+                            } else {
+                                1.0
+                            };
+                            m.set(x, y, z, Some(shade(board, grain * if z == 3 { 1.05 } else { 0.9 })));
+                        }
+                    }
+                }
+                for x in [4u32, 27] {
+                    m.set(x, (band.0 + band.1) / 2, 2, Some(shade(dark, 0.7)));
+                }
+            }
+        }
+        _ => {}
     }
     m
 }
