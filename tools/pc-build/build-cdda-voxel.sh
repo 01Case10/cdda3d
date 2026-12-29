@@ -244,9 +244,13 @@ configure() { # $1 = build dir
     # in input_context::action_add (vector<input_event> deallocate
     # "nonzero offset 160", PC run 2026-12-29 at 150/424). Demoted
     # to a warning, not silenced: it can catch real bugs elsewhere.
+    # -Wno-error=maybe-uninitialized: same shape in vehicle_use.cpp
+    # add_electronic_toggle (optional<vpart_reference> iterator read
+    # "may be used uninitialized" through std::any_of inlining, PC
+    # run 2026-12-29 at 418/424). Also demoted, not silenced.
     cmake -S "$SRC" -B "$1" -G Ninja \
         -DCMAKE_BUILD_TYPE="$BUILD_TYPE" \
-        -DCMAKE_CXX_FLAGS="-Wno-sfinae-incomplete -Wno-error=free-nonheap-object" \
+        -DCMAKE_CXX_FLAGS="-Wno-sfinae-incomplete -Wno-error=free-nonheap-object -Wno-error=maybe-uninitialized" \
         -DTILES=OFF -DCURSES=ON -DSOUND=OFF -DTESTS=ON \
         || die "cmake configure failed in $1 -- first suspects: ncurses (mingw-w64-ucrt-x86_64-ncurses) and gettext; see the configure log above" 3
 }
