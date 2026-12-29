@@ -138,16 +138,16 @@ EmitterColour emitter_colour_for_id( const std::string &id )
 {
     if( id == "t_lava" ) { return { 1.0f, 0.45f, 0.12f }; }
     if( id == "f_console" ) { return { 0.10f, 0.85f, 0.25f }; }
-    if( id == "f_alien_tendril" ) { return { 0.20f, 0.35f, 0.95f }; }
-    if( id == "f_alien_anemone" ) { return { 0.10f, 0.80f, 0.60f }; }
-    if( id == "f_alien_pod_organ" ) { return { 0.55f, 0.35f, 0.45f }; }
-    if( id == "f_alien_table" ) { return { 0.60f, 0.35f, 0.40f }; }
-    if( id == "t_nm_ichor_sh" ) { return { 0.32f, 0.27f, 0.04f }; }
+    if( id == "f_alien_tendril" ) { return { 0.04f, 0.09f, 0.32f }; }
+    if( id == "f_alien_anemone" ) { return { 0.03f, 0.22f, 0.16f }; }
+    if( id == "f_alien_pod_organ" ) { return { 0.07f, 0.03f, 0.055f }; }
+    if( id == "f_alien_table" ) { return { 0.08f, 0.03f, 0.04f }; }
+    if( id == "t_nm_ichor_sh" ) { return { 0.30f, 0.25f, 0.04f }; }
     if( id == "f_exodii_lamp" || id == "f_nl_exodii_lamp" ) {
-        return { 0.35f, 0.90f, 0.50f };
+        return { 0.12f, 0.40f, 0.18f };
     }
-    if( id == "f_glowingbulb" ) { return { 0.45f, 1.00f, 0.55f }; }
-    if( id == "f_firefly_terrarium" ) { return { 0.80f, 1.00f, 0.45f }; }
+    if( id == "f_glowingbulb" ) { return { 0.15f, 0.45f, 0.20f }; }
+    if( id == "f_firefly_terrarium" ) { return { 0.35f, 0.45f, 0.15f }; }
     return { 1.0f, 0.9f, 0.75f }; // warm white
 }
 

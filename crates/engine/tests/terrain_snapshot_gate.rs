@@ -383,3 +383,35 @@ fn oversize_terrain_model_fails_before_any_stamp() {
     assert_eq!(slab_id(&map, 3, 8, 0), TER_FLOOR);
     println!("terrain wire gate: oversize model rejected atomically");
 }
+
+/// Tier 1 emitter quality loop (2026-12-28): a Ground
+/// model's emissive palette codes must reach the fine
+/// layer exactly as furniture/standing stamps do
+/// (PropModelCells). The Ground path stamped only the
+/// water marker, so code-3 dormant source voxels on
+/// terrain liquids (t_nm_ichor_sh, t_lava, *_olight)
+/// never recoloured under a live emitter — the surface
+/// stayed flat bright paint regardless of marking.
+#[test]
+fn ground_model_emissive_codes_stamp() {
+    let defs = sample_terrain_tiledefs();
+    let snap = sample_terrain_snapshot();
+    let mut fx = Fixture::new();
+    fx.grass.emissive_palette = vec![3];
+    let scale = WorldScale::default();
+    let mut map = build_snapshot_world(&defs, &snap, scale, &coarse_block);
+    let mut layer = FineLayer::new(96);
+    let resolve = |id: &str| fx.resolve(id);
+    stamp_snapshot_terrain(&mut map, &mut layer, &defs, &snap, scale, &resolve, &colour_block)
+        .unwrap();
+    let top = layer
+        .block_at_fine(3, 3, 9)
+        .expect("grass ground model stamped");
+    assert_eq!(top.id, 101);
+    assert_eq!(
+        top.color[3],
+        mesher::block::SOURCE_POTENTIAL_ALPHA,
+        "code-3 source marker survives the Ground stamp"
+    );
+    println!("terrain wire gate: ground emissive codes stamp");
+}

@@ -194,9 +194,9 @@ fn emitter_colours_per_id() {
         [e[0].color_r, e[0].color_g, e[0].color_b]
     };
     assert_eq!(colour_at([4, 4, 0]), [0.10, 0.85, 0.25], "console green");
-    assert_eq!(colour_at([5, 4, 0]), [0.35, 0.90, 0.50], "exodii greenish");
-    assert_eq!(colour_at([6, 4, 0]), [0.20, 0.35, 0.95], "tendril blue");
-    assert_eq!(colour_at([7, 4, 0]), [0.32, 0.27, 0.04], "ichor yellow");
+    assert_eq!(colour_at([5, 4, 0]), [0.12, 0.40, 0.18], "exodii greenish");
+    assert_eq!(colour_at([6, 4, 0]), [0.04, 0.09, 0.32], "tendril blue");
+    assert_eq!(colour_at([7, 4, 0]), [0.30, 0.25, 0.04], "ichor yellow");
     assert_eq!(colour_at([8, 4, 0]), [1.00, 0.90, 0.75], "olight warm white");
 }
 

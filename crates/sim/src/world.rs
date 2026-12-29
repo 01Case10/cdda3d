@@ -3157,14 +3157,14 @@ impl World {
             match string_id {
                 "t_lava" => [1.0, 0.45, 0.12],
                 "f_console" => [0.10, 0.85, 0.25],
-                "f_alien_tendril" => [0.20, 0.35, 0.95],
-                "f_alien_anemone" => [0.10, 0.80, 0.60],
-                "f_alien_pod_organ" => [0.55, 0.35, 0.45],
-                "f_alien_table" => [0.60, 0.35, 0.40],
-                "t_nm_ichor_sh" => [0.32, 0.27, 0.04],
-                "f_exodii_lamp" | "f_nl_exodii_lamp" => [0.35, 0.90, 0.50],
-                "f_glowingbulb" => [0.45, 1.00, 0.55],
-                "f_firefly_terrarium" => [0.80, 1.00, 0.45],
+                "f_alien_tendril" => [0.04, 0.09, 0.32],
+                "f_alien_anemone" => [0.03, 0.22, 0.16],
+                "f_alien_pod_organ" => [0.07, 0.03, 0.055],
+                "f_alien_table" => [0.08, 0.03, 0.04],
+                "t_nm_ichor_sh" => [0.30, 0.25, 0.04],
+                "f_exodii_lamp" | "f_nl_exodii_lamp" => [0.12, 0.40, 0.18],
+                "f_glowingbulb" => [0.15, 0.45, 0.20],
+                "f_firefly_terrarium" => [0.35, 0.45, 0.15],
                 _ => WARM,
             }
         }

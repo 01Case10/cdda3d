@@ -219,7 +219,7 @@ fn non_source_models_unmarked() {
 
 #[test]
 fn terrain_source_surfaces_marked() {
-    for id in ["t_lava", "t_floor_olight", "t_utility_light", "t_nm_ichor_sh"] {
+    for id in ["t_lava", "t_floor_olight", "t_utility_light"] {
         let sprite = load(id);
         let (m, _kind, _surface) =
             terrain_model_for(id, &sprite, None).unwrap_or_else(|| panic!("{id} model"));
@@ -231,6 +231,43 @@ fn terrain_source_surfaces_marked() {
             m.size[1]
         );
     }
+    // Ichor (quality loop 2026-12-28): only a deterministic
+    // noise subset of top columns is marked, so unmarked
+    // columns keep the sprite's olive variation under the
+    // spill instead of the whole surface recolouring to one
+    // flat saturated yellow. Top-only, and both marked and
+    // unmarked top columns must exist.
+    let sprite = load("t_nm_ichor_sh");
+    let (m, _kind, _surface) =
+        terrain_model_for("t_nm_ichor_sh", &sprite, None).expect("ichor model");
+    let [w, h, d] = m.size;
+    let (mut tops, mut marked_tops) = (0usize, 0usize);
+    for z in 0..d {
+        for x in 0..w {
+            let top = (0..h).rev().find(|&y| m.get(x, y, z).is_some());
+            for y in 0..h {
+                if m.emissive_at(x, y, z) == 3 {
+                    assert_eq!(Some(y), top, "ichor mark top-only at ({x},{y},{z})");
+                }
+            }
+            if let Some(y) = top {
+                tops += 1;
+                if m.emissive_at(x, y, z) == 3 {
+                    marked_tops += 1;
+                }
+            }
+        }
+    }
+    assert!(tops > 0, "ichor has top columns");
+    assert!(
+        marked_tops * 4 >= tops && marked_tops * 4 <= tops * 3,
+        "ichor marked subset is a minority-to-majority share, not the whole surface: {marked_tops}/{tops}"
+    );
+    assert!(
+        marked_tops < tops,
+        "ichor surface keeps unmarked columns for variation"
+    );
+
     // Ordinary floor: nothing.
     let sprite = load("t_floor");
     let (m, _, _) = terrain_model_for("t_floor", &sprite, None).expect("floor model");
