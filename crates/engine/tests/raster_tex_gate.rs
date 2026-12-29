@@ -147,6 +147,7 @@ fn capture_args(textures: Option<PathBuf>, out: &Path) -> CaptureArgs {
         Some(engine::frame::PropScene {
             models: Vec::new(),
             placements: Vec::new(),
+            ground_placements: Vec::new(),
         })
     } else {
         None

@@ -373,6 +373,7 @@ fn phase9_gpu_empty_identical_and_fixture_visible() {
         Some(PropScene {
             models: Vec::new(),
             placements: Vec::new(),
+            ground_placements: Vec::new(),
         }),
     ))
     .expect("phase9 empty-props capture");

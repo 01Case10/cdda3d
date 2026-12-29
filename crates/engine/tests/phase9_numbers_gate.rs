@@ -117,6 +117,7 @@ fn stress_scene() -> PropScene {
     PropScene {
         models: fixture.models,
         placements,
+        ground_placements: Vec::new(),
     }
 }
 

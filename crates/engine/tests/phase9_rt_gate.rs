@@ -119,6 +119,7 @@ fn phase9_rt_empty_identical_and_fixture_visible() {
         Some(PropScene {
             models: Vec::new(),
             placements: Vec::new(),
+            ground_placements: Vec::new(),
         }),
     ))
     .expect("phase9 RT empty-props capture");
