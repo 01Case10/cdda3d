@@ -53,8 +53,8 @@ def material(mid, mi, layer, height=3, multitile=True):
 
 def main():
     donors = json.load(open(os.path.join(HERE, "donors.json")))
-    check("table is 64 ids", len(donors) == 64, str(len(donors)))
-    check("table ids unique", len({d["id"] for d in donors}) == 64)
+    check("table is 65 ids", len(donors) == 65, str(len(donors)))
+    check("table ids unique", len({d["id"] for d in donors}) == 65)
     check("no treetop/no-art ids in table", not any(
         d["id"] in {"t_treetop", "t_leanto", "t_missile", "t_nl_mist",
                     "t_beehive_natural", "t_gelatinous_groundcover",
@@ -99,7 +99,7 @@ def main():
         gen = json.load(open(os.path.join(out, "materials.json")))
         by_id = {m["id"]: m for m in gen["materials"]}
         check("all 64 ids present", all(d["id"] in by_id for d in donors))
-        check("donors untouched count", len(gen["materials"]) == len(donor_ids) + 64)
+        check("donors untouched count", len(gen["materials"]) == len(donor_ids) + 65)
         idx = [m["material_index"] for m in gen["materials"]]
         check("material_index unique", len(set(idx)) == len(idx))
         blocks = json.load(open(os.path.join(out, "blocks.json")))
@@ -267,8 +267,49 @@ def main():
               z_at(folded, 0, 30) != z_at(folded, 8, 30))
         check("canvas roof is floor material only (no panel model)",
               by_donor["t_canvas_roof"]["shape"] == "floor_material_only")
+        # Flat-quality pass 2 props (2026-12-28):
+        # portcullis = fence-kind grid half (real gaps,
+        # TRANSPARENT def), boom controls = pivot housing
+        # + striped arm, lowered arm = fence-kind striped
+        # segment at barrier height, brick base = light
+        # mortar courses + gapped incomplete ring.
+        def occ(model):
+            vox = model["voxels"]
+            return sum(1 for j in range(0, len(vox), 4)
+                       if vox[j:j + 4] != "ffff")
+        port = model_of("t_portcullis")
+        check("portcullis is fence-kind grid half with gaps",
+              port.get("kind") == "fence"
+              and port["size"][1] >= 56
+              and occ(port) < 0.35 * 17 * port["size"][1] * 6,
+              f"{port.get('kind')} {port['size']} occ {occ(port)}")
+        check("portcullis bars reach the ground (lowered)",
+              height_at(port, 8, 15) >= 56
+              and any(port["voxels"][4 * ((0 * 32 + 15) * 32 + x):][:4] != "ffff"
+                      for x in range(17)))
+        arm = model_of("t_boom_barrier_lowered")
+        check("lowered boom arm is fence-kind striped segment",
+              arm.get("kind") == "fence"
+              and [170, 40, 40] in arm["palette"]
+              and [224, 224, 224] in arm["palette"],
+              f"{arm.get('kind')} {arm['palette']}")
+        check("lowered arm floats at barrier height, not ground",
+              18 <= height_at(arm, 8, 15) <= 32
+              and arm["voxels"][4 * ((0 * 32 + 15) * 32 + 8):][:4] == "ffff",
+              str(height_at(arm, 8, 15)))
+        boom_m = model_of("t_gates_boom_barrier")
+        check("boom controls carry housing + striped arm",
+              boom_m.get("kind") == "standing"
+              and [170, 40, 40] in boom_m["palette"]
+              and height_at(boom_m, 28, 15) >= 18,
+              f"{boom_m.get('kind')} {boom_m['size']}")
+        brick = model_of("t_brick_oven_base")
+        check("brick base light mortar + low platform",
+              [129, 105, 98] in brick["palette"]
+              and brick["size"][1] == 11,
+              f"{brick['size']} {brick['palette']}")
         check("seat-model ids recorded in donors.json",
-              sum(1 for e in by_donor.values() if e.get("seat_model")) == 18)
+              sum(1 for e in by_donor.values() if e.get("seat_model")) == 21)
 
     print(f"{'ALL PASS' if not FAIL else 'FAILURES: ' + ', '.join(FAIL)}")
     return 1 if FAIL else 0
