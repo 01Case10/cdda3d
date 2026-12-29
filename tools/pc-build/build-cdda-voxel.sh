@@ -240,9 +240,13 @@ configure() { # $1 = build dir
     # predates the warning and builds with -Werror, so every TU
     # including vehicle.h fails. The pattern is upstream's and
     # benign here; silence this one diagnostic, keep -Werror.
+    # -Wno-error=free-nonheap-object: GCC 16 false positive at -O2
+    # in input_context::action_add (vector<input_event> deallocate
+    # "nonzero offset 160", PC run 2026-12-29 at 150/424). Demoted
+    # to a warning, not silenced: it can catch real bugs elsewhere.
     cmake -S "$SRC" -B "$1" -G Ninja \
         -DCMAKE_BUILD_TYPE="$BUILD_TYPE" \
-        -DCMAKE_CXX_FLAGS="-Wno-sfinae-incomplete" \
+        -DCMAKE_CXX_FLAGS="-Wno-sfinae-incomplete -Wno-error=free-nonheap-object" \
         -DTILES=OFF -DCURSES=ON -DSOUND=OFF -DTESTS=ON \
         || die "cmake configure failed in $1 -- first suspects: ncurses (mingw-w64-ucrt-x86_64-ncurses) and gettext; see the configure log above" 3
 }
