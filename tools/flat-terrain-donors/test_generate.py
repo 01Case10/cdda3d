@@ -126,7 +126,7 @@ def main():
         pal = models_by_idx[by_id[tinted["id"]]["material_index"]]["palette"]
         check("black-glass palette darkened",
               all(sum(c) < 300 for c in pal), str(pal))
-        plain = next(d for d in clone if not d["tint"])
+        plain = next(d for d in clone if not d["tint"] and d["group"] != "D3")
         pal2 = models_by_idx[by_id[plain["id"]]["material_index"]]["palette"]
         check("untinted palette identical to donor",
               pal2 == [[200, 180, 160], [40, 90, 200]], str(pal2))
@@ -134,6 +134,26 @@ def main():
         check("cutout furniture donor clone is opaque with filled layers",
               mach["transparency"] == "opaque" and not mach["cutout"]
               and mach["side_layer"] >= layer)
+        # D3 shaped models (2026-12-28): distinct standing
+        # models per def, not donor clones; brick base is
+        # the flat stacked-brick assembly (low), nanofab
+        # the great column (tallest).
+        d3 = ["t_nanofab_body", "t_cvdbody", "t_milking_machine",
+              "t_nuclear_reactor", "t_brick_oven_base"]
+        d3_models = [models_by_idx[by_id[i]["material_index"]] for i in d3]
+        check("D3 models are standing shaped models",
+              all(m.get("kind") == "standing" and m["size"][0] == 32
+                  and m["size"][2] == 32 for m in d3_models),
+              str([m["size"] for m in d3_models]))
+        check("D3 model heights match defs (column>tall>machine>flat base)",
+              [m["size"][1] for m in d3_models] == [60, 48, 38, 56, 11],
+              str([m["size"][1] for m in d3_models]))
+        check("D3 models pairwise distinct",
+              len({m["voxels"] for m in d3_models}) == 5)
+        check("D3 materials are B4-shaped (height 1, no sub_model)",
+              all(by_id[i]["height_voxels"] == 1
+                  and by_id[i]["sub_model"] is None
+                  and not by_id[i]["multitile"] for i in d3))
         # Refusal: re-running against a pack that already has the ids.
         r2 = subprocess.run([sys.executable, os.path.join(HERE, "generate.py"),
                              "--pack", out, "--out", os.path.join(td, "out2")],

@@ -211,7 +211,7 @@
  },
  {
   "id": "t_brick_oven_base",
-  "donor": "f_oven",
+  "donor": "t_brick_wall",
   "group": "D3",
   "tint": null,
   "shape": "clone"
