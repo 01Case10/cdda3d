@@ -80,10 +80,11 @@ fn w1_kinds_and_panel_convention() {
         // (x 0..=25) so corner/T unions fill the corner square
         // without protruding; never the full tile.
         assert!(any_in(&m, 24, 25, 30, 40, 10, 20), "{id}: half reaches x25");
-        assert!(!any_in(&m, 26, 31, 0, 63, 0, 31), "{id}: half stops at x25");
-        // Panel 20/32 centred: z 6..=25, reveals both sides.
-        assert!(!any_in(&m, 0, 25, 0, 63, 0, 5), "{id}: north reveal empty");
-        assert!(!any_in(&m, 0, 25, 0, 63, 26, 31), "{id}: south reveal empty");
+        assert!(!any_in(&m, 26, 31, 2, 63, 0, 31), "{id}: half stops at x25 above foundation");
+        // Panel 20/32 centred: z 6..=25, reveals both sides
+        // above the foundation skirt (y 0..=1, floor fix).
+        assert!(!any_in(&m, 0, 25, 2, 63, 0, 5), "{id}: north reveal empty");
+        assert!(!any_in(&m, 0, 25, 2, 63, 26, 31), "{id}: south reveal empty");
         assert!(any_in(&m, 0, 25, 30, 40, 6, 6), "{id}: north face present");
         assert!(any_in(&m, 0, 25, 30, 40, 25, 25), "{id}: south face present");
         // Solid cross-section (no hollow shell): centre filled.
@@ -175,7 +176,7 @@ fn w1_window_states_read() {
         // Sill wall below y10, header above y50, panel depth.
         assert!(count_in(&m, 4, 27, 0, 8, 6, 25) > 1000, "{id}: sill wall");
         assert!(count_in(&m, 4, 27, 52, 63, 6, 25) > 1000, "{id}: header wall");
-        assert!(!any_in(&m, 0, 31, 0, 63, 0, 1), "{id}: no full-depth extrusion north");
+        assert!(!any_in(&m, 0, 31, 2, 63, 0, 1), "{id}: no full-depth extrusion north above foundation");
     }
     // Domestic: glass inset toward exterior + curtains on the
     // interior face (+z) at both sides.
@@ -196,4 +197,55 @@ fn w1_window_states_read() {
     let (bd, _) = model("t_window_boarded");
     assert!(count_in(&bd, 4, 27, 12, 48, 3, 5) > 300, "boards proud exterior");
     assert!(count_in(&bd, 4, 27, 12, 48, 26, 28) < 40, "boards not on interior face");
+}
+
+/// Floor-past-wall fix (Joey 2026-12-29: "The floor
+/// textures go past the wall now"): the wall tile's coarse
+/// slab is dressed as the scene floor (panel_ground prefers
+/// t_floor), so the 6/32 reveal on BOTH faces showed
+/// interior wood past the exterior panel face. Every W1
+/// model therefore carries a full-footprint foundation
+/// skirt (y 0..=1) covering the slab top: no slab texture
+/// can show in any reveal, corner/T/end union, door
+/// threshold, or stub. The skirt is foundation grey --
+/// never floor-brown, never grass-green -- and flat-colour
+/// so a greedy mesher merges its top strip.
+#[test]
+fn w1_foundation_covers_slab() {
+    for id in WALL_IDS.iter().chain(OPENING_IDS.iter()) {
+        let (m, _) = model(id);
+        for x in 0..32u32 {
+            for z in 0..32u32 {
+                for y in 0..=1u32 {
+                    assert!(
+                        m.get(x, y, z).is_some(),
+                        "{id}: foundation hole at x{x} y{y} z{z} -- slab shows past wall"
+                    );
+                }
+            }
+        }
+        // Reveal strips (outside the panel faces) read
+        // foundation: neutral grey, not wood/floor/grass.
+        for (x, z) in [(15, 2), (15, 29), (2, 2), (29, 29)] {
+            if WALL_IDS.contains(id) && x == 29 {
+                // Wall half: skirt still reaches x29 (full
+                // footprint, so any mask union covers).
+            }
+            let c = m.get(x, 1, z).expect("skirt top").0;
+            let spread = c[0].max(c[1]).max(c[2]) - c[0].min(c[1]).min(c[2]);
+            assert!(
+                spread <= 24 && (90..=190).contains(&c[0]),
+                "{id}: reveal strip at x{x} z{z} not foundation grey: {c:?}"
+            );
+        }
+    }
+    // Door threshold: skirt crosses the opening centre in
+    // every door state (open/frame included) -- a stone
+    // threshold, not a wood strip through the doorway.
+    for id in ["t_door_c", "t_door_o", "t_door_locked", "t_door_frame"] {
+        let (m, _) = model(id);
+        assert!(m.get(15, 0, 15).is_some() && m.get(15, 1, 15).is_some(), "{id}: threshold");
+        assert!(m.get(15, 2, 15).is_none() || id == "t_door_c" || id == "t_door_locked",
+            "{id}: no step above threshold in open doorway");
+    }
 }

@@ -6025,7 +6025,9 @@ mod w1_wall_line_gate {
     use std::collections::BTreeSet;
 
     /// Hermetic W1 wall west half: x 0..=25, panel z 6..=25,
-    /// y 0..=3 (shape only; height irrelevant to masks).
+    /// y 0..=3 (shape only; height irrelevant to masks),
+    /// plus the full-footprint foundation skirt y 0..=1
+    /// (floor fix 2026-12-29) in palette slot 1.
     fn half() -> materials::PropModelData {
         let mut voxels = vec![materials::PropModelData::EMPTY; 32 * 4 * 32];
         for y in 0..4usize {
@@ -6035,11 +6037,35 @@ mod w1_wall_line_gate {
                 }
             }
         }
+        for y in 0..2usize {
+            for x in 0..32usize {
+                for z in 0..32usize {
+                    let i = (y * 32 + z) * 32 + x;
+                    if voxels[i] == materials::PropModelData::EMPTY {
+                        voxels[i] = 1;
+                    }
+                }
+            }
+        }
         materials::PropModelData {
             size: [32, 4, 32],
-            palette: vec![[228, 220, 205]],
+            palette: vec![[228, 220, 205], [146, 142, 136]],
             emissive_palette: Vec::new(),
             voxels,
+        }
+    }
+
+    /// Floor fix: whatever the mask, the composed tile's
+    /// foundation covers the whole footprint at y 0..=1, so
+    /// the slab dressed as interior floor cannot show past
+    /// either panel face (straight/corner/T/end/isolated).
+    fn assert_foundation(m: &materials::PropModelData, what: &str) {
+        for x in 0..32u32 {
+            for z in 0..32u32 {
+                for y in 0..=1u32 {
+                    assert!(m.get(x, y, z).is_some(), "{what}: foundation hole x{x} y{y} z{z}");
+                }
+            }
         }
     }
 
@@ -6068,7 +6094,8 @@ mod w1_wall_line_gate {
     }
 
     fn solid(m: &materials::PropModelData, x: u32, z: u32) -> bool {
-        m.get(x, 1, z).is_some()
+        // Above the foundation skirt: panel shape only.
+        m.get(x, 2, z).is_some()
     }
 
     #[test]
@@ -6078,6 +6105,7 @@ mod w1_wall_line_gate {
         assert!(solid(&m, 0, 15) && solid(&m, 31, 15), "straight spans tile");
         assert!(!solid(&m, 15, 5) && !solid(&m, 15, 26), "panel reveals");
         assert!(solid(&m, 15, 6) && solid(&m, 15, 25), "panel 20 deep");
+        assert_foundation(&m, "straight");
         // Corner W+N: L arms, corner square filled, no
         // protrusion east/south past the panel faces.
         let m = compose(&[(4, 5, 0), (5, 4, 0)], &[]);
@@ -6085,21 +6113,67 @@ mod w1_wall_line_gate {
         assert!(solid(&m, 20, 20), "corner square filled");
         assert!(!solid(&m, 30, 15), "no east protrusion");
         assert!(!solid(&m, 15, 30), "no south protrusion");
-        assert!(!solid(&m, 30, 30), "notch empty");
+        assert!(!solid(&m, 30, 30), "notch empty above foundation");
+        assert_foundation(&m, "corner");
         // T W+E+S: bar + stem.
         let m = compose(&[(4, 5, 0), (6, 5, 0), (5, 6, 0)], &[]);
         assert!(solid(&m, 0, 15) && solid(&m, 31, 15) && solid(&m, 15, 31));
         assert!(!solid(&m, 15, 0), "no north arm");
+        assert_foundation(&m, "T");
         // Free end (W only) completes the axis: panel end
         // flush with the tile edge. Isolated: full E-W.
         let m = compose(&[(4, 5, 0)], &[]);
         assert!(solid(&m, 31, 15), "end flush east");
+        assert_foundation(&m, "free end");
         let m = compose(&[], &[]);
         assert!(solid(&m, 0, 15) && solid(&m, 31, 15), "isolated full panel");
+        assert_foundation(&m, "isolated");
         // N-S end completes north-south.
         let m = compose(&[(5, 4, 0)], &[]);
         assert!(solid(&m, 15, 0) && solid(&m, 15, 31), "ns end flush");
         assert!(!solid(&m, 0, 15), "no west arm");
+    }
+
+    #[test]
+    fn w1_destroyed_wall_leaves_no_remnant() {
+        // Joey 2026-12-29: "Ensure destroying a wall still
+        // works after this." The foundation skirt lives in
+        // the wall model, so a destroyed tile (no longer a
+        // W1 tile, no longer a connection) seats nothing
+        // and suppresses nothing: its slab keeps whatever
+        // flooring/ground the sim put there, continuous
+        // through the breach, and the surviving neighbours
+        // compose as run ends with their own foundations.
+        let tiles: BTreeSet<_> = [(4, 5, 0), (6, 5, 0)].into_iter().collect();
+        let conns: BTreeSet<_> = [(3, 5, 0), (4, 5, 0), (6, 5, 0), (7, 5, 0)]
+            .into_iter()
+            .collect();
+        let (mut models, mut placements, mut suppress) = (Vec::new(), Vec::new(), Vec::new());
+        let mut next = 0;
+        compose_fence_models(
+            &half(),
+            &tiles,
+            &conns,
+            ComposeMode::GateLeaf,
+            &BTreeSet::new(),
+            &mut next,
+            &mut models,
+            &mut placements,
+            &mut suppress,
+        );
+        assert_eq!(placements.len(), 2, "only surviving walls seat");
+        assert!(
+            placements.iter().all(|p| (p.x, p.y) != (5, 5)),
+            "no skirt/panel remnant at the breach tile"
+        );
+        assert_eq!(suppress.len(), 2);
+        assert!(
+            !suppress.contains(&(5, 5, 0)),
+            "breach slab untouched: flooring restored, not dressed/clipped"
+        );
+        for (_, m) in &models {
+            assert_foundation(m, "breach neighbour");
+        }
     }
 
     #[test]
@@ -6113,6 +6187,17 @@ mod w1_wall_line_gate {
             for x in 0..=25usize {
                 for z in 6..=25usize {
                     tall.voxels[(y * 32 + z) * 32 + x] = 0;
+                }
+            }
+        }
+        tall.palette.push([146, 142, 136]);
+        for y in 0..2usize {
+            for x in 0..32usize {
+                for z in 0..32usize {
+                    let i = (y * 32 + z) * 32 + x;
+                    if tall.voxels[i] == materials::PropModelData::EMPTY {
+                        tall.voxels[i] = 1;
+                    }
                 }
             }
         }
@@ -6134,6 +6219,7 @@ mod w1_wall_line_gate {
         );
         let m = &models[0].1;
         assert_eq!(m.size[1], WALL_LINE_STUB_H, "stub 1 block");
+        assert_foundation(m, "stub");
         assert!(m.get(15, 31, 15).is_some(), "stub solid to cap");
         assert_ne!(
             m.get(15, 31, 15),

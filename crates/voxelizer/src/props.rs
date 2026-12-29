@@ -14727,6 +14727,10 @@ const W1_JAMB: (u8, u8, u8) = (225, 218, 210);
 /// segments (the builder cannot know the run's colour) --
 /// named assistant default.
 const W1_PLASTER: (u8, u8, u8) = (228, 220, 205);
+/// Foundation skirt tone (floor fix, Joey 2026-12-29):
+/// neutral concrete grey, distinct from pale plaster,
+/// interior wood and grass at 1x. Assistant default.
+const W1_FOUNDATION: (u8, u8, u8) = (146, 142, 136);
 
 fn w1_blend(a: Rgba<u8>, b: (u8, u8, u8), t: f32) -> Rgba<u8> {
     let m = |x: u8, y: u8| (x as f32 * (1.0 - t) + y as f32 * t).round() as u8;
@@ -14801,6 +14805,39 @@ fn w1_wall_fill(m: &mut PropModel, x0: u32, x1: u32, y0: u32, y1: u32, base: Rgb
     }
 }
 
+/// Full-footprint foundation skirt, y 0..=1 (floor fix,
+/// Joey 2026-12-29: "The floor textures go past the wall
+/// now"). Root cause: the wall tile's coarse slab is
+/// dressed as the scene floor (engine panel_ground prefers
+/// t_floor), and the panel is inset 6/32 from both tile
+/// edges, so interior wood showed in the exterior reveal
+/// (proven by the concrete-floor diagnostic: the strip
+/// turned grass when no t_floor existed to dress with --
+/// it is the wall tile's own slab, not the adjacent floor
+/// crossing its tile). The skirt covers the slab top over
+/// the WHOLE tile footprint, so no slab texture can show
+/// past either panel face under any connection mask
+/// (straight/corner/T/end/isolated), in the cutaway stub
+/// (truncation keeps y<32), on the snapshot path (same
+/// model, slab kept), or through looks_like inheritors
+/// (donor model). Exterior reads foundation footing,
+/// interior a skirting plinth, doorways a stone threshold
+/// (skirt crosses the opening; open leaf fin stands on
+/// it). Drawn FIRST: panel/jamb/leaf/trim overwrite their
+/// own footprints. One flat colour so a greedy mesher
+/// merges the top strip; height 2/32 is an assistant
+/// default (Joey's to overturn).
+fn w1_foundation(m: &mut PropModel) {
+    let c = rgb(W1_FOUNDATION.0, W1_FOUNDATION.1, W1_FOUNDATION.2);
+    for x in 0..32u32 {
+        for y in 0..=1u32 {
+            for z in 0..32u32 {
+                m.set(x, y, z, Some(c));
+            }
+        }
+    }
+}
+
 /// Wall west half: x 0..=25 (far face of the perpendicular
 /// band, so mask unions fill corner/T squares without
 /// protruding past the panel faces), panel depth, full
@@ -14810,6 +14847,7 @@ fn w1_wall_fill(m: &mut PropModel, x0: u32, x1: u32, y0: u32, y1: u32, base: Rgb
 fn w1_wall_half(sprite: &RgbaImage) -> PropModel {
     let base = sample_pct(sprite, |_| true, 0.55, rgb(W1_PLASTER.0, W1_PLASTER.1, W1_PLASTER.2));
     let mut m = PropModel::new([32, W1_H, 32]);
+    w1_foundation(&mut m);
     w1_wall_fill(&mut m, 0, 25, 0, W1_H - 1, base);
     m
 }
@@ -14929,6 +14967,7 @@ fn w1_door_leaf_closed(m: &mut PropModel, sprite: &RgbaImage, locked: bool) {
 
 fn w1_door(sprite: &RgbaImage, state: &str) -> PropModel {
     let mut m = PropModel::new([32, W1_H, 32]);
+    w1_foundation(&mut m);
     w1_opening_shell(&mut m, 57);
     // Architrave trim proud of BOTH faces: the leaf sits
     // flush interior, so from the street the opening is a
@@ -15034,6 +15073,7 @@ fn w1_door(sprite: &RgbaImage, state: &str) -> PropModel {
 
 fn w1_window(sprite: &RgbaImage, state: &str) -> PropModel {
     let mut m = PropModel::new([32, W1_H, 32]);
+    w1_foundation(&mut m);
     let plaster = rgb(W1_PLASTER.0, W1_PLASTER.1, W1_PLASTER.2);
     w1_opening_shell(&mut m, 51);
     // Sill wall below the sprite-proportioned sill (y10).
