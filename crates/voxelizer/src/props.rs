@@ -2209,13 +2209,34 @@ pub fn model_for(id: &str, sprite: &RgbaImage) -> Option<PropModel> {
 ///   `f_glowingbulb`: bright voxels (luminance >= 200)
 ///   in the upper two-thirds — the depicted lamp
 ///   glass, not the stand.
+/// - Tier 1 (Joey 2026-12-28; def `light_emitted`
+///   sources whose depicted subset was unmarked):
+///   `f_console` exact pure-green `[12, 255, 0]` screen
+///   voxels (513; the broken console has none, and
+///   looks_like sharers that emit nothing stay dark);
+///   `f_alien_tendril` blue voxels (`b > 100`,
+///   `b > r + 20`; 508); `f_alien_anemone` teal voxels
+///   (`g > 140`, `g > r + 40`; 125); `f_alien_pod_organ`
+///   pod-body rows y 19..=34 (stalk y 7..=13 and base
+///   bulb excluded — ASSISTANT DEFAULT subset, Joey's
+///   to ratify); `f_alien_table` topmost voxel of each
+///   column (ASSISTANT DEFAULT subset, Joey's to
+///   ratify).
+/// - `t_nm_ichor_sh`: a deterministic value-noise subset
+///   (~41% at threshold 0.52) of the topmost voxel of
+///   each column (quality loop 2026-12-28). The ichor
+///   top surface is uniformly bright in the sprite, so
+///   marking every column recoloured the whole pool to
+///   one flat saturated yellow with no surface variation;
+///   unmarked columns keep the sprite's olive paint under
+///   the emitter spill, marked blotches glow.
 /// - Terrain light surfaces (`t_lava`, `*_olight`
-///   floors, `t_utility_light`): the topmost voxel of
-///   each ground-model column, the surface the sprite
-///   depicts glowing. Standing emitters with no
-///   identified depicted subset yet (LIXA portal/tube,
-///   nether ichor) are deliberately unmarked rather
-///   than glowing an arbitrary cap.
+///   floors, `t_utility_light`): the
+///   topmost voxel of each ground-model column, the
+///   surface the sprite depicts glowing. Standing
+///   emitters with no identified depicted subset yet
+///   (LIXA portal/tube) are deliberately unmarked
+///   rather than glowing an arbitrary cap.
 pub fn mark_source_voxels(id: &str, m: &mut PropModel) {
     let [w, h, d] = m.size;
     let mark = |m: &mut PropModel, x: u32, y: u32, z: u32| {
@@ -2281,6 +2302,96 @@ pub fn mark_source_voxels(id: &str, m: &mut PropModel) {
                             if lum >= 200.0 {
                                 mark(m, x, y, z);
                             }
+                        }
+                    }
+                }
+            }
+        }
+        "f_console" => {
+            for y in 0..h {
+                for z in 0..d {
+                    for x in 0..w {
+                        if let Some(px) = m.get(x, y, z) {
+                            if [px[0], px[1], px[2]] == [12, 255, 0] {
+                                mark(m, x, y, z);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        "f_alien_tendril" => {
+            for y in 0..h {
+                for z in 0..d {
+                    for x in 0..w {
+                        if let Some(px) = m.get(x, y, z) {
+                            if px[2] > 100 && px[2] as i32 > px[0] as i32 + 20 {
+                                mark(m, x, y, z);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        "f_alien_anemone" => {
+            for y in 0..h {
+                for z in 0..d {
+                    for x in 0..w {
+                        if let Some(px) = m.get(x, y, z) {
+                            if px[1] > 140 && px[1] as i32 > px[0] as i32 + 40 {
+                                mark(m, x, y, z);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        "f_alien_pod_organ" => {
+            // Pod body only: measured row profile is base
+            // bulb y 0..=6, stalk y 7..=13 (4x4), transition
+            // y 14..=18, full pod cross-section y 19..=34.
+            for y in 19..=34.min(h.saturating_sub(1)) {
+                for z in 0..d {
+                    for x in 0..w {
+                        mark(m, x, y, z);
+                    }
+                }
+            }
+        }
+        "f_alien_table" => {
+            for z in 0..d {
+                for x in 0..w {
+                    if let Some(y) = (0..h).rev().find(|&y| m.get(x, y, z).is_some()) {
+                        mark(m, x, y, z);
+                    }
+                }
+            }
+        }
+        "t_nm_ichor_sh" => {
+            // Value-noise blotches over the top surface:
+            // two smoothed hash octaves (scale 7 and 3),
+            // thresholded. Deterministic per model column;
+            // the pattern repeats per tile, which reads as
+            // glowing patches in the liquid at pool scale.
+            fn noise(x: u32, z: u32, scale: u32, seed: u32) -> f32 {
+                let (gx, gz) = (x / scale, z / scale);
+                let (tx, tz) = (
+                    (x % scale) as f32 / scale as f32,
+                    (z % scale) as f32 / scale as f32,
+                );
+                let (sx, sz) = (tx * tx * (3.0 - 2.0 * tx), tz * tz * (3.0 - 2.0 * tz));
+                let a = hash01(gx ^ seed, gz);
+                let b = hash01((gx + 1) ^ seed, gz);
+                let c = hash01(gx ^ seed, gz + 1);
+                let d = hash01((gx + 1) ^ seed, gz + 1);
+                a + (b - a) * sx + (c - a) * sz + (a - b - c + d) * sx * sz
+            }
+            for z in 0..d {
+                for x in 0..w {
+                    let v = 0.65 * noise(x, z, 7, 0x1C40) + 0.35 * noise(x, z, 3, 0xBEEF);
+                    if v > 0.52 {
+                        if let Some(y) = (0..h).rev().find(|&y| m.get(x, y, z).is_some()) {
+                            mark(m, x, y, z);
                         }
                     }
                 }

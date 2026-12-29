@@ -849,6 +849,26 @@ pub fn stamp_terrain<'m>(
                         for mx in 0..w {
                             if let Some(rgb) = model.get(mx, my, mz) {
                                 let mut block = block_for(rgb);
+                                // Emissive palette codes stamp
+                                // exactly as PropModelCells
+                                // does for furniture/standing:
+                                // without this a Ground
+                                // model's code-3 dormant
+                                // source voxels (ichor, lava,
+                                // *_olight) never recolour
+                                // under a live emitter. The
+                                // water marker below still
+                                // wins on a water surface's
+                                // top cell.
+                                match model.emissive_code_at(mx, my, mz) {
+                                    1 => block.color[3] = mesher::block::EMISSIVE_ALPHA,
+                                    2 => block.color[3] = mesher::block::EMISSIVE_SLOT_ALPHA,
+                                    3 => {
+                                        block.color[3] =
+                                            mesher::block::SOURCE_POTENTIAL_ALPHA
+                                    }
+                                    _ => {}
+                                }
                                 // Water surface (terrain
                                 // item 2 follow-up): the
                                 // model's top cell in each

@@ -3144,7 +3144,30 @@ impl World {
         // ASSISTANT DEFAULT colours (0.I-1 ter/furn defs carry
         // no light_color): warm white for def/scene sources
         // unless the scene spec says otherwise, lava orange.
+        // Tier 1 per-id colours (Joey 2026-12-28; ASSISTANT
+        // DEFAULTS awaiting his ratification) so code-3
+        // source voxels recolour to the depicted source
+        // colour. Values are deepened past the depicted
+        // albedo: code-3 recolour is x2.2 unlit, and pale
+        // values clip to white in captures (2026-12-28
+        // capture loop). Keep in sync with fork
+        // voxel_real_adapter.cpp emitter_colour_for_id.
         const WARM: [f32; 3] = [1.0, 0.9, 0.75];
+        fn colour_for_id(string_id: &str) -> [f32; 3] {
+            match string_id {
+                "t_lava" => [1.0, 0.45, 0.12],
+                "f_console" => [0.10, 0.85, 0.25],
+                "f_alien_tendril" => [0.04, 0.09, 0.32],
+                "f_alien_anemone" => [0.03, 0.22, 0.16],
+                "f_alien_pod_organ" => [0.07, 0.03, 0.055],
+                "f_alien_table" => [0.08, 0.03, 0.04],
+                "t_nm_ichor_sh" => [0.30, 0.25, 0.04],
+                "f_exodii_lamp" | "f_nl_exodii_lamp" => [0.12, 0.40, 0.18],
+                "f_glowingbulb" => [0.15, 0.45, 0.20],
+                "f_firefly_terrarium" => [0.35, 0.45, 0.15],
+                _ => WARM,
+            }
+        }
         let mut out: Vec<proto::LightEmitterT> = Vec::new();
         // (c) Scene [[light]] specs: lamp-head height, shining
         // down (the mock street lights).
@@ -3170,11 +3193,7 @@ impl World {
                 let tz = o.z;
                 if let Some(d) = reg.def_by_id(Kind::Terrain, tile.terrain) {
                     if d.light_emitted > 0.0 {
-                        let color = if d.string_id == "t_lava" {
-                            [1.0, 0.45, 0.12]
-                        } else {
-                            WARM
-                        };
+                        let color = colour_for_id(&d.string_id);
                         out.push(point(
                             [tx as f32 + 0.5, ty as f32 + 0.5, tz as f32 + 0.15],
                             false,
@@ -3191,7 +3210,7 @@ impl World {
                                 [tx as f32 + 0.5, ty as f32 + 0.5, tz as f32 + 0.7],
                                 true,
                                 d.light_emitted,
-                                WARM,
+                                colour_for_id(&d.string_id),
                                 0,
                             ));
                         }

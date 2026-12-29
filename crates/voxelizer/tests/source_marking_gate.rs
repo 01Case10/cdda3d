@@ -98,6 +98,112 @@ fn lamp_heads_marked_dormant_source() {
     );
 }
 
+fn code3_count(m: &PropModel) -> usize {
+    let [w, h, d] = m.size;
+    let mut n = 0;
+    for y in 0..h {
+        for z in 0..d {
+            for x in 0..w {
+                if m.emissive_at(x, y, z) == 3 {
+                    n += 1;
+                }
+            }
+        }
+    }
+    n
+}
+
+#[test]
+fn tier1_furniture_sources_marked() {
+    // Tier 1 (Joey 2026-12-28): backend def light_emitted
+    // sources whose depicted subset was unmarked.
+    // Console screen: exact pure-green voxels only.
+    let sprite = load("f_console");
+    let m = model_for("f_console", &sprite).expect("console model");
+    assert_eq!(code3_count(&m), 513, "console screen voxels marked");
+    let rows = code3_rows(&m);
+    assert!(
+        rows.iter().all(|&y| (22..=27).contains(&y)),
+        "only screen rows marked: {rows:?}"
+    );
+    let [w, h, d] = m.size;
+    for y in 0..h {
+        for z in 0..d {
+            for x in 0..w {
+                if m.emissive_at(x, y, z) == 3 {
+                    let px = m.get(x, y, z).expect("marked voxel solid");
+                    assert_eq!([px[0], px[1], px[2]], [12, 255, 0]);
+                }
+            }
+        }
+    }
+    // Broken console: no green, no marking.
+    let sprite = load("f_console_broken");
+    let m = model_for("f_console_broken", &sprite).expect("broken console model");
+    assert_eq!(code3_count(&m), 0, "broken console unmarked");
+
+    // Glowing tendril: blue voxels only.
+    let sprite = load("f_alien_tendril");
+    let m = model_for("f_alien_tendril", &sprite).expect("tendril model");
+    assert_eq!(code3_count(&m), 508, "tendril blue voxels marked");
+    let [w, h, d] = m.size;
+    for y in 0..h {
+        for z in 0..d {
+            for x in 0..w {
+                if m.emissive_at(x, y, z) == 3 {
+                    let px = m.get(x, y, z).expect("marked voxel solid");
+                    assert!(
+                        px[2] > 100 && px[2] as i32 > px[0] as i32 + 20,
+                        "tendril mark is blue: {px:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    // Wafting anemone: teal tendril tips only.
+    let sprite = load("f_alien_anemone");
+    let m = model_for("f_alien_anemone", &sprite).expect("anemone model");
+    assert_eq!(code3_count(&m), 125, "anemone teal voxels marked");
+    let rows = code3_rows(&m);
+    assert!(
+        rows.iter().all(|&y| y >= 13),
+        "anemone base unmarked: {rows:?}"
+    );
+
+    // Organ pod (ASSISTANT DEFAULT subset): pod body rows
+    // y 19..=34; stalk (y 7..=13) and base bulb unmarked.
+    let sprite = load("f_alien_pod_organ");
+    let m = model_for("f_alien_pod_organ", &sprite).expect("pod model");
+    let rows = code3_rows(&m);
+    assert_eq!(
+        rows,
+        (19..=34).collect::<Vec<_>>(),
+        "pod body rows marked, stalk excluded"
+    );
+    assert!(code3_count(&m) > 0);
+
+    // Fleshy altar (ASSISTANT DEFAULT subset): topmost
+    // voxel of each column only.
+    let sprite = load("f_alien_table");
+    let m = model_for("f_alien_table", &sprite).expect("alien table model");
+    let [w, h, d] = m.size;
+    let mut tops = 0;
+    for z in 0..d {
+        for x in 0..w {
+            let top = (0..h).rev().find(|&y| m.get(x, y, z).is_some());
+            for y in 0..h {
+                let marked = m.emissive_at(x, y, z) == 3;
+                assert_eq!(marked, Some(y) == top, "table top-only at ({x},{y},{z})");
+            }
+            if top.is_some() {
+                tops += 1;
+            }
+        }
+    }
+    assert_eq!(code3_count(&m), tops, "one marked voxel per column");
+}
+
 #[test]
 fn non_source_models_unmarked() {
     for id in ["f_table", "f_utility_pole", "f_dancing_pole"] {
@@ -125,6 +231,43 @@ fn terrain_source_surfaces_marked() {
             m.size[1]
         );
     }
+    // Ichor (quality loop 2026-12-28): only a deterministic
+    // noise subset of top columns is marked, so unmarked
+    // columns keep the sprite's olive variation under the
+    // spill instead of the whole surface recolouring to one
+    // flat saturated yellow. Top-only, and both marked and
+    // unmarked top columns must exist.
+    let sprite = load("t_nm_ichor_sh");
+    let (m, _kind, _surface) =
+        terrain_model_for("t_nm_ichor_sh", &sprite, None).expect("ichor model");
+    let [w, h, d] = m.size;
+    let (mut tops, mut marked_tops) = (0usize, 0usize);
+    for z in 0..d {
+        for x in 0..w {
+            let top = (0..h).rev().find(|&y| m.get(x, y, z).is_some());
+            for y in 0..h {
+                if m.emissive_at(x, y, z) == 3 {
+                    assert_eq!(Some(y), top, "ichor mark top-only at ({x},{y},{z})");
+                }
+            }
+            if let Some(y) = top {
+                tops += 1;
+                if m.emissive_at(x, y, z) == 3 {
+                    marked_tops += 1;
+                }
+            }
+        }
+    }
+    assert!(tops > 0, "ichor has top columns");
+    assert!(
+        marked_tops * 4 >= tops && marked_tops * 4 <= tops * 3,
+        "ichor marked subset is a minority-to-majority share, not the whole surface: {marked_tops}/{tops}"
+    );
+    assert!(
+        marked_tops < tops,
+        "ichor surface keeps unmarked columns for variation"
+    );
+
     // Ordinary floor: nothing.
     let sprite = load("t_floor");
     let (m, _, _) = terrain_model_for("t_floor", &sprite, None).expect("floor model");
