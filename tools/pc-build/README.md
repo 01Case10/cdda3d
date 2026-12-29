@@ -97,6 +97,34 @@ Note: the real fork publishes no `<socket>.ui-shm` store (that is
 sim-server's UI channel); the engine prints `ui shm open failed` and
 carries on. Menu/HUD publishing from the real game is a later slice.
 
+## Asset pack (assets/ultica_run1)
+
+The generated UltiCa pack is gitignored (48k files;
+`materials.json` alone is 239 MB) and published as a GitHub Release
+asset. `asset-pack.json` in this directory pins the release tag,
+download URL and SHA-256. All three launchers
+(`Launch-Sim.ps1`, `Launch-RealCdda.ps1`, `launch-sim.sh`) fetch and
+verify the pack automatically when `assets/ultica_run1/materials.json`
+is missing; a failed download (offline, release not published yet)
+only means the coarse-colour fallback world, never a blocked launch.
+Fetch or refresh by hand with:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\pc-build\Get-AssetPack.ps1 [-Force]
+```
+
+```sh
+tools/pc-build/get-asset-pack.sh [--force]
+```
+
+Set `CDDA_VOXEL_NO_ASSET_PACK=1` to skip the automatic download.
+Publishing a new pack: zip the pack directory as
+`ultica-pack-<date>.zip` containing a top-level `ultica_run1/`
+folder (exclude `*.bak*` backups and `contact.png`), create a
+GitHub Release tagged `assets-<date>` with that zip attached, then
+update `asset-pack.json` (tag, asset, URL, SHA-256) in the same
+commit that needs the new pack.
+
 ## Why this exists
 
 Gates 0.1 (the fork's curses/text build compiles and runs) and 0.2 (the

@@ -60,6 +60,19 @@ if ([string]::IsNullOrEmpty($scriptDir)) { $scriptDir = (Get-Location).Path }
 $repoRoot = Split-Path (Split-Path $scriptDir -Parent) -Parent
 Set-Location $repoRoot
 
+# Asset pack: the generated UltiCa pack is gitignored and published
+# as a pinned GitHub Release asset (asset-pack.json). Fetch it when
+# missing; failure (offline, release not published yet) only means
+# the coarse-colour fallback, never a blocked launch.
+if ([string]::IsNullOrEmpty($env:CDDA_VOXEL_NO_ASSET_PACK)) {
+    try {
+        & (Join-Path $scriptDir "Get-AssetPack.ps1")
+    } catch {
+        Write-Host "   asset pack unavailable: $($_.Exception.Message)"
+        Write-Host "   continuing with the coarse-colour fallback world"
+    }
+}
+
 # Fresh shells can carry a stale PATH (e.g. cargo installed after the
 # shell opened): rebuild it from the registry, plus the cargo bin.
 $machinePath = [Environment]::GetEnvironmentVariable("Path", "Machine")
