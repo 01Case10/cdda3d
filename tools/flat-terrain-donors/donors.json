@@ -1,0 +1,507 @@
+[
+ {
+  "id": "t_vitrified_tile",
+  "donor": "t_pavement",
+  "group": "D1",
+  "tint": "black_glass_floor",
+  "shape": "clone"
+ },
+ {
+  "id": "t_vitrified_floor",
+  "donor": "t_rock_floor",
+  "group": "D1",
+  "tint": "black_glass_floor",
+  "shape": "clone"
+ },
+ {
+  "id": "t_nether_glass_floor",
+  "donor": "t_wall_glass",
+  "group": "D1",
+  "tint": "black_glass",
+  "shape": "floor_material_only"
+ },
+ {
+  "id": "t_vitrified_dirt",
+  "donor": "t_dirtfloor",
+  "group": "D1",
+  "tint": "black_glass_floor",
+  "shape": "clone"
+ },
+ {
+  "id": "t_vitrified_grass",
+  "donor": "t_grass_dead",
+  "group": "D1",
+  "tint": "black_glass_floor",
+  "shape": "clone"
+ },
+ {
+  "id": "t_nether_glass_wall",
+  "donor": "t_wall_glass",
+  "group": "D1",
+  "tint": "black_glass",
+  "shape": "clone"
+ },
+ {
+  "id": "t_nether_basalt",
+  "donor": "t_rock_wall",
+  "group": "D1",
+  "tint": "black_glass",
+  "shape": "clone"
+ },
+ {
+  "id": "t_vitrified_wall",
+  "donor": "t_concrete_wall",
+  "group": "D1",
+  "tint": "black_glass",
+  "shape": "clone"
+ },
+ {
+  "id": "t_vitrified_edge",
+  "donor": "t_wall_glass",
+  "group": "D1",
+  "tint": "black_glass",
+  "shape": "clone"
+ },
+ {
+  "id": "t_vitrified_sand",
+  "donor": "t_sand",
+  "group": "D1",
+  "tint": "black_glass_floor",
+  "shape": "clone"
+ },
+ {
+  "id": "t_vitrified_bush",
+  "donor": "t_shrub",
+  "group": "D1",
+  "tint": "black_glass",
+  "shape": "clone",
+  "side_from_sprite": true
+ },
+ {
+  "id": "t_vitrified_stairs_up",
+  "donor": "t_stairs_up",
+  "group": "D1",
+  "tint": "black_glass",
+  "shape": "clone",
+  "side_from_sprite": true,
+  "seat_model": "stairs_up"
+ },
+ {
+  "id": "t_vitrified_window_frame",
+  "donor": "t_window_frame",
+  "group": "D1",
+  "tint": "black_glass",
+  "shape": "clone"
+ },
+ {
+  "id": "t_nether_glass_floor_basalt",
+  "donor": "t_rock_wall",
+  "group": "D1",
+  "tint": "black_glass_floor",
+  "shape": "floor_material_only",
+  "floor_top_from": "side"
+ },
+ {
+  "id": "t_nether_glass_floor_clairvoyance",
+  "donor": "t_wall_glass",
+  "group": "D1",
+  "tint": "black_glass",
+  "shape": "floor_material_only"
+ },
+ {
+  "id": "t_vitrified_fence_barbed",
+  "donor": "t_fence_barbed_season_spring",
+  "group": "D1",
+  "tint": "black_glass",
+  "shape": "clone",
+  "fill_alpha": true
+ },
+ {
+  "id": "t_vitrified_stairs_down",
+  "donor": "t_stairs_down",
+  "group": "D1",
+  "tint": "black_glass",
+  "shape": "clone",
+  "side_from_sprite": true,
+  "seat_model": "stairs_down"
+ },
+ {
+  "id": "t_vitrified_wall_glass",
+  "donor": "t_wall_glass",
+  "group": "D1",
+  "tint": "black_glass",
+  "shape": "clone"
+ },
+ {
+  "id": "t_vitrified_column",
+  "donor": "t_concrete_wall",
+  "group": "D1",
+  "tint": "black_glass",
+  "shape": "clone",
+  "seat_model": "column"
+ },
+ {
+  "id": "t_vitrified_curtains",
+  "donor": "t_curtains",
+  "group": "D1",
+  "tint": "black_glass",
+  "shape": "clone",
+  "seat_model": "curtains"
+ },
+ {
+  "id": "t_vitrified_bars",
+  "donor": "t_bars",
+  "group": "D1",
+  "tint": "black_glass",
+  "shape": "clone"
+ },
+ {
+  "id": "t_wall_warped",
+  "donor": "t_brick_wall",
+  "group": "D2",
+  "tint": "magenta_warped",
+  "shape": "clone"
+ },
+ {
+  "id": "t_floor_warped",
+  "donor": "t_strconc_floor",
+  "group": "D2",
+  "tint": "magenta_warped_floor",
+  "shape": "clone",
+  "seat_model": "warped_floor"
+ },
+ {
+  "id": "t_warped_roof",
+  "donor": "t_brick_roof",
+  "group": "D2",
+  "tint": "magenta_warped",
+  "shape": "clone"
+ },
+ {
+  "id": "t_folded_wall",
+  "donor": "t_brick_wall",
+  "group": "D2",
+  "tint": "magenta_warped",
+  "shape": "clone",
+  "seat_model": "folded_wall"
+ },
+ {
+  "id": "t_unfolded_wall",
+  "donor": "t_brick_wall",
+  "group": "D2",
+  "tint": "magenta_warped",
+  "shape": "clone"
+ },
+ {
+  "id": "t_nanofab_body",
+  "donor": "f_machinery_heavy",
+  "group": "D3",
+  "tint": null,
+  "shape": "clone"
+ },
+ {
+  "id": "t_cvdbody",
+  "donor": "f_machinery_heavy",
+  "group": "D3",
+  "tint": null,
+  "shape": "clone"
+ },
+ {
+  "id": "t_milking_machine",
+  "donor": "f_machinery_light",
+  "group": "D3",
+  "tint": null,
+  "shape": "clone"
+ },
+ {
+  "id": "t_nuclear_reactor",
+  "donor": "f_machinery_heavy",
+  "group": "D3",
+  "tint": null,
+  "shape": "clone"
+ },
+ {
+  "id": "t_brick_oven_base",
+  "donor": "t_brick_wall",
+  "group": "D3",
+  "tint": null,
+  "shape": "clone"
+ },
+ {
+  "id": "t_barkfloor",
+  "donor": "t_root_floor",
+  "group": "D5",
+  "tint": null,
+  "shape": "clone"
+ },
+ {
+  "id": "t_barkfloor_noroof",
+  "donor": "t_root_floor",
+  "group": "D5",
+  "tint": null,
+  "shape": "clone"
+ },
+ {
+  "id": "t_bark_wall_broken",
+  "donor": "t_triffid_bark_wall",
+  "group": "D5",
+  "tint": "bark_broken",
+  "shape": "clone",
+  "seat_model": "bark_wall_broken"
+ },
+ {
+  "id": "t_bark_wall_chipped",
+  "donor": "t_triffid_bark_wall",
+  "group": "D5",
+  "tint": "bark_chipped",
+  "shape": "clone"
+ },
+ {
+  "id": "t_bramble_door_c",
+  "donor": "t_shrub",
+  "group": "D5",
+  "tint": "bramble",
+  "shape": "clone",
+  "side_from_sprite": true
+ },
+ {
+  "id": "t_bramble_door_o",
+  "donor": "t_shrub",
+  "group": "D5",
+  "tint": "bramble",
+  "shape": "clone"
+ },
+ {
+  "id": "t_triffid_slope_down",
+  "donor": "t_slope_down",
+  "group": "D5",
+  "tint": "root_brown",
+  "shape": "clone",
+  "strip_chevron": true,
+  "side_from_sprite": true,
+  "seat_model": "slope"
+ },
+ {
+  "id": "t_triffid_slope_up",
+  "donor": "t_slope_up",
+  "group": "D5",
+  "tint": "root_brown",
+  "shape": "clone",
+  "strip_chevron": true,
+  "side_from_sprite": true,
+  "seat_model": "slope"
+ },
+ {
+  "id": "t_earth_ramp_up_high",
+  "donor": "t_ramp_up_high",
+  "group": "D6",
+  "tint": "earth_brown",
+  "shape": "clone",
+  "strip_chevron": true,
+  "side_from_sprite": true,
+  "seat_model": "earth_ramp_high"
+ },
+ {
+  "id": "t_earth_ramp_up_low",
+  "donor": "t_ramp_up_low",
+  "group": "D6",
+  "tint": "earth_brown",
+  "shape": "clone",
+  "side_from_sprite": true,
+  "seat_model": "earth_ramp_low"
+ },
+ {
+  "id": "t_earth_ramp_down_high",
+  "donor": "t_ramp_down_high",
+  "group": "D6",
+  "tint": "earth_brown",
+  "shape": "clone",
+  "strip_chevron": true,
+  "side_from_sprite": true,
+  "seat_model": "earth_ramp_high"
+ },
+ {
+  "id": "t_earth_ramp_down_low",
+  "donor": "t_ramp_down_low",
+  "group": "D6",
+  "tint": "earth_brown",
+  "shape": "clone",
+  "side_from_sprite": true,
+  "seat_model": "earth_ramp_low"
+ },
+ {
+  "id": "t_low_stairs_begin",
+  "donor": "t_wood_stairs_up_half",
+  "group": "D6b",
+  "tint": null,
+  "shape": "clone",
+  "side_from_sprite": true,
+  "seat_model": "low_stairs_begin"
+ },
+ {
+  "id": "t_low_stairs_end",
+  "donor": "t_wood_stairs_up_half",
+  "group": "D6b",
+  "tint": null,
+  "shape": "clone",
+  "side_from_sprite": true,
+  "seat_model": "low_stairs_end"
+ },
+ {
+  "id": "t_sunkenhelicopter_floor",
+  "donor": "t_metal_floor",
+  "group": "D7",
+  "tint": "cyan_waterlogged",
+  "shape": "clone",
+  "alpha": 150,
+  "seat_model": "water_volume"
+ },
+ {
+  "id": "t_sunkenhelicopter_floor_rotator",
+  "donor": "t_metal_floor",
+  "group": "D7",
+  "tint": "cyan_waterlogged",
+  "shape": "clone",
+  "alpha": 150,
+  "seat_model": "water_volume"
+ },
+ {
+  "id": "t_sunkenhelicopter_roof",
+  "donor": "t_scrap_floor",
+  "group": "D7",
+  "tint": "cyan_waterlogged",
+  "shape": "clone",
+  "alpha": 150,
+  "seat_model": "water_volume"
+ },
+ {
+  "id": "t_sunkenhelicopter_rotor",
+  "donor": "t_metal_floor",
+  "group": "D7",
+  "tint": "cyan_waterlogged",
+  "shape": "clone",
+  "alpha": 150,
+  "seat_model": "water_rotor"
+ },
+ {
+  "id": "t_sunkenhelicopter_windshield_n",
+  "donor": "t_window_frame",
+  "group": "D7",
+  "tint": "cyan_waterlogged_strong",
+  "shape": "clone",
+  "seat_model": "windshield"
+ },
+ {
+  "id": "t_canvas_roof",
+  "donor": "f_canvas_wall",
+  "group": "D8",
+  "tint": null,
+  "shape": "floor_material_only",
+  "side_from_sprite": true,
+  "no_multitile": true
+ },
+ {
+  "id": "t_gate_metal_c",
+  "donor": "t_chaingate_c",
+  "group": "D8",
+  "tint": null,
+  "shape": "clone"
+ },
+ {
+  "id": "t_gate_metal_o",
+  "donor": "t_chaingate_o",
+  "group": "D8",
+  "tint": null,
+  "shape": "clone"
+ },
+ {
+  "id": "t_broken_metal_floor",
+  "donor": "t_scrap_floor",
+  "group": "D8",
+  "tint": "rust_dark",
+  "shape": "clone"
+ },
+ {
+  "id": "t_nl_broken_metal_floor",
+  "donor": "t_scrap_floor",
+  "group": "D8",
+  "tint": "rust_dark",
+  "shape": "clone"
+ },
+ {
+  "id": "t_fungus_colony",
+  "donor": "t_fungus_mound",
+  "group": "D8",
+  "tint": "fungus",
+  "shape": "clone"
+ },
+ {
+  "id": "t_nm_floor_bone",
+  "donor": "t_nm_floor_flesh",
+  "group": "D8",
+  "tint": "bone",
+  "shape": "clone",
+  "seat_model": "bone_floor"
+ },
+ {
+  "id": "t_paper_hard",
+  "donor": "t_paper",
+  "group": "D8",
+  "tint": "paper_hard",
+  "shape": "clone"
+ },
+ {
+  "id": "t_window_boarded_shutters_closed",
+  "donor": "t_window_boarded",
+  "group": "D8",
+  "tint": "weathered",
+  "shape": "clone"
+ },
+ {
+  "id": "t_rad_platform",
+  "donor": "t_metal_floor",
+  "group": "D8",
+  "tint": "rad_yellow",
+  "shape": "clone",
+  "side_from_sprite": true
+ },
+ {
+  "id": "t_gates_boom_barrier",
+  "donor": "t_gates_mech_control",
+  "group": "D8",
+  "tint": null,
+  "shape": "clone",
+  "side_from_sprite": true,
+  "seat_model": "boom_controls"
+ },
+ {
+  "id": "t_grass_grazed",
+  "donor": "t_grass",
+  "group": "D8",
+  "tint": "grazed",
+  "shape": "clone"
+ },
+ {
+  "id": "t_brick_floor",
+  "donor": "t_brick_wall",
+  "group": "D8",
+  "tint": null,
+  "shape": "floor_material_only"
+ },
+ {
+  "id": "t_portcullis",
+  "donor": "t_bars",
+  "group": "D8",
+  "tint": "iron_dark",
+  "shape": "clone",
+  "seat_model": "portcullis"
+ },
+ {
+  "id": "t_boom_barrier_lowered",
+  "donor": "t_guardrail",
+  "group": "D8",
+  "tint": null,
+  "shape": "clone",
+  "seat_model": "boom_arm"
+ }
+]

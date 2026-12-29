@@ -108,6 +108,25 @@ pub const SOURCE_POTENTIAL_ALPHA: f32 = 1.65;
 /// Raster treats it as the strong emissive strength.
 pub const SOURCE_ACTIVE_ALPHA: f32 = 1.95;
 
+/// Translucent model-voxel opacities (flat-quality
+/// pass 2 lane A, Joey 2026-12-28): per-palette voxel
+/// codes 5/6 in a prop model's `emissive_palette`
+/// channel (the code channel, cf. dormant-source code
+/// 3) stamp as `Pass::Transparent` cells whose colour
+/// alpha is REAL opacity -- the raster transparent
+/// pipeline alpha-blends with depth-write off, and
+/// treebuild maps the pass to FLAG_TRANSPARENT with
+/// this alpha for both RT paths. Code 5 is a water
+/// volume (sunken-helicopter WATER_CUBE shell +
+/// surface over the opaque wreck); code 6 is glass
+/// (windshield panes). Assistant defaults, Joey's
+/// call. The raster opaque-marker branches (water
+/// 0.30-0.40, cut-stub 0.50-0.60) exclude the
+/// transparent pass, so real opacity may sit in
+/// those ranges; RT keys on FLAG_TRANSPARENT.
+pub const TRANSLUCENT_VOLUME_ALPHA: f32 = 0.34;
+pub const TRANSLUCENT_GLASS_ALPHA: f32 = 0.42;
+
 impl Block {
     pub const AIR: Block = Block {
         id: AIR_ID,

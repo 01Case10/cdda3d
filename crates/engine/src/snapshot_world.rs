@@ -320,6 +320,17 @@ impl ModelCells for PropModelCells<'_> {
                 // scene_prep::apply_emitter_source_glow
                 // recolours it when a live emitter seats here.
                 3 => block.color[3] = mesher::block::SOURCE_POTENTIAL_ALPHA,
+                // Translucent model voxels (flat-quality
+                // pass 2): real opacity in the transparent
+                // pass -- water volume / glass pane.
+                5 => {
+                    block.pass = Pass::Transparent;
+                    block.color[3] = mesher::block::TRANSLUCENT_VOLUME_ALPHA;
+                }
+                6 => {
+                    block.pass = Pass::Transparent;
+                    block.color[3] = mesher::block::TRANSLUCENT_GLASS_ALPHA;
+                }
                 _ => {}
             }
             block
@@ -793,7 +804,14 @@ pub fn restamp_tile<'m>(
 ///   slab fills the gaps of sparse tall models (a door
 ///   panel) instead of leaving a pit. Shorter Standing
 ///   models (the fixture tree, 40) keep the slab-top
-///   origin unchanged.
+///   origin unchanged. The coarse fill ABOVE the slab is
+///   aired for every seated Standing/Fence model
+///   (2026-12-28 pillar fix): the model replaces the
+///   tile's standing volume, exactly as
+///   [`stamp_standing_impl`] and furniture seating already
+///   air it -- leaving it rendered short models (D3
+///   machinery, fences, trees) inside a full-height
+///   coarse column.
 ///
 /// Open-air tiles follow `build_columns`' floor rule:
 /// where `floor_at` resolves `Floor::RoofOf`, the roof
@@ -972,6 +990,19 @@ pub fn stamp_terrain<'m>(
                                 {
                                     block.color[3] = mesher::block::WATER_ALPHA;
                                 }
+                                match model.emissive_code_at(mx, my, mz) {
+                                    5 => {
+                                        block.pass = Pass::Transparent;
+                                        block.color[3] =
+                                            mesher::block::TRANSLUCENT_VOLUME_ALPHA;
+                                    }
+                                    6 => {
+                                        block.pass = Pass::Transparent;
+                                        block.color[3] =
+                                            mesher::block::TRANSLUCENT_GLASS_ALPHA;
+                                    }
+                                    _ => {}
+                                }
                                 volume.set(
                                     mx as i32,
                                     (FINE - d as i32) + mz as i32,
@@ -1044,6 +1075,14 @@ pub fn stamp_terrain<'m>(
                 } else {
                     model
                 };
+                // Pillar fix (2026-12-28): air the coarse
+                // fill above the slab; keep the slab.
+                let base = scale.level_base_block(job.level) as i32;
+                let slab = (scale.floor_slab_blocks.min(scale.blocks_per_z_level)).max(1) as i32;
+                let per = scale.blocks_per_z_level.max(1) as i32;
+                for bz in base + slab..base + per {
+                    map.set_global_block(job.x, job.y, bz, Block::AIR);
+                }
                 let adapter = PropModelCells::new(model_ref, block_for);
                 let r = mesher::fine::stamp_model_rotated(layer, tile, z0, &adapter, 0)?;
                 report.stamped_cells += r.stamped_cells;

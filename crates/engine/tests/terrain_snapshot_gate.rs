@@ -266,6 +266,18 @@ fn snapshot_terrain_models_seat_by_kind() {
     // at the slab-top origin (fine z 32 at the default
     // scale).
     assert_eq!(slab_id(&map, 2, 2, 0), TER_TREE, "tree slab kept");
+    // Pillar fix (2026-12-28, D3 machinery): a seated
+    // Standing/Fence model replaces the tile's standing
+    // volume, so the coarse fill above the slab is aired
+    // -- otherwise a short model (tree 40, fence 28, D3
+    // machines) renders inside a full-height coarse
+    // column. The slab itself is kept (no pit).
+    assert_eq!(slab_id(&map, 2, 2, 1), 0, "tree fill aired above slab");
+    assert_eq!(slab_id(&map, 2, 2, 2), 0, "tree fill aired to level top");
+    assert_eq!(slab_id(&map, 8, 2, 1), 0, "wall fill aired above slab");
+    assert_eq!(slab_id(&map, 8, 2, 2), 0, "wall fill aired to level top");
+    assert_eq!(slab_id(&map, 5, 5, 1), 0, "fence fill aired above slab");
+    assert_eq!(slab_id(&map, 5, 5, 2), 0, "fence fill aired to level top");
     assert_eq!(fine_at(&layer, 2, 2, 16, 16, 31), None);
     assert_eq!(fine_at(&layer, 2, 2, 16, 16, 32), Some(104), "trunk base");
     assert_eq!(fine_at(&layer, 2, 2, 16, 16, 32 + 35), Some(105), "canopy");

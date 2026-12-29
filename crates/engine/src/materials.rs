@@ -160,9 +160,12 @@ pub struct PropModelData {
     pub size: [u32; 3],
     /// Distinct RGB colors; voxel indices address this table.
     pub palette: Vec<[u8; 3]>,
-    /// Per-palette-entry emissive code parallel to
+    /// Per-palette-entry voxel code parallel to
     /// `palette` (0 none, 1 badge window, 2 slot
-    /// light); empty when the model has no emissive
+    /// light, 3 dormant light source, 5 translucent
+    /// volume, 6 translucent glass -- 4 is the
+    /// engine-internal active-source state, never in a
+    /// pack); empty when the model has no coded
     /// voxels (pre-emissive packs).
     pub emissive_palette: Vec<u8>,
     /// One palette index per voxel, `(y * depth + z) * width + x`
@@ -346,7 +349,7 @@ impl PropModelData {
                 let mut codes = Vec::with_capacity(arr.len());
                 for c in arr {
                     let code = c.as_u64().ok_or_else(|| bad("emissive code not a number"))?;
-                    if code > 3 {
+                    if !matches!(code, 0 | 1 | 2 | 3 | 5 | 6) {
                         return Err(bad("emissive code out of range"));
                     }
                     codes.push(code as u8);

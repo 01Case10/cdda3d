@@ -510,8 +510,13 @@ fn shade_fragment(input: VsOut, cutout: bool, transparent: bool) -> vec4<f32> {
         return vec4<f32>(albedo * strength, 1.0);
     }
     let cut_stub = select(1.0, 0.6,
-        input.color.a > 0.50 && input.color.a < 0.60 && n.y > 0.5);
-    if input.color.a > 0.30 && input.color.a < 0.40 && n.y > 0.5 {
+        input.color.a > 0.50 && input.color.a < 0.60 && n.y > 0.5
+        && !transparent);
+    // !transparent: translucent model voxels carry real
+    // opacity in this alpha range (water volume 0.34);
+    // the marker branch is opaque-pass only.
+    if input.color.a > 0.30 && input.color.a < 0.40 && n.y > 0.5
+        && !transparent {
         // The flat base is albedo x bake (vertex-colour
         // contract below); the textured base takes the same
         // bake multiplier on the texel (2026-12-23: it was

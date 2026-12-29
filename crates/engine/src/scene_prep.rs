@@ -1061,7 +1061,114 @@ fn is_machine_directional_id(name: &str) -> bool {
             | "t_slot_machine"
             | "t_ticket_vendor"
             | "t_ticket_machine"
+            // D3 machinery (2026-12-28): chamber/hatch/
+            // cluster/trefoil faces the room.
+            | "t_nanofab_body"
+            | "t_cvdbody"
+            | "t_milking_machine"
+            | "t_nuclear_reactor"
     )
+}
+
+/// D3 machinery batch (2026-12-28, flat-terrain quality
+/// rework): shaped fine models (tools/flat-terrain-donors/
+/// d3_models.py, from the CDDA defs) seat by resolved
+/// material id. Before this they were in NO standing
+/// allowlist, so the wire path never seated or suppressed
+/// them and the fill rule rendered each as a full-height
+/// coarse pillar (Joey: "fix the pillar representation").
+/// The four machines face by wall-adjacency inference
+/// (is_machine_directional_id); the brick oven base is a
+/// flat stacked-brick platform, radial. Not panel ids:
+/// wall cutaway does not chop them.
+const D3_TERRAIN_MODEL_IDS: [&str; 5] = [
+    "t_nanofab_body",
+    "t_cvdbody",
+    "t_milking_machine",
+    "t_nuclear_reactor",
+    "t_brick_oven_base",
+];
+
+/// Flat-terrain quality integration (2026-12-28): the
+/// non-D3 donor ids whose cloned/bespoke fine model must
+/// seat instead of the coarse column (Joey: silhouettes
+/// were full-height cubes/columns). Classes:
+/// - radial: bramble door (shrub), fungus colony
+///   (mound), vitrified column (bespoke round column),
+///   sunken-helicopter water volumes + rotor (bespoke,
+///   keep own slab like t_water_cube).
+/// - panel (is_panel_terrain_id): boom-barrier controls
+///   (donor t_gates_mech_control is a B2 panel), window
+///   frame / windshield / shutters / curtains (window
+///   plane faces the room, D6 Full cutaway default).
+/// - run-axis (paper rule): layered paper wall, broken
+///   bark wall (bespoke jagged), folded wall (bespoke
+///   accordion; unfolded stays a plain wall column).
+/// - ramp partner axis: earth ramps + low stairs
+///   (bespoke wedges/steps; donor models were solid
+///   blocks / ground slabs with no slope silhouette).
+/// NOT here: vitrified bush/stairs + triffid slopes seat
+/// via the SHRUB / GOES_UP / GOES_DOWN flag scenes
+/// (wire.rs) — allowlisting would double-place them.
+/// Plain walls (vitrified/nether/warped/bark-chipped)
+/// keep the coarse column: full-height wall IS their
+/// silhouette and the wall-line programme is not
+/// started. FLAT floors keep their slab.
+const FLAT_QUALITY_TERRAIN_MODEL_IDS: [&str; 19] = [
+    "t_bramble_door_c",
+    "t_fungus_colony",
+    "t_vitrified_column",
+    "t_sunkenhelicopter_floor",
+    "t_sunkenhelicopter_floor_rotator",
+    "t_sunkenhelicopter_roof",
+    "t_sunkenhelicopter_rotor",
+    "t_gates_boom_barrier",
+    "t_vitrified_window_frame",
+    "t_sunkenhelicopter_windshield_n",
+    "t_window_boarded_shutters_closed",
+    "t_vitrified_curtains",
+    "t_paper_hard",
+    "t_bark_wall_broken",
+    "t_folded_wall",
+    "t_earth_ramp_up_low",
+    "t_earth_ramp_up_high",
+    "t_earth_ramp_down_low",
+    "t_earth_ramp_down_high",
+];
+
+/// Low stairs join the ramp partner axis (begin = low
+/// section, end = high section) but are named apart
+/// from the earth ramps above for the seating table.
+const FLAT_QUALITY_LOW_STAIR_IDS: [&str; 2] = [
+    "t_low_stairs_begin",
+    "t_low_stairs_end",
+];
+
+/// Floor-surface ids whose def lacks FLAT (so the fill
+/// rule columns them) but which ARE walkable surfaces:
+/// broken metal floors, radiation platform, canvas
+/// roof. No model placement; the coarse column above
+/// the slab is aired and the tile keeps its own slab
+/// texture (the surface depiction), exactly the slab a
+/// FLAT floor would show.
+/// Quality pass 2 lane B: warped/bone FLAT floors seat
+/// low-relief models (flagstone / bone bed) over their
+/// own kept slab; as plain slabs they read as featureless
+/// magenta/pale sheets at 1x.
+const FLAT_QUALITY_FLOOR_RELIEF_IDS: [&str; 2] = [
+    "t_floor_warped",
+    "t_nm_floor_bone",
+];
+
+const FLAT_QUALITY_SLAB_IDS: [&str; 4] = [
+    "t_broken_metal_floor",
+    "t_nl_broken_metal_floor",
+    "t_rad_platform",
+    "t_canvas_roof",
+];
+
+fn is_flat_quality_run_axis_id(name: &str) -> bool {
+    matches!(name, "t_paper_hard" | "t_bark_wall_broken" | "t_folded_wall")
 }
 
 /// B6 vegetation/organic batch (2026-12-25, Joey D1
@@ -1102,7 +1209,7 @@ const VEG_TERRAIN_MODEL_IDS: [&str; 16] = [
 /// line have no fence-kind neighbours. Not panel ids:
 /// wall cutaway does not chop them (D6 Full analogue --
 /// a gate in a chopped run stands whole, deliberate).
-const B3_FENCE_IDS: [&str; 9] = [
+const B3_FENCE_IDS: [&str; 14] = [
     "t_privacy_fencegate_c",
     "t_bars",
     "t_palisade_gate",
@@ -1112,12 +1219,31 @@ const B3_FENCE_IDS: [&str; 9] = [
     "t_junk_palisade",
     "t_retractable_gate_l",
     "t_retractable_gate_c",
+    // Flat-terrain quality (2026-12-28): fence-kind
+    // clones seat as barriers (indoor slab + barrier
+    // connections), not legacy grass-only fences — a
+    // portcullis / metal gate / glass bars indoors kept
+    // its coarse column for lack of a grass block.
+    "t_vitrified_bars",
+    "t_portcullis",
+    "t_gate_metal_c",
+    "t_vitrified_fence_barbed",
+    // Flat-quality pass 2 (2026-12-28): lowered boom
+    // arm tiles seat their own striped fence-kind arm
+    // segment (donor generator), not the t_guardrail
+    // looks_like clone; barrier connections join the
+    // arm to its controls housing / rest wall.
+    "t_boom_barrier_lowered",
 ];
-const B3_GATE_LEAF_IDS: [&str; 4] = [
+const B3_GATE_LEAF_IDS: [&str; 6] = [
     "t_privacy_fencegate_c",
     "t_palisade_gate",
     "t_retractable_gate_l",
     "t_retractable_gate_c",
+    "t_gate_metal_c",
+    // Flat-quality pass 2: a portcullis at a wall-run
+    // end is a whole lowered grid, never a half leaf.
+    "t_portcullis",
 ];
 const B3_STANDING_IDS: [&str; 5] = [
     "t_privacy_fencegate_o",
@@ -1201,6 +1327,15 @@ fn ramp_partner_id(name: &str) -> Option<&'static str> {
         "t_railroad_ramp_up_high" => Some("t_railroad_ramp_up_low"),
         "t_railroad_ramp_down_low" => Some("t_railroad_ramp_down_high"),
         "t_railroad_ramp_down_high" => Some("t_railroad_ramp_down_low"),
+        // Flat-terrain quality (2026-12-28): earth ramp
+        // wedges + low-stair sections pair the same way
+        // (low/begin partner toward model north).
+        "t_earth_ramp_up_low" => Some("t_earth_ramp_up_high"),
+        "t_earth_ramp_up_high" => Some("t_earth_ramp_up_low"),
+        "t_earth_ramp_down_low" => Some("t_earth_ramp_down_high"),
+        "t_earth_ramp_down_high" => Some("t_earth_ramp_down_low"),
+        "t_low_stairs_begin" => Some("t_low_stairs_end"),
+        "t_low_stairs_end" => Some("t_low_stairs_begin"),
         _ => None,
     }
 }
@@ -1216,7 +1351,7 @@ fn ramp_partner_id(name: &str) -> Option<&'static str> {
 fn b11_ramp_quarter_turns(name: &str, partner: [bool; 4], family: [bool; 4]) -> u8 {
     // Direction order [N, E, S, W].
     if let Some(d) = partner.iter().position(|&p| p) {
-        return if name.ends_with("_low") {
+        return if name.ends_with("_low") || name.ends_with("_begin") {
             d as u8
         } else {
             ((d + 2) % 4) as u8
@@ -1294,7 +1429,20 @@ fn is_b8_directional_id(name: &str) -> bool {
 /// (radial) keep their existing rules.
 fn is_panel_terrain_id(name: &str) -> bool {
     PANEL_TERRAIN_MODEL_IDS.contains(&name)
-        || matches!(name, "t_elevator_control" | "t_elevator_control_off")
+        || matches!(
+            name,
+            "t_elevator_control"
+                | "t_elevator_control_off"
+                // Flat-terrain quality (2026-12-28):
+                // controls + window-plane ids face the
+                // room; D6 Full keeps them whole beside
+                // a stubbed run.
+                | "t_gates_boom_barrier"
+                | "t_vitrified_window_frame"
+                | "t_sunkenhelicopter_windshield_n"
+                | "t_window_boarded_shutters_closed"
+                | "t_vitrified_curtains"
+        )
 }
 
 /// What a panel model does when its mounting wall is
@@ -1462,6 +1610,8 @@ pub(crate) fn extend_prop_scene_with_wire_terrain_mode(
     // tile whose column rises opaque above its slab (wall,
     // palisade, door, tree) or carries a cutaway stub.
     let mut barrier: BTreeSet<(i32, i32, i32)> = BTreeSet::new();
+    // Flat-quality floor surfaces: air the column, keep slab.
+    let mut slab_surfaces: BTreeSet<(i32, i32, i32)> = BTreeSet::new();
     for (coord, chunk) in &map.chunks {
         for level in 0..chunk.levels as i32 {
             for b in 0..per {
@@ -1480,6 +1630,14 @@ pub(crate) fn extend_prop_scene_with_wire_terrain_mode(
                             ));
                         }
                         let Some(name) = ids.get(&id) else { continue };
+                        if FLAT_QUALITY_SLAB_IDS.contains(&name.as_str()) {
+                            slab_surfaces.insert((
+                                coord[0] * mesher::chunk::CHUNK_W as i32 + lx,
+                                coord[1] * mesher::chunk::CHUNK_H as i32 + ly,
+                                level,
+                            ));
+                            continue;
+                        }
                         let Some(mat) = table.get(name) else { continue };
                         if mat.model.is_none() {
                             continue;
@@ -1501,11 +1659,15 @@ pub(crate) fn extend_prop_scene_with_wire_terrain_mode(
                                 || PANEL_TERRAIN_MODEL_IDS.contains(&name.as_str())
                                 || POST_TERRAIN_MODEL_IDS.contains(&name.as_str())
                                 || MACHINE_TERRAIN_MODEL_IDS.contains(&name.as_str())
+                                || D3_TERRAIN_MODEL_IDS.contains(&name.as_str())
                                 || VEG_TERRAIN_MODEL_IDS.contains(&name.as_str())
                                 || B3_STANDING_IDS.contains(&name.as_str())
                                 || SHELTER_TERRAIN_MODEL_IDS.contains(&name.as_str())
                                 || SINGLES_TERRAIN_MODEL_IDS.contains(&name.as_str())
-                                || B8_TERRAIN_MODEL_IDS.contains(&name.as_str()))
+                                || B8_TERRAIN_MODEL_IDS.contains(&name.as_str())
+                                || FLAT_QUALITY_TERRAIN_MODEL_IDS.contains(&name.as_str())
+                                || FLAT_QUALITY_LOW_STAIR_IDS.contains(&name.as_str())
+                                || FLAT_QUALITY_FLOOR_RELIEF_IDS.contains(&name.as_str()))
                         {
                             standing
                                 .entry(name.clone())
@@ -1517,7 +1679,7 @@ pub(crate) fn extend_prop_scene_with_wire_terrain_mode(
             }
         }
     }
-    if groups.is_empty() && standing.is_empty() && ground.is_empty() {
+    if groups.is_empty() && standing.is_empty() && ground.is_empty() && slab_surfaces.is_empty() {
         return Ok(props.clone());
     }
     // The scene's own ground blocks, copied verbatim (the
@@ -1559,6 +1721,11 @@ pub(crate) fn extend_prop_scene_with_wire_terrain_mode(
         .map_or(0, |m| m + 1);
     // (x, y, level, slab replacement; None = keep slab)
     let mut suppress: Vec<(i32, i32, i32, Option<mesher::block::Block>)> = Vec::new();
+    suppress.extend(
+        slab_surfaces
+            .iter()
+            .map(|&(x, y, level)| (x, y, level, None)),
+    );
     // Fences compose against the whole fence FAMILY's
     // tiles (see compose_fence_models): a gate connects
     // to the fence row it sits in. No grass block = the
@@ -1700,7 +1867,23 @@ pub(crate) fn extend_prop_scene_with_wire_terrain_mode(
         // cube; ground dressing would fill the void /
         // floor the chasm, and a groundless scene must
         // still seat them.
-        let keep_slab = is_water || matches!(name.as_str(), "t_skylight_frame" | "t_nl_catwalk");
+        let keep_slab = is_water
+            || matches!(
+                name.as_str(),
+                "t_skylight_frame"
+                    | "t_nl_catwalk"
+                    // Sunken helicopter: metal/scrap slab
+                    // is the aisle/roof under the water
+                    // volume model.
+                    | "t_sunkenhelicopter_floor"
+                    | "t_sunkenhelicopter_floor_rotator"
+                    | "t_sunkenhelicopter_roof"
+                    | "t_sunkenhelicopter_rotor"
+                    // Floor relief: tinted donor floor slab
+                    // stays under the relief model.
+                    | "t_floor_warped"
+                    | "t_nm_floor_bone"
+            );
         if !keep_slab && panel_ground.is_none() {
             continue; // no ground to dress the slab with
         }
@@ -1742,11 +1925,9 @@ pub(crate) fn extend_prop_scene_with_wire_terrain_mode(
                         .map_or(false, |t| t.contains(&(x + dx, y + dy, level)))
                 });
                 let family = DIRS.map(|(dx, dy)| {
-                    SINGLES_TERRAIN_MODEL_IDS.iter().any(|id| {
+                    standing.iter().any(|(id, t)| {
                         ramp_partner_id(id).is_some()
-                            && standing
-                                .get(*id)
-                                .map_or(false, |t| t.contains(&(x + dx, y + dy, level)))
+                            && t.contains(&(x + dx, y + dy, level))
                     })
                 });
                 b11_ramp_quarter_turns(name, partner, family)
@@ -1831,7 +2012,7 @@ pub(crate) fn extend_prop_scene_with_wire_terrain_mode(
                 }
             } else if is_machine_directional_id(name) || is_shelter_directional_id(name) {
                 panel_quarter_turns(panel_neighbours(x, y, level))
-            } else if name == "t_paper"
+            } else if (name == "t_paper" || is_flat_quality_run_axis_id(name))
                 && (tiles.contains(&(x, y - 1, level)) || tiles.contains(&(x, y + 1, level)))
                 && !tiles.contains(&(x - 1, y, level))
                 && !tiles.contains(&(x + 1, y, level))
@@ -4900,6 +5081,218 @@ mod b4_machines_gate {
 }
 
 #[cfg(test)]
+mod d3_machinery_gate {
+    use super::*;
+
+    #[test]
+    fn d3_allowlist_seats_and_orientation() {
+        assert_eq!(D3_TERRAIN_MODEL_IDS.len(), 5);
+        for id in D3_TERRAIN_MODEL_IDS {
+            assert!(!is_panel_terrain_id(id), "{id} must not take panel cutaway");
+            assert!(!MACHINE_TERRAIN_MODEL_IDS.contains(&id), "{id} not B4");
+        }
+        // Machines face the room; brick base is radial.
+        for id in ["t_nanofab_body", "t_cvdbody", "t_milking_machine", "t_nuclear_reactor"] {
+            assert!(is_machine_directional_id(id), "{id} directional");
+        }
+        assert!(!is_machine_directional_id("t_brick_oven_base"));
+    }
+}
+
+#[cfg(test)]
+mod flat_quality_seating_gate {
+    //! Flat-terrain quality integration (2026-12-28):
+    //! the 59 non-D3 donor ids seat shaped models / slab
+    //! surfaces instead of coarse columns. Behavioural:
+    //! fungus mound seats, portcullis seats indoors
+    //! (barrier fence, no grass), broken metal floor
+    //! keeps its own slab with the column aired and no
+    //! placement, earth ramp pair orients by partner,
+    //! heli water volume keeps its metal slab, curtains
+    //! face the room as a panel, folded wall rotates to
+    //! its run, plain wall column untouched.
+    use super::*;
+    use std::path::PathBuf;
+
+    fn fixture_table() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "engine_flat_quality_seating_gate_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("blocks.json"),
+            r#"{"format":"png-layers","tile_size":32,"layer_count":3}"#,
+        )
+        .unwrap();
+        let mats: [(&str, Option<(&str, [usize; 3])>); 13] = [
+            ("t_floor", None),
+            ("t_wall", Some(("standing", [32, 96, 32]))),
+            ("t_fungus_colony", Some(("standing", [32, 30, 32]))),
+            ("t_portcullis", Some(("fence", [32, 84, 32]))),
+            ("t_broken_metal_floor", Some(("ground", [32, 10, 32]))),
+            ("t_earth_ramp_up_low", Some(("standing", [32, 34, 32]))),
+            ("t_earth_ramp_up_high", Some(("standing", [32, 64, 32]))),
+            ("t_sunkenhelicopter_floor", Some(("standing", [32, 64, 32]))),
+            ("t_vitrified_curtains", Some(("standing", [32, 64, 32]))),
+            ("t_folded_wall", Some(("standing", [32, 64, 32]))),
+            ("t_gate_metal_c", Some(("fence", [32, 28, 32]))),
+            ("t_floor_warped", Some(("standing", [32, 8, 32]))),
+            ("t_nm_floor_bone", Some(("standing", [32, 9, 32]))),
+        ];
+        let mat_json: Vec<String> = mats
+            .iter()
+            .enumerate()
+            .map(|(i, (id, _))| format!(
+                r#"{{"id":"{id}","resolved_id":"{id}","resolution":"exact","material_index":{i},"top_layer":0,"side_layer":1,"bottom_layer":2,"height_voxels":1,"transparency":"opaque","cutout":false,"transparent":false,"tint":[255,255,255],"sub_model":null,"multitile":false,"subtile_layers":{{}}}}"#
+            ))
+            .collect();
+        let model_json: Vec<String> = mats
+            .iter()
+            .enumerate()
+            .filter_map(|(i, (_, m))| m.map(|(kind, [w, h, d])| format!(
+                r#"{{"material_index":{i},"kind":"{kind}","size":[{w},{h},{d}],"palette":[[120,120,120]],"voxels":"{}"}}"#,
+                vec!["0000"; w * h * d].concat()
+            )))
+            .collect();
+        std::fs::write(
+            dir.join("materials.json"),
+            format!(
+                r#"{{"version":2,"materials":[{}],"macros":[],"models":[{}]}}"#,
+                mat_json.join(","),
+                model_json.join(",")
+            ),
+        )
+        .unwrap();
+        dir
+    }
+
+    #[test]
+    fn flat_quality_ids_seat_instead_of_columns() {
+        let dir = fixture_table();
+        let scale = mesher::scale::WorldScale::default();
+        let mut map = mesher::chunk::ChunkMap::new(scale);
+        for cx in 0..3 {
+            map.add_chunk([cx, 0], 1);
+        }
+        let block = |id: u32| mesher::block::Block {
+            id,
+            ..mesher::block::block_for_tile(mesher::block::TILE_GROUND)
+        };
+        for x in 0..28 {
+            for y in 0..16 {
+                map.set_global_block(x, y, 0, block(1000));
+            }
+        }
+        let column = |map: &mut mesher::chunk::ChunkMap, x: i32, y: i32, id: u32| {
+            for bz in 0..3 {
+                map.set_global_block(x, y, bz, block(id));
+            }
+        };
+        column(&mut map, 2, 2, 1002); // fungus
+        column(&mut map, 4, 2, 1003); // portcullis, walls E/W, no grass
+        column(&mut map, 3, 2, 1001);
+        column(&mut map, 5, 2, 1001);
+        column(&mut map, 6, 2, 1004); // broken metal floor
+        column(&mut map, 8, 2, 1005); // earth ramp low
+        column(&mut map, 8, 1, 1006); // earth ramp high (partner N)
+        column(&mut map, 10, 2, 1007); // heli floor
+        column(&mut map, 12, 2, 1008); // curtains, wall N
+        column(&mut map, 12, 1, 1001);
+        column(&mut map, 14, 2, 1009); // folded wall run N-S
+        column(&mut map, 14, 3, 1009);
+        column(&mut map, 16, 2, 1001); // wall control
+        column(&mut map, 18, 2, 1010); // metal gate, walls E/W
+        column(&mut map, 17, 2, 1001);
+        column(&mut map, 19, 2, 1001);
+        column(&mut map, 21, 2, 1011); // warped floor relief
+        column(&mut map, 23, 2, 1012); // bone floor relief
+        let names = [
+            "t_floor", "t_wall", "t_fungus_colony", "t_portcullis",
+            "t_broken_metal_floor", "t_earth_ramp_up_low",
+            "t_earth_ramp_up_high", "t_sunkenhelicopter_floor",
+            "t_vitrified_curtains", "t_folded_wall", "t_gate_metal_c",
+            "t_floor_warped", "t_nm_floor_bone",
+        ];
+        let wire = crate::wire::WireScene {
+            map: std::sync::Arc::new(mesher::chunk::ChunkMap::new(scale)),
+            min_game_z: 0,
+            props: None,
+            environment: None,
+            lighting: None,
+            fields: Vec::new(),
+            emitters: Vec::new(),
+            material_ids: Some(
+                names.iter().enumerate()
+                    .map(|(i, n)| (1000 + i as u32, n.to_string()))
+                    .collect(),
+            ),
+            entities: Vec::new(),
+            trees: None,
+            tree_roof_ids: std::collections::HashSet::new(),
+            shrubs: None,
+            stairs: None,
+            vehicles: None,
+            roof_cuts: std::collections::HashSet::new(),
+            roof_cut_player_z: None,
+            outside_present: false,
+            wall_inputs: None,
+        };
+        let empty = crate::frame::PropScene {
+            models: Vec::new(),
+            placements: Vec::new(),
+        };
+        let scene = extend_prop_scene_with_wire_terrain_mode(
+            &mut map, &wire, &dir, scale, &empty, PanelCutawayMode::Full,
+        )
+        .expect("wire extend");
+        let placed = |x: i32, y: i32| {
+            scene.placements.iter().find(|p| p.x == x && p.y == y)
+        };
+        for (x, y, what) in [
+            (2, 2, "fungus mound seats"),
+            (4, 2, "portcullis seats indoors"),
+            (8, 2, "earth ramp low seats"),
+            (8, 1, "earth ramp high seats"),
+            (10, 2, "heli water volume seats"),
+            (12, 2, "curtains seat"),
+            (14, 2, "folded wall seats"),
+            (18, 2, "metal gate seats indoors"),
+            (21, 2, "warped floor relief seats"),
+            (23, 2, "bone floor relief seats"),
+        ] {
+            assert!(placed(x, y).is_some(), "{what}");
+            assert!(map.block_at(x, y, 1).is_air(), "{what}: fill aired");
+        }
+        // Broken metal floor: slab surface, no placement,
+        // own slab kept, column aired.
+        assert!(placed(6, 2).is_none(), "broken floor: no model placement");
+        assert_eq!(map.block_at(6, 2, 0).id, 1004, "broken floor keeps slab");
+        assert!(map.block_at(6, 2, 1).is_air(), "broken floor fill aired");
+        // Floor relief keeps its own slab (tinted donor
+        // floor under the relief model), like the heli.
+        assert_eq!(map.block_at(21, 2, 0).id, 1011, "warped floor keeps slab");
+        assert_eq!(map.block_at(23, 2, 0).id, 1012, "bone floor keeps slab");
+        // Heli keeps its own metal slab under the water.
+        assert_eq!(map.block_at(10, 2, 0).id, 1007, "heli keeps slab");
+        // Fungus slab dressed as ground.
+        assert_eq!(map.block_at(2, 2, 0).id, 1000, "fungus slab dressed");
+        // Earth ramp low: partner north -> slope rises
+        // north at turns 0. Curtains: wall north -> face
+        // south (turns 0). Folded wall N-S run -> turns 1.
+        assert_eq!(placed(8, 2).unwrap().quarter_turns, 0, "ramp partner axis");
+        assert_eq!(placed(12, 2).unwrap().quarter_turns, 0, "curtains face room");
+        assert_eq!(placed(14, 2).unwrap().quarter_turns, 1, "folded run axis");
+        // Plain wall column untouched (wall-line programme
+        // not started).
+        assert!(placed(16, 2).is_none(), "wall does not seat");
+        assert_eq!(map.block_at(16, 2, 2).id, 1001, "wall column kept");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
 mod b6_vegetation_gate {
     use super::*;
 
@@ -5007,7 +5400,7 @@ mod b3_gates_gate {
 
     #[test]
     fn b3_allowlists() {
-        assert_eq!(B3_FENCE_IDS.len(), 9);
+        assert_eq!(B3_FENCE_IDS.len(), 14);
         assert_eq!(B3_STANDING_IDS.len(), 5);
         for id in B3_FENCE_IDS.iter().chain(B3_STANDING_IDS.iter()) {
             assert!(!is_panel_terrain_id(id), "{id} must not take panel cutaway");
@@ -5023,6 +5416,14 @@ mod b3_gates_gate {
         for id in B3_GATE_LEAF_IDS {
             assert!(B3_FENCE_IDS.contains(&id));
         }
+        // Flat-quality pass 2 props (2026-12-28): the
+        // portcullis is a gate leaf (a run-end portcullis
+        // is a whole grid, never a half leaf with a
+        // walk-through gap), and the lowered boom arm
+        // seats as a barrier segment (its own striped
+        // model, not the t_guardrail looks_like clone).
+        assert!(B3_GATE_LEAF_IDS.contains(&"t_portcullis"));
+        assert!(B3_FENCE_IDS.contains(&"t_boom_barrier_lowered"));
     }
 }
 
