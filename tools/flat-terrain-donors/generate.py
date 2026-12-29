@@ -127,14 +127,28 @@ TINTS = {
     "magenta_warped": {"kind": "lum_mix", "mix": 0.58,
                        "hue_rgb": [0.95, 0.10, 0.95], "lift": 0.22,
                        "contrast": 1.25, "contrast_pivot": 0.32},
-    "earth_brown": {"kind": "lum_mix", "mix": 0.60,
-                    "hue_rgb": [0.55, 0.36, 0.18], "lift": 0.14,
+    # Quality pass 2: ramp/slope donor palettes are 6
+    # near-identical browns; lift + contrast widened so
+    # tread bands/strata survive at 1x (earth/root tints
+    # are used only by the ramp/slope ids).
+    "earth_brown": {"kind": "lum_mix", "mix": 0.58,
+                    "hue_rgb": [0.58, 0.38, 0.19], "lift": 0.20,
                     "pre_desaturate": 0.10,
-                    "contrast": 1.15, "contrast_pivot": 0.35},
-    "root_brown": {"kind": "lum_mix", "mix": 0.55,
-                   "hue_rgb": [0.48, 0.30, 0.16], "lift": 0.08,
+                    "contrast": 1.32, "contrast_pivot": 0.34},
+    "root_brown": {"kind": "lum_mix", "mix": 0.52,
+                   "hue_rgb": [0.52, 0.34, 0.18], "lift": 0.15,
                    "pre_desaturate": 0.15,
-                   "contrast": 1.15, "contrast_pivot": 0.35},
+                   "contrast": 1.32, "contrast_pivot": 0.34},
+    # Warped floor only: donor swapped pavement ->
+    # t_strconc_floor (tile-grid stone pattern; pavement
+    # sprite is near-uniform speckle, plain magenta slab).
+    # value_scale keeps the light donor at warped-family
+    # depth beside the magenta brick walls.
+    "magenta_warped_floor": {"kind": "lum_mix", "mix": 0.55,
+                             "hue_rgb": [0.95, 0.10, 0.95],
+                             "lift": 0.06, "value_scale": 0.62,
+                             "contrast": 1.35,
+                             "contrast_pivot": 0.28},
     "cyan_waterlogged": {"kind": "lum_mix", "mix": 0.65,
                          "hue_rgb": [0.05, 0.60, 0.68], "lift": 0.03,
                          "value_scale": 0.75,
@@ -157,10 +171,13 @@ TINTS = {
                   "contrast": 1.15, "contrast_pivot": 0.35},
     "fungus": {"kind": "hsv", "saturation_scale": 1.10,
                "value_lift": 0.0, "value_scale": 0.95},
-    "bone": {"kind": "lum_mix", "mix": 0.72,
-             "hue_rgb": [0.95, 0.90, 0.80],
+    # Bone floor only: mix lowered + contrast raised so
+    # the flesh donor's shading survives as bone plates
+    # over dark seams instead of a pale wash.
+    "bone": {"kind": "lum_mix", "mix": 0.58,
+             "hue_rgb": [0.97, 0.92, 0.82],
              "pre_desaturate": 0.15,
-             "contrast": 1.20, "contrast_pivot": 0.40},
+             "contrast": 1.38, "contrast_pivot": 0.38},
     "paper_hard": {"kind": "hsv", "saturation_scale": 0.80,
                    "value_lift": 0.02, "value_scale": 0.88},
     "weathered": {"kind": "hsv", "saturation_scale": 0.85,
@@ -334,6 +351,12 @@ def palette_tones(palette):
         "mid": tuple(ordered[n // 2]),
         "light": tuple(ordered[min(n - 1, (4 * n) // 5)]),
         "accent": tuple(accent),
+        # Quality pass 2: 9-step luminance ramp of the
+        # tinted donor palette, for per-voxel texture
+        # speckle in seat_models (4 flat tones read as
+        # featureless wedges/slabs at 1x).
+        "ramp": [tuple(ordered[min(n - 1, (i * n) // 9)])
+                 for i in range(9)],
     }
 
 

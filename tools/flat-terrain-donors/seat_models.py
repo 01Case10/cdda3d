@@ -35,59 +35,123 @@ def _hash(x, z):
     return ((x * 73856093) ^ (z * 19349663)) % 100 / 100.0
 
 
+def _tex(tones, x, z, lo=2, hi=7):
+    """Per-voxel donor texture: pick from the tinted
+    donor palette ramp (generate.palette_tones) by hash,
+    with a quantised shade step. Quality pass 2: the old
+    4 flat tones made wedges/slabs featureless at 1x --
+    earth donor palette is 6 near-identical browns, so
+    shade steps + structural bands carry the detail."""
+    ramp = tones.get("ramp") or [tones["dark"], tones["mid"],
+                                  tones["light"]]
+    h1 = _hash(x * 3 + 11, z * 5 + 7)
+    idx = lo + min(hi - lo, int(h1 * (hi - lo + 1)))
+    idx = max(0, min(len(ramp) - 1, idx))
+    h2 = _hash(x + 31, z * 7 + 3)
+    f = (0.78 if h2 < 0.18 else 0.9 if h2 < 0.42 else
+         1.0 if h2 < 0.72 else 1.13 if h2 < 0.92 else 1.3)
+    return _shade(ramp[idx], f)
+
+
 def stairs(tones, down=False):
-    """Vitrified stairs: 8-step flight, full storey,
-    ascending north (terrain_stairs geometry)."""
+    """Vitrified black-glass stairs: 8-step flight, full
+    storey, ascending north. Quality pass 2 (dark slab
+    from behind): open stepped undercroft -- each tread
+    is a slab on stepped side stringers + centre spine,
+    so the back/side silhouette is a flight, not a wall.
+    Light worn nosing on every tread edge (def: bare
+    footprints worn in), dark riser panels, polished
+    centre wear strip; direction reads from any angle."""
     m = Model(96)
-    f = 0.72 if down else 1.0
-    tread = _shade(tones["light"], f)
-    riser = _shade(tones["mid"], f)
-    side = _shade(tones["dark"], f)
-    nosing = _shade(tones["light"], f * 1.25)
+    f = 0.88 if down else 1.0
+    nosing = _shade(tones["light"], f * 1.5)
+    riser = _shade(tones["dark"], f * 0.62)
+    stringer = _shade(tones["dark"], f * 0.9)
+    cap = _shade(tones["light"], f * 1.22)
     for k in range(8):  # k=0 north, tallest
         top = (8 - k) * 12
-        for z in range(k * 4, k * 4 + 4):
+        z0 = k * 4
+        for z in range(z0, z0 + 4):
             for x in range(32):
-                for y in range(top):
+                # Stringers + spine: stepped supports.
+                if x < 2 or x > 29:
+                    for y in range(top):
+                        if y >= top - 3 or (z == 0 and x in (0, 31)):
+                            c = cap
+                        else:
+                            c = _tex(tones, x, z + y // 6, 0, 3)
+                        m.set(x, y, z, _shade(c, f))
+                elif x in (8, 9, 22, 23):
+                    for y in range(top - 9):
+                        m.set(x, y, z, _shade(stringer, 0.85))
+                # Tread slab.
+                for y in range(top - 9, top):
                     if y >= top - 2:
-                        c = nosing if z == k * 4 + 3 else tread
-                    elif z == k * 4 + 3 and y >= top - 12:
+                        if z == z0 + 3 and y == top - 1:
+                            c = nosing
+                        elif z == z0 and k == 0 and y == top - 1:
+                            c = nosing  # back top edge
+                        elif 10 <= x <= 21:
+                            c = _shade(_tex(tones, x, z, 3, 6),
+                                       f * 0.82)  # worn centre
+                        else:
+                            c = _shade(_tex(tones, x, z, 4, 8), f)
+                    elif z == z0 + 3:
                         c = riser
-                    elif x in (0, 31):
-                        c = side
                     else:
-                        c = _shade(tones["dark"], f * 0.8)
+                        c = _shade(_tex(tones, x, z, 0, 3), f)
                     m.set(x, y, z, c)
+                # Riser panel below the slab front.
+                if z == z0 + 3:
+                    for y in range(max(0, top - 12), top - 9):
+                        streak = 1.25 if x % 6 == 0 else 1.0
+                        m.set(x, y, z, _shade(riser, streak))
     return m
 
 
 def slope(tones):
-    """Triffid root slope: smooth wedge rising north to
-    half storey, transverse root ridges, tapered flanks."""
+    """Triffid root slope: wedge rising north to half
+    storey. Quality pass 2: light-capped transverse root
+    ridges with dark valleys, longitudinal root streaks
+    running up the slope, strata flanks, speckle."""
     m = Model(48)
     for z in range(32):
         h = round(4 + 42 * (1 - z / 31))
         ridge = 2 if z % 5 == 0 else 0
+        valley = z % 5 == 2
         for x in range(32):
             d = abs(x - 15.5)
             col = h if d <= 12 else max(0, round(h * (1 - (d - 12) / 4)))
-            for y in range(col + (ridge if d <= 12 else 0)):
-                if y >= col - 2:
-                    c = tones["light"] if ridge and y >= col else tones["mid"]
+            root = (x + round(2 * math.sin(z * 0.35))) % 7 == 0 and d <= 12
+            top = col + (ridge if d <= 12 else 0) + (1 if root and not ridge else 0)
+            for y in range(top):
+                if y >= top - 2:
+                    if ridge and y >= col:
+                        c = _shade(tones["light"], 1.12)
+                    elif root and y == top - 1:
+                        c = _shade(tones["accent"], 0.8)
+                    elif valley:
+                        c = _shade(_tex(tones, x, z, 0, 3), 0.72)
+                    else:
+                        c = _tex(tones, x, z, 3, 7)
                 elif d > 12:
-                    c = tones["dark"]
+                    band = 0.8 if (y // 5) % 2 else 1.0
+                    c = _shade(_tex(tones, x, z + y // 5, 0, 3), band)
                 else:
-                    c = _shade(tones["mid"], 0.75)
-                if _hash(x, z) > 0.92 and y >= col - 2:
-                    c = tones["accent"]
+                    c = _shade(_tex(tones, x, z, 1, 4), 0.8)
                 m.set(x, y, z, c)
     return m
 
 
 def earth_ramp(tones, low):
     """Earth ramp wedge (railroad-ramp heights: low
-    3->30, high 30->60 above slab), embankment flanks,
-    packed-earth tread bands."""
+    3->30, high 30->60 above slab). Quality pass 2
+    (dark wedge, low tread contrast): transverse packed
+    bands with dark grooves, compacted centre track,
+    raised light kerb stones along both edges following
+    the slope, earth strata on flanks + high end face,
+    embedded stones/speckle. Band/groove rhythm + kerbs
+    make up-vs-down and low-vs-high read at 1x."""
     m = Model(34 if low else 64)
     h_n, h_s = (30, 3) if low else (60, 30)
     for z in range(32):
@@ -101,39 +165,191 @@ def earth_ramp(tones, low):
                 col = round(h * (1 - (d - hw) / 4))
             else:
                 col = 0
-            for y in range(col):
-                if y >= col - 2:
-                    c = tones["light"] if z % 4 < 2 else tones["mid"]
-                elif d > hw:
-                    c = tones["dark"]
+            kerb = d <= hw and d > hw - 2.2 and z % 4 < 3
+            top = col + (2 if kerb else 0)
+            for y in range(top):
+                if kerb and y >= col:
+                    c = _shade(tones["light"],
+                               1.35 if (z // 4) % 2 else 1.12)
+                elif y >= col - 2:
+                    if z % 4 == 3:
+                        c = _shade(_tex(tones, x, z, 0, 3), 0.62)
+                    elif _hash(x * 3, z) > 0.93:
+                        c = _shade(tones["light"], 1.4)  # stone
+                    else:
+                        band = 1.16 if (z // 4) % 2 else 0.94
+                        track = 0.86 if d < 5 else 1.0
+                        c = _shade(_tex(tones, x, z, 3, 8),
+                                   band * track)
                 else:
-                    c = _shade(tones["mid"], 0.8)
-                if _hash(x * 3, z) > 0.94 and y >= col - 2:
-                    c = tones["accent"]
+                    # Earth strata: layered bands on every
+                    # buried face (flanks + high end).
+                    band = 0.85 if (y // 5) % 2 else 1.2
+                    c = _shade(_tex(tones, x, z + y // 5, 0, 4), band)
                 m.set(x, y, z, c)
     return m
 
 
 def low_stairs(tones, begin):
     """Low stairs section: 5 wooden steps ascending
-    north; begin 6->30, end 36->60, side stringers."""
+    north; begin 6->30, end 36->60. Quality pass 2:
+    plank seams + grain on treads, light nosing, dark
+    risers, stepped stringer caps, open undercroft on
+    the end section (back reads as a flight)."""
     m = Model(64)
     base = 0 if begin else 30
+    nosing = _shade(tones["light"], 1.38)
+    riser = _shade(tones["dark"], 0.6)
+    cap = _shade(tones["light"], 1.15)
     for k in range(5):  # k=0 north, tallest
         top = base + (5 - k) * 6
         z0 = 3 + k * 5
         for z in range(z0, z0 + 5):
             for x in range(3, 29):
-                for y in range(top):
+                if x < 5 or x > 26:  # stringers to ground
+                    for y in range(top):
+                        c = cap if y >= top - 3 else _tex(
+                            tones, x, z + y // 6, 0, 3)
+                        m.set(x, y, z, c)
+                elif x in (8, 9, 22, 23) and not begin:
+                    for y in range(top - 5):
+                        m.set(x, y, z, _shade(tones["dark"], 0.8))
+                elif begin:
+                    for y in range(top - 5):
+                        m.set(x, y, z, _shade(_tex(
+                            tones, x, z, 0, 3), 0.85))
+                for y in range(top - 5, top):
                     if y >= top - 2:
-                        c = tones["light"] if z == z0 + 4 else tones["mid"]
-                    elif x in (3, 4, 27, 28):
-                        c = tones["dark"]  # stringer
-                    elif z == z0 + 4 and y >= top - 6:
-                        c = _shade(tones["mid"], 0.85)  # riser
+                        if z == z0 + 4 and y == top - 1:
+                            c = nosing
+                        elif x % 7 == 3:
+                            c = _shade(tones["dark"], 0.62)  # seam
+                        elif 11 <= x <= 20:
+                            c = _shade(_tex(tones, x, z, 3, 6), 0.85)
+                        else:
+                            c = _tex(tones, x, z, 4, 8)
+                    elif z == z0 + 4:
+                        c = riser
                     else:
-                        c = _shade(tones["dark"], 0.85)
+                        c = _shade(_tex(tones, x, z, 0, 3), 0.9)
                     m.set(x, y, z, c)
+                if z == z0 + 4:
+                    for y in range(max(0, top - 6), top - 5):
+                        m.set(x, y, z, riser)
+    return m
+
+
+def warped_floor(tones):
+    """Warped stone floor (def: rough stone, patterns
+    shift): low-relief irregular flagstones, each stone
+    its own height/tilt/shade, dark joints. Quality
+    pass 2: plain magenta slab -> relief that reads at
+    1x, magenta preserved via the tinted donor ramp."""
+    m = Model(8)
+    seeds = []
+    for gz in range(4):
+        for gx in range(4):
+            seeds.append((gx * 8 + 2 + _hash(gx, gz) * 4,
+                          gz * 8 + 2 + _hash(gz, gx + 9) * 4,
+                          gx, gz))
+    joint = _shade(tones["dark"], 0.5)
+    for z in range(32):
+        for x in range(32):
+            dists = sorted(((x - sx) ** 2 + (z - sz) ** 2, sx, sz, gx, gz)
+                           for sx, sz, gx, gz in seeds)
+            (d1, sx, sz, gx, gz), (d2, *_rest) = dists[0], dists[1]
+            is_joint = d2 - d1 < 14
+            stone_h = 3 + int(_hash(gx * 7, gz * 13) * 3)
+            tilt = round((x - sx) * (_hash(gx, gz + 3) - 0.5) * 0.35
+                         + (z - sz) * (_hash(gx + 5, gz) - 0.5) * 0.35)
+            top = 2 if is_joint else max(3, min(7, stone_h + tilt))
+            base_f = 0.82 + _hash(gx * 3, gz * 11) * 0.45
+            for y in range(top):
+                if is_joint:
+                    c = _shade(joint, 0.9 + _hash(x, z) * 0.3)
+                elif y == top - 1:
+                    c = _shade(_tex(tones, x, z, 3, 8), base_f)
+                elif y == top - 2:
+                    c = _shade(_tex(tones, x, z, 1, 5), base_f * 0.8)
+                else:
+                    c = _shade(joint, 1.15)
+                m.set(x, y, z, c)
+    return m
+
+
+def bone_floor(tones):
+    """Bone floor (def: impregnable bone structure
+    covering the internals): low-relief bone bed --
+    long bones with knob ends, rib arcs, a skull dome
+    with dark sockets, vertebra discs, over dark seams.
+    Quality pass 2: pale slab -> bone identity at 1x.
+    Palette is the bone-tinted flesh donor ramp."""
+    m = Model(9)
+    seam = _shade(tones["dark"], 0.48)
+    for z in range(32):
+        for x in range(32):
+            for y in range(2):
+                m.set(x, y, z, _shade(seam, 0.85 + _hash(x, z) * 0.4))
+
+    def bone(x, y, z, f=1.0):
+        m.set(x, y, z, _shade(_tex(tones, x, z, 4, 8), f))
+
+    # Long bones: capsules with knob ends.
+    for (x0, z0, x1, z1) in ((3, 24, 15, 29), (17, 27, 29, 21),
+                              (20, 5, 30, 13), (4, 15, 13, 20),
+                              (15, 16, 26, 17)):
+        for z in range(32):
+            for x in range(32):
+                vx, vz = x1 - x0, z1 - z0
+                t = max(0.0, min(1.0, ((x - x0) * vx + (z - z0) * vz)
+                                 / (vx * vx + vz * vz)))
+                d = math.hypot(x - (x0 + t * vx), z - (z0 + t * vz))
+                knob = min(math.hypot(x - x0, z - z0),
+                           math.hypot(x - x1, z - z1)) < 3.0
+                if d < 2.1 or knob:
+                    top = 2 + round(2.6 * (1 - (min(d, 2.1) / 2.1) ** 2))
+                    if knob:
+                        top = max(top, 5)
+                    for y in range(2, top + 1):
+                        bone(x, y, z, 1.12 if y == top else 0.82)
+    # Rib arcs sweeping from the south edge.
+    for r in (7, 10.5, 14):
+        for a in range(0, 181, 3):
+            rad = math.radians(a)
+            cx, cz = 16 + r * math.cos(rad), 30 - r * math.sin(rad) * 0.72
+            for dx in (-1, 0, 1):
+                for dz in (-1, 0, 1):
+                    if abs(dx) + abs(dz) < 2:
+                        x, z = round(cx) + dx, round(cz) + dz
+                        for y in range(2, 6):
+                            bone(x, y, z, 1.18 if y == 5 else 0.85)
+    # Skull dome with dark sockets (NW).
+    for z in range(32):
+        for x in range(32):
+            d = math.hypot(x - 8.5, z - 8)
+            if d < 5.2:
+                top = 2 + round(4.6 * math.sqrt(max(0.0, 1 - (d / 5.2) ** 2)))
+                for y in range(2, top + 1):
+                    bone(x, y, z, 1.22 if y == top else 0.88)
+    for sx in (6, 11):
+        for dx in (0, 1):
+            for y in range(4, 7):
+                m.set(sx + dx, y, 12, _shade(seam, 0.8))
+    for tx in range(6, 12):  # teeth row
+        if tx % 2 == 0:
+            bone(tx, 3, 13, 1.25)
+    # Vertebra discs with dark centres.
+    for (cx, cz) in ((24, 24), (7, 27), (27, 8)):
+        for z in range(cz - 3, cz + 4):
+            for x in range(cx - 3, cx + 4):
+                d = math.hypot(x - cx, z - cz)
+                if d < 2.8:
+                    top = 5 if d > 1.1 else 3
+                    for y in range(2, top + 1):
+                        if d <= 1.1 and y == top:
+                            m.set(x, y, z, seam)
+                        else:
+                            bone(x, y, z, 1.1 if y == top else 0.85)
     return m
 
 
@@ -387,6 +603,8 @@ BUILDERS = {
     "folded_wall": folded_wall,
     "bark_wall_broken": bark_wall_broken,
     "column": column,
+    "warped_floor": warped_floor,
+    "bone_floor": bone_floor,
 }
 
 

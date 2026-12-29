@@ -164,10 +164,11 @@
  },
  {
   "id": "t_floor_warped",
-  "donor": "t_pavement",
+  "donor": "t_strconc_floor",
   "group": "D2",
-  "tint": "magenta_warped",
-  "shape": "clone"
+  "tint": "magenta_warped_floor",
+  "shape": "clone",
+  "seat_model": "warped_floor"
  },
  {
   "id": "t_warped_roof",
@@ -439,7 +440,8 @@
   "donor": "t_nm_floor_flesh",
   "group": "D8",
   "tint": "bone",
-  "shape": "clone"
+  "shape": "clone",
+  "seat_model": "bone_floor"
  },
  {
   "id": "t_paper_hard",
