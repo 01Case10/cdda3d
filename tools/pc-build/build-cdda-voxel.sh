@@ -50,6 +50,11 @@ set -u
 PINNED_COMMIT="7b2efa5cea38e4d4d97dd0e63b28b9148623da59"
 UPSTREAM_URL="https://github.com/CleverRaven/Cataclysm-DDA.git"
 UPSTREAM_TARBALL="https://github.com/CleverRaven/Cataclysm-DDA/archive/${PINNED_COMMIT}.tar.gz"
+# Pinned SHA-256 of that tarball (verified 2026-12-29 against two
+# downloads). GitHub regenerates archive tarballs server-side; if it
+# ever changes the byte stream this check fails loudly -- re-verify
+# the new tarball against the pinned commit tree, then update the pin.
+UPSTREAM_TARBALL_SHA256="1edeb41e18f4b5d3ac197847b7f4a42ca28b4d3d1ac43c919d8fcbe0da2808f4"
 BUILD_TYPE="RelWithDebInfo"
 RNG_SEED="12345"
 
@@ -135,6 +140,10 @@ fi
 
 mkdir -p "$WORK" "$RESULTS" "$LOGS"
 exec > >(tee -a "$LOGS/run-$STAMP.log") 2>&1
+# Record the real exit code for Build-CddaVoxel.ps1: on MSYS2 the
+# process-substitution tee above can swallow it (2026-12-29: a failed
+# build reported rc=0 / "DONE -- all gates that ran passed").
+trap 'rc=$?; echo "$rc" > "$RESULTS/last-exit.txt"' EXIT
 info "log: $LOGS/run-$STAMP.log"
 info "repo: $REPO"
 info "work: $WORK  stage: $STAGE  jobs: $JOBS  build type: $BUILD_TYPE"
@@ -196,12 +205,21 @@ else
         info "git clone failed -- falling back to the commit tarball"
         mkdir -p "$WORK/dl"
         curl -L -o "$WORK/dl/cdda.tar.gz" "$UPSTREAM_TARBALL" || die "both git clone and tarball download failed" 3
+        actual_sha256="$(sha256sum "$WORK/dl/cdda.tar.gz" 2>/dev/null | cut -d' ' -f1)"
+        if [ -z "$actual_sha256" ]; then
+            actual_sha256="$(shasum -a 256 "$WORK/dl/cdda.tar.gz" 2>/dev/null | cut -d' ' -f1)"
+        fi
+        if [ "$actual_sha256" != "$UPSTREAM_TARBALL_SHA256" ]; then
+            rm -f "$WORK/dl/cdda.tar.gz"
+            die "CDDA tarball SHA-256 mismatch: got ${actual_sha256:-<none>}, expected $UPSTREAM_TARBALL_SHA256. Refusing to extract it." 3
+        fi
+        info "tarball SHA-256 verified: $actual_sha256"
         mkdir -p "$SRC"
         tar -xzf "$WORK/dl/cdda.tar.gz" -C "$SRC" --strip-components=1 || die "tarball extract failed" 3
         git -C "$SRC" init -q && git -C "$SRC" add -A && \
             git -C "$SRC" -c user.email=build@local -c user.name=build commit -qm "pinned upstream $PINNED_COMMIT (tarball)" \
             || die "tarball checkout could not be initialised" 3
-        info "NOTE: tarball checkout -- commit verified by tarball name, not rev-parse."
+        info "NOTE: tarball checkout -- commit verified by pinned tarball SHA-256, not rev-parse."
     fi
     git -C "$SRC" checkout -q "$PINNED_COMMIT" || die "checkout of pinned commit failed" 3
 fi
@@ -216,8 +234,15 @@ for p in CMakeLists.txt src/CMakeLists.txt tests/CMakeLists.txt data/json lang; 
 done
 
 configure() { # $1 = build dir
+    # -Wno-sfinae-incomplete: GCC 16 (MSYS2 UCRT64, first PC run
+    # 2026-12-29) diagnoses reference_wrapper<vehicle> being
+    # instantiated while vehicle is incomplete; upstream 0.I-1
+    # predates the warning and builds with -Werror, so every TU
+    # including vehicle.h fails. The pattern is upstream's and
+    # benign here; silence this one diagnostic, keep -Werror.
     cmake -S "$SRC" -B "$1" -G Ninja \
         -DCMAKE_BUILD_TYPE="$BUILD_TYPE" \
+        -DCMAKE_CXX_FLAGS="-Wno-sfinae-incomplete" \
         -DTILES=OFF -DCURSES=ON -DSOUND=OFF -DTESTS=ON \
         || die "cmake configure failed in $1 -- first suspects: ncurses (mingw-w64-ucrt-x86_64-ncurses) and gettext; see the configure log above" 3
 }

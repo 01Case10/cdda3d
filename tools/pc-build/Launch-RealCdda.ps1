@@ -167,6 +167,15 @@ if (-not $SkipEngineBuild) {
             New-Item -ItemType Directory -Force $flatcDir | Out-Null
             $zip = Join-Path $flatcDir "Windows.flatc.binary.zip"
             Invoke-WebRequest "https://github.com/google/flatbuffers/releases/download/v24.3.25/Windows.flatc.binary.zip" -OutFile $zip
+            # Pinned SHA-256 of the official v24.3.25 Windows.flatc.binary.zip
+            # (verified 2026-12-29 against two downloads). Never extract or run
+            # a flatc that does not match it.
+            $flatcSha256 = "6455f5b6272b908dad073721e21b11720a9fddbae06e28b5c75f8ec458e7fe30"
+            $actualSha256 = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($actualSha256 -ne $flatcSha256) {
+                Remove-Item $zip -Force -ErrorAction SilentlyContinue
+                throw "flatc zip SHA-256 mismatch: got $actualSha256, expected $flatcSha256. Refusing to extract it; download flatbuffers 24.3.25 by hand and set FLATC instead."
+            }
             Expand-Archive $zip -DestinationPath $flatcDir -Force
             Remove-Item $zip -Force
         }

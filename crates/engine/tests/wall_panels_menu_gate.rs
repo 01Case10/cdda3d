@@ -98,6 +98,7 @@ fn wall_panels_wire_pick_echo_and_old_sender() {
         None,
         None,
         None,
+        None,
         &[],
     );
     assert!(kept.wall_panels, "old sender cannot reset wall panels");
@@ -109,6 +110,7 @@ fn wall_panels_wire_pick_echo_and_old_sender() {
         None,
         None,
         Some(false),
+        None,
         &[],
     );
     assert!(!picked.wall_panels);

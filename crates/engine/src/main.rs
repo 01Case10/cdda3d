@@ -41,11 +41,11 @@ use engine::world;
 use glam::Vec3;
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
-use winit::event::{ElementState, Modifiers, MouseScrollDelta, WindowEvent};
+use winit::event::{DeviceEvent, ElementState, Modifiers, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key, KeyCode, PhysicalKey};
 use winit::monitor::{MonitorHandle, VideoModeHandle};
-use winit::window::{Fullscreen, Window, WindowId};
+use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -1191,6 +1191,22 @@ struct App {
     /// the countdown re-echoes once per second tick
     /// rather than every frame.
     video_confirm_echo_second: Option<u32>,
+    /// First-person live state (plan Phase 3): heading/
+    /// pitch, the sim-confirmed player tile, and the
+    /// gliding anchor. Seated into `frame_args.fp` per
+    /// frame while the First person setting (or its env
+    /// override) is on and a live wire world is present;
+    /// kept across toggle off/on so heading survives.
+    fp_live: engine::fp_live::FpLive,
+    /// Window focus as last reported (Phase 3): pointer
+    /// lock releases on focus loss. Starts true; the
+    /// first Focused event corrects it.
+    fp_focused: bool,
+    /// Whether the pointer is currently grabbed+hidden
+    /// for FP mouse-look (Phase 3). The desired state is
+    /// `fp_live::pointer_lock_desired`; this is what was
+    /// actually applied to the window.
+    pointer_locked: bool,
     started: Instant,
 }
 
@@ -1400,6 +1416,9 @@ impl App {
             video_drag_echo_since: None,
             video_pending: None,
             video_confirm_echo_second: None,
+            fp_live: engine::fp_live::FpLive::new(),
+            fp_focused: true,
+            pointer_locked: false,
             started: Instant::now(),
         }
     }
@@ -1409,6 +1428,91 @@ impl App {
     /// so a "remesh" is just a dirty mark now.
     fn remesh(&mut self) {
         self.pacer.mark_world_dirty();
+    }
+
+    /// Is first person seated right now (plan Phase 3)?
+    /// The env override wins over the persisted First
+    /// person row setting, both ways (the wall-panels
+    /// shape); the row still shows the setting.
+    fn fp_on(&self) -> bool {
+        engine::video::first_person_effective(self.video.settings.first_person)
+    }
+
+    /// Apply the pointer-lock desired state to the
+    /// window (plan Phase 3 item 2): locked+hidden only
+    /// while FP is on, the sim is in MapInput, the window
+    /// is focused, and no HUD drag is in flight; released
+    /// for menus (UiInput — LookAround/Targeting
+    /// included), HUD editing, focus loss and toggle-off.
+    /// No live session = no lock (the fixture app has no
+    /// player to stand behind). The fork sends no
+    /// UiFrame, so `live_mode` stays MapInput there and
+    /// the pointer stays locked while its curses window
+    /// shows a menu — F6 (toggle off) is the release;
+    /// documented, not worked around (plan Phase 3 fork
+    /// note).
+    fn sync_pointer_lock(&mut self) {
+        let desired = engine::fp_live::pointer_lock_desired(
+            self.fp_on(),
+            self.live_input.is_some() && self.live_mode == proto::UiMode::MapInput,
+            self.fp_focused,
+            self.hud_drag.is_some(),
+        );
+        if desired == self.pointer_locked {
+            return;
+        }
+        let Some(gpu) = &self.gpu else {
+            // No window yet: nothing applied; `resumed` /
+            // the next sync retries once one exists.
+            return;
+        };
+        if desired {
+            // Locked is the raw-motion grab mouse-look
+            // wants; Confined is the fallback where the
+            // platform refuses Locked. If both refuse, stay
+            // unlocked (mouse-look simply does not engage)
+            // rather than hiding a free cursor.
+            let grabbed = gpu
+                .window
+                .set_cursor_grab(CursorGrabMode::Locked)
+                .or_else(|_| gpu.window.set_cursor_grab(CursorGrabMode::Confined));
+            match grabbed {
+                Ok(()) => {
+                    gpu.window.set_cursor_visible(false);
+                    self.pointer_locked = true;
+                }
+                Err(e) => {
+                    eprintln!("voxel-engine: pointer lock refused: {e}");
+                }
+            }
+        } else {
+            let _ = gpu.window.set_cursor_grab(CursorGrabMode::None);
+            gpu.window.set_cursor_visible(true);
+            self.pointer_locked = false;
+            // A released pointer must not leave a stale
+            // orbit/pan drag armed behind it.
+            self.drag_from = None;
+            self.pan_from = None;
+        }
+    }
+
+    /// Flip the First person setting (F6, plan Phase 3):
+    /// the same setting the Options row edits — persists
+    /// at once, echoes so the row follows, and seats /
+    /// unseats the FP camera + pointer lock on the next
+    /// frame sync. During a keep/revert confirm the
+    /// pending state's `previous` flips too, so the file
+    /// write cannot leak the unconfirmed exclusive mode
+    /// (the AO-pick-during-pending shape).
+    fn toggle_first_person(&mut self) {
+        self.video.settings.first_person = !self.video.settings.first_person;
+        if let Some(pending) = &mut self.video_pending {
+            pending.previous.first_person = self.video.settings.first_person;
+        }
+        self.persist_video_settings();
+        self.send_video_state();
+        self.pacer.mark_world_dirty();
+        self.sync_pointer_lock();
     }
 
     /// Persist the confirmed video settings (unless a CLI
@@ -1542,6 +1646,12 @@ impl App {
             engine::video::wall_panels_effective(self.video.settings.wall_panels);
         self.seat_wall_lod();
         self.pacer.mark_world_dirty();
+        // First person applies live: an Options pick
+        // on/off seats/unseats the camera on the next
+        // frame sync and locks/releases the pointer now
+        // (released while Options itself is open — the
+        // sim is in UiInput there).
+        self.sync_pointer_lock();
         settings
     }
 
@@ -1669,6 +1779,8 @@ impl App {
                     engine::video::live_emitters_from_wire(pick.live_emitters);
                 let wall_panels =
                     engine::video::wall_panels_from_wire(pick.wall_panels);
+                let first_person =
+                    engine::video::first_person_from_wire(pick.first_person);
                 if self.video_pending.is_some() {
                     // Re-picking the pending mode itself:
                     // no flicker, no countdown restart. An
@@ -1689,6 +1801,7 @@ impl App {
                         aa,
                         live_emitters,
                         wall_panels,
+                        first_person,
                         &modes,
                     );
                     if wanted.mode == self.video.settings.mode
@@ -1704,16 +1817,19 @@ impl App {
                             || wanted.aa != self.video.settings.aa
                             || wanted.live_emitters != self.video.settings.live_emitters
                             || wanted.wall_panels != self.video.settings.wall_panels
+                            || wanted.first_person != self.video.settings.first_person
                         {
                             self.video.settings.ao = wanted.ao;
                             self.video.settings.aa = wanted.aa;
                             self.video.settings.live_emitters = wanted.live_emitters;
                             self.video.settings.wall_panels = wanted.wall_panels;
+                            self.video.settings.first_person = wanted.first_person;
                             if let Some(pending) = &mut self.video_pending {
                                 pending.previous.ao = wanted.ao;
                                 pending.previous.aa = wanted.aa;
                                 pending.previous.live_emitters = wanted.live_emitters;
                                 pending.previous.wall_panels = wanted.wall_panels;
+                                pending.previous.first_person = wanted.first_person;
                             }
                             self.frame_args.ao_mode = self.effective_ao();
                             self.frame_args.ao_env_override =
@@ -1750,6 +1866,7 @@ impl App {
                     aa,
                     live_emitters,
                     wall_panels,
+                    first_person,
                     &modes,
                 );
                 // An explicit resolution pick clears the
@@ -2229,6 +2346,20 @@ impl App {
                         .find(|e| e.sprite_id == "player_male" || e.sprite_id == "player_female")
                     {
                         let p = player.pos;
+                        // First-person live seating (plan
+                        // Phase 3): every fresh publish
+                        // confirms the player tile + its
+                        // billboard anchor (feet +
+                        // base_lift + entity lift — the
+                        // Phase 0 eye anchor). A one-tile
+                        // confirmed move glides, a larger
+                        // jump snaps, a blocked move (same
+                        // tile) does not move the camera.
+                        // Tracked even in orbit so toggling
+                        // FP on mid-session seats at once.
+                        let anchor = billboard::instance::tile_feet(p)
+                            + Vec3::Y * (w.billboard_base_lift() + player.lift);
+                        self.fp_live.confirm_tile(p, anchor, self.video_now_ms());
                         if self.last_follow_tile != Some(p) {
                             self.last_follow_tile = Some(p);
                             let player_world =
@@ -2313,14 +2444,43 @@ impl App {
         self.frame_args.wall_panels =
             engine::video::wall_panels_effective(self.video.settings.wall_panels);
         self.seat_wall_lod();
+        // First-person live seating (plan Phase 3): while
+        // the setting (or env) is on and a live wire world
+        // + confirmed player tile exist, the frame renders
+        // from the FP camera at the (possibly gliding)
+        // anchor, with the actual player tile as the scene
+        // policy tile (Phase 1's live seating). Otherwise
+        // orbit exactly as before — `fp: None` is the
+        // pre-Phase-3 frame.
+        if self.fp_on() && self.frame_args.wire.is_some() {
+            self.frame_args.fp = self.fp_live.camera_at(self.video_now_ms());
+            self.frame_args.fp_player_tile = self.fp_live.tile;
+        } else {
+            self.frame_args.fp = None;
+            self.frame_args.fp_player_tile = None;
+        }
         let a = &mut self.frame_args;
         a.camera_target = (self.camera.target.x, -self.camera.target.z);
         a.yaw_deg = self.camera.yaw_deg;
+        if a.fp.is_some() {
+            // Target-derived companions follow the FP tile
+            // (the capture seating's shape), and the wall
+            // eye quadrant follows heading, not orbit yaw.
+            if let Some(tile) = a.fp_player_tile {
+                a.camera_target = (tile[0] as f32 + 0.5, tile[1] as f32 + 0.5);
+            }
+            a.wall_eye_dir =
+                engine::cutaway::eye_dir_for_yaw(self.fp_live.heading_deg + 180.0);
+        }
         // Wall cutaway eye quadrant with hysteresis: flips
         // (and the scene rebuild + TAA reset they key) happen
         // once per cardinal crossing, not per orbit frame.
-        a.wall_eye_dir =
-            engine::cutaway::eye_dir_hysteresis(self.camera.yaw_deg, a.wall_eye_dir);
+        // FP seated its heading quadrant above (the FP
+        // cache key normalises wall fields away, Phase 1).
+        if a.fp.is_none() {
+            a.wall_eye_dir =
+                engine::cutaway::eye_dir_hysteresis(self.camera.yaw_deg, a.wall_eye_dir);
+        }
         a.pitch_deg = self.camera.pitch_deg;
         a.distance = self.camera.distance;
         a.cutaway_z = self
@@ -3104,6 +3264,31 @@ impl ApplicationHandler for App {
         self.send_video_state();
     }
 
+    fn device_event(
+        &mut self,
+        _event_loop: &ActiveEventLoop,
+        _device_id: winit::event::DeviceId,
+        event: DeviceEvent,
+    ) {
+        // FP mouse-look (plan Phase 3 item 2): raw motion
+        // while the pointer is locked turns heading/pitch
+        // and sends NOTHING to the game. Unlocked motion
+        // is not ours (cursor events handle the rest).
+        if let DeviceEvent::MouseMotion { delta } = event {
+            if self.pointer_locked {
+                let (heading, pitch) = engine::fp_live::mouse_look(
+                    self.fp_live.heading_deg,
+                    self.fp_live.pitch_deg,
+                    delta.0,
+                    delta.1,
+                );
+                self.fp_live.heading_deg = heading;
+                self.fp_live.pitch_deg = pitch;
+                self.pacer.mark_camera_dirty();
+            }
+        }
+    }
+
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         if self.hdr_requery_pending.get() {
             self.hdr_requery_pending.set(false);
@@ -3144,6 +3329,14 @@ impl ApplicationHandler for App {
         }
         if self.poll_live() {
             self.pacer.mark_world_dirty();
+        }
+        // First-person pointer lock (plan Phase 3): the
+        // mode may have flipped with that publish (menu
+        // opened/closed) — lock/release to match, and
+        // keep frames coming while a glide plays out.
+        self.sync_pointer_lock();
+        if self.fp_on() && self.fp_live.is_gliding(self.video_now_ms()) {
+            self.pacer.mark_camera_dirty();
         }
         let presenting = self.live_share.is_some()
             && self.pacer.should_render()
@@ -3223,7 +3416,19 @@ impl ApplicationHandler for App {
                 self.requery_surface("scale factor / monitor change")
             }
             WindowEvent::RedrawRequested => self.render(),
+            WindowEvent::Focused(focused) => {
+                // FP pointer lock releases on focus loss
+                // and re-engages on return (plan Phase 3).
+                self.fp_focused = focused;
+                self.sync_pointer_lock();
+            }
             WindowEvent::CursorMoved { position, .. } => {
+                if self.pointer_locked {
+                    // FP mouse-look rides raw DeviceEvent
+                    // motion; cursor position is meaningless
+                    // while grabbed (no orbit/pan/hover).
+                    return;
+                }
                 let prev = self.cursor;
                 self.cursor = (position.x, position.y);
                 // HUD window drag (mockup 03): the window
@@ -3279,6 +3484,19 @@ impl ApplicationHandler for App {
             }
             WindowEvent::MouseInput { state, button, .. } => {
                 use winit::event::MouseButton;
+                if self.pointer_locked {
+                    // FP MapInput: no cursor, so buttons
+                    // send nothing to the game and start no
+                    // drag/pan/HUD edit (crosshair picking
+                    // is Phase 4). Releases still clear any
+                    // stale drag state.
+                    if state == ElementState::Released {
+                        self.drag_from = None;
+                        self.pan_from = None;
+                        self.hud_drag = None;
+                    }
+                    return;
+                }
                 match button {
                     MouseButton::Left => match state {
                         ElementState::Pressed => {
@@ -3440,6 +3658,12 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
+                if self.pointer_locked {
+                    // FP has no zoom; the wheel sends
+                    // nothing while mouse-look owns the
+                    // pointer (menus release it first).
+                    return;
+                }
                 if self.live_input.is_some()
                     && self.live_mode == proto::UiMode::MapInput
                     && self.cursor_on_hud()
@@ -3531,8 +3755,13 @@ impl ApplicationHandler for App {
                         _ => None,
                     };
                     let ch = key_char(&event.logical_key, event.text.as_deref());
+                    let fp_heading = if self.fp_on() {
+                        Some(self.fp_live.heading_deg)
+                    } else {
+                        None
+                    };
                     let action = physical.map_or(LiveKeyAction::Ignore, |c| {
-                        live_key_action(self.live_mode, c, ch)
+                        live_key_action_fp(self.live_mode, c, ch, fp_heading)
                     });
                     if key_debug_enabled() {
                         eprintln!(
@@ -3572,6 +3801,9 @@ impl ApplicationHandler for App {
                         LiveKeyAction::CutawayDown => {
                             self.cutaway.step_down();
                             self.remesh();
+                        }
+                        LiveKeyAction::ToggleFirstPerson => {
+                            self.toggle_first_person();
                         }
                         LiveKeyAction::Ignore => {}
                     }
@@ -3707,6 +3939,10 @@ enum LiveKeyAction {
     /// Step the cutaway up/down (PgUp/PgDn, MapInput only).
     CutawayUp,
     CutawayDown,
+    /// Flip the First person setting (F6, MapInput only;
+    /// plan Phase 3 — F6 is bound in no CDDA context and
+    /// used by neither engine nor sim, `fp_live` docs).
+    ToggleFirstPerson,
     /// Neither the sim's nor the window's: drop it.
     Ignore,
 }
@@ -3727,7 +3963,38 @@ enum LiveKeyAction {
 ///   sim's list-page keys, and Escape closes the menu.
 ///   Camera and cutaway keys are suspended until the sim
 ///   returns to MapInput.
+#[cfg(test)]
 fn live_key_action(mode: proto::UiMode, physical: KeyCode, ch: Option<char>) -> LiveKeyAction {
+    live_key_action_fp(mode, physical, ch, None)
+}
+
+/// [`live_key_action`] with the first-person heading
+/// seated (`Some` while FP is on, plan Phase 3):
+/// - F6 toggles FP in MapInput (in UiInput it forwards
+///   like every menu key; the sim ignores the unbound
+///   code).
+/// - Arrows + numpad directions in MapInput become
+///   camera-relative: heading rounded to the nearest
+///   45°, forward/back/strafe/diagonals mapped to the
+///   absolute direction's numpad code (the sim reads
+///   that set for movement AND direction prompts, which
+///   stay in Gameplay/MapInput — "forward" opens the
+///   door in front of you). Numpad 5 (wait) is never
+///   translated. Letter keys are unchanged (WASD is
+///   Phase 3b).
+/// - UiInput (menus, LookAround, Targeting — the sim
+///   reports UiInput for all of them) is untouched:
+///   cursor keys stay raw, so look/targeting behave
+///   exactly as in orbit.
+/// - Q yaw and PgUp/PgDn cutaway are suspended in FP
+///   MapInput (mouse-look turns; FP has no cutaway) so
+///   orbit state cannot drift unseen behind FP.
+fn live_key_action_fp(
+    mode: proto::UiMode,
+    physical: KeyCode,
+    ch: Option<char>,
+    fp_heading: Option<f32>,
+) -> LiveKeyAction {
     use ui_share::input::{
         KEY_BACKSPACE, KEY_DELETE, KEY_DOWN, KEY_END, KEY_ENTER, KEY_ESCAPE, KEY_F1, KEY_HOME,
         KEY_INSERT, KEY_KEYPAD_0, KEY_KEYPAD_DIVIDE, KEY_KEYPAD_MINUS, KEY_KEYPAD_MULTIPLY,
@@ -3735,18 +4002,33 @@ fn live_key_action(mode: proto::UiMode, physical: KeyCode, ch: Option<char>) -> 
         KEY_TAB, KEY_UP,
     };
     let in_menu = mode == proto::UiMode::UiInput;
+    // Camera-relative translation (Phase 3): only FP +
+    // MapInput; every other state forwards the raw code.
+    let relative = |forward: i32, right: i32, raw: i32| -> LiveKeyAction {
+        match fp_heading {
+            Some(heading) if !in_menu => LiveKeyAction::Forward(
+                engine::fp_live::direction_key_code(engine::fp_live::camera_relative_delta(
+                    heading,
+                    engine::fp_live::RelativeDir { forward, right },
+                )),
+            ),
+            _ => LiveKeyAction::Forward(raw),
+        }
+    };
     match physical {
         KeyCode::Escape => return LiveKeyAction::Forward(KEY_ESCAPE),
-        KeyCode::ArrowLeft => return LiveKeyAction::Forward(KEY_LEFT),
-        KeyCode::ArrowRight => return LiveKeyAction::Forward(KEY_RIGHT),
-        KeyCode::ArrowUp => return LiveKeyAction::Forward(KEY_UP),
-        KeyCode::ArrowDown => return LiveKeyAction::Forward(KEY_DOWN),
+        KeyCode::ArrowLeft => return relative(0, -1, KEY_LEFT),
+        KeyCode::ArrowRight => return relative(0, 1, KEY_RIGHT),
+        KeyCode::ArrowUp => return relative(1, 0, KEY_UP),
+        KeyCode::ArrowDown => return relative(-1, 0, KEY_DOWN),
         KeyCode::Enter | KeyCode::NumpadEnter => return LiveKeyAction::Forward(KEY_ENTER),
         KeyCode::Tab => return LiveKeyAction::Forward(KEY_TAB),
         KeyCode::Backspace => return LiveKeyAction::Forward(KEY_BACKSPACE),
         KeyCode::PageUp => {
             return if in_menu {
                 LiveKeyAction::Forward(KEY_PAGE_UP)
+            } else if fp_heading.is_some() {
+                LiveKeyAction::Ignore
             } else {
                 LiveKeyAction::CutawayUp
             };
@@ -3754,6 +4036,8 @@ fn live_key_action(mode: proto::UiMode, physical: KeyCode, ch: Option<char>) -> 
         KeyCode::PageDown => {
             return if in_menu {
                 LiveKeyAction::Forward(KEY_PAGE_DOWN)
+            } else if fp_heading.is_some() {
+                LiveKeyAction::Ignore
             } else {
                 LiveKeyAction::CutawayDown
             };
@@ -3768,7 +4052,13 @@ fn live_key_action(mode: proto::UiMode, physical: KeyCode, ch: Option<char>) -> 
         KeyCode::F3 => return LiveKeyAction::Forward(KEY_F1 + 2),
         KeyCode::F4 => return LiveKeyAction::Forward(KEY_F1 + 3),
         KeyCode::F5 => return LiveKeyAction::Forward(KEY_F1 + 4),
-        KeyCode::F6 => return LiveKeyAction::Forward(KEY_F1 + 5),
+        KeyCode::F6 => {
+            return if in_menu {
+                LiveKeyAction::Forward(KEY_F1 + 5)
+            } else {
+                LiveKeyAction::ToggleFirstPerson
+            };
+        }
         KeyCode::F7 => return LiveKeyAction::Forward(KEY_F1 + 6),
         KeyCode::F8 => return LiveKeyAction::Forward(KEY_F1 + 7),
         KeyCode::F9 => return LiveKeyAction::Forward(KEY_F1 + 8),
@@ -3780,15 +4070,15 @@ fn live_key_action(mode: proto::UiMode, physical: KeyCode, ch: Option<char>) -> 
         KeyCode::Delete => return LiveKeyAction::Forward(KEY_DELETE),
         KeyCode::Insert => return LiveKeyAction::Forward(KEY_INSERT),
         KeyCode::Numpad0 => return LiveKeyAction::Forward(KEY_KEYPAD_0),
-        KeyCode::Numpad1 => return LiveKeyAction::Forward(KEY_KEYPAD_0 + 1),
-        KeyCode::Numpad2 => return LiveKeyAction::Forward(KEY_KEYPAD_0 + 2),
-        KeyCode::Numpad3 => return LiveKeyAction::Forward(KEY_KEYPAD_0 + 3),
-        KeyCode::Numpad4 => return LiveKeyAction::Forward(KEY_KEYPAD_0 + 4),
+        KeyCode::Numpad1 => return relative(-1, -1, KEY_KEYPAD_0 + 1),
+        KeyCode::Numpad2 => return relative(-1, 0, KEY_KEYPAD_0 + 2),
+        KeyCode::Numpad3 => return relative(-1, 1, KEY_KEYPAD_0 + 3),
+        KeyCode::Numpad4 => return relative(0, -1, KEY_KEYPAD_0 + 4),
         KeyCode::Numpad5 => return LiveKeyAction::Forward(KEY_KEYPAD_0 + 5),
-        KeyCode::Numpad6 => return LiveKeyAction::Forward(KEY_KEYPAD_0 + 6),
-        KeyCode::Numpad7 => return LiveKeyAction::Forward(KEY_KEYPAD_0 + 7),
-        KeyCode::Numpad8 => return LiveKeyAction::Forward(KEY_KEYPAD_0 + 8),
-        KeyCode::Numpad9 => return LiveKeyAction::Forward(KEY_KEYPAD_0 + 9),
+        KeyCode::Numpad6 => return relative(0, 1, KEY_KEYPAD_0 + 6),
+        KeyCode::Numpad7 => return relative(1, -1, KEY_KEYPAD_0 + 7),
+        KeyCode::Numpad8 => return relative(1, 0, KEY_KEYPAD_0 + 8),
+        KeyCode::Numpad9 => return relative(1, 1, KEY_KEYPAD_0 + 9),
         KeyCode::NumpadDivide => return LiveKeyAction::Forward(KEY_KEYPAD_DIVIDE),
         KeyCode::NumpadMultiply => return LiveKeyAction::Forward(KEY_KEYPAD_MULTIPLY),
         KeyCode::NumpadSubtract => return LiveKeyAction::Forward(KEY_KEYPAD_MINUS),
@@ -3807,6 +4097,11 @@ fn live_key_action(mode: proto::UiMode, physical: KeyCode, ch: Option<char>) -> 
             if in_menu {
                 let c = ch.unwrap_or('q');
                 return LiveKeyAction::Forward(c as i32);
+            }
+            if fp_heading.is_some() {
+                // FP: mouse-look turns; Q must not yaw the
+                // orbit camera unseen behind FP.
+                return LiveKeyAction::Ignore;
             }
             // Q is the one camera-yaw key left: plain Q yaws
             // left, Shift+Q (char 'Q') yaws right — the right
@@ -4377,6 +4672,93 @@ mod app_wiring_tests {
     /// window handler calls (round 1 tested a parallel
     /// helper while the handler kept its own match — the
     /// divergence Joey's PC run exposed).
+    /// First-person Phase 3 key routing: F6 toggles in
+    /// MapInput only; arrows/numpad are camera-relative
+    /// in FP MapInput; letters, numpad 5, and every
+    /// UiInput key (menus / LookAround / Targeting) stay
+    /// raw; Q/PgUp/PgDn are suspended in FP so orbit
+    /// state cannot drift unseen.
+    #[test]
+    fn live_key_routing_first_person() {
+        use ui_share::input::{KEY_F1, KEY_KEYPAD_0, KEY_LEFT, KEY_PAGE_UP, KEY_UP};
+        let map = proto::UiMode::MapInput;
+        let ui = proto::UiMode::UiInput;
+        // F6: toggle on the map, the sim's in a menu.
+        assert_eq!(
+            live_key_action_fp(map, KeyCode::F6, None, None),
+            LiveKeyAction::ToggleFirstPerson
+        );
+        assert_eq!(
+            live_key_action_fp(map, KeyCode::F6, None, Some(90.0)),
+            LiveKeyAction::ToggleFirstPerson
+        );
+        assert_eq!(
+            live_key_action_fp(ui, KeyCode::F6, None, Some(90.0)),
+            LiveKeyAction::Forward(KEY_F1 + 5)
+        );
+        // Facing east (90): Up = east (KEYPAD_6), Left =
+        // north (KEYPAD_8), numpad 7 (fwd-left) = NE
+        // (KEYPAD_9), numpad 2 (back) = west (KEYPAD_4).
+        assert_eq!(
+            live_key_action_fp(map, KeyCode::ArrowUp, None, Some(90.0)),
+            LiveKeyAction::Forward(KEY_KEYPAD_0 + 6)
+        );
+        assert_eq!(
+            live_key_action_fp(map, KeyCode::ArrowLeft, None, Some(90.0)),
+            LiveKeyAction::Forward(KEY_KEYPAD_0 + 8)
+        );
+        assert_eq!(
+            live_key_action_fp(map, KeyCode::Numpad7, None, Some(90.0)),
+            LiveKeyAction::Forward(KEY_KEYPAD_0 + 9)
+        );
+        assert_eq!(
+            live_key_action_fp(map, KeyCode::Numpad2, None, Some(90.0)),
+            LiveKeyAction::Forward(KEY_KEYPAD_0 + 4)
+        );
+        // Orbit (no heading): arrows raw, as before.
+        assert_eq!(
+            live_key_action_fp(map, KeyCode::ArrowUp, None, None),
+            LiveKeyAction::Forward(KEY_UP)
+        );
+        assert_eq!(
+            live_key_action_fp(map, KeyCode::ArrowLeft, None, None),
+            LiveKeyAction::Forward(KEY_LEFT)
+        );
+        // UiInput in FP: cursor keys raw (look/targeting/
+        // menus predictable), PgUp is the sim's page key.
+        assert_eq!(
+            live_key_action_fp(ui, KeyCode::ArrowUp, None, Some(90.0)),
+            LiveKeyAction::Forward(KEY_UP)
+        );
+        assert_eq!(
+            live_key_action_fp(ui, KeyCode::Numpad7, None, Some(90.0)),
+            LiveKeyAction::Forward(KEY_KEYPAD_0 + 7)
+        );
+        assert_eq!(
+            live_key_action_fp(ui, KeyCode::PageUp, None, Some(90.0)),
+            LiveKeyAction::Forward(KEY_PAGE_UP)
+        );
+        // Letters unchanged in FP (WASD is Phase 3b);
+        // numpad 5 (wait) never translated.
+        assert_eq!(
+            live_key_action_fp(map, KeyCode::KeyW, Some('w'), Some(90.0)),
+            LiveKeyAction::Forward('w' as i32)
+        );
+        assert_eq!(
+            live_key_action_fp(map, KeyCode::Numpad5, None, Some(90.0)),
+            LiveKeyAction::Forward(KEY_KEYPAD_0 + 5)
+        );
+        // Q / PgUp suspended in FP MapInput.
+        assert_eq!(
+            live_key_action_fp(map, KeyCode::KeyQ, Some('q'), Some(90.0)),
+            LiveKeyAction::Ignore
+        );
+        assert_eq!(
+            live_key_action_fp(map, KeyCode::PageUp, None, Some(90.0)),
+            LiveKeyAction::Ignore
+        );
+    }
+
     #[test]
     fn live_key_routing_forwards_the_game_keys() {
         use ui_share::input::{KEY_DOWN, KEY_ESCAPE, KEY_LEFT};
@@ -5723,6 +6105,7 @@ mod app_wiring_tests {
             wall_cutaway: true,
             live_emitters: false,
             wall_panels: false,
+            first_person: false,
         };
         engine::video::save(&path, &confirmed).expect("seed settings file");
         let (tx, rx) = std::sync::mpsc::channel::<engine::client::LiveInput>();

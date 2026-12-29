@@ -126,8 +126,16 @@ Write-Host "  MSYS2   : $msysRoot (UCRT64)"
 Write-Host "  stage   : $Stage"
 Write-Host ""
 
+$lastExitFile = Join-Path $WorkDir "results\last-exit.txt"
+Remove-Item $lastExitFile -Force -ErrorAction SilentlyContinue
 & $bashExe -lc "bash '$shMsys'"
 $rc = $LASTEXITCODE
+# The shell script records its own exit code (MSYS2's tee process
+# substitution can swallow it); trust that over $LASTEXITCODE.
+if (Test-Path $lastExitFile) {
+    $recorded = (Get-Content $lastExitFile -TotalCount 1).Trim()
+    if ($recorded -match "^\d+$") { $rc = [int]$recorded }
+}
 
 if ($NoExit) {
     foreach ($name in $savedEnv.Keys) {

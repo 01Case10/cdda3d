@@ -1145,6 +1145,23 @@ enum WallPanelsMode : ubyte {
   On = 2,
 }
 
+/// First-person camera toggle (first-person plan Phase 3,
+/// 2026-12-29): the two-way Video row for the eye-level
+/// camera (pointer-lock mouse-look, camera-relative
+/// arrows/numpad). `Off` is the default (orbit; FP is
+/// PC-unverified, so Joey's default-off rule applies, no
+/// exception granted); `On` seats the FP camera live.
+/// `Unspecified` is the additive default, exactly as
+/// `WallPanelsMode`: a sender predating the field reads
+/// as unspecified — in a request the engine keeps its
+/// current setting, in a state the sim displays Off (the
+/// pre-lane behaviour). Additive only: never renumber.
+enum FirstPersonMode : ubyte {
+  Unspecified = 0,
+  Off = 1,
+  On = 2,
+}
+
 /// One selectable resolution, physical pixels (plan §2.3: what
 /// the surface renders, not logical/scaled pixels).
 /// `refresh_millihertz` is the highest refresh the monitor
@@ -1219,6 +1236,14 @@ table VideoState {
   /// (additive); default Unspecified = a sender
   /// predating the field.
   wall_panels: WallPanelsMode = Unspecified;
+  /// First-person toggle (first-person plan Phase 3,
+  /// 2026-12-29): the engine-confirmed setting the
+  /// First person row shows. The env override
+  /// (`CDDA_VOXEL_FIRST_PERSON`) still wins for seating;
+  /// the row shows/persists the setting. Appended last
+  /// (additive); default Unspecified = a sender
+  /// predating the field.
+  first_person: FirstPersonMode = Unspecified;
 }
 
 /// What a `VideoSettingsRequest` asks for (slice 4, D7=A).
@@ -1285,6 +1310,15 @@ table VideoSettingsRequest {
   /// no keep/revert (that is exclusive-fullscreen
   /// only). Appended last (additive).
   wall_panels: WallPanelsMode = Unspecified;
+  /// First-person pick (first-person plan Phase 3,
+  /// 2026-12-29): carried on every Pick like
+  /// mode/resolution/AO/AA/live emitters/wall panels.
+  /// Default Unspecified = a sender predating the field;
+  /// the engine then keeps its current setting. Applies
+  /// live (next frame) and persists at once — no
+  /// keep/revert (that is exclusive-fullscreen only).
+  /// Appended last (additive).
+  first_person: FirstPersonMode = Unspecified;
 }
 
 // ---------------------------------------------------------------------------
