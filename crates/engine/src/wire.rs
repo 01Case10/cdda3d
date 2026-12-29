@@ -1442,7 +1442,7 @@ pub fn prop_scene_for_wire(
             quarter_turns: 0,
         })
         .collect();
-    Some(crate::frame::PropScene { models, placements })
+    Some(crate::frame::PropScene { models, placements, ground_placements: Vec::new() })
 }
 
 /// Derive the tree model scene for a wire world from its
@@ -1624,7 +1624,7 @@ fn flag_terrain_scene_for_wire(
             quarter_turns: 0,
         })
         .collect();
-    Some(crate::frame::PropScene { models, placements })
+    Some(crate::frame::PropScene { models, placements, ground_placements: Vec::new() })
 }
 
 /// World-space height an entity standing on a stair tile is

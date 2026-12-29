@@ -2733,6 +2733,7 @@ fn build_rt_scene_wire_props(
     let empty_props = crate::frame::PropScene {
         models: Vec::new(),
         placements: Vec::new(),
+        ground_placements: Vec::new(),
     };
     // D3-A fence seating (the raster wire path's twin):
     // with textures seated, fence-kind terrain composes

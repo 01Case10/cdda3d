@@ -2230,10 +2230,14 @@ pub fn model_for(id: &str, sprite: &RgbaImage) -> Option<PropModel> {
 ///   one flat saturated yellow with no surface variation;
 ///   unmarked columns keep the sprite's olive paint under
 ///   the emitter spill, marked blotches glow.
-/// - Terrain light surfaces (`t_lava`, `*_olight`
-///   floors, `t_utility_light`): the
-///   topmost voxel of each ground-model column, the
-///   surface the sprite depicts glowing. Standing
+/// - Terrain light surfaces (`*_olight` floors,
+///   `t_utility_light`): the topmost voxel of each
+///   ground-model column, the surface the sprite depicts
+///   glowing. `t_lava`: only bright top columns
+///   (r >= 140, ~72% of columns; ground-stamping quality
+///   loop 2026-12-28) — marking every column recoloured
+///   the pool to one flat sheet and erased the sprite's
+///   dark-crust mottling, the ichor failure in orange. Standing
 ///   emitters with no identified depicted subset yet
 ///   (LIXA portal/tube) are deliberately unmarked
 ///   rather than glowing an arbitrary cap.
@@ -2405,9 +2409,15 @@ pub fn mark_source_voxels(id: &str, m: &mut PropModel) {
             // models top out below their nominal height
             // (terrain_ground relief), so the depicted
             // surface is each column's own top cell.
+            // Lava marks bright columns only (see above).
             for z in 0..d {
                 for x in 0..w {
                     if let Some(y) = (0..h).rev().find(|&y| m.get(x, y, z).is_some()) {
+                        if id == "t_lava"
+                            && m.get(x, y, z).is_some_and(|rgb| rgb[0] < 140)
+                        {
+                            continue;
+                        }
                         mark(m, x, y, z);
                     }
                 }

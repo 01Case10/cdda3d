@@ -136,7 +136,11 @@ EmitterVal make_emitter( float px, float py, float pz,
 struct EmitterColour { float r, g, b; };
 EmitterColour emitter_colour_for_id( const std::string &id )
 {
-    if( id == "t_lava" ) { return { 1.0f, 0.45f, 0.12f }; }
+    if( id == "t_lava" ) { return { 0.42f, 0.13f, 0.03f }; }
+    if( id == "t_utility_light" ||
+        ( id.size() > 7 && id.compare( id.size() - 7, 7, "_olight" ) == 0 ) ) {
+        return { 0.38f, 0.32f, 0.22f };
+    }
     if( id == "f_console" ) { return { 0.10f, 0.85f, 0.25f }; }
     if( id == "f_alien_tendril" ) { return { 0.04f, 0.09f, 0.32f }; }
     if( id == "f_alien_anemone" ) { return { 0.03f, 0.22f, 0.16f }; }

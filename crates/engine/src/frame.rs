@@ -1087,6 +1087,13 @@ pub struct PropScene {
     pub models: Vec<(u32, crate::materials::PropModelData)>,
     /// Where each modelled furniture item stands.
     pub placements: Vec<crate::snapshot_world::FurniturePlacement>,
+    /// Code-3 Ground-model tiles (lava / ichor / *_olight /
+    /// utility light) seated by the wire terrain extension:
+    /// stamped flush with the slab top before furniture, so
+    /// their dormant source voxels can recolour when an
+    /// emitter seats (ground-stamping lane 2026-12-28).
+    /// Empty for fixture/furniture scenes.
+    pub ground_placements: Vec<crate::snapshot_world::FurniturePlacement>,
 }
 
 /// Fixture furniture ids for [`PropScene::fixture`] (above
@@ -1282,7 +1289,7 @@ impl PropScene {
             ],
             _ => return None,
         };
-        Some(PropScene { models, placements })
+        Some(PropScene { models, placements, ground_placements: Vec::new() })
     }
 }
 

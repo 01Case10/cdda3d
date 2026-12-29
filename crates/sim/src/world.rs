@@ -3155,7 +3155,15 @@ impl World {
         const WARM: [f32; 3] = [1.0, 0.9, 0.75];
         fn colour_for_id(string_id: &str) -> [f32; 3] {
             match string_id {
-                "t_lava" => [1.0, 0.45, 0.12],
+                "t_lava" => [0.42, 0.13, 0.03],
+                // Ground light floors (ground-stamping
+                // quality loop): warm panel, deepened so
+                // the x2.2 recolour does not clip white.
+                _ if string_id == "t_utility_light"
+                    || string_id.ends_with("_olight") =>
+                {
+                    [0.38, 0.32, 0.22]
+                }
                 "f_console" => [0.10, 0.85, 0.25],
                 "f_alien_tendril" => [0.04, 0.09, 0.32],
                 "f_alien_anemone" => [0.03, 0.22, 0.16],
