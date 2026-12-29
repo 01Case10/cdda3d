@@ -1324,14 +1324,15 @@ pub(crate) fn is_w1_id(name: &str) -> bool {
     is_w1_wall_id(name) || is_w1_opening_id(name)
 }
 
-/// `CDDA_VOXEL_WALL_LINE=1|on|true` enables W1 seating;
-/// anything else (including unset) is off (D8 default).
-fn wall_line_enabled_from(v: Option<&str>) -> bool {
-    matches!(v, Some("1") | Some("on") | Some("true"))
-}
-
+/// Env-only W1 seating for callers with no menu setting
+/// in scope (fixture/gate wrappers, the snapshot-path
+/// default form): explicit `CDDA_VOXEL_WALL_LINE` wins,
+/// else the D8 default OFF. The live paths seat
+/// `video::wall_panels_effective(setting)` instead —
+/// env > menu setting > off (wall-line menu lane,
+/// 2026-12-29).
 pub(crate) fn wall_line_enabled() -> bool {
-    wall_line_enabled_from(std::env::var("CDDA_VOXEL_WALL_LINE").ok().as_deref())
+    crate::video::wall_panels_effective(false)
 }
 
 /// Cutaway stub height for wall-line models: 1 coarse
@@ -1638,7 +1639,7 @@ pub(crate) enum PanelCutawayMode {
 }
 
 impl PanelCutawayMode {
-    fn from_env() -> Self {
+    pub(crate) fn from_env() -> Self {
         Self::parse(std::env::var("CDDA_VOXEL_PANEL_CUTAWAY").ok().as_deref())
     }
 
@@ -1739,6 +1740,7 @@ fn panel_facing_dir(quarter_turns: u8) -> usize {
 /// never seated fence models at all: wire fences
 /// rendered as coarse blocks while the fixture path
 /// showed the lattice.
+#[cfg(test)]
 pub(crate) fn extend_prop_scene_with_wire_terrain(
     map: &mut mesher::chunk::ChunkMap,
     wire: &crate::wire::WireScene,
@@ -3601,7 +3603,16 @@ pub fn prepare_raster_wire(
     frustum: Option<&Frustum>,
 ) -> Result<(PassMeshes, MeshStats, Option<TextureSpec>), String> {
     prepare_raster_wire_eye(
-        visible_levels, wire, [1, -1], true, lit, vehicles, textures_dir, frustum, &[],
+        visible_levels,
+        wire,
+        [1, -1],
+        true,
+        lit,
+        vehicles,
+        textures_dir,
+        frustum,
+        &[],
+        wall_line_enabled(),
     )
 }
 
@@ -3628,6 +3639,11 @@ pub fn prepare_raster_wire_eye(
     // glow (toggle already applied by the caller; empty =
     // dead lamps stay dark, byte-identical stamp).
     source_emitters: &[lighting::Emitter],
+    // Wall panels (fine walls) seating value, already
+    // resolved by the caller (env > menu setting > off;
+    // `CaptureArgs::wall_panels` live). Pure input:
+    // this function never reads the env for it.
+    wall_line: bool,
 ) -> Result<(PassMeshes, MeshStats, Option<TextureSpec>), String> {
     let scale = mesher::scale::WorldScale::default();
     // The wire scene's filtered map carries the conditional
@@ -3743,12 +3759,14 @@ pub fn prepare_raster_wire_eye(
     let extended_props;
     let props = match tex_ids {
         Some((dir, _)) => {
-            extended_props = extend_prop_scene_with_wire_terrain(
+            extended_props = extend_prop_scene_with_wire_terrain_mode(
                 &mut filtered,
                 wire,
                 dir,
                 scale,
                 wire.props.as_ref().unwrap_or(&empty_props),
+                PanelCutawayMode::from_env(),
+                wall_line,
             )?;
             &extended_props
         }
@@ -6283,6 +6301,174 @@ mod w1_wall_line_gate {
         assert!(stub.get(5, 20, 28).is_some(), "stub leaf fin into room");
     }
 
+    /// Menu seating (wall-line menu lane, 2026-12-29):
+    /// the effective value (env > menu setting > off)
+    /// fed to the wire extend seats W1 panels menu-on
+    /// and keeps coarse columns menu-off; destroying
+    /// the middle wall menu-on leaves no remnant at the
+    /// breach and the neighbours seat as run ends.
+    #[test]
+    fn w1_menu_on_seats_off_coarse_and_breach_clean() {
+        use crate::video::{wall_panels_effective_from, wall_panels_env_override_from};
+        let dir = std::env::temp_dir().join(format!(
+            "engine_w1_menu_seating_gate_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("blocks.json"),
+            r#"{"format":"png-layers","tile_size":32,"layer_count":3}"#,
+        )
+        .unwrap();
+        // t_floor, t_grass (no model), t_wall (fence
+        // half), t_door_c (standing).
+        let mats: [(&str, Option<(&str, [usize; 3])>); 4] = [
+            ("t_floor", None),
+            ("t_grass", None),
+            ("t_wall", Some(("fence", [32, 64, 32]))),
+            ("t_door_c", Some(("standing", [32, 64, 32]))),
+        ];
+        let mat_json: Vec<String> = mats
+            .iter()
+            .enumerate()
+            .map(|(i, (id, _))| format!(
+                r#"{{"id":"{id}","resolved_id":"{id}","resolution":"exact","material_index":{i},"top_layer":0,"side_layer":1,"bottom_layer":2,"height_voxels":3,"transparency":"opaque","cutout":false,"transparent":false,"tint":[255,255,255],"sub_model":null,"multitile":false,"subtile_layers":{{}}}}"#
+            ))
+            .collect();
+        let model_json: Vec<String> = mats
+            .iter()
+            .enumerate()
+            .filter_map(|(i, (_, m))| m.map(|(kind, [w, h, d])| format!(
+                r#"{{"material_index":{i},"kind":"{kind}","size":[{w},{h},{d}],"palette":[[200,190,170]],"voxels":"{}"}}"#,
+                vec!["0000"; w * h * d].concat()
+            )))
+            .collect();
+        std::fs::write(
+            dir.join("materials.json"),
+            format!(
+                r#"{{"version":2,"materials":[{}],"macros":[],"models":[{}]}}"#,
+                mat_json.join(","),
+                model_json.join(",")
+            ),
+        )
+        .unwrap();
+        let scale = mesher::scale::WorldScale::default();
+        let block = |id: u32| mesher::block::Block {
+            id,
+            ..mesher::block::block_for_tile(mesher::block::TILE_GROUND)
+        };
+        // Wall run x=2..4 at y=2 plus a door at x=5;
+        // `breach` destroys x=3 (floor instead of wall).
+        let build = |breach: bool| {
+            let mut map = mesher::chunk::ChunkMap::new(scale);
+            map.add_chunk([0, 0], 1);
+            for x in 0..12 {
+                for y in 0..8 {
+                    map.set_global_block(x, y, 0, block(1000));
+                }
+            }
+            for x in [2, 3, 4] {
+                if breach && x == 3 {
+                    continue;
+                }
+                for bz in 0..3 {
+                    map.set_global_block(x, 2, bz, block(1002));
+                }
+            }
+            for bz in 0..3 {
+                map.set_global_block(5, 2, bz, block(1003));
+            }
+            map
+        };
+        let names = ["t_floor", "t_grass", "t_wall", "t_door_c"];
+        let wire = crate::wire::WireScene {
+            map: std::sync::Arc::new(mesher::chunk::ChunkMap::new(scale)),
+            min_game_z: 0,
+            props: None,
+            environment: None,
+            lighting: None,
+            fields: Vec::new(),
+            emitters: Vec::new(),
+            material_ids: Some(
+                names
+                    .iter()
+                    .enumerate()
+                    .map(|(i, n)| (1000 + i as u32, n.to_string()))
+                    .collect(),
+            ),
+            entities: Vec::new(),
+            trees: None,
+            tree_roof_ids: std::collections::HashSet::new(),
+            shrubs: None,
+            stairs: None,
+            vehicles: None,
+            roof_cuts: std::collections::HashSet::new(),
+            roof_cut_player_z: None,
+            outside_present: false,
+            wall_inputs: None,
+        };
+        let empty = crate::frame::PropScene {
+            models: Vec::new(),
+            placements: Vec::new(),
+            ground_placements: Vec::new(),
+        };
+        let seat = |breach: bool, wall_line: bool| {
+            let mut map = build(breach);
+            let scene = extend_prop_scene_with_wire_terrain_mode(
+                &mut map,
+                &wire,
+                &dir,
+                scale,
+                &empty,
+                PanelCutawayMode::Full,
+                wall_line,
+            )
+            .expect("wire extend");
+            (map, scene)
+        };
+        // Menu off (and env 0 over menu on): coarse.
+        for wall_line in [
+            wall_panels_effective_from(false, None),
+            wall_panels_effective_from(true, wall_panels_env_override_from(Some("0"))),
+        ] {
+            let (map, scene) = seat(false, wall_line);
+            assert!(scene.placements.is_empty(), "off: no panel placements");
+            assert_eq!(map.block_at(3, 2, 2).id, 1002, "off: coarse wall column kept");
+            assert_eq!(map.block_at(5, 2, 2).id, 1003, "off: coarse door column kept");
+        }
+        // Menu on (and env 1 over menu off): panels seat.
+        for wall_line in [
+            wall_panels_effective_from(true, None),
+            wall_panels_effective_from(false, wall_panels_env_override_from(Some("1"))),
+        ] {
+            let (map, scene) = seat(false, wall_line);
+            for x in [2, 3, 4, 5] {
+                assert!(
+                    scene.placements.iter().any(|p| p.x == x && p.y == 2),
+                    "on: panel/door seats at x={x}"
+                );
+                assert!(map.block_at(x, 2, 1).is_air(), "on: fill aired at x={x}");
+            }
+        }
+        // Destruction menu-on: breach tile seats and
+        // suppresses nothing, slab flooring untouched,
+        // neighbours + door still seat.
+        let (map, scene) = seat(true, wall_panels_effective_from(true, None));
+        assert!(
+            scene.placements.iter().all(|p| !(p.x == 3 && p.y == 2)),
+            "breach: no remnant placement"
+        );
+        assert_eq!(map.block_at(3, 2, 0).id, 1000, "breach: floor slab restored");
+        for x in [2, 4, 5] {
+            assert!(
+                scene.placements.iter().any(|p| p.x == x && p.y == 2),
+                "breach: survivor seats at x={x}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn w1_orientation_and_gate() {
         let enclosed = PanelNeighbour {
@@ -6314,12 +6500,15 @@ mod w1_wall_line_gate {
             wall_line_quarter_turns([false; 4], [bare; 4]),
             0
         );
-        // D8 gate: default off, explicit on only.
-        assert!(!wall_line_enabled_from(None));
-        assert!(!wall_line_enabled_from(Some("0")));
-        assert!(!wall_line_enabled_from(Some("off")));
-        assert!(wall_line_enabled_from(Some("1")));
-        assert!(wall_line_enabled_from(Some("on")));
+        // D8 gate via the menu precedence: default off,
+        // explicit env on only, env 0 beats menu on.
+        use crate::video::{wall_panels_effective_from, wall_panels_env_override_from};
+        assert!(!wall_panels_effective_from(false, wall_panels_env_override_from(None)));
+        assert!(!wall_panels_effective_from(true, wall_panels_env_override_from(Some("0"))));
+        assert!(!wall_panels_effective_from(true, wall_panels_env_override_from(Some("off"))));
+        assert!(wall_panels_effective_from(false, wall_panels_env_override_from(Some("1"))));
+        assert!(wall_panels_effective_from(false, wall_panels_env_override_from(Some("on"))));
+        assert!(wall_panels_effective_from(true, None), "menu on seats");
         // Allowlists: 13 + 8, disjoint from other batches.
         assert_eq!(W1_WALL_IDS.len(), 13);
         assert_eq!(W1_OPENING_IDS.len(), 8);

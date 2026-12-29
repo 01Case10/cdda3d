@@ -5547,6 +5547,9 @@ fn open_options_video_world_staged(
     // Options-row lane: the staging echo confirms the
     // On default, as a live engine would.
     state.live_emitters = proto::LiveEmittersMode::On;
+    // Wall-line menu lane: the staging echo confirms
+    // the Off default, as a live engine would.
+    state.wall_panels = proto::WallPanelsMode::Off;
     world.ui.apply_video_state(&state);
     if !pending_confirm {
         // Cursor to the Window mode row (row 5) by real
@@ -6066,10 +6069,11 @@ pub fn render_menu_frame(
 
 /// Document selectors for the selectable Options rows, in cursor
 /// order (0 = Modern radio, 1 = Classic radio, 2..4 = overrides,
-/// 5..9 = video rows, slice 2 + AO-modes + TAA + live-emitters
-/// Options-row lanes; 10..11 = Keep/Revert, slice 4 — present
-/// in the document only while a confirm is pending).
-pub const OPTIONS_ROW_SELECTORS: [&str; 12] = [
+/// 5..10 = video rows, slice 2 + AO-modes + TAA + live-emitters
+/// + wall-panels Options-row lanes; 11..12 = Keep/Revert,
+/// slice 4 — present in the document only while a confirm
+/// is pending).
+pub const OPTIONS_ROW_SELECTORS: [&str; 13] = [
     "#modern-radio",
     "#classic-radio",
     "#ov-inventory",
@@ -6080,16 +6084,17 @@ pub const OPTIONS_ROW_SELECTORS: [&str; 12] = [
     "#video-ao",
     "#video-aa",
     "#video-live-emitters",
+    "#video-wall-panels",
     "#video-keep",
     "#video-revert",
 ];
 
 /// The grid rows those rows live on — must match
 /// `Ui::OPTIONS_SELECT_ROWS`
-/// ([5, 8, 14, 15, 16, 18, 19, 20, 21, 22, 24, 25]).
+/// ([5, 8, 14, 15, 16, 18, 19, 20, 21, 22, 23, 25, 26]).
 /// The forwarding layer translates a document hit into the grid
 /// click for that row.
-pub const OPTIONS_GRID_ROWS: [usize; 12] = [5, 8, 14, 15, 16, 18, 19, 20, 21, 22, 24, 25];
+pub const OPTIONS_GRID_ROWS: [usize; 13] = [5, 8, 14, 15, 16, 18, 19, 20, 21, 22, 23, 25, 26];
 
 fn mouse_input(x: i32, y: i32) -> InputT {
     let mut input = InputT::default();

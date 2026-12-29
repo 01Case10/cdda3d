@@ -1885,13 +1885,16 @@ fn taa_scene_key(args: &CaptureArgs) -> String {
     // NOT ride it (they arrive every snapshot).
     let (mode, outside) = args.background.flip_key();
     format!(
-        "{}|{}|{}|{}|{}|{}|{},{}",
+        "{}|{}|{}|{}|{}|{}|{}|{},{}",
         args.snapshot,
         u8::from(args.wire.is_some()),
         args.cutaway_z,
         mode,
         u8::from(outside),
         u8::from(args.wall_cutaway),
+        // Wall panels toggle rebuilds the scene; TAA
+        // history from the other seating must not smear.
+        u8::from(args.wall_panels),
         args.wall_eye_dir[0],
         args.wall_eye_dir[1]
     )
@@ -2736,6 +2739,7 @@ fn render_frame_inner(
                 } else {
                     &[]
                 },
+                args.wall_panels,
             )
             .map_err(CaptureError::Device)?,
         ),

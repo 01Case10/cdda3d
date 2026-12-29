@@ -879,7 +879,11 @@ pub fn stamp_terrain<'m>(
     )
 }
 
-/// [`stamp_terrain`] with the W1 wall-line gate explicit:
+/// [`stamp_terrain`] with the W1 wall-line gate explicit
+/// (the menu-respecting form: callers with a setting in
+/// scope pass `video::wall_panels_effective(setting)`;
+/// the default form above is env-only for gate/fixture
+/// callers with no setting):
 /// W1 wall/door/window ids seat their pack models only
 /// when `wall_line` is true. The snapshot path has no
 /// orientation/cutaway logic for those models (walls would
