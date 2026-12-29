@@ -114,7 +114,7 @@ powershell -ExecutionPolicy Bypass -File tools\pc-build\Get-AssetPack.ps1 [-Forc
 ```
 
 ```sh
-tools/pc-build/get-asset-pack.sh [--force]
+bash tools/pc-build/get-asset-pack.sh [--force]
 ```
 
 Set `CDDA_VOXEL_NO_ASSET_PACK=1` to skip the automatic download.

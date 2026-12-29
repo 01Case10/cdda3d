@@ -41,7 +41,7 @@ export PATH="$HOME/.cargo/bin:$PATH"
 # missing; failure (offline, release not published yet) only means
 # the coarse-colour fallback, never a blocked launch.
 if [ -z "${CDDA_VOXEL_NO_ASSET_PACK:-}" ]; then
-  tools/pc-build/get-asset-pack.sh || echo "   continuing with the coarse-colour fallback world"
+  bash tools/pc-build/get-asset-pack.sh || echo "   continuing with the coarse-colour fallback world"
 fi
 
 SCENE=street_block
