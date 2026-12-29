@@ -387,7 +387,8 @@
   "donor": "t_window_frame",
   "group": "D7",
   "tint": "cyan_waterlogged_strong",
-  "shape": "clone"
+  "shape": "clone",
+  "seat_model": "windshield"
  },
  {
   "id": "t_canvas_roof",
