@@ -255,6 +255,38 @@ def main():
               str(rotor["size"]))
         check("heli floor is water volume with surface",
               height_at(model_of("t_sunkenhelicopter_floor"), 16, 16) >= 60)
+        # Quality pass 2 lane A: translucent water/glass
+        # voxel codes (5 volume, 6 glass), opaque wreck.
+        def codes_of(model):
+            pal = model.get("emissive_palette") or [0] * len(model["palette"])
+            vox = model["voxels"]
+            from collections import Counter
+            return Counter(pal[int(vox[4*j:4*j+4], 16)]
+                           for j in range(len(vox)//4)
+                           if vox[4*j:4*j+4] != "ffff")
+        for i in ("t_sunkenhelicopter_floor",
+                  "t_sunkenhelicopter_floor_rotator",
+                  "t_sunkenhelicopter_roof",
+                  "t_sunkenhelicopter_rotor"):
+            c = codes_of(model_of(i))
+            check(f"{i} water is translucent-coded, wreck opaque",
+                  c[5] > 3000 and c[0] > 800, str(c))
+        check("rotor mast connected surface-to-blades",
+              height_at(rotor, 16, 16) >= 71
+              and codes_of(rotor)[5] > 0)
+        ws = model_of("t_sunkenhelicopter_windshield_n")
+        cw = codes_of(ws)
+        check("windshield glazed panes + opaque frame",
+              cw[6] > 400 and cw[0] > 400, str(cw))
+        def zs_at(model, x, y):
+            w, h, d = model["size"]
+            vox = model["voxels"]
+            return [z for z in range(d)
+                    if vox[4 * ((y * d + z) * w + x):][:4] != "ffff"]
+        check("windshield raked (glass leans back with height)",
+              zs_at(ws, 10, 45) != zs_at(ws, 10, 15)
+              and max(zs_at(ws, 10, 45)) < max(zs_at(ws, 10, 15)),
+              f"{zs_at(ws,10,15)} vs {zs_at(ws,10,45)}")
         folded = model_of("t_folded_wall")
 
         def z_at(model, x, y):
@@ -268,7 +300,7 @@ def main():
         check("canvas roof is floor material only (no panel model)",
               by_donor["t_canvas_roof"]["shape"] == "floor_material_only")
         check("seat-model ids recorded in donors.json",
-              sum(1 for e in by_donor.values() if e.get("seat_model")) == 18)
+              sum(1 for e in by_donor.values() if e.get("seat_model")) == 19)
 
     print(f"{'ALL PASS' if not FAIL else 'FAILURES: ' + ', '.join(FAIL)}")
     return 1 if FAIL else 0

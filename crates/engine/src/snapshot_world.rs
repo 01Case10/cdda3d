@@ -320,6 +320,17 @@ impl ModelCells for PropModelCells<'_> {
                 // scene_prep::apply_emitter_source_glow
                 // recolours it when a live emitter seats here.
                 3 => block.color[3] = mesher::block::SOURCE_POTENTIAL_ALPHA,
+                // Translucent model voxels (flat-quality
+                // pass 2): real opacity in the transparent
+                // pass -- water volume / glass pane.
+                5 => {
+                    block.pass = Pass::Transparent;
+                    block.color[3] = mesher::block::TRANSLUCENT_VOLUME_ALPHA;
+                }
+                6 => {
+                    block.pass = Pass::Transparent;
+                    block.color[3] = mesher::block::TRANSLUCENT_GLASS_ALPHA;
+                }
                 _ => {}
             }
             block
@@ -869,6 +880,19 @@ pub fn stamp_terrain<'m>(
                                     && model.get(mx, my + 1, mz).is_none()
                                 {
                                     block.color[3] = mesher::block::WATER_ALPHA;
+                                }
+                                match model.emissive_code_at(mx, my, mz) {
+                                    5 => {
+                                        block.pass = Pass::Transparent;
+                                        block.color[3] =
+                                            mesher::block::TRANSLUCENT_VOLUME_ALPHA;
+                                    }
+                                    6 => {
+                                        block.pass = Pass::Transparent;
+                                        block.color[3] =
+                                            mesher::block::TRANSLUCENT_GLASS_ALPHA;
+                                    }
+                                    _ => {}
                                 }
                                 volume.set(
                                     mx as i32,
