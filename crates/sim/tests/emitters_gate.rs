@@ -184,7 +184,8 @@ fn emitter_colours_per_id() {
     assert!(tendril != 0 && world.set_furniture([6, 4, 0], tendril));
     let ichor = reg.id_of(Kind::Terrain, "t_nm_ichor_sh");
     assert!(ichor != 0 && world.set_terrain([7, 4, 0], ichor));
-    // Warm-white control: overhead-light floor.
+    // Overhead-light floor: deepened warm panel
+    // (ground-stamping quality loop 2026-12-28).
     let olight = reg.id_of(Kind::Terrain, "t_floor_olight");
     assert!(olight != 0 && world.set_terrain([8, 4, 0], olight));
     let emitters = world.emitters_wire(&reg);
@@ -197,7 +198,7 @@ fn emitter_colours_per_id() {
     assert_eq!(colour_at([5, 4, 0]), [0.12, 0.40, 0.18], "exodii greenish");
     assert_eq!(colour_at([6, 4, 0]), [0.04, 0.09, 0.32], "tendril blue");
     assert_eq!(colour_at([7, 4, 0]), [0.30, 0.25, 0.04], "ichor yellow");
-    assert_eq!(colour_at([8, 4, 0]), [1.00, 0.90, 0.75], "olight warm white");
+    assert_eq!(colour_at([8, 4, 0]), [0.38, 0.32, 0.22], "olight warm panel");
 }
 
 #[test]

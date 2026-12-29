@@ -501,6 +501,95 @@ pub fn stamp_furniture<'m>(
     Ok(report)
 }
 
+/// Stamp code-3 Ground models on the live wire route
+/// (ground-stamping lane, 2026-12-28): lava / ichor /
+/// *_olight / utility-light tiles whose fine model carries
+/// dormant source voxels (emissive code 3) stamp as a
+/// shallow volume whose TOP is flush with the floor-slab
+/// top — the wire world's ground surface (the fill rule;
+/// the same premise as [`stamp_slab_top_standing`]).
+/// Flush seating, not level-base seating as in
+/// [`stamp_terrain`]'s snapshot world where every ground
+/// tile stamps: here only code-3 tiles stamp, and a
+/// level-base model would sit in a 22-cell pit below the
+/// surrounding slabs with furniture floating at slab top.
+/// Flush, the model replaces the slab's top surface,
+/// furniture seats at slab top exactly as before, and
+/// the pool/floor surface is continuous with its
+/// neighbours. The coarse column (slab + standing fill)
+/// is aired so no coarse slab z-fights the model top;
+/// adjacent slabs' side faces close the gap below the
+/// model. A placement whose slab block is AIR (visibility
+/// mask / cutaway removed the tile) is skipped — the
+/// model must not float over a hidden tile. Stamp BEFORE
+/// furniture: the ground volume (z0 = slab top - h) and
+/// the furniture volume (z0 = slab top) never overlap,
+/// so neither restamp drops the other.
+pub fn stamp_wire_ground<'m>(
+    map: &mut ChunkMap,
+    layer: &mut FineLayer,
+    placements: &[FurniturePlacement],
+    scale: WorldScale,
+    resolve: &dyn Fn(u32) -> Option<&'m dyn ModelCells>,
+) -> Result<StampReport, StampError> {
+    use mesher::VoxelSampler as _;
+    for p in placements {
+        if let Some(model) = resolve(p.furn_id) {
+            let size = model.size();
+            if size[0] > FINE as u32 || size[2] > FINE as u32 || size[1] > FINE as u32 {
+                return Err(StampError::ExceedsTile { size });
+            }
+        }
+    }
+    let mut report = StampReport::default();
+    let mut touched: BTreeSet<[i32; 2]> = BTreeSet::new();
+    let per = scale.blocks_per_z_level.max(1) as i32;
+    for p in placements {
+        let base = scale.level_base_block(p.level) as i32;
+        if map.block_at(p.x, p.y, base).is_air() {
+            report.skipped += 1;
+            continue;
+        }
+        let Some(model) = resolve(p.furn_id) else {
+            report.skipped += 1;
+            continue;
+        };
+        let [w, h, d] = model.size();
+        let slab_top = fine_z_origin(scale, p.level);
+        let z0 = slab_top - h as i32;
+        let tile = (p.x, p.y);
+        let mut volume = FineVolume::new(tile, z0, h as i32);
+        let mut cells = 0usize;
+        for my in 0..h {
+            for mz in 0..d {
+                for mx in 0..w {
+                    if let Some(block) = model.cell(mx, my, mz) {
+                        volume.set(
+                            mx as i32,
+                            (FINE - d as i32) + mz as i32,
+                            my as i32,
+                            Some(block),
+                        );
+                        cells += 1;
+                    }
+                }
+            }
+        }
+        report.stamped_cells += cells;
+        report.volumes += 1;
+        report.memory_bytes += volume.memory_bytes();
+        layer.insert(volume);
+        for bz in base..base + per {
+            map.set_global_block(p.x, p.y, bz, Block::AIR);
+        }
+        touched.insert(ChunkMap::chunk_coord_of(p.x, p.y));
+    }
+    for coord in touched {
+        map.refresh_chunk_fine(coord, layer);
+    }
+    Ok(report)
+}
+
 /// Stamp Standing models that stand on a wire world's floor
 /// SLAB (the wire tree seating): the model seats at the
 /// slab-top origin [`fine_z_origin`], the same surface

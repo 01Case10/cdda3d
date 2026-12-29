@@ -584,7 +584,7 @@ pub(crate) fn stamp_props_into(
     scale: mesher::scale::WorldScale,
 ) -> Result<FineLayer, String> {
     let mut layer = FineLayer::new(scale.blocks_per_z_level as i32 * FINE);
-    if placements.is_empty() || props.models.is_empty() {
+    if (placements.is_empty() && props.ground_placements.is_empty()) || props.models.is_empty() {
         map.refresh_fine_flags(&layer);
         return Ok(layer);
     }
@@ -606,6 +606,16 @@ pub(crate) fn stamp_props_into(
             .find(|(fid, _)| *fid == id)
             .map(|(_, a)| a as &dyn ModelCells)
     };
+    // Code-3 ground models first (flush with the slab
+    // top), then furniture seats at slab top on them.
+    crate::snapshot_world::stamp_wire_ground(
+        map,
+        &mut layer,
+        &props.ground_placements,
+        scale,
+        &resolve,
+    )
+    .map_err(|e| e.to_string())?;
     crate::snapshot_world::stamp_furniture(map, &mut layer, placements, scale, &resolve)
         .map_err(|e| e.to_string())?;
     map.refresh_fine_flags(&layer);
@@ -1438,6 +1448,16 @@ pub(crate) fn extend_prop_scene_with_wire_terrain_mode(
     let per = scale.blocks_per_z_level as i32;
     let mut groups: BTreeMap<String, BTreeSet<(i32, i32, i32)>> = BTreeMap::new();
     let mut standing: BTreeMap<String, BTreeSet<(i32, i32, i32)>> = BTreeMap::new();
+    // Code-3 Ground models (ground-stamping lane,
+    // 2026-12-28; scope-b assistant default): only ground
+    // models carrying dormant source voxels seat — lava /
+    // ichor / *_olight / utility light, 11 ids in the live
+    // pack. Ordinary floors keep the textured coarse slab:
+    // stamping every ground tile would add a ~7.9k-cell
+    // fine volume per floor tile (283 ground models) for
+    // no emitter benefit. Slab block only (b == 0): the
+    // ground surface is the slab, fill above is air/other.
+    let mut ground: BTreeMap<String, BTreeSet<(i32, i32, i32)>> = BTreeMap::new();
     // B3 connection targets beyond the fence family: any
     // tile whose column rises opaque above its slab (wall,
     // palisade, door, tree) or carries a cutaway stub.
@@ -1466,7 +1486,15 @@ pub(crate) fn extend_prop_scene_with_wire_terrain_mode(
                         }
                         let x = coord[0] * mesher::chunk::CHUNK_W as i32 + lx;
                         let y = coord[1] * mesher::chunk::CHUNK_H as i32 + ly;
-                        if matches!(mat.model_kind, materials::ModelKind::Fence) {
+                        if b == 0
+                            && matches!(mat.model_kind, materials::ModelKind::Ground)
+                            && mat
+                                .model
+                                .as_ref()
+                                .is_some_and(|m| m.emissive_palette.contains(&3))
+                        {
+                            ground.entry(name.clone()).or_default().insert((x, y, level));
+                        } else if matches!(mat.model_kind, materials::ModelKind::Fence) {
                             groups.entry(name.clone()).or_default().insert((x, y, level));
                         } else if matches!(mat.model_kind, materials::ModelKind::Standing)
                             && (STANDING_TERRAIN_MODEL_IDS.contains(&name.as_str())
@@ -1489,7 +1517,7 @@ pub(crate) fn extend_prop_scene_with_wire_terrain_mode(
             }
         }
     }
-    if groups.is_empty() && standing.is_empty() {
+    if groups.is_empty() && standing.is_empty() && ground.is_empty() {
         return Ok(props.clone());
     }
     // The scene's own ground blocks, copied verbatim (the
@@ -1892,6 +1920,29 @@ pub(crate) fn extend_prop_scene_with_wire_terrain_mode(
             suppress.push((x, y, level, if keep_slab { None } else { panel_ground }));
         }
     }
+    // Code-3 ground placements: no suppression here — the
+    // ground stamper airs the coarse column itself after
+    // checking the slab survived the visibility mask /
+    // cutaway (stamp_wire_ground), so a masked tile keeps
+    // its hole instead of gaining a floating floor model.
+    for (name, tiles) in &ground {
+        let model = table
+            .get(name)
+            .and_then(|m| m.model.clone())
+            .expect("ground group resolved to a model above");
+        let id = next_id;
+        next_id += 1;
+        out.models.push((id, model));
+        for &(x, y, level) in tiles {
+            out.ground_placements.push(FurniturePlacement {
+                x,
+                y,
+                level: level as u32,
+                furn_id: id,
+                quarter_turns: 0,
+            });
+        }
+    }
     for (x, y, level, slab) in suppress {
         for b in 0..per {
             if b == 0 {
@@ -1921,6 +1972,7 @@ pub(crate) fn wire_color_scene(
     let mut out = furniture.cloned().unwrap_or(crate::frame::PropScene {
         models: Vec::new(),
         placements: Vec::new(),
+        ground_placements: Vec::new(),
     });
     if let Some(t) = trees {
         out.models.extend(t.models.iter().cloned());
@@ -2356,6 +2408,7 @@ pub fn vehicle_fine_scene(
     let mut out = crate::frame::PropScene {
         models: Vec::new(),
         placements: Vec::new(),
+        ground_placements: Vec::new(),
     };
     let mut covered: std::collections::HashSet<[i32; 3]> = Default::default();
     let mut next_id = VEHICLE_PROP_ID_BASE;
@@ -2474,6 +2527,12 @@ pub(crate) fn merge_prop_scenes(
             .iter()
             .copied()
             .chain(b.placements.iter().copied())
+            .collect(),
+        ground_placements: a
+            .ground_placements
+            .iter()
+            .copied()
+            .chain(b.ground_placements.iter().copied())
             .collect(),
     }
 }
@@ -3228,6 +3287,7 @@ pub fn prepare_raster_wire_eye(
     let empty_props = crate::frame::PropScene {
         models: Vec::new(),
         placements: Vec::new(),
+        ground_placements: Vec::new(),
     };
     // D3-A fence seating: with textures seated, the wire
     // map's fence-kind terrain composes into fine models
@@ -4068,6 +4128,7 @@ mod fence_composition_gate {
         let empty = crate::frame::PropScene {
             models: Vec::new(),
             placements: Vec::new(),
+            ground_placements: Vec::new(),
         };
         let mut failures: Vec<String> = Vec::new();
 
@@ -4286,6 +4347,7 @@ mod tree_top_gate {
         let trees = crate::frame::PropScene {
             models: vec![(1, model)],
             placements: vec![placement(2), placement(5), placement(8)],
+            ground_placements: Vec::new(),
         };
         let prep = prep_prop_spec(&trees, &mut None);
         let mut layer = FineLayer::new(
@@ -4405,6 +4467,7 @@ mod terrain_fine_gate {
         let empty = crate::frame::PropScene {
             models: Vec::new(),
             placements: Vec::new(),
+            ground_placements: Vec::new(),
         };
         // Wire ids: 1000 grass, 1001 fence, 1002 gate,
         // 1003 elevator, 1004 paper, 1005 water, 1006 wall.
@@ -4703,6 +4766,7 @@ mod panel_orientation_gate {
         let empty = crate::frame::PropScene {
             models: Vec::new(),
             placements: Vec::new(),
+            ground_placements: Vec::new(),
         };
         let mut map = build_map();
         let scene = extend_prop_scene_with_wire_terrain(&mut map, &wire(), &dir, scale, &empty)
@@ -4742,6 +4806,7 @@ mod panel_orientation_gate {
         let empty = crate::frame::PropScene {
             models: Vec::new(),
             placements: Vec::new(),
+            ground_placements: Vec::new(),
         };
         // Reader at (6,6), mounting wall stubbed at (6,5).
         // Panel A plate mounts at y18, stub clips at y20:
@@ -5114,5 +5179,148 @@ mod b8_lixa_gate {
         assert_eq!(chamber_quarter_turns(false, [wall, open, open, open]), 0);
         assert_eq!(chamber_quarter_turns(true, [open, open, open, wall]), 3);
         assert_eq!(chamber_quarter_turns(true, [open, wall, open, open]), 1);
+    }
+}
+
+#[cfg(test)]
+mod ground_stamping_gate {
+    //! Ground-stamping lane (2026-12-28, Joey): code-3
+    //! Ground models (lava / ichor / *_olight / utility
+    //! light) stamp in the live wire route so their
+    //! dormant source voxels recolour when an emitter
+    //! seats; ordinary ground models keep the coarse slab
+    //! (scope-b assistant default). Failing-first: on
+    //! pre-lane main the lava tile stamps no volume and
+    //! recolours 0 blocks.
+    use super::*;
+    use std::path::PathBuf;
+
+    fn fixture_table() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "engine_ground_stamping_gate_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("blocks.json"),
+            r#"{"format":"png-layers","tile_size":32,"layer_count":3}"#,
+        )
+        .unwrap();
+        // t_floor: ground model, no emissive (control).
+        // t_lava: ground model, top row code 3.
+        let mats = ["t_floor", "t_grass", "t_lava"];
+        let mat_json: Vec<String> = mats
+            .iter()
+            .enumerate()
+            .map(|(i, id)| {
+                format!(
+                    r#"{{"id":"{id}","resolved_id":"{id}","resolution":"exact","material_index":{i},"top_layer":0,"side_layer":1,"bottom_layer":2,"height_voxels":1,"transparency":"opaque","cutout":false,"transparent":false,"tint":[255,255,255],"sub_model":null,"multitile":false,"subtile_layers":{{}}}}"#
+                )
+            })
+            .collect();
+        let box_hex = vec!["0000"; 32 * 10 * 32].concat();
+        // Lava palette: entry 0 plain, entry 1 code 3;
+        // top model row (y=9) uses entry 1.
+        let mut lava_vox = vec!["0000"; 32 * 10 * 32];
+        for v in lava_vox.iter_mut().skip(32 * 9 * 32) {
+            *v = "0001";
+        }
+        let json = format!(
+            r#"{{"version":2,"materials":[{}],"macros":[],"models":[{{"material_index":0,"kind":"ground","size":[32,10,32],"palette":[[120,100,80]],"voxels":"{}"}},{{"material_index":2,"kind":"ground","size":[32,10,32],"palette":[[200,60,10],[255,120,20]],"emissive_palette":[0,3],"voxels":"{}"}}]}}"#,
+            mat_json.join(","),
+            box_hex,
+            lava_vox.concat()
+        );
+        std::fs::write(dir.join("materials.json"), json).unwrap();
+        dir
+    }
+
+    #[test]
+    fn code3_ground_model_stamps_and_recolours_on_wire_route() {
+        let dir = fixture_table();
+        let scale = mesher::scale::WorldScale::default();
+        let empty = crate::frame::PropScene {
+            models: Vec::new(),
+            placements: Vec::new(),
+            ground_placements: Vec::new(),
+        };
+        let block = |id: u32| mesher::block::Block {
+            id,
+            ..mesher::block::block_for_tile(mesher::block::TILE_GROUND)
+        };
+        let mut map = mesher::chunk::ChunkMap::new(scale);
+        map.add_chunk([0, 0], 1);
+        for x in 0..10 {
+            for y in 0..10 {
+                map.set_global_block(x, y, 0, block(1000)); // t_floor
+            }
+        }
+        map.set_global_block(3, 3, 0, block(1002)); // t_lava slab
+        let wire = crate::wire::WireScene {
+            map: std::sync::Arc::new(mesher::chunk::ChunkMap::new(scale)),
+            min_game_z: 0,
+            props: Some(empty.clone()),
+            environment: None,
+            lighting: None,
+            fields: Vec::new(),
+            emitters: Vec::new(),
+            material_ids: Some(
+                [(1000, "t_floor"), (1001, "t_grass"), (1002, "t_lava")]
+                    .iter()
+                    .map(|(i, n)| (*i, n.to_string()))
+                    .collect(),
+            ),
+            entities: Vec::new(),
+            trees: None,
+            tree_roof_ids: std::collections::HashSet::new(),
+            shrubs: None,
+            stairs: None,
+            vehicles: None,
+            roof_cuts: std::collections::HashSet::new(),
+            roof_cut_player_z: None,
+            outside_present: false,
+            wall_inputs: None,
+        };
+        let scene = extend_prop_scene_with_wire_terrain(&mut map, &wire, &dir, scale, &empty)
+            .expect("wire extend");
+        let mut spec_opt = None;
+        let prep = prep_prop_spec(&scene, &mut spec_opt);
+        let mut layer =
+            stamp_props_into(&mut map, &scene.placements, &scene, &prep, scale).expect("stamp");
+        // Lava tile carries a fine volume flush with the
+        // slab top (fine z 22..32); ordinary floor none.
+        let vols = layer.volumes_for_tile((3, 3));
+        assert_eq!(vols.len(), 1, "lava ground model stamps one volume");
+        assert_eq!(vols[0].z0, 22, "ground model top flush with slab top");
+        assert_eq!(vols[0].depth_z, 10);
+        assert!(
+            layer.volumes_for_tile((4, 4)).is_empty(),
+            "ordinary ground floor keeps coarse slab (scope b)"
+        );
+        assert!(map.block_at(3, 3, 0).is_air(), "coarse lava slab aired");
+        assert_eq!(map.block_at(4, 4, 0).id, 1000, "floor slab untouched");
+        // Dormant off: top cells carry the code-3 marker.
+        let top = layer
+            .block_at_fine(3 * 32 + 5, 3 * 32 + 5, 31)
+            .expect("lava top cell stamped");
+        assert_eq!(top.emissive_code(), 3, "dormant source marker stamped");
+        // Emitter on at the lava tile recolours exactly
+        // the marked top row (32x32).
+        let emitter = lighting::Emitter::new(
+            [3.5, -3.5, 0.15],
+            [0.0, 0.0, 1.0],
+            180.0,
+            8.0,
+            2.0,
+            [1.0, 0.45, 0.12],
+        );
+        let recoloured = apply_emitter_source_glow(&mut layer, &[emitter]);
+        assert_eq!(recoloured, 32 * 32, "lava surface recolours under emitter");
+        let top = layer
+            .block_at_fine(3 * 32 + 5, 3 * 32 + 5, 31)
+            .expect("lava top cell after glow");
+        assert_eq!(top.emissive_code(), 4, "active source marker after glow");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
