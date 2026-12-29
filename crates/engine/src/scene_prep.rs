@@ -5242,6 +5242,7 @@ mod flat_quality_seating_gate {
         let empty = crate::frame::PropScene {
             models: Vec::new(),
             placements: Vec::new(),
+            ground_placements: Vec::new(),
         };
         let scene = extend_prop_scene_with_wire_terrain_mode(
             &mut map, &wire, &dir, scale, &empty, PanelCutawayMode::Full,
