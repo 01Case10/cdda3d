@@ -77,7 +77,7 @@ use std::time::{Duration, Instant};
 
 use glam::Vec3;
 
-use crate::camera::OrbitCamera;
+use crate::camera::{CameraMode, OrbitCamera};
 use crate::capture::{CaptureArgs, CaptureError, RendererKind};
 use crate::cutaway::CutawayMode;
 use crate::frustum::Frustum;
@@ -1700,15 +1700,22 @@ pub(crate) fn fx_defs(
     Ok(None)
 }
 
-/// The frame's orbit camera (shared framing for both renderers —
-/// the RT camera is built from the same values).
-pub(crate) fn capture_camera(args: &CaptureArgs) -> OrbitCamera {
+/// The frame's camera (shared framing for both renderers —
+/// the RT camera is built from the same values). First-person
+/// Phase 0: a seated `args.fp` is the frame's camera; without
+/// one this is exactly the pre-Phase-0 orbit camera (target
+/// Y = 1.0, the duplicated seating in `rt::capture_camera`
+/// now reads this same mode, so the two cannot drift).
+pub(crate) fn capture_camera_mode(args: &CaptureArgs) -> CameraMode {
+    if let Some(fp) = args.fp {
+        return CameraMode::FirstPerson(fp);
+    }
     let mut camera = OrbitCamera::new(Vec3::new(args.camera_target.0, 1.0, -args.camera_target.1));
     camera.yaw_deg = args.yaw_deg;
     camera.pitch_deg = args.pitch_deg;
     camera.distance = args.distance;
     camera.clamp();
-    camera
+    CameraMode::Orbit(camera)
 }
 
 /// Read an offscreen texture back into an image (+ its distinct
@@ -1908,6 +1915,40 @@ pub fn background_for(
     args: &CaptureArgs,
 ) -> (lighting::BackgroundPolicy, lighting::BackgroundGrid) {
     let level_blocks = mesher::scale::WorldScale::default().blocks_per_z_level as f32;
+    // First-person Phase 1 (item 4): sky for upward rays
+    // crossing no Hidden tile, indoors or out; level/downward
+    // misses black. Real roofs occlude (no cutting in FP), so
+    // there is no inside/outside gate: the policy seats as
+    // Auto with the outside gate forced open, over the FP
+    // classification grid (unseen outdoor air above passes,
+    // enclosed unseen above blackens, no Enclosed class —
+    // nothing is cut open). This overrides the seated
+    // background mode in FP (assistant default: the fixture
+    // ForceSky default and `--background` are orbit capture
+    // controls; an FP frame's background is the FP rule).
+    // One derivation for raster / SW RT / HW RT, as orbit.
+    // No lighting scene (unlit fixture): empty grid, and the
+    // classifier's no-AABB rule is the same horizon rule.
+    if let Some(player_tile) = args.scene_policy().player_tile() {
+        let policy = lighting::BackgroundPolicy::auto(player_tile, true);
+        let grid = match &args.lighting {
+            Some(lit) => {
+                let min_game_z = args
+                    .wire
+                    .as_ref()
+                    .map(|w| w.min_game_z)
+                    .unwrap_or(lit.min_game_z);
+                lighting::build_background_grid_fp(
+                    &lit.grid,
+                    player_tile[2],
+                    min_game_z,
+                    level_blocks,
+                )
+            }
+            None => lighting::BackgroundGrid::empty(level_blocks),
+        };
+        return (policy, grid);
+    }
     let mut policy = args.background;
     if policy.mode != lighting::BackgroundMode::Auto {
         return (policy, lighting::BackgroundGrid::empty(level_blocks));
@@ -2257,7 +2298,7 @@ fn render_frame_inner(
     }
     let scene_key = taa_scene_key(args);
     let taa_plan = if taa_on {
-        let camera = capture_camera(args);
+        let camera = capture_camera_mode(args);
         scratch
             .as_ref()
             .map(|s| s.taa.begin(&camera, args.size, args.renderer, &scene_key))
@@ -2334,9 +2375,9 @@ fn render_frame_inner(
         // comes from `args.size` — the size this inner call
         // actually renders at (render_scale already applied by
         // the caller) — exactly as `render_built_rt` computes it.
-        let camera = capture_camera(args);
+        let camera = capture_camera_mode(args);
         let aspect = (args.size.0.max(1) as f32) / (args.size.1.max(1) as f32);
-        let frustum = Frustum::from_camera(&camera, aspect);
+        let frustum = Frustum::from_camera_mode(&camera, aspect);
         // A caller-held cache (the live loop) traces from the
         // held scene — the cached entry subsumes the sky/emitter
         // call, since both are per-frame uniforms there.
@@ -2667,9 +2708,9 @@ fn render_frame_inner(
     // is untouched by slice 3; the sky pass is not chunk
     // geometry and takes no frustum. The overlay passes take
     // this same frustum (slice 4) via `composite_overlays`.
-    let camera = capture_camera(args);
+    let camera = capture_camera_mode(args);
     let aspect = (args.size.0.max(1) as f32) / (args.size.1.max(1) as f32);
-    let frustum = Frustum::from_camera(&camera, aspect);
+    let frustum = Frustum::from_camera_mode(&camera, aspect);
     // Wire-fed source (Phase 11 follow-up, Lane A): a seated
     // `wire` scene replaces the fixture-name dispatch below —
     // its map was built from wire data by the caller, and its
@@ -2938,7 +2979,7 @@ fn composite_overlays(
     queue: &wgpu::Queue,
     args: &CaptureArgs,
     defs: Option<&[fx::effect::EffectDef]>,
-    camera: &OrbitCamera,
+    camera: &CameraMode,
     frustum: &Frustum,
     color: wgpu::Texture,
     depth: Option<(wgpu::Texture, wgpu::TextureView)>,
@@ -2989,7 +3030,7 @@ fn composite_world_overlays(
     queue: &wgpu::Queue,
     args: &CaptureArgs,
     defs: Option<&[fx::effect::EffectDef]>,
-    camera: &OrbitCamera,
+    camera: &CameraMode,
     frustum: &Frustum,
     color: wgpu::Texture,
     depth: Option<&(wgpu::Texture, wgpu::TextureView)>,
@@ -3215,7 +3256,7 @@ fn composite_world_overlays(
                     view_proj,
                     camera.eye(),
                     args.fx_time,
-                    fx::passes::soft_fade_z(camera.distance, 0.35),
+                    fx::passes::soft_fade_z(camera.distance(), 0.35),
                 );
                 let prepared = pass.prepare(device, &instances, &uniforms, &depth_copy_view);
                 pass.draw_with_reactive(
@@ -3289,7 +3330,7 @@ fn composite_world_overlays(
                 view_proj,
                 camera.eye(),
                 args.fx_time,
-                fx::passes::soft_fade_z(camera.distance, 0.35),
+                fx::passes::soft_fade_z(camera.distance(), 0.35),
             );
             let prepared = pass.prepare(device, &quads, &uniforms);
             pass.draw_with_reactive(device, queue, &prepared, &color_view, depth_view, reactive);
@@ -3351,7 +3392,7 @@ fn composite_post_ui(
     queue: &wgpu::Queue,
     args: &CaptureArgs,
     defs: Option<&[fx::effect::EffectDef]>,
-    camera: &OrbitCamera,
+    camera: &CameraMode,
     color: wgpu::Texture,
     depth_view: Option<&wgpu::TextureView>,
     size: (u32, u32),
@@ -3410,7 +3451,7 @@ fn composite_post_ui(
                 depth_view,
                 &out_view,
                 &fx::post::PostConfig::default(),
-                fx::passes::projected_depth(camera.distance),
+                fx::passes::projected_depth(camera.distance()),
                 size,
             );
             current = out_tex;
@@ -3688,7 +3729,7 @@ fn draw_billboards(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     scene: &BillboardScene,
-    camera: &OrbitCamera,
+    camera: &CameraMode,
     frustum: &Frustum,
     color_view: &wgpu::TextureView,
     depth_view: &wgpu::TextureView,
@@ -3704,11 +3745,26 @@ fn draw_billboards(
     // Instance generation (sorting, bob, shadows) reads the eye
     // through billboard's camera type; the projection the pass
     // draws with is the engine's (prepare_with_view_proj).
-    let bb_cam = billboard::render::Camera {
-        target: camera.target,
-        yaw_deg: camera.yaw_deg,
-        pitch_deg: camera.pitch_deg,
-        distance: camera.distance,
+    // Orbit seats the billboard camera from the orbit fields,
+    // exactly as before Phase 0. FP has no orbit fields, and
+    // the billboard camera's eye() clamps pitch to [5, 85] —
+    // it cannot express an eye-level camera — so FP seats
+    // target = eye at distance 0, which makes its eye() the
+    // FP eye exactly (instance generation reads only the eye
+    // from this type; the draw projection is the engine's).
+    let bb_cam = match camera {
+        CameraMode::Orbit(cam) => billboard::render::Camera {
+            target: cam.target,
+            yaw_deg: cam.yaw_deg,
+            pitch_deg: cam.pitch_deg,
+            distance: cam.distance,
+        },
+        CameraMode::FirstPerson(_) => billboard::render::Camera {
+            target: camera.eye(),
+            yaw_deg: 0.0,
+            pitch_deg: 45.0,
+            distance: 0.0,
+        },
     };
     // Slice 4 (plan D3=A): cull entities before build_frame, so
     // culled entities pay no composite / pack / upload work. This

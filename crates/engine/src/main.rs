@@ -187,7 +187,7 @@ fn main() -> ExitCode {
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!(
             "usage: voxel-engine [--headless-capture --snapshot stub-house \
-             --camera x,y,yaw,pitch [--distance d] [--cutaway z] [--renderer raster|rt] [--ao base|gtao|rt] [--aa off|taa] [--aa-frames N] [--background auto|sky|black] \
+             --camera x,y,yaw,pitch [--fp x,y,z,heading,pitch] [--distance d] [--cutaway z] [--renderer raster|rt] [--ao base|gtao|rt] [--aa off|taa] [--aa-frames N] [--background auto|sky|black] \
              [--textures voxelizer-output-dir] [--render-scale N] [--effects effects.json] \
              [--fx-fields-off] [--fx-post-off] [--billboards fixture|sample:<atlas-dir>|<atlas-dir>] \
              [--light-hour H] [--ui-stub] [--fine-props] \
@@ -196,8 +196,9 @@ fn main() -> ExitCode {
              [--billboards fixture|sample:<atlas-dir>|<atlas-dir>] [--light-hour H] [--ui-stub] \
              [--fine-props] [--window-mode windowed|borderless|fullscreen] \
              [--resolution WxH] [--connect <unix-socket> [--capture-first f.png] [--capture-end f.png] \
-             [--textures dir] [--size WxH] [--distance d] [--yaw deg] [--pitch deg]] \
-             [--connect-window <unix-socket>]"
+             [--textures dir] [--size WxH] [--distance d] [--yaw deg] [--pitch deg] [--fp x,y,z,heading,pitch]] \
+             [--connect-window <unix-socket>] \
+             (--fp x,y,z,heading,pitch: first-person capture at tile x,y level z, heading/pitch in degrees, heading 0=north clockwise, pitch +up clamped ±80; also accepted with --connect captures)"
         );
         return ExitCode::SUCCESS;
     }
@@ -507,6 +508,16 @@ fn connect_config(args: &[String]) -> Result<engine::client::ConnectConfig, Stri
                     .ok_or_else(|| format!("bad --renderer '{r}' (raster|rt)"))?,
                 None => engine::capture::RendererKind::Raster,
             },
+            // First-person capture (Phase 0): --fp
+            // x,y,z,heading,pitch, degrees — same form as the
+            // headless flag; malformed is an error, never a
+            // silent orbit capture.
+            fp: match value_after(args, "--fp") {
+                Some(f) => Some(engine::camera::FpCapture::parse(&f).ok_or_else(|| {
+                    format!("--fp must be x,y,z,heading,pitch in degrees (got '{f}')")
+                })?),
+                None => None,
+            },
         })
     } else {
         None
@@ -556,6 +567,36 @@ fn headless_main(args: &[String]) -> ExitCode {
             Ok(v) => cap.cutaway_z = v,
             Err(_) => {
                 eprintln!("headless-capture: bad --cutaway '{z}'");
+                return ExitCode::from(2);
+            }
+        }
+    }
+    // First-person capture (plan Phase 0): --fp
+    // x,y,z,heading,pitch — tile coords (centres are n.5,
+    // as --camera), game z-level, heading/pitch in DEGREES
+    // (the existing flags' convention). Heading 0 = north,
+    // clockwise; pitch positive up, clamped ±80. The anchor
+    // takes the fixture billboard base lift (the 1-unit floor
+    // slab); camera_target follows the FP tile for the
+    // target-derived companions, and without an explicit
+    // --cutaway the cutaway top is z + 1 (the live loop's
+    // HideAbove(1) seating). Unknown flags are silently
+    // ignored by this parser, so a malformed --fp is a hard
+    // error here, never a silent orbit capture.
+    if let Some(f) = value_after(args, "--fp") {
+        match engine::camera::FpCapture::parse(&f) {
+            Some(fp) => {
+                cap.fp = Some(fp.camera(1.0));
+                cap.fp_player_tile = Some(fp.player_tile());
+                cap.camera_target = (fp.x, fp.y);
+                if value_after(args, "--cutaway").is_none() {
+                    cap.cutaway_z = fp.z + 1;
+                }
+            }
+            None => {
+                eprintln!(
+                    "headless-capture: --fp must be x,y,z,heading,pitch in degrees (got '{f}')"
+                );
                 return ExitCode::from(2);
             }
         }
@@ -781,7 +822,14 @@ fn headless_main(args: &[String]) -> ExitCode {
         eprintln!("headless-capture: {e}");
         return ExitCode::from(2);
     }
-    cap.wall_eye_dir = engine::cutaway::eye_dir_for_yaw(cap.yaw_deg);
+    // Wall-cutaway eye quadrant: from the orbit yaw, or —
+    // first-person Phase 0 — opposite the FP heading (the
+    // quadrant an orbit camera looking the same way sits in;
+    // disabling the cutaway in FP is Phase 1).
+    cap.wall_eye_dir = match cap.fp {
+        Some(fp) => engine::cutaway::eye_dir_for_yaw(fp.heading_deg + 180.0),
+        None => engine::cutaway::eye_dir_for_yaw(cap.yaw_deg),
+    };
     match run_capture(&cap) {
         Ok(outcome) => {
             // Slice 2: the RT capture prints the tree build's
@@ -3411,7 +3459,7 @@ impl ApplicationHandler for App {
                             }
                         }
                         LiveKeyAction::CameraYaw(d) => {
-                            self.camera.orbit(0.0, 0.0, d);
+                            apply_camera_yaw(&mut self.camera, d);
                             self.pacer.mark_camera_dirty();
                         }
                         LiveKeyAction::CutawayUp => {
@@ -3671,6 +3719,16 @@ fn live_key_action(mode: proto::UiMode, physical: KeyCode, ch: Option<char>) -> 
         Some(c) if (' '..='~').contains(&c) => LiveKeyAction::Forward(c as i32),
         _ => LiveKeyAction::Ignore,
     }
+}
+
+/// Apply a [`LiveKeyAction::CameraYaw`] delta (Q / Shift+Q)
+/// to the orbit camera: yaw, in degrees — never zoom. (First-
+/// person plan Phase 0: the handler used to pass the delta as
+/// `orbit()`'s third argument, so Q zoomed instead of
+/// yawing.) Extracted so the test exercises the applied axis,
+/// not just the routing verdict.
+fn apply_camera_yaw(camera: &mut OrbitCamera, delta_deg: f32) {
+    camera.orbit(delta_deg, 0.0, 0.0);
 }
 
 /// What one live-window left-click press should do — the
@@ -4052,6 +4110,30 @@ mod app_wiring_tests {
             .map(|s| s.to_string())
             .collect();
         assert!(connect_config(&bad).is_err());
+        // First-person Phase 0: --fp seats into the captures
+        // (degrees), and a malformed --fp is a named error —
+        // unknown/malformed flags must never silently degrade
+        // to an orbit capture.
+        let fp_args: Vec<String> = [
+            "--capture-first",
+            "f.png",
+            "--fp",
+            "5.5,6.5,0,-14,0",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let caps = connect_config(&fp_args)
+            .expect("valid --fp")
+            .captures
+            .expect("captures seated");
+        let fp = caps.fp.expect("--fp seated");
+        assert_eq!((fp.x, fp.y, fp.z, fp.heading_deg, fp.pitch_deg), (5.5, 6.5, 0, -14.0, 0.0));
+        let bad_fp: Vec<String> = ["--capture-first", "f.png", "--fp", "5,6,0"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert!(connect_config(&bad_fp).is_err(), "malformed --fp errors");
     }
 
     #[test]
@@ -4268,6 +4350,28 @@ mod app_wiring_tests {
         );
         assert_eq!(live_forward_code(KeyCode::KeyQ, Some("q")), None);
         assert_eq!(live_forward_code(KeyCode::PageUp, None), None);
+    }
+
+    /// First-person plan Phase 0: Q / Shift+Q must YAW the
+    /// orbit camera, not zoom it. The routing test above pins
+    /// the `CameraYaw` verdict; this pins the applied axis —
+    /// the handler used to pass the delta as `orbit()`'s zoom
+    /// argument, so Q changed `distance` and left `yaw_deg`
+    /// untouched (this test fails on that application).
+    #[test]
+    fn q_yaws_the_camera_and_does_not_zoom() {
+        let mut cam = OrbitCamera::new(Vec3::new(6.0, 1.0, -6.0));
+        cam.yaw_deg = 45.0;
+        cam.pitch_deg = 45.0;
+        cam.distance = 28.0;
+        // Plain Q (CameraYaw(-2)) then Shift+Q (CameraYaw(+2)).
+        apply_camera_yaw(&mut cam, -2.0);
+        assert_eq!(cam.yaw_deg, 43.0, "Q yaws left");
+        assert_eq!(cam.distance, 28.0, "Q must not zoom");
+        assert_eq!(cam.pitch_deg, 45.0, "Q must not pitch");
+        apply_camera_yaw(&mut cam, 2.0);
+        assert_eq!(cam.yaw_deg, 45.0, "Shift+Q yaws back right");
+        assert_eq!(cam.distance, 28.0, "Shift+Q must not zoom");
     }
 
     /// Regression (input round 2, defect 2): while a menu is

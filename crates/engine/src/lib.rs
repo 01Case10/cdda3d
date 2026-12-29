@@ -25,6 +25,7 @@ pub mod materials;
 pub mod overlay;
 pub mod render;
 pub mod rt;
+pub mod scene_policy;
 pub mod scene_prep;
 pub mod taa;
 pub mod shore;
