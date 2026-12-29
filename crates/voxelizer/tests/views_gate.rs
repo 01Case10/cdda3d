@@ -551,3 +551,142 @@ fn stand_models_carry_no_painted_shadow() {
         }
     }
 }
+
+#[test]
+fn stand_disc_bases_sit_flush() {
+    // Joey, 2026-12-29: "the street lamp base is not flush
+    // to the ground". Root cause: stand_model treated the
+    // sprite's base ELLIPSE (the top face of a round
+    // plinth, seen at an angle) as a stack of horizontal
+    // layers -- the bottom <=6 rows became discs whose
+    // radius followed the ellipse (a bowl underside: only
+    // the centre touched the ground, the wider rim above
+    // floated), and the remaining ellipse rows became a
+    // thin post plate (a fin) rising from the discs.
+    // A disc base must instead sit flush: the bottom
+    // layer carries the base's FULL footprint (flat
+    // bottom, no curved-under rim), every base layer is
+    // round (depth extent matches width extent, no fin),
+    // and the pole rises from the plinth's centre.
+    fn footprint(m: &PropModel, y: u32) -> Vec<(u32, u32)> {
+        let mut cells = Vec::new();
+        for z in 0..m.size[2] {
+            for x in 0..m.size[0] {
+                if m.get(x, y, z).is_some() {
+                    cells.push((x, z));
+                }
+            }
+        }
+        cells
+    }
+    fn extent(cells: &[(u32, u32)], axis: usize) -> u32 {
+        let vals: Vec<u32> = cells
+            .iter()
+            .map(|c| if axis == 0 { c.0 } else { c.1 })
+            .collect();
+        vals.iter().max().unwrap() - vals.iter().min().unwrap() + 1
+    }
+    // (id, plinth layers, ellipse band layers, model
+    // height): plinth layers run to the ellipse's
+    // widest row (its side wall); the band rows above
+    // are the top face, where only the pole may stand.
+    // Total height does not move.
+    for (id, base_layers, band_layers, height) in [
+        ("f_street_light", 7u32, 13u32, 49u32),
+        ("f_dancing_pole", 3, 6, 40),
+    ] {
+        let sprite = load(id);
+        let m = model_for(id, &sprite).unwrap_or_else(|| panic!("{id} model"));
+        assert_eq!(m.size[1], height, "{id}: total height preserved");
+        let bottom = footprint(&m, 0);
+        assert!(!bottom.is_empty(), "{id}: bottom layer occupied");
+        let max_cells = (0..base_layers)
+            .map(|y| footprint(&m, y).len())
+            .max()
+            .unwrap();
+        assert_eq!(
+            bottom.len(),
+            max_cells,
+            "{id}: bottom footprint {} is the base's full footprint {max_cells} \
+             (flat bottom, no bowl underside)",
+            bottom.len()
+        );
+        // No layer of the base may overhang the bottom
+        // footprint: contact patch does not shrink under
+        // a floating rim.
+        for y in 0..base_layers {
+            for cell in footprint(&m, y) {
+                assert!(
+                    bottom.contains(&cell),
+                    "{id}: base cell {cell:?} at y {y} overhangs the \
+                     ground-contact footprint"
+                );
+            }
+            // Round, not a fin: depth extent tracks width.
+            let cells = footprint(&m, y);
+            let (w, d) = (extent(&cells, 0), extent(&cells, 1));
+            assert!(
+                w.abs_diff(d) <= 1,
+                "{id}: base layer y {y} is {w} wide x {d} deep -- \
+                 a plate/fin, not a round plinth"
+            );
+        }
+        // No fin above the plinth: band layers over the
+        // plinth top carry only the pole (<= 4 wide).
+        for y in base_layers..band_layers {
+            let cells = footprint(&m, y);
+            assert!(
+                extent(&cells, 0) <= 4 && extent(&cells, 1) <= 3,
+                "{id}: layer y {y} above the plinth is {}x{} --                  ellipse plate still standing",
+                extent(&cells, 0),
+                extent(&cells, 1)
+            );
+        }
+        // The pole connects: centre column solid from the
+        // plinth top into the first post layer above it.
+        for y in [base_layers - 1, base_layers] {
+            assert!(
+                m.get(15, y, 16).is_some() && m.get(16, y, 16).is_some(),
+                "{id}: pole centre occupied at y {y}"
+            );
+        }
+    }
+    // Street light specifics: green pole paint at the
+    // plinth top centre, and the dormant source marking
+    // (code 3) still lands on the head discs only.
+    let sprite = load("f_street_light");
+    let m = model_for("f_street_light", &sprite).expect("street light model");
+    let px = m.get(15, 12, 16).expect("pole at plinth top");
+    assert!(
+        px[1] > px[0] + 20 && px[1] > px[2] + 10,
+        "street light: pole paint at plinth top is green, got {px:?}"
+    );
+    for y in 0..m.size[1] {
+        for z in 0..m.size[2] {
+            for x in 0..m.size[0] {
+                if m.emissive_at(x, y, z) == 3 {
+                    assert!(y >= 43, "code 3 below the head discs at y {y}");
+                }
+            }
+        }
+    }
+    // The other STAND_PINS, audited 2026-12-29:
+    // f_floor_lamp is a manual model (manual_model runs
+    // before STAND_PINS) whose base is already a flat
+    // cylinder -- bottom footprint equals the layer above.
+    let sprite = load("f_floor_lamp");
+    let m = model_for("f_floor_lamp", &sprite).expect("floor lamp model");
+    assert_eq!(
+        footprint(&m, 0),
+        footprint(&m, 1),
+        "floor lamp: flat cylinder base"
+    );
+    // f_IV_pole's caster-star base is NOT a disc base
+    // (sparse feet + painted shadow between them); the
+    // plinth mechanism must not touch it. Scope pin:
+    // its model is byte-for-byte the pre-fix build.
+    let sprite = load("f_IV_pole");
+    let m = model_for("f_IV_pole", &sprite).expect("IV pole model");
+    assert_eq!(m.size, [32, 45, 32], "IV pole size unchanged");
+    assert_eq!(m.solid_count(), 636, "IV pole model unchanged");
+}

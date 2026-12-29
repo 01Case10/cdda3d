@@ -4241,6 +4241,37 @@ fn member_model(sprite: &RgbaImage) -> Option<PropModel> {
 /// Everything else, including every extent and radius
 /// computation, keys on `opaque` exactly as before, so
 /// every painted voxel is unchanged.
+///
+/// Disc-base plinth (Joey, 2026-12-29: "the street lamp
+/// base is not flush to the ground"): a densely painted
+/// base ellipse (the street light's rows 45..=57, width
+/// 10 -> 20 -> 10; the dancing pole's flange, 4 -> 8 ->
+/// 4) is the TOP FACE of a round plinth seen at an
+/// angle, not a stack of horizontal layers. The old
+/// reading made the bottom rows discs whose radius
+/// followed the ellipse -- a bowl underside, only the
+/// centre touching the ground with the wider rim
+/// floating above it -- and the remaining ellipse rows
+/// a thin post plate (a fin) rising from the discs.
+/// A dense ellipse band instead builds a plinth: every
+/// layer up to the ellipse's widest row is a disc at
+/// that full footprint (flat bottom, vertical wall, the
+/// whole base in contact with the ground) -- those rows
+/// are the plinth's side wall. The ellipse rows above
+/// the widest are its TOP FACE, not more height
+/// (assistant default, 2026-12-29: building them as
+/// taper discs read as a stepped dome a quarter of the
+/// lamp's height), so only the pole's centre paint
+/// stamps there and the post rises from the plinth's
+/// flat top. Total height and head position are
+/// unchanged; the visible pole lengthens by the top
+/// face's row count.
+/// A SPARSE base (the IV pole's caster star: feet with
+/// shadow/transparent gaps, fill well under the dense
+/// threshold) is not a disc base and keeps the old
+/// construction untouched; the floor lamp never reaches
+/// here (its manual model runs first, flat cylinder
+/// base already).
 fn stand_model(
     sprite: &RgbaImage,
     head_mode: u8,
@@ -4269,6 +4300,79 @@ fn stand_model(
     while base_rows < 6 && base_rows < fh && width(base_rows) >= 5 {
         base_rows += 1;
     }
+    // Disc-base plinth detection (see the doc comment):
+    // the contiguous bottom band of DENSELY painted rows
+    // (paint = opaque minus cast shadow; the flattened
+    // shadow patch still counts as base paint for extent
+    // purposes, it is only excluded from stamping) at
+    // least 4 wide. The band ends at the last row at
+    // least 5 wide, extended over trailing rows that
+    // taper gently (width drop <= 2: the dancing pole's
+    // 6 -> 4 flange top) but not over the street
+    // light's abrupt 10 -> 4 drop into the pole collar.
+    // Qualifies only with a real flare (max width >= 6
+    // over >= 3 rows); the IV pole's sparse caster rows
+    // (fill ~30%) stop the scan at row 0.
+    let paint_extent = |y: u32| -> Option<(u32, u32, usize)> {
+        let r = band.end - 1 - y;
+        let xs: Vec<u32> = (0..w)
+            .filter(|&x| paint(*sprite.get_pixel(x, r)))
+            .collect();
+        match (xs.first(), xs.last()) {
+            (Some(&a), Some(&b)) => Some((a, b, xs.len())),
+            _ => None,
+        }
+    };
+    let dense_width = |y: u32| -> Option<u32> {
+        let (a, b, n) = paint_extent(y)?;
+        let wdt = b - a + 1;
+        if wdt >= 4 && n * 5 >= wdt as usize * 4 {
+            Some(wdt)
+        } else {
+            None
+        }
+    };
+    let mut plinth_rows = 0u32;
+    {
+        let mut last_wide = 0u32;
+        let mut y = 0u32;
+        while y < fh {
+            let Some(wdt) = dense_width(y) else { break };
+            if wdt >= 5 {
+                last_wide = y + 1;
+            }
+            y += 1;
+        }
+        if last_wide >= 3 {
+            plinth_rows = last_wide;
+            while plinth_rows < y {
+                let prev = dense_width(plinth_rows - 1).unwrap_or(0);
+                let next = dense_width(plinth_rows).unwrap_or(0);
+                if next >= 4 && prev.saturating_sub(next) <= 2 {
+                    plinth_rows += 1;
+                } else {
+                    break;
+                }
+            }
+            let max_w = (0..plinth_rows)
+                .filter_map(|yy| dense_width(yy))
+                .max()
+                .unwrap_or(0);
+            if max_w < 6 {
+                plinth_rows = 0;
+            }
+        }
+    }
+    // The ellipse's widest row (first from the bottom)
+    // and its extent: the plinth's full footprint.
+    let plinth_peak = (0..plinth_rows)
+        .max_by_key(|&y| (dense_width(y).unwrap_or(0), std::cmp::Reverse(y)))
+        .unwrap_or(0);
+    let plinth_extent = if plinth_rows > 0 {
+        paint_extent(plinth_peak).map(|(a, b, _)| (a, b))
+    } else {
+        None
+    };
     let mut head_rows = 0u32;
     if head_mode > 0 {
         while head_rows < 7 && head_rows + base_rows < fh {
@@ -4284,7 +4388,18 @@ fn stand_model(
     let mut m = PropModel::new([w, fh, 32]);
     // Disc rows (base, and head when mode 2): per-row
     // discs with the row's paint wrapped by quadrant.
-    let disc = |m: &mut PropModel, y: u32| {
+    // `extent` overrides the row's own opaque extent
+    // (plinth layers below the ellipse's widest row
+    // stamp at the full footprint, painted from their
+    // own row); `modal_fallback` stamps the row's modal
+    // paint where the sampled pixel is excluded (shadow
+    // / flattened patch / transparent) instead of
+    // leaving a hole -- a plinth is solid, where the IV
+    // pole's caster gaps must stay empty.
+    let disc = |m: &mut PropModel,
+                y: u32,
+                extent: Option<(u32, u32)>,
+                modal_fallback: bool| {
         let r = band.end - 1 - y;
         let xs: Vec<u32> = (0..w)
             .filter(|&x| opaque(*sprite.get_pixel(x, r)))
@@ -4292,7 +4407,23 @@ fn stand_model(
         if xs.is_empty() {
             return;
         }
-        let (a, b) = (xs[0], xs[xs.len() - 1]);
+        let (a, b) = extent.unwrap_or((xs[0], xs[xs.len() - 1]));
+        let modal = if modal_fallback {
+            let mut counts: Vec<(Rgba<u8>, usize)> = Vec::new();
+            for x in 0..w {
+                let px = *sprite.get_pixel(x, r);
+                if !paint(px) || flattened_shadow.contains(&(x, r)) {
+                    continue;
+                }
+                match counts.iter_mut().find(|(c, _)| *c == px) {
+                    Some((_, n)) => *n += 1,
+                    None => counts.push((px, 1)),
+                }
+            }
+            counts.into_iter().max_by_key(|(_, n)| *n).map(|(c, _)| c)
+        } else {
+            None
+        };
         let cx = (a + b) as f32 / 2.0;
         let rad = (b - a) as f32 / 2.0 + 0.5;
         for x in 0..w {
@@ -4316,7 +4447,25 @@ fn stand_model(
                 // stamping it filled the base with black
                 // cells the sprite leaves empty.
                 let px = *sprite.get_pixel(sx, r);
-                if shadow(px) || px[3] == 0 || flattened_shadow.contains(&(sx, r)) {
+                // Plinth discs only: the quadrant wrap
+                // samples the row's centre columns (the
+                // pole's paint, green on the street light)
+                // for a whole wedge of cells, smearing pole
+                // colour across the plinth top and walls.
+                // The pole itself stamps through the centre
+                // afterwards; everywhere else the plinth
+                // wears its own modal paint.
+                let centre_sample = modal.is_some()
+                    && sx + 1 >= cx.floor() as u32
+                    && sx <= cx.ceil() as u32 + 1;
+                if centre_sample
+                    || shadow(px)
+                    || px[3] == 0
+                    || flattened_shadow.contains(&(sx, r))
+                {
+                    if let Some(modal) = modal {
+                        m.set(x, y, z, Some(modal));
+                    }
                     continue;
                 }
                 m.set(x, y, z, Some(px));
@@ -4325,8 +4474,39 @@ fn stand_model(
     };
     for y in 0..fh {
         let r = band.end - 1 - y;
+        if y < plinth_rows {
+            // Plinth layer: full-footprint disc up to the
+            // ellipse's widest row (the side wall). Above
+            // it the ellipse rows are the top face, so
+            // only the pole stamps there. The pole's
+            // centre paint stamps through every plinth
+            // layer so the post rises from the plinth's
+            // centre, not beside it; above the plinth top
+            // the stamp widens to the pole collar the
+            // sprite paints there (street light x 14..=17).
+            if y <= plinth_peak {
+                disc(&mut m, y, plinth_extent, true);
+            }
+            if let Some((a, b)) = plinth_extent {
+                let cx = (a + b) as f32 / 2.0;
+                let (x0, x1) = if y <= plinth_peak {
+                    (cx.floor() as u32, cx.ceil() as u32)
+                } else {
+                    ((cx - 1.0).floor() as u32, (cx + 1.0).ceil() as u32)
+                };
+                for x in x0..=x1 {
+                    let px = *sprite.get_pixel(x, r);
+                    if paint(px) && !flattened_shadow.contains(&(x, r)) {
+                        for z in (zc - 1)..=(zc + 1) {
+                            m.set(x, y, z as u32, Some(px));
+                        }
+                    }
+                }
+            }
+            continue;
+        }
         if y < base_rows || (head_mode == 2 && y >= fh - head_rows) {
-            disc(&mut m, y);
+            disc(&mut m, y, None, false);
             continue;
         }
         // Post rows: structure extrusion 3 deep.
