@@ -21,7 +21,7 @@ use std::time::Duration;
 use proto::samples::sample_hello_ack;
 use proto::{
     decode_message, encode_message, AaMode, AoMode, FrameDecoder, FrameEncoder, InputKind, InputT,
-    LiveEmittersMode, MenuViewT, MessageT, ShutdownT, VideoRequestKind, VideoResolutionT,
+    LiveEmittersMode, MenuViewT, WallPanelsMode, MessageT, ShutdownT, VideoRequestKind, VideoResolutionT,
     VideoStateT, WindowMode,
 };
 use sim::{run_server, ServerConfig};
@@ -107,6 +107,7 @@ fn video_state(mode: WindowMode, res: (u32, u32), refresh: u32) -> VideoStateT {
     state.ao = AoMode::RayTraced;
     state.aa = AaMode::Off;
     state.live_emitters = LiveEmittersMode::On;
+    state.wall_panels = WallPanelsMode::Off;
     state
 }
 
@@ -169,6 +170,13 @@ fn request_aa(msgs: &[MessageT]) -> Option<AaMode> {
 fn request_live_emitters(msgs: &[MessageT]) -> Option<LiveEmittersMode> {
     msgs.iter().find_map(|m| match m {
         MessageT::VideoSettingsRequest(req) => Some(req.live_emitters),
+        _ => None,
+    })
+}
+
+fn request_wall_panels(msgs: &[MessageT]) -> Option<WallPanelsMode> {
+    msgs.iter().find_map(|m| match m {
+        MessageT::VideoSettingsRequest(req) => Some(req.wall_panels),
         _ => None,
     })
 }
@@ -316,11 +324,11 @@ fn options_pick_fullscreen_request_then_clamped_echo_corrects_rows() {
     let view = menu_view(&msgs);
     assert_eq!(
         view.rows.as_ref().expect("rows").len(),
-        12,
+        13,
         "confirm rows up"
     );
     assert_eq!(row_checked(view, "video-keep"), "15 s");
-    assert_eq!(view.cursor, 10, "cursor focuses Keep");
+    assert_eq!(view.cursor, 11, "cursor focuses Keep");
     let keep_detail = view
         .rows
         .as_ref()
@@ -341,7 +349,7 @@ fn options_pick_fullscreen_request_then_clamped_echo_corrects_rows() {
         Some(VideoRequestKind::Keep),
         "Enter on Keep sends kind=Keep"
     );
-    assert_eq!(menu_view(&msgs).rows.as_ref().expect("rows").len(), 12);
+    assert_eq!(menu_view(&msgs).rows.as_ref().expect("rows").len(), 13);
     engine.send(&MessageT::VideoState(Box::new(video_state(
         WindowMode::Fullscreen,
         (1600, 900),
@@ -350,7 +358,7 @@ fn options_pick_fullscreen_request_then_clamped_echo_corrects_rows() {
     let msgs = engine.recv_publish();
     assert_eq!(
         menu_view(&msgs).rows.as_ref().expect("rows").len(),
-        10,
+        11,
         "kept echo drops the confirm rows"
     );
 
@@ -469,6 +477,56 @@ fn options_pick_fullscreen_request_then_clamped_echo_corrects_rows() {
         request_live_emitters(&msgs),
         Some(LiveEmittersMode::On),
         "Left toggles Off -> On"
+    );
+
+    // Wall panels row (wall-line menu lane,
+    // 2026-12-29): j to the Wall panels row, Right
+    // picks On — request carries the current
+    // mode/resolution, AO, AA and live emitters, row
+    // holds Off until the echo confirms On. Left then
+    // toggles back toward Off.
+    let msgs = engine.key('j' as i32);
+    assert_eq!(menu_view(&msgs).cursor, 10, "cursor on Wall panels");
+    let msgs = engine.key(KEY_RIGHT);
+    assert_eq!(
+        request(&msgs),
+        Some((VideoRequestKind::Pick, WindowMode::Fullscreen, (1600, 900))),
+        "wall-panels pick carries current mode/resolution"
+    );
+    assert_eq!(request_ao(&msgs), Some(AoMode::Base), "pick carries current AO");
+    assert_eq!(request_aa(&msgs), Some(AaMode::Taa), "pick carries current AA");
+    assert_eq!(
+        request_live_emitters(&msgs),
+        Some(LiveEmittersMode::Off),
+        "pick carries current live emitters"
+    );
+    assert_eq!(
+        request_wall_panels(&msgs),
+        Some(WallPanelsMode::On),
+        "Right toggles Off -> On"
+    );
+    assert_eq!(
+        row_checked(menu_view(&msgs), "video-wall-panels"),
+        "Off",
+        "unconfirmed wall-panels pick is not displayed"
+    );
+    let mut echo = video_state(WindowMode::Fullscreen, (1600, 900), 60_000);
+    echo.ao = AoMode::Base;
+    echo.aa = AaMode::Taa;
+    echo.live_emitters = LiveEmittersMode::Off;
+    echo.wall_panels = WallPanelsMode::On;
+    engine.send(&MessageT::VideoState(Box::new(echo)));
+    let msgs = engine.recv_publish();
+    assert_eq!(
+        row_checked(menu_view(&msgs), "video-wall-panels"),
+        "On",
+        "echo updates wall-panels row"
+    );
+    let msgs = engine.key(0x1010); // Left
+    assert_eq!(
+        request_wall_panels(&msgs),
+        Some(WallPanelsMode::Off),
+        "Left toggles On -> Off"
     );
 
     let mut shutdown = ShutdownT::default();

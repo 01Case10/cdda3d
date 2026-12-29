@@ -147,6 +147,15 @@ pub struct CaptureArgs {
     /// `video::VideoSettings::live_emitters`).
     /// `render_frame` is pure in this field.
     pub live_emitters_enabled: bool,
+    /// Wall panels (fine walls) seating value for this
+    /// frame (menu setting + `CDDA_VOXEL_WALL_LINE` env
+    /// above it; default OFF, D8 — see
+    /// `video::VideoSettings::wall_panels`). Seated by
+    /// the live loop from the video settings and by
+    /// headless capture from `--wall-panels` / env.
+    /// `render_frame` is pure in this field: raster and
+    /// RT wire seating both read it, never the env.
+    pub wall_panels: bool,
     /// Volumetric fog (plan 2026-12-26, slice 1):
     /// default Off = byte-identical frame (plan D3).
     /// Seated by `--fog` / `CDDA_VOXEL_FOG` in `main`;
@@ -334,6 +343,7 @@ impl Default for CaptureArgs {
             emitters: None,
             live_emitters: Vec::new(),
             live_emitters_enabled: false,
+            wall_panels: false,
             fog: crate::fog::FogSettings::default(),
             billboards: None,
             ui: None,

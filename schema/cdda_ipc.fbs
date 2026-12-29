@@ -1125,6 +1125,26 @@ enum LiveEmittersMode : ubyte {
   On = 2,
 }
 
+/// Wall panels (fine walls) toggle (wall-line menu lane,
+/// 2026-12-29): the two-way Video row for the W1
+/// wall-line seating (inset 20/32 fine panels for the
+/// house-core wall/door/window ids). `Off` is the
+/// default (D8: no default-on exception was granted;
+/// dense-city fine meshing is expensive until the
+/// greedy/LOD programme lands); `On` seats the panels.
+/// `Unspecified` is the additive default, exactly as
+/// `LiveEmittersMode`: a sender predating the field
+/// reads as unspecified — in a request the engine keeps
+/// its current setting (an old sim's pick must not
+/// reset the toggle), in a state the sim displays Off
+/// (the pre-lane behaviour). Additive only: never
+/// renumber.
+enum WallPanelsMode : ubyte {
+  Unspecified = 0,
+  Off = 1,
+  On = 2,
+}
+
 /// One selectable resolution, physical pixels (plan §2.3: what
 /// the surface renders, not logical/scaled pixels).
 /// `refresh_millihertz` is the highest refresh the monitor
@@ -1191,6 +1211,14 @@ table VideoState {
   /// Appended last (additive); default Unspecified =
   /// a sender predating the field.
   live_emitters: LiveEmittersMode = Unspecified;
+  /// Wall panels (fine walls) toggle (wall-line menu
+  /// lane, 2026-12-29): the engine-confirmed setting
+  /// the Wall panels row shows. The env override
+  /// (`CDDA_VOXEL_WALL_LINE`) still wins for seating;
+  /// the row shows/persists the setting. Appended last
+  /// (additive); default Unspecified = a sender
+  /// predating the field.
+  wall_panels: WallPanelsMode = Unspecified;
 }
 
 /// What a `VideoSettingsRequest` asks for (slice 4, D7=A).
@@ -1248,6 +1276,15 @@ table VideoSettingsRequest {
   /// exclusive-fullscreen only). Appended last
   /// (additive).
   live_emitters: LiveEmittersMode = Unspecified;
+  /// Wall panels (fine walls) pick (wall-line menu
+  /// lane, 2026-12-29): carried on every Pick like
+  /// mode/resolution/AO/AA/live emitters. Default
+  /// Unspecified = a sender predating the field; the
+  /// engine then keeps its current setting. Applies
+  /// live (next scene rebuild) and persists at once —
+  /// no keep/revert (that is exclusive-fullscreen
+  /// only). Appended last (additive).
+  wall_panels: WallPanelsMode = Unspecified;
 }
 
 // ---------------------------------------------------------------------------

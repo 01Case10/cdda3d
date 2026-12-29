@@ -137,7 +137,7 @@ fn modern_options_flush_publishes_menu_view_before_ui_frame() {
     );
     assert!(view.cell_w > 0 && view.cell_h > 0, "cell metrics ride the wire");
     let rows = view.rows.as_ref().expect("rows present");
-    assert_eq!(rows.len(), 10, "two radios + three override rows + five video rows");
+    assert_eq!(rows.len(), 11, "two radios + three override rows + six video rows");
     let ids: Vec<&str> = rows.iter().map(|r| r.id.as_deref().unwrap()).collect();
     assert_eq!(
         ids,
@@ -152,6 +152,7 @@ fn modern_options_flush_publishes_menu_view_before_ui_frame() {
             "video-ao",
             "video-aa",
             "video-live-emitters",
+            "video-wall-panels",
         ]
     );
     assert_eq!(rows[0].kind, MenuRowKind::Radio);
@@ -220,10 +221,19 @@ fn modern_options_flush_publishes_menu_view_before_ui_frame() {
         Some("not available in this session")
     );
     assert!(!rows[9].enabled, "live-emitters row disabled before any echo");
+    assert_eq!(
+        rows[10].label.as_deref(),
+        Some("Wall panels (fine walls): not available in this session")
+    );
+    assert_eq!(
+        rows[10].checked_text.as_deref(),
+        Some("not available in this session")
+    );
+    assert!(!rows[10].enabled, "wall-panels row disabled before any echo");
     // Grid rows ride along so the engine can synthesise the grid
     // click without the sim (must match Ui::OPTIONS_SELECT_ROWS).
     let grid_rows: Vec<i32> = rows.iter().map(|r| r.grid_row).collect();
-    assert_eq!(grid_rows, [5, 8, 14, 15, 16, 18, 19, 20, 21, 22]);
+    assert_eq!(grid_rows, [5, 8, 14, 15, 16, 18, 19, 20, 21, 22, 23]);
 
     // The payload survives the wire: encode/decode round-trip.
     let decoded = decode_message(&encode_message(&msgs[1])).expect("MenuView decodes");
@@ -306,17 +316,18 @@ fn document_from_menu_view_alone_matches_and_click_flips() {
         "#video-ao",
         "#video-aa",
         "#video-live-emitters",
+        "#video-wall-panels",
     ] {
         assert!(
             doc.query_selector(sel).unwrap().is_some(),
             "document has {sel}"
         );
     }
-    // Three override rows + the five video rows, which carry
+    // Three override rows + the six video rows, which carry
     // their own class since slice 3 templated the Video
     // section.
     assert_eq!(doc.query_selector_all(".override-row").unwrap().len(), 3);
-    assert_eq!(doc.query_selector_all(".video-row").unwrap().len(), 5);
+    assert_eq!(doc.query_selector_all(".video-row").unwrap().len(), 6);
 
     // A click through that document synthesises the grid click for
     // the row — exactly what the in-process forwarding sends.

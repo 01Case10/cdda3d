@@ -485,3 +485,52 @@ fn snapshot_w1_wall_gated_by_wall_line_mode() {
     assert_eq!(fine_at(&layer, 8, 2, 0, 0, 0), Some(107), "wall base");
     println!("terrain wire gate: W1 snapshot seating gated off by default");
 }
+
+/// Snapshot path respects the menu setting (wall-line
+/// menu lane, 2026-12-29): the explicit form fed the
+/// effective value (env > menu setting > off) seats
+/// the W1 wall menu-on / env-1-over-menu-off and keeps
+/// the coarse column menu-off / env-0-over-menu-on.
+#[test]
+fn snapshot_w1_wall_respects_menu_setting() {
+    use engine::video::{wall_panels_effective_from, wall_panels_env_override_from};
+    let defs = sample_terrain_tiledefs();
+    let snap = sample_terrain_snapshot();
+    let fx = Fixture::new();
+    let scale = WorldScale::default();
+    let resolve = |id: &str| fx.resolve(id);
+    for (wall_line, seats) in [
+        (wall_panels_effective_from(true, None), true),
+        (
+            wall_panels_effective_from(false, wall_panels_env_override_from(Some("1"))),
+            true,
+        ),
+        (wall_panels_effective_from(false, None), false),
+        (
+            wall_panels_effective_from(true, wall_panels_env_override_from(Some("0"))),
+            false,
+        ),
+    ] {
+        let mut map = build_snapshot_world(&defs, &snap, scale, &coarse_block);
+        let mut layer = FineLayer::new(96);
+        stamp_snapshot_terrain_with_wall_line(
+            &mut map,
+            &mut layer,
+            &defs,
+            &snap,
+            scale,
+            &resolve,
+            &colour_block,
+            wall_line,
+        )
+        .unwrap();
+        assert_eq!(
+            !layer.volumes_for_tile((8, 2)).is_empty(),
+            seats,
+            "snapshot W1 seating follows effective={wall_line}"
+        );
+        if !seats {
+            assert_eq!(slab_id(&map, 8, 2, 2), TER_WALL, "coarse fill kept");
+        }
+    }
+}

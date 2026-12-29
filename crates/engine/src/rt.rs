@@ -1409,6 +1409,12 @@ struct RtCacheKey {
     // must rebuild, orbiting within a quadrant must not.
     wall_eye_dir: [i32; 2],
     wall_cutaway: bool,
+    // Wall panels (fine walls, 2026-12-29): the menu
+    // toggle changes built geometry (fine panels vs
+    // coarse columns), so it is a build input —
+    // toggling the row must rebuild, not trace the
+    // cached other seating.
+    wall_panels: bool,
     // Source glow (2026-12-26): emitters now change built
     // geometry (depicted source voxels recolour), so the
     // active glow set is a build input — toggling lights
@@ -1545,6 +1551,7 @@ impl RtCacheKey {
                 .map(hash_vehicles),
             wall_eye_dir: args.wall_eye_dir,
             wall_cutaway: args.wall_cutaway,
+            wall_panels: args.wall_panels,
             source_glow: {
                 use std::hash::{Hash, Hasher};
                 let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -2744,12 +2751,14 @@ fn build_rt_scene_wire_props(
     let extended_props;
     let props: &crate::frame::PropScene = match (&args.textures, &wire.material_ids) {
         (Some(dir), Some(_)) => {
-            extended_props = crate::scene_prep::extend_prop_scene_with_wire_terrain(
+            extended_props = crate::scene_prep::extend_prop_scene_with_wire_terrain_mode(
                 &mut filtered,
                 wire,
                 dir,
                 scale,
                 wire.props.as_ref().unwrap_or(&empty_props),
+                crate::scene_prep::PanelCutawayMode::from_env(),
+                args.wall_panels,
             )
             .map_err(CaptureError::Device)?;
             &extended_props

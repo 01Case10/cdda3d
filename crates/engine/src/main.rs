@@ -502,6 +502,13 @@ fn connect_config(args: &[String]) -> Result<engine::client::ConnectConfig, Stri
                 ),
                 None => None,
             },
+            wall_panels: match value_after(args, "--wall-panels") {
+                Some(v) => Some(
+                    engine::video::wall_cutaway_env_override_from(Some(v.as_str()))
+                        .ok_or_else(|| format!("--wall-panels must be on|off (got '{v}')"))?,
+                ),
+                None => None,
+            },
             renderer: match value_after(args, "--renderer") {
                 Some(r) => engine::capture::RendererKind::parse(&r)
                     .ok_or_else(|| format!("bad --renderer '{r}' (raster|rt)"))?,
@@ -648,6 +655,19 @@ fn headless_main(args: &[String]) -> ExitCode {
             Some(on) => cap.live_emitters_enabled = on,
             None => {
                 eprintln!("headless-capture: --live-emitters must be on|off (got '{v}')");
+                return ExitCode::from(2);
+            }
+        }
+    }
+    // Wall panels A/B: --wall-panels on|off, else env
+    // CDDA_VOXEL_WALL_LINE, else default OFF (D8; the
+    // settings file is the windowed app's, as --ao).
+    cap.wall_panels = engine::video::wall_panels_env_override().unwrap_or(false);
+    if let Some(v) = value_after(args, "--wall-panels") {
+        match engine::video::wall_cutaway_env_override_from(Some(v.as_str())) {
+            Some(on) => cap.wall_panels = on,
+            None => {
+                eprintln!("headless-capture: --wall-panels must be on|off (got '{v}')");
                 return ExitCode::from(2);
             }
         }
@@ -1118,6 +1138,9 @@ impl App {
             aa_mode: cfg.video_launch.settings.aa,
             wall_cutaway: engine::video::wall_cutaway_env_override()
                 .unwrap_or(cfg.video_launch.settings.wall_cutaway),
+            wall_panels: engine::video::wall_panels_effective(
+                cfg.video_launch.settings.wall_panels,
+            ),
             fine_props: cfg.fine_props,
             textures: cfg.textures_dir,
             effects: cfg.effects,
@@ -1430,6 +1453,13 @@ impl App {
             .unwrap_or(self.video.settings.wall_cutaway);
         self.frame_args.live_emitters_enabled =
             engine::video::live_emitters_effective(self.video.settings.live_emitters);
+        // Wall panels applies live: seat it for the next
+        // scene rebuild (env above the setting). The
+        // raster path remeshes per publish and the RT
+        // cache key carries the toggle, so no restart or
+        // scene reload is needed.
+        self.frame_args.wall_panels =
+            engine::video::wall_panels_effective(self.video.settings.wall_panels);
         self.pacer.mark_world_dirty();
         settings
     }
@@ -1556,6 +1586,8 @@ impl App {
                 let aa = engine::video::aa_from_wire(pick.aa);
                 let live_emitters =
                     engine::video::live_emitters_from_wire(pick.live_emitters);
+                let wall_panels =
+                    engine::video::wall_panels_from_wire(pick.wall_panels);
                 if self.video_pending.is_some() {
                     // Re-picking the pending mode itself:
                     // no flicker, no countdown restart. An
@@ -1575,6 +1607,7 @@ impl App {
                         ao,
                         aa,
                         live_emitters,
+                        wall_panels,
                         &modes,
                     );
                     if wanted.mode == self.video.settings.mode
@@ -1589,14 +1622,17 @@ impl App {
                         if wanted.ao != self.video.settings.ao
                             || wanted.aa != self.video.settings.aa
                             || wanted.live_emitters != self.video.settings.live_emitters
+                            || wanted.wall_panels != self.video.settings.wall_panels
                         {
                             self.video.settings.ao = wanted.ao;
                             self.video.settings.aa = wanted.aa;
                             self.video.settings.live_emitters = wanted.live_emitters;
+                            self.video.settings.wall_panels = wanted.wall_panels;
                             if let Some(pending) = &mut self.video_pending {
                                 pending.previous.ao = wanted.ao;
                                 pending.previous.aa = wanted.aa;
                                 pending.previous.live_emitters = wanted.live_emitters;
+                                pending.previous.wall_panels = wanted.wall_panels;
                             }
                             self.frame_args.ao_mode = self.effective_ao();
                             self.frame_args.aa_mode = self.video.settings.aa;
@@ -1607,6 +1643,10 @@ impl App {
                             self.frame_args.wall_cutaway =
                                 engine::video::wall_cutaway_env_override()
                                     .unwrap_or(self.video.settings.wall_cutaway);
+                            self.frame_args.wall_panels =
+                                engine::video::wall_panels_effective(
+                                    self.video.settings.wall_panels,
+                                );
                             self.pacer.mark_world_dirty();
                             self.persist_video_settings();
                         }
@@ -1625,6 +1665,7 @@ impl App {
                     ao,
                     aa,
                     live_emitters,
+                    wall_panels,
                     &modes,
                 );
                 // An explicit resolution pick clears the
@@ -2183,6 +2224,8 @@ impl App {
             .unwrap_or(self.video.settings.wall_cutaway);
         self.frame_args.live_emitters_enabled =
             engine::video::live_emitters_effective(self.video.settings.live_emitters);
+        self.frame_args.wall_panels =
+            engine::video::wall_panels_effective(self.video.settings.wall_panels);
         let a = &mut self.frame_args;
         a.camera_target = (self.camera.target.x, -self.camera.target.z);
         a.yaw_deg = self.camera.yaw_deg;
@@ -5515,6 +5558,7 @@ mod app_wiring_tests {
             aa: AaMode::Off,
             wall_cutaway: true,
             live_emitters: false,
+            wall_panels: false,
         };
         engine::video::save(&path, &confirmed).expect("seed settings file");
         let (tx, rx) = std::sync::mpsc::channel::<engine::client::LiveInput>();
@@ -5872,6 +5916,66 @@ mod app_wiring_tests {
         assert_eq!(app.video.settings.mode, WindowMode::Windowed);
         assert!(!app.video.settings.live_emitters, "Revert keeps the emitters pick");
         assert!(!on_disk().live_emitters);
+        let _ = echo(&rx);
+
+        // Wall panels row (wall-line menu lane,
+        // 2026-12-29): default OFF in the seeded
+        // settings, every pick above carried Unspecified
+        // and kept it off; an explicit pick applies
+        // live, persists at once, echoes, never pends.
+        assert!(!app.video.settings.wall_panels, "old senders kept wall panels off");
+        assert!(!app.frame_args.wall_panels, "default off seated");
+        let mut wall_pick = pick(proto::WindowMode::Windowed, 1280, 720);
+        wall_pick.wall_panels = proto::WallPanelsMode::On;
+        app.handle_video_request(wall_pick, 120_000);
+        assert!(app.video_pending.is_none(), "wall-panels pick never pends");
+        assert!(app.video.settings.wall_panels);
+        assert!(
+            app.frame_args.wall_panels,
+            "wall panels seated for next rebuild (env unset in tests)"
+        );
+        assert!(on_disk().wall_panels, "wall-panels pick persists at once");
+        assert_eq!(
+            echo(&rx).wall_panels,
+            proto::WallPanelsMode::On,
+            "echo confirms wall panels On"
+        );
+        // Old sender cannot reset it; pick during a
+        // pending confirm applies + persists and the
+        // later Revert keeps it.
+        app.handle_video_request(pick(proto::WindowMode::Windowed, 1280, 720), 121_000);
+        assert!(app.video.settings.wall_panels, "old sender cannot reset wall panels");
+        let _ = echo(&rx);
+        app.handle_video_request(pick(proto::WindowMode::Fullscreen, 1920, 1080), 130_000);
+        assert!(app.video_pending.is_some());
+        let _ = echo(&rx);
+        let deadline = app.video_pending.expect("pending").deadline_ms;
+        let mut wall_pick = pick(proto::WindowMode::Fullscreen, 1920, 1080);
+        wall_pick.wall_panels = proto::WallPanelsMode::Off;
+        app.handle_video_request(wall_pick, 131_000);
+        assert!(!app.video.settings.wall_panels, "wall panels applies during pending");
+        assert!(!app.frame_args.wall_panels, "wall panels unseated during pending");
+        assert_eq!(
+            app.video_pending.expect("still pending").deadline_ms,
+            deadline,
+            "wall-panels pick does not restart the countdown"
+        );
+        assert!(!on_disk().wall_panels, "wall panels persists during pending");
+        assert_eq!(on_disk().mode, WindowMode::Windowed, "pending mode not in file");
+        let state = echo(&rx);
+        assert_eq!(state.wall_panels, proto::WallPanelsMode::Off);
+        assert!(state.pending_confirm, "confirm still pending in echo");
+        app.handle_video_request(
+            req(
+                proto::VideoRequestKind::Revert,
+                proto::WindowMode::Fullscreen,
+                1920,
+                1080,
+            ),
+            132_000,
+        );
+        assert!(!app.video.settings.wall_panels, "Revert keeps the wall-panels pick");
+        assert!(!on_disk().wall_panels);
         let _ = echo(&rx);
 
         std::fs::remove_dir_all(&dir).ok();

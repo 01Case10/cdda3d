@@ -359,6 +359,14 @@ impl LiveWorld {
         args.wall_eye_dir = crate::cutaway::eye_dir_for_yaw(args.yaw_deg);
         args.wall_cutaway =
             crate::video::wall_cutaway_env_override().unwrap_or(true);
+        // Wall panels: capture override, else explicit
+        // env, else default OFF (connect captures have
+        // no menu setting in scope; the windowed loop
+        // seats the setting live).
+        args.wall_panels = caps
+            .wall_panels
+            .or_else(crate::video::wall_panels_env_override)
+            .unwrap_or(false);
         if let Some(p) = self.player_pos {
             args.camera_target = (p[0] as f32 + 0.5, p[1] as f32 + 0.5);
             args.cutaway_z = p[2];
@@ -558,6 +566,9 @@ pub struct ConnectCaptures {
     /// Live-emitters capture override (`--live-emitters`):
     /// `None` = env/default (assistant default OFF).
     pub live_emitters: Option<bool>,
+    /// Wall-panels capture override (`--wall-panels`):
+    /// `None` = env/default OFF.
+    pub wall_panels: Option<bool>,
 }
 
 impl Default for ConnectCaptures {
@@ -573,6 +584,7 @@ impl Default for ConnectCaptures {
             background: None,
             renderer: RendererKind::Raster,
             live_emitters: None,
+            wall_panels: None,
         }
     }
 }
