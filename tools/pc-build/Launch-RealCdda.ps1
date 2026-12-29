@@ -95,15 +95,21 @@ if (-not $SkipForkBuild) {
         throw "Hook applier not found: $applyFork -- hooks H1-H8 are applied by tools\fork-apply\apply_fork.py (separate slice, not in this checkout yet). Without it cataclysm.exe has no --frontend=ipc. Merge that slice, or pass -SkipForkBuild if a previous -Stage Real build already exists."
     }
     $buildPs1 = Join-Path $scriptDir "Build-CddaVoxel.ps1"
-    $buildArgs = @("-ExecutionPolicy", "Bypass", "-File", $buildPs1,
-                   "-Stage", "Real", "-SkipFullSuite", "-WorkDir", $WorkDir)
-    if ($Jobs -gt 0) { $buildArgs += @("-Jobs", [string]$Jobs) }
-    if (-not [string]::IsNullOrEmpty($Msys2Root)) { $buildArgs += @("-Msys2Root", $Msys2Root) }
-    if ($SkipDeps) { $buildArgs += "-SkipDeps" }
+    $buildParams = @{
+        Stage = "Real"
+        SkipFullSuite = $true
+        WorkDir = $WorkDir
+        NoExit = $true
+    }
+    if ($Jobs -gt 0) { $buildParams["Jobs"] = $Jobs }
+    if (-not [string]::IsNullOrEmpty($Msys2Root)) { $buildParams["Msys2Root"] = $Msys2Root }
+    if ($SkipDeps) { $buildParams["SkipDeps"] = $true }
     Write-Host "== building applied fork (Build-CddaVoxel.ps1 -Stage Real) =="
-    # Child powershell: Build-CddaVoxel.ps1 ends with exit, which would
-    # otherwise terminate this script too.
-    & powershell @buildArgs
+    # In-process call: this script already runs under whatever execution
+    # policy the user launched it with, so no child PowerShell (and no
+    # nested policy bypass) is needed. -NoExit makes the build script
+    # return its result in $LASTEXITCODE instead of exiting this host.
+    & $buildPs1 @buildParams
     if ($LASTEXITCODE -ne 0) { throw "applied-fork build failed (exit $LASTEXITCODE); see output above and $WorkDir\logs" }
 }
 

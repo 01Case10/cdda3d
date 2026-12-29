@@ -14,6 +14,10 @@
 #   .\Build-CddaVoxel.ps1 -DryRun        print the plan, touch nothing
 #   .\Build-CddaVoxel.ps1 -SkipFullSuite quick: builds + 0.1 + [voxel] only
 #
+# -NoExit is for in-process callers (Launch-RealCdda.ps1): instead of
+# exiting the host PowerShell, the script returns with the build result
+# in $LASTEXITCODE and restores the environment variables it set.
+#
 # Everything heavy runs inside MSYS2 UCRT64 (upstream's supported Windows
 # route for the curses build); this wrapper only finds MSYS2, maps the
 # parameters to environment variables, and launches
@@ -28,7 +32,8 @@ param(
     [switch]$SkipDeps,
     [switch]$Clean,
     [switch]$SkipFullSuite,
-    [switch]$DryRun
+    [switch]$DryRun,
+    [switch]$NoExit
 )
 
 $LASTEXITCODE = 0
@@ -68,6 +73,7 @@ if ($null -eq $msysRoot) {
     Write-Host "MSYS2 not found (looked in: $($candidates -join ', '))."
     Write-Host "Install it from https://www.msys2.org, then re-run. Nothing else to set up:"
     Write-Host "this script pacman-installs the UCRT64 toolchain itself on the first run."
+    if ($NoExit) { throw "MSYS2 not found (looked in: $($candidates -join ', ')). Install it from https://www.msys2.org, then re-run." }
     exit 2
 }
 $bashExe = Join-Path $msysRoot "usr\bin\bash.exe"
@@ -86,6 +92,17 @@ $shWin = Join-Path $scriptDir "build-cdda-voxel.sh"
 $shMsys = ConvertTo-MsysPath $shWin
 
 # Hand the parameters to the shell script as environment variables.
+# An in-process caller shares this process environment, so -NoExit
+# snapshots every variable set below and restores it afterwards.
+$savedEnv = @{}
+if ($NoExit) {
+    foreach ($name in @("MSYSTEM", "CHERE_INVOKING", "MSYS2_PATH_TYPE",
+                        "CDDAVOXEL_REPO_WIN", "CDDA_WORK_WIN", "CDDA_STAGE",
+                        "CDDA_SKIP_DEPS", "CDDA_CLEAN", "CDDA_RUN_FULL",
+                        "CDDA_DRY_RUN", "CDDA_JOBS")) {
+        $savedEnv[$name] = [Environment]::GetEnvironmentVariable($name)
+    }
+}
 $env:MSYSTEM = "UCRT64"
 $env:CHERE_INVOKING = "1"
 $env:MSYS2_PATH_TYPE = "inherit"
@@ -112,6 +129,16 @@ Write-Host ""
 & $bashExe -lc "bash '$shMsys'"
 $rc = $LASTEXITCODE
 
+if ($NoExit) {
+    foreach ($name in $savedEnv.Keys) {
+        if ($null -eq $savedEnv[$name]) {
+            Remove-Item "Env:$name" -ErrorAction SilentlyContinue
+        } else {
+            Set-Item "Env:$name" $savedEnv[$name]
+        }
+    }
+}
+
 Write-Host ""
 switch ($rc) {
     0 { Write-Host "DONE -- all gates that ran passed. Results: $WorkDir\results" }
@@ -119,5 +146,9 @@ switch ($rc) {
     3 { Write-Host "BUILD FAILED -- see the log tail above and $WorkDir\logs. For a first fork compile, docs\phase3-fork.md section 4 lists the expected fix candidates." }
     4 { Write-Host "TEST GATE FAILED -- the build worked; see $WorkDir\results (voxel-failed.txt / comparison.txt) for exactly which cases." }
     default { Write-Host "Exited with code $rc -- see $WorkDir\logs" }
+}
+if ($NoExit) {
+    $global:LASTEXITCODE = $rc
+    return
 }
 exit $rc
