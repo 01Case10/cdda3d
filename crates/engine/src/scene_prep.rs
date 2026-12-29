@@ -1308,12 +1308,20 @@ const W1_OPENING_IDS: [&str; 8] = [
     "t_door_frame",
 ];
 
-fn is_w1_wall_id(name: &str) -> bool {
+pub(crate) fn is_w1_wall_id(name: &str) -> bool {
     W1_WALL_IDS.contains(&name)
 }
 
-fn is_w1_opening_id(name: &str) -> bool {
+pub(crate) fn is_w1_opening_id(name: &str) -> bool {
     W1_OPENING_IDS.contains(&name)
+}
+
+/// Any W1 wall-line id (wall or opening). Shared with the
+/// snapshot path (`snapshot_world::stamp_terrain`), which
+/// seats pack models by kind and must honour the same
+/// default-off gate as the wire path.
+pub(crate) fn is_w1_id(name: &str) -> bool {
+    is_w1_wall_id(name) || is_w1_opening_id(name)
 }
 
 /// `CDDA_VOXEL_WALL_LINE=1|on|true` enables W1 seating;
@@ -1322,7 +1330,7 @@ fn wall_line_enabled_from(v: Option<&str>) -> bool {
     matches!(v, Some("1") | Some("on") | Some("true"))
 }
 
-fn wall_line_enabled() -> bool {
+pub(crate) fn wall_line_enabled() -> bool {
     wall_line_enabled_from(std::env::var("CDDA_VOXEL_WALL_LINE").ok().as_deref())
 }
 

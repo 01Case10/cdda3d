@@ -867,6 +867,38 @@ pub fn stamp_terrain<'m>(
     resolve: &dyn Fn(&str) -> Option<(&'m PropModelData, ModelKind, ModelSurface)>,
     block_for: &dyn Fn([u8; 3]) -> Block,
 ) -> Result<StampReport, StampError> {
+    stamp_terrain_with_wall_line(
+        map,
+        layer,
+        table,
+        columns,
+        scale,
+        resolve,
+        block_for,
+        crate::scene_prep::wall_line_enabled(),
+    )
+}
+
+/// [`stamp_terrain`] with the W1 wall-line gate explicit:
+/// W1 wall/door/window ids seat their pack models only
+/// when `wall_line` is true. The snapshot path has no
+/// orientation/cutaway logic for those models (walls would
+/// compose same-def fence halves, doors/windows would seat
+/// unrotated), so with the gate off -- the default, see
+/// `scene_prep`'s `CDDA_VOXEL_WALL_LINE` -- a W1 tile is
+/// skipped and keeps its coarse column exactly, matching
+/// the wire path. Every other id seats as before.
+#[allow(clippy::too_many_arguments)]
+pub fn stamp_terrain_with_wall_line<'m>(
+    map: &mut ChunkMap,
+    layer: &mut FineLayer,
+    table: &DefTable,
+    columns: &[ColumnSpec],
+    scale: WorldScale,
+    resolve: &dyn Fn(&str) -> Option<(&'m PropModelData, ModelKind, ModelSurface)>,
+    block_for: &dyn Fn([u8; 3]) -> Block,
+    wall_line: bool,
+) -> Result<StampReport, StampError> {
     use std::collections::HashMap;
     // (x, y, level index) -> def id, for fence neighbour
     // masks (same def = same material = connects).
@@ -916,6 +948,13 @@ pub fn stamp_terrain<'m>(
                 skipped += 1;
                 continue;
             };
+            if !wall_line && crate::scene_prep::is_w1_id(string_id) {
+                // W1 default-off gate (see
+                // stamp_terrain_with_wall_line): the tile
+                // keeps its coarse column.
+                skipped += 1;
+                continue;
+            }
             let Some((model, kind, surface)) = resolve(string_id) else {
                 skipped += 1;
                 continue;
@@ -1138,7 +1177,34 @@ pub fn stamp_snapshot_terrain<'m>(
     resolve: &dyn Fn(&str) -> Option<(&'m PropModelData, ModelKind, ModelSurface)>,
     block_for: &dyn Fn([u8; 3]) -> Block,
 ) -> Result<StampReport, StampError> {
+    stamp_snapshot_terrain_with_wall_line(
+        map,
+        layer,
+        defs,
+        snapshot,
+        scale,
+        resolve,
+        block_for,
+        crate::scene_prep::wall_line_enabled(),
+    )
+}
+
+/// [`stamp_snapshot_terrain`] with the W1 wall-line gate
+/// explicit (see [`stamp_terrain_with_wall_line`]).
+#[allow(clippy::too_many_arguments)]
+pub fn stamp_snapshot_terrain_with_wall_line<'m>(
+    map: &mut ChunkMap,
+    layer: &mut FineLayer,
+    defs: &proto::TileDefsT,
+    snapshot: &proto::SnapshotT,
+    scale: WorldScale,
+    resolve: &dyn Fn(&str) -> Option<(&'m PropModelData, ModelKind, ModelSurface)>,
+    block_for: &dyn Fn([u8; 3]) -> Block,
+    wall_line: bool,
+) -> Result<StampReport, StampError> {
     let table = DefTable::from_tiledefs(defs);
     let columns = columns_from_snapshot(snapshot);
-    stamp_terrain(map, layer, &table, &columns, scale, resolve, block_for)
+    stamp_terrain_with_wall_line(
+        map, layer, &table, &columns, scale, resolve, block_for, wall_line,
+    )
 }

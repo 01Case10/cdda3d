@@ -24,8 +24,8 @@
 
 use engine::materials::{ModelKind, ModelSurface, PropModelData};
 use engine::snapshot_world::{
-    build_snapshot_world, stamp_furniture, stamp_snapshot_terrain, FurniturePlacement,
-    PropModelCells,
+    build_snapshot_world, stamp_furniture, stamp_snapshot_terrain,
+    stamp_snapshot_terrain_with_wall_line, FurniturePlacement, PropModelCells,
 };
 use mesher::chunk::ChunkMap;
 use mesher::fine::{FineLayer, ModelCells};
@@ -221,7 +221,7 @@ fn snapshot_terrain_models_seat_by_kind() {
 
     let mut layer = FineLayer::new(96);
     let resolve = |id: &str| fx.resolve(id);
-    let report = stamp_snapshot_terrain(
+    let report = stamp_snapshot_terrain_with_wall_line(
         &mut map,
         &mut layer,
         &defs,
@@ -229,6 +229,7 @@ fn snapshot_terrain_models_seat_by_kind() {
         scale,
         &resolve,
         &colour_block,
+        true,
     )
     .unwrap();
 
@@ -426,4 +427,61 @@ fn ground_model_emissive_codes_stamp() {
         "code-3 source marker survives the Ground stamp"
     );
     println!("terrain wire gate: ground emissive codes stamp");
+}
+
+/// W1 wall-line default-off must hold on the snapshot path
+/// too (2026-12-29 merge gate): installing the W1 pack
+/// entries must not make `stamp_snapshot_terrain` seat fine
+/// wall/door/window models while `CDDA_VOXEL_WALL_LINE` is
+/// off -- the wire path gates seating on that env, and the
+/// snapshot path seats pack models by kind with no
+/// orientation/cutaway logic, so an ungated snapshot path
+/// is a default-off leak. With the gate off the W1 tile
+/// keeps its coarse column exactly (slab + standing fill),
+/// and the explicit wall-line mode seats it.
+#[test]
+fn snapshot_w1_wall_gated_by_wall_line_mode() {
+    let defs = sample_terrain_tiledefs();
+    let snap = sample_terrain_snapshot();
+    let fx = Fixture::new();
+    let scale = WorldScale::default();
+    let resolve = |id: &str| fx.resolve(id);
+
+    // Gate off (the default): the t_wall tile at (8, 2)
+    // seats no fine model and its coarse column is intact.
+    let mut map = build_snapshot_world(&defs, &snap, scale, &coarse_block);
+    let mut layer = FineLayer::new(96);
+    let report =
+        stamp_snapshot_terrain(&mut map, &mut layer, &defs, &snap, scale, &resolve, &colour_block)
+            .unwrap();
+    assert!(
+        layer.volumes_for_tile((8, 2)).is_empty(),
+        "W1 wall must not seat on the snapshot path with wall-line off"
+    );
+    assert_eq!(slab_id(&map, 8, 2, 0), TER_WALL, "wall slab kept");
+    assert_eq!(slab_id(&map, 8, 2, 1), TER_WALL, "wall coarse fill kept");
+    assert_eq!(slab_id(&map, 8, 2, 2), TER_WALL, "wall coarse fill kept");
+    // 147 volumes with the wall seated (the seating gate
+    // above) minus the gated wall; skipped gains the wall.
+    assert_eq!(report.volumes, 146);
+    assert_eq!(report.skipped, 2);
+
+    // Gate on: the same tile seats its model.
+    let mut map = build_snapshot_world(&defs, &snap, scale, &coarse_block);
+    let mut layer = FineLayer::new(96);
+    let report = stamp_snapshot_terrain_with_wall_line(
+        &mut map,
+        &mut layer,
+        &defs,
+        &snap,
+        scale,
+        &resolve,
+        &colour_block,
+        true,
+    )
+    .unwrap();
+    assert_eq!(report.volumes, 147);
+    assert_eq!(report.skipped, 1);
+    assert_eq!(fine_at(&layer, 8, 2, 0, 0, 0), Some(107), "wall base");
+    println!("terrain wire gate: W1 snapshot seating gated off by default");
 }
