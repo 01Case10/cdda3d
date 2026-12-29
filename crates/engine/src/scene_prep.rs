@@ -1141,6 +1141,15 @@ const FLAT_QUALITY_LOW_STAIR_IDS: [&str; 2] = [
 /// the slab is aired and the tile keeps its own slab
 /// texture (the surface depiction), exactly the slab a
 /// FLAT floor would show.
+/// Quality pass 2 lane B: warped/bone FLAT floors seat
+/// low-relief models (flagstone / bone bed) over their
+/// own kept slab; as plain slabs they read as featureless
+/// magenta/pale sheets at 1x.
+const FLAT_QUALITY_FLOOR_RELIEF_IDS: [&str; 2] = [
+    "t_floor_warped",
+    "t_nm_floor_bone",
+];
+
 const FLAT_QUALITY_SLAB_IDS: [&str; 4] = [
     "t_broken_metal_floor",
     "t_nl_broken_metal_floor",
@@ -1620,7 +1629,8 @@ pub(crate) fn extend_prop_scene_with_wire_terrain_mode(
                                 || SINGLES_TERRAIN_MODEL_IDS.contains(&name.as_str())
                                 || B8_TERRAIN_MODEL_IDS.contains(&name.as_str())
                                 || FLAT_QUALITY_TERRAIN_MODEL_IDS.contains(&name.as_str())
-                                || FLAT_QUALITY_LOW_STAIR_IDS.contains(&name.as_str()))
+                                || FLAT_QUALITY_LOW_STAIR_IDS.contains(&name.as_str())
+                                || FLAT_QUALITY_FLOOR_RELIEF_IDS.contains(&name.as_str()))
                         {
                             standing
                                 .entry(name.clone())
@@ -1832,6 +1842,10 @@ pub(crate) fn extend_prop_scene_with_wire_terrain_mode(
                     | "t_sunkenhelicopter_floor_rotator"
                     | "t_sunkenhelicopter_roof"
                     | "t_sunkenhelicopter_rotor"
+                    // Floor relief: tinted donor floor slab
+                    // stays under the relief model.
+                    | "t_floor_warped"
+                    | "t_nm_floor_bone"
             );
         if !keep_slab && panel_ground.is_none() {
             continue; // no ground to dress the slab with
@@ -5038,7 +5052,7 @@ mod flat_quality_seating_gate {
             r#"{"format":"png-layers","tile_size":32,"layer_count":3}"#,
         )
         .unwrap();
-        let mats: [(&str, Option<(&str, [usize; 3])>); 11] = [
+        let mats: [(&str, Option<(&str, [usize; 3])>); 13] = [
             ("t_floor", None),
             ("t_wall", Some(("standing", [32, 96, 32]))),
             ("t_fungus_colony", Some(("standing", [32, 30, 32]))),
@@ -5050,6 +5064,8 @@ mod flat_quality_seating_gate {
             ("t_vitrified_curtains", Some(("standing", [32, 64, 32]))),
             ("t_folded_wall", Some(("standing", [32, 64, 32]))),
             ("t_gate_metal_c", Some(("fence", [32, 28, 32]))),
+            ("t_floor_warped", Some(("standing", [32, 8, 32]))),
+            ("t_nm_floor_bone", Some(("standing", [32, 9, 32]))),
         ];
         let mat_json: Vec<String> = mats
             .iter()
@@ -5116,11 +5132,14 @@ mod flat_quality_seating_gate {
         column(&mut map, 18, 2, 1010); // metal gate, walls E/W
         column(&mut map, 17, 2, 1001);
         column(&mut map, 19, 2, 1001);
+        column(&mut map, 21, 2, 1011); // warped floor relief
+        column(&mut map, 23, 2, 1012); // bone floor relief
         let names = [
             "t_floor", "t_wall", "t_fungus_colony", "t_portcullis",
             "t_broken_metal_floor", "t_earth_ramp_up_low",
             "t_earth_ramp_up_high", "t_sunkenhelicopter_floor",
             "t_vitrified_curtains", "t_folded_wall", "t_gate_metal_c",
+            "t_floor_warped", "t_nm_floor_bone",
         ];
         let wire = crate::wire::WireScene {
             map: std::sync::Arc::new(mesher::chunk::ChunkMap::new(scale)),
@@ -5166,6 +5185,8 @@ mod flat_quality_seating_gate {
             (12, 2, "curtains seat"),
             (14, 2, "folded wall seats"),
             (18, 2, "metal gate seats indoors"),
+            (21, 2, "warped floor relief seats"),
+            (23, 2, "bone floor relief seats"),
         ] {
             assert!(placed(x, y).is_some(), "{what}");
             assert!(map.block_at(x, y, 1).is_air(), "{what}: fill aired");
@@ -5175,6 +5196,10 @@ mod flat_quality_seating_gate {
         assert!(placed(6, 2).is_none(), "broken floor: no model placement");
         assert_eq!(map.block_at(6, 2, 0).id, 1004, "broken floor keeps slab");
         assert!(map.block_at(6, 2, 1).is_air(), "broken floor fill aired");
+        // Floor relief keeps its own slab (tinted donor
+        // floor under the relief model), like the heli.
+        assert_eq!(map.block_at(21, 2, 0).id, 1011, "warped floor keeps slab");
+        assert_eq!(map.block_at(23, 2, 0).id, 1012, "bone floor keeps slab");
         // Heli keeps its own metal slab under the water.
         assert_eq!(map.block_at(10, 2, 0).id, 1007, "heli keeps slab");
         // Fungus slab dressed as ground.

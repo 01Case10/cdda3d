@@ -268,7 +268,73 @@ def main():
         check("canvas roof is floor material only (no panel model)",
               by_donor["t_canvas_roof"]["shape"] == "floor_material_only")
         check("seat-model ids recorded in donors.json",
-              sum(1 for e in by_donor.values() if e.get("seat_model")) == 18)
+              sum(1 for e in by_donor.values() if e.get("seat_model")) == 20)
+
+        # Quality pass 2 lane B (2026-12-28): ramps/stairs
+        # tread contrast + texture detail, black-glass
+        # stairs readable from behind (open stepped
+        # undercroft, not a solid dark slab), warped/bone
+        # floors as low-relief seat models (not plain slabs).
+        def colour_at(model, x, y, z):
+            w, h, d = model["size"]
+            j = (y * d + z) * w + x
+            idx = int(model["voxels"][4 * j:4 * j + 4], 16)
+            return None if idx == 0xFFFF else model["palette"][idx]
+
+        def lum(c):
+            return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+
+        def palette_spread(model):
+            ls = [lum(c) for c in model["palette"]]
+            return max(ls) - min(ls)
+
+        for i in ("t_earth_ramp_up_low", "t_earth_ramp_up_high",
+                  "t_triffid_slope_up", "t_low_stairs_begin",
+                  "t_low_stairs_end", "t_vitrified_stairs_up",
+                  "t_vitrified_stairs_down"):
+            m = model_of(i)
+            check(f"quality2 {i} textured (palette detail + spread)",
+                  len(m["palette"]) >= 12 and palette_spread(m) > 45,
+                  f"pal={len(m['palette'])} spread={palette_spread(m):.0f}")
+        st = model_of("t_vitrified_stairs_up")
+        check("quality2 black-glass stairs open undercroft (back reads)",
+              colour_at(st, 16, 20, 2) is None
+              and colour_at(st, 16, 94, 1) is not None
+              and colour_at(st, 1, 20, 2) is not None)
+        nosing = colour_at(st, 16, 95, 3)
+        riser = colour_at(st, 16, 88, 3)
+        check("quality2 black-glass nosing/riser contrast",
+              nosing is not None and riser is not None
+              and lum(nosing) - lum(riser) > 25,
+              f"{nosing} vs {riser}")
+        ls = model_of("t_low_stairs_end")
+        top = height_at(ls, 16, 10)
+        check("quality2 low-stairs nosing/riser contrast",
+              lum(colour_at(ls, 16, top - 1, 12))
+              - lum(colour_at(ls, 16, top - 4, 12)) > 25,
+              f"top={top}")
+        for i, seat in (("t_floor_warped", "warped_floor"),
+                        ("t_nm_floor_bone", "bone_floor")):
+            check(f"quality2 {i} relief seat model recorded",
+                  by_donor[i].get("seat_model") == seat)
+            m = model_of(i)
+            heights = {height_at(m, x, z)
+                       for x in range(0, 32, 3) for z in range(0, 32, 3)}
+            check(f"quality2 {i} low relief, varied heights",
+                  m.get("kind") == "standing" and m["size"][1] <= 10
+                  and len(heights) >= 3 and palette_spread(m) > 60,
+                  f"size={m['size']} heights={sorted(heights)} "
+                  f"spread={palette_spread(m):.0f}")
+        check("quality2 warped floor borrows patterned stone donor",
+              by_donor["t_floor_warped"]["donor"] == "t_strconc_floor")
+        wf = model_of("t_floor_warped")
+        check("quality2 warped floor stays magenta",
+              any(c[0] > c[1] + 30 and c[2] > c[1] + 30
+                  for c in wf["palette"]))
+        bf = model_of("t_nm_floor_bone")
+        check("quality2 bone floor pale bone over dark seams",
+              max(lum(c) for c in bf["palette"]) > 165
+              and min(lum(c) for c in bf["palette"]) < 95)
 
     print(f"{'ALL PASS' if not FAIL else 'FAILURES: ' + ', '.join(FAIL)}")
     return 1 if FAIL else 0
