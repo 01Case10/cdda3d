@@ -105,6 +105,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from d3_models import build_model_entry  # noqa: E402
+from seat_models import build_seat_entry  # noqa: E402
 
 # --- tint transforms (assistant defaults, Joey to ratify) ---
 # Kinds:
@@ -319,6 +320,23 @@ def tint_image(img, tint_name, alpha=None, strip=False, fill=False):
     return out
 
 
+def palette_tones(palette):
+    """Dark/mid/light/accent tones from a (tinted) donor
+    model palette, for seat_models builders. Accent =
+    most saturated entry; the rest luminance quantiles."""
+    def lum(c):
+        return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+    ordered = sorted(palette, key=lum)
+    n = len(ordered)
+    accent = max(palette, key=lambda c: max(c) - min(c))
+    return {
+        "dark": tuple(ordered[max(0, n // 5)]),
+        "mid": tuple(ordered[n // 2]),
+        "light": tuple(ordered[min(n - 1, (4 * n) // 5)]),
+        "accent": tuple(accent),
+    }
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--pack", required=True, help="input pack dir (read-only)")
@@ -457,9 +475,26 @@ def main():
             mat["cutout"] = False
             entry["model"] = None
         else:
-            shaped = build_model_entry(d["id"], next_mi)
+            seat = None
+            if d.get("seat_model"):
+                # Shaped seat model (seat_models.py): the
+                # donor model is a solid block / shell /
+                # ground slab with no object silhouette.
+                # Palette = tinted donor-model tones.
+                donor_model = model_by_idx.get(donor["material_index"])
+                if donor_model is None:
+                    print(f"refusing: donor {d['donor']} has no model for {d['id']}",
+                          file=sys.stderr)
+                    return 2
+                pal = donor_model["palette"]
+                if tint is not None:
+                    pal = [tint_rgb(c, tint) for c in pal]
+                seat = build_seat_entry(d["seat_model"],
+                                        palette_tones(pal), next_mi)
+            shaped = seat if seat is not None else build_model_entry(d["id"], next_mi)
             if shaped is not None:
-                # D3 shaped fine model (d3_models.py); the
+                # Shaped fine model (d3_models.py /
+                # seat_models.py); the
                 # material clone above is only the fallback
                 # coarse texture. Match B4 machine material
                 # shape: height 1, non-multitile, no

@@ -219,6 +219,57 @@ def main():
         check("chevron strip removes green arrow pixels", not greens,
               str(greens[:3]))
 
+# Seat models (integration 2026-12-28): shaped
+        # silhouettes, not donor blocks/shells. Height at
+        # (x,z) from the generated model voxels.
+        def model_of(i):
+            return models_by_idx[by_id[i]["material_index"]]
+
+        def height_at(model, x, z):
+            w, h, d = model["size"]
+            vox = model["voxels"]
+            top = 0
+            for y in range(h):
+                j = (y * d + z) * w + x
+                if vox[4 * j:4 * j + 4] != "ffff":
+                    top = y + 1
+            return top
+
+        for i in ("t_vitrified_stairs_up", "t_triffid_slope_up",
+                  "t_earth_ramp_up_low", "t_earth_ramp_up_high",
+                  "t_low_stairs_begin", "t_low_stairs_end"):
+            m = model_of(i)
+            check(f"seat wedge {i} rises north",
+                  m.get("kind") == "standing"
+                  and height_at(m, 16, 5) > height_at(m, 16, 25) + 8,
+                  f"{height_at(m, 16, 5)} vs {height_at(m, 16, 25)}")
+        check("low stairs end taller than begin",
+              model_of("t_low_stairs_end")["size"][1]
+              >= model_of("t_low_stairs_begin")["size"][1]
+              and height_at(model_of("t_low_stairs_end"), 16, 5)
+              > height_at(model_of("t_low_stairs_begin"), 16, 5))
+        rotor = model_of("t_sunkenhelicopter_rotor")
+        check("rotor blades above water surface",
+              rotor["size"][1] > 62
+              and height_at(rotor, 24, 24) > 62,
+              str(rotor["size"]))
+        check("heli floor is water volume with surface",
+              height_at(model_of("t_sunkenhelicopter_floor"), 16, 16) >= 60)
+        folded = model_of("t_folded_wall")
+
+        def z_at(model, x, y):
+            w, h, d = model["size"]
+            vox = model["voxels"]
+            return [z for z in range(d)
+                    if vox[4 * ((y * d + z) * w + x):][:4] != "ffff"]
+
+        check("folded wall plan zigzags",
+              z_at(folded, 0, 30) != z_at(folded, 8, 30))
+        check("canvas roof is floor material only (no panel model)",
+              by_donor["t_canvas_roof"]["shape"] == "floor_material_only")
+        check("seat-model ids recorded in donors.json",
+              sum(1 for e in by_donor.values() if e.get("seat_model")) == 18)
+
     print(f"{'ALL PASS' if not FAIL else 'FAILURES: ' + ', '.join(FAIL)}")
     return 1 if FAIL else 0
 
