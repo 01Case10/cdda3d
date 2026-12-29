@@ -49,7 +49,7 @@ use glam::{Mat4, Vec3};
 use mesher::chunk::{ChunkMap, CHUNK_H, CHUNK_W};
 use mesher::scale::WorldScale;
 
-use crate::camera::OrbitCamera;
+use crate::camera::{CameraMode, OrbitCamera};
 
 /// Numerical tolerance on plane distances, in world units. This is
 /// float error only (f32 view-projection entries at far-plane
@@ -124,6 +124,13 @@ impl Frustum {
     /// aspect ratio. This is what both the capture path and the
     /// live loop have to hand.
     pub fn from_camera(camera: &OrbitCamera, aspect: f32) -> Self {
+        Self::from_view_projection(camera.view_projection(aspect))
+    }
+
+    /// The frustum of either camera mode (first-person Phase
+    /// 0), from the shared eye/target view-projection — for
+    /// orbit, identical to [`Self::from_camera`].
+    pub fn from_camera_mode(camera: &CameraMode, aspect: f32) -> Self {
         Self::from_view_projection(camera.view_projection(aspect))
     }
 

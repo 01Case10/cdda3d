@@ -83,7 +83,7 @@
 
 use glam::{Mat4, Vec3};
 
-use crate::camera::OrbitCamera;
+use crate::camera::CameraMode;
 use crate::capture::RendererKind;
 
 /// Assistant default: Halton jitter phase count.
@@ -214,6 +214,14 @@ pub struct TaaPlan {
 #[derive(Debug, Clone, PartialEq)]
 struct PrevFrame {
     view_proj: Mat4,
+    /// Camera mode of the previous frame; a mode switch
+    /// (orbit <-> first-person) always resets.
+    first_person: bool,
+    /// Shared eye/target of the previous frame (the FP cut
+    /// detection reads eye + forward; orbit keeps its
+    /// target/yaw/pitch/distance rule below).
+    eye: Vec3,
+    forward: Vec3,
     target: Vec3,
     yaw_deg: f32,
     pitch_deg: f32,
@@ -246,6 +254,30 @@ pub struct TaaState {
     sharpen_pipeline: Option<(wgpu::RenderPipeline, wgpu::BindGroupLayout)>,
 }
 
+/// The camera-cut verdict for one frame against the previous
+/// frame's camera identity, per mode. Orbit keeps its exact
+/// pre-Phase-0 rule (target/yaw/pitch/distance jumps).
+/// First-person has no orbit fields: an eye jump past the same
+/// target threshold, or a forward-direction swing past the
+/// same angle threshold, is the cut.
+fn camera_cut(prev: &PrevFrame, camera: &CameraMode) -> bool {
+    match camera {
+        CameraMode::Orbit(cam) => {
+            cam.target.distance(prev.target) > TAA_CUT_TARGET_JUMP
+                || angle_delta_deg(cam.yaw_deg, prev.yaw_deg) > TAA_CUT_ANGLE_JUMP_DEG
+                || (cam.pitch_deg - prev.pitch_deg).abs() > TAA_CUT_ANGLE_JUMP_DEG
+                || cam.distance > prev.distance * 2.0
+                || prev.distance > cam.distance * 2.0
+        }
+        CameraMode::FirstPerson(_) => {
+            let et = camera.eye_target();
+            et.eye.distance(prev.eye) > TAA_CUT_TARGET_JUMP
+                || et.forward().angle_between(prev.forward).to_degrees()
+                    > TAA_CUT_ANGLE_JUMP_DEG
+        }
+    }
+}
+
 impl TaaState {
     pub fn new() -> Self {
         Self::default()
@@ -269,7 +301,7 @@ impl TaaState {
     /// actually rendered.
     pub fn begin(
         &self,
-        camera: &OrbitCamera,
+        camera: &CameraMode,
         size: (u32, u32),
         renderer: RendererKind,
         scene_key: &str,
@@ -277,17 +309,20 @@ impl TaaState {
         let reset = match &self.prev {
             None => true,
             Some(prev) => {
+                // Camera cut, per mode. Orbit keeps its exact
+                // pre-Phase-0 rule (target/yaw/pitch/distance
+                // jumps). First-person has no orbit fields:
+                // an eye jump past the same target threshold,
+                // or a forward-direction swing past the same
+                // angle threshold, is the cut. A mode switch
+                // always resets.
+                let cut = camera_cut(prev, camera);
                 prev.size != size
                     || prev.renderer != renderer
                     || prev.scene_key != scene_key
+                    || prev.first_person != camera.is_first_person()
                     || self.history.is_none()
-                    || camera.target.distance(prev.target) > TAA_CUT_TARGET_JUMP
-                    || angle_delta_deg(camera.yaw_deg, prev.yaw_deg)
-                        > TAA_CUT_ANGLE_JUMP_DEG
-                    || (camera.pitch_deg - prev.pitch_deg).abs()
-                        > TAA_CUT_ANGLE_JUMP_DEG
-                    || camera.distance > prev.distance * 2.0
-                    || prev.distance > camera.distance * 2.0
+                    || cut
             }
         };
         TaaPlan {
@@ -332,7 +367,7 @@ impl TaaState {
         depth_view: &wgpu::TextureView,
         motion: Option<&wgpu::TextureView>,
         size: (u32, u32),
-        camera: &OrbitCamera,
+        camera: &CameraMode,
         renderer: RendererKind,
         scene_key: &str,
         plan: TaaPlan,
@@ -591,7 +626,7 @@ impl TaaState {
     fn finish_frame(
         &mut self,
         view_proj: Mat4,
-        camera: &OrbitCamera,
+        camera: &CameraMode,
         size: (u32, u32),
         renderer: RendererKind,
         scene_key: &str,
@@ -605,12 +640,20 @@ impl TaaState {
         } else {
             self.frame_index + 1
         };
+        let et = camera.eye_target();
+        let (target, yaw_deg, pitch_deg, distance) = match camera {
+            CameraMode::Orbit(cam) => (cam.target, cam.yaw_deg, cam.pitch_deg, cam.distance),
+            CameraMode::FirstPerson(_) => (et.target, 0.0, 0.0, et.distance),
+        };
         self.prev = Some(PrevFrame {
             view_proj,
-            target: camera.target,
-            yaw_deg: camera.yaw_deg,
-            pitch_deg: camera.pitch_deg,
-            distance: camera.distance,
+            first_person: camera.is_first_person(),
+            eye: et.eye,
+            forward: et.forward(),
+            target,
+            yaw_deg,
+            pitch_deg,
+            distance,
             size,
             renderer,
             scene_key: scene_key.to_string(),
@@ -678,12 +721,13 @@ fn angle_delta_deg(a: f32, b: f32) -> f32 {
 /// overlay passes sample exactly where the tracers'
 /// jittered rays do.
 pub fn jittered_view_projection(
-    camera: &OrbitCamera,
+    camera: &CameraMode,
     aspect: f32,
     jitter: [f32; 2],
     size: (u32, u32),
 ) -> Mat4 {
-    let mut proj = camera.projection_matrix(aspect);
+    let et = camera.eye_target();
+    let mut proj = et.projection_matrix(aspect);
     // A jittered ray samples at pixel centre + jitter,
     // so the image shifts by -jitter: NDC x -=
     // 2*jx/width, NDC y += 2*jy/height (y down in pixel
@@ -691,7 +735,7 @@ pub fn jittered_view_projection(
     // carries the offset (w = -z_view).
     proj.z_axis.x -= 2.0 * jitter[0] / size.0.max(1) as f32;
     proj.z_axis.y += 2.0 * jitter[1] / size.1.max(1) as f32;
-    proj * camera.view_matrix()
+    proj * et.view_matrix()
 }
 
 fn copy_texture(
@@ -1060,6 +1104,7 @@ fn build_sharpen_pipeline(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::camera::{FirstPersonCamera, OrbitCamera};
 
     #[test]
     fn jitter_is_halton_centered_and_cycles() {
@@ -1125,11 +1170,14 @@ mod tests {
     fn begin_resets_on_first_frame_cut_and_switches() {
         let mut state = TaaState::new();
         let cam = OrbitCamera::new(Vec3::new(6.0, 1.0, -6.0));
-        let plan = state.begin(&cam, (320, 180), RendererKind::Raster, "stub-house|0|1");
+        let plan = state.begin(&CameraMode::Orbit(cam), (320, 180), RendererKind::Raster, "stub-house|0|1");
         assert!(plan.reset, "first frame resets");
         // Seat a prev frame as resolve would.
         state.prev = Some(PrevFrame {
             view_proj: Mat4::IDENTITY,
+            first_person: false,
+            eye: cam.eye(),
+            forward: Vec3::NEG_Z,
             target: cam.target,
             yaw_deg: cam.yaw_deg,
             pitch_deg: cam.pitch_deg,
@@ -1141,7 +1189,7 @@ mod tests {
         state.history = None;
         // No history texture yet: still a reset.
         assert!(state
-            .begin(&cam, (320, 180), RendererKind::Raster, "stub-house|0|1")
+            .begin(&CameraMode::Orbit(cam), (320, 180), RendererKind::Raster, "stub-house|0|1")
             .reset);
         // Pretend history exists via accumulated/prev only
         // is not enough — history presence is the gate.
@@ -1152,21 +1200,53 @@ mod tests {
         let mut cut = cam;
         cut.target.x += TAA_CUT_TARGET_JUMP + 1.0;
         assert!(state
-            .begin(&cut, (320, 180), RendererKind::Raster, "stub-house|0|1")
+            .begin(&CameraMode::Orbit(cut), (320, 180), RendererKind::Raster, "stub-house|0|1")
             .reset);
         assert!(state
-            .begin(&cam, (640, 360), RendererKind::Raster, "stub-house|0|1")
+            .begin(&CameraMode::Orbit(cam), (640, 360), RendererKind::Raster, "stub-house|0|1")
             .reset);
         assert!(state
-            .begin(&cam, (320, 180), RendererKind::Rt, "stub-house|0|1")
+            .begin(&CameraMode::Orbit(cam), (320, 180), RendererKind::Rt, "stub-house|0|1")
             .reset);
         assert!(state
-            .begin(&cam, (320, 180), RendererKind::Raster, "sample-scene|0|1")
+            .begin(&CameraMode::Orbit(cam), (320, 180), RendererKind::Raster, "sample-scene|0|1")
             .reset);
         state.invalidate();
         assert!(state
-            .begin(&cam, (320, 180), RendererKind::Raster, "stub-house|0|1")
+            .begin(&CameraMode::Orbit(cam), (320, 180), RendererKind::Raster, "stub-house|0|1")
             .reset);
+    }
+
+    /// First-person Phase 0: the FP cut rule reads eye +
+    /// forward — a small head turn / one-tile step is not a
+    /// cut, a teleport or a >30° swing is.
+    #[test]
+    fn fp_camera_cut_reads_eye_and_forward() {
+        let fp = FirstPersonCamera::new(Vec3::new(5.5, 1.0, -5.5), 0.0, 0.0);
+        let et = fp.eye_target();
+        let prev = PrevFrame {
+            view_proj: Mat4::IDENTITY,
+            first_person: true,
+            eye: et.eye,
+            forward: et.forward(),
+            target: et.target,
+            yaw_deg: 0.0,
+            pitch_deg: 0.0,
+            distance: 1.0,
+            size: (320, 180),
+            renderer: RendererKind::Rt,
+            scene_key: "wire".to_string(),
+        };
+        let mode = |c: FirstPersonCamera| CameraMode::FirstPerson(c);
+        assert!(!camera_cut(&prev, &mode(fp)), "same camera: no cut");
+        let turned = FirstPersonCamera::new(fp.anchor, 20.0, 0.0);
+        assert!(!camera_cut(&prev, &mode(turned)), "20° turn: no cut");
+        let swung = FirstPersonCamera::new(fp.anchor, 45.0, 0.0);
+        assert!(camera_cut(&prev, &mode(swung)), "45° swing: cut");
+        let stepped = FirstPersonCamera::new(fp.anchor + Vec3::X, 0.0, 0.0);
+        assert!(!camera_cut(&prev, &mode(stepped)), "one tile: no cut");
+        let teleported = FirstPersonCamera::new(fp.anchor + Vec3::X * 20.0, 0.0, 0.0);
+        assert!(camera_cut(&prev, &mode(teleported)), "teleport: cut");
     }
 }
 

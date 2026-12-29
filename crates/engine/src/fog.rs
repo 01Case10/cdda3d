@@ -55,7 +55,7 @@
 //! fog is dark. Variants are presented by capture;
 //! nothing here is ratified.
 
-use crate::camera::OrbitCamera;
+use crate::camera::CameraMode;
 use crate::capture::CaptureArgs;
 
 // ---------------------------------------------------------------------
@@ -1244,7 +1244,7 @@ impl FogPass {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         args: &CaptureArgs,
-        camera: &OrbitCamera,
+        camera: &CameraMode,
         sky: &lighting::SkyUniforms,
         size: (u32, u32),
     ) -> FogVolume {
@@ -1273,7 +1273,7 @@ impl FogPass {
             -eye_world.z,
             (eye_world.y - slab_top_blocks) * 0.5,
         ];
-        let fwd = (camera.target - eye_world).normalize_or_zero();
+        let fwd = (camera.eye_target().target - eye_world).normalize_or_zero();
         let right = fwd.cross(glam::Vec3::Y).normalize_or_zero();
         let up = right.cross(fwd);
 

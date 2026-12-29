@@ -86,6 +86,15 @@ pub struct CaptureArgs {
     pub yaw_deg: f32,
     pub pitch_deg: f32,
     pub distance: f32,
+    /// First-person camera (plan Phase 0): `Some` renders the
+    /// frame from this eye-level camera instead of the orbit
+    /// fields above (`frame::capture_camera_mode` derives the
+    /// `CameraMode`; the orbit fields still seat the
+    /// camera-target-derived companions — background tile,
+    /// emitter selection — and whoever seats `fp` seats
+    /// `camera_target` to the FP tile to match). `None` = the
+    /// orbit frame, byte-identical to the pre-Phase-0 frame.
+    pub fp: Option<crate::camera::FirstPersonCamera>,
     pub size: (u32, u32),
     /// Stage A internal resolution: when > 1, the frame is
     /// composed at `size / render_scale` and integer-upscaled with
@@ -323,6 +332,7 @@ impl Default for CaptureArgs {
             yaw_deg: 45.0,
             pitch_deg: 45.0,
             distance: 28.0,
+            fp: None,
             size: (1280, 720),
             render_scale: 1,
             fsr_mode: hwrt::FsrMode::Off,

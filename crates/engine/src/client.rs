@@ -363,6 +363,29 @@ impl LiveWorld {
             args.camera_target = (p[0] as f32 + 0.5, p[1] as f32 + 0.5);
             args.cutaway_z = p[2];
         }
+        // First-person capture (Phase 0): seat the FP camera
+        // at the flag's tile, anchor through this wire scene's
+        // billboard base lift (the same lift the player's own
+        // sprite anchor takes). The orbit companions follow
+        // the FP tile (camera target for background/emitter
+        // selection, wall-eye quadrant opposite the heading —
+        // the quadrant an orbit camera looking the same way
+        // would sit in), and the cutaway top is the FP level
+        // + 1, matching the live loop's HideAbove(1) seating
+        // (the orbit connect capture above keeps its existing
+        // player-z top, unchanged).
+        if let Some(fp) = caps.fp {
+            let base_lift = args
+                .wire
+                .as_ref()
+                .map(|w| w.billboard_base_lift())
+                .unwrap_or(1.0);
+            args.fp = Some(fp.camera(base_lift));
+            args.camera_target = (fp.x, fp.y);
+            args.cutaway_z = fp.z + 1;
+            args.wall_eye_dir =
+                crate::cutaway::eye_dir_for_yaw(fp.heading_deg + 180.0);
+        }
         Some(args)
     }
 }
@@ -558,6 +581,12 @@ pub struct ConnectCaptures {
     /// Live-emitters capture override (`--live-emitters`):
     /// `None` = env/default (assistant default OFF).
     pub live_emitters: Option<bool>,
+    /// First-person capture (`--fp x,y,z,heading,pitch`,
+    /// degrees; plan Phase 0): `Some` seats the FP camera at
+    /// that tile (anchor through the wire scene's billboard
+    /// base lift) instead of the orbit overrides above.
+    /// `None` = the orbit capture, unchanged.
+    pub fp: Option<crate::camera::FpCapture>,
 }
 
 impl Default for ConnectCaptures {
@@ -573,6 +602,7 @@ impl Default for ConnectCaptures {
             background: None,
             renderer: RendererKind::Raster,
             live_emitters: None,
+            fp: None,
         }
     }
 }

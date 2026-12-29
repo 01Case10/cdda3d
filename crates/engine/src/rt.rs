@@ -6,19 +6,18 @@
 //! The RT world is built from the *same* cutaway-filtered chunk map
 //! as the raster path (`world::filtered_map`), so cutaway selection
 //! is identical by construction (gate 2c.6). The camera is the same
-//! `OrbitCamera`: eye/target are converted world -> grid inside
-//! `treebuild::render::RtCamera::from_world`, with the raster path's
-//! 60-degree vertical FOV.
+//! `CameraMode` the raster path frames with (orbit, or first-person
+//! since Phase 0): its shared eye/target are converted world -> grid
+//! inside `treebuild::render::RtCamera::from_world`, with the raster
+//! path's 60-degree vertical FOV.
 
 use std::time::Instant;
 
-use glam::Vec3;
 use mesher::grid::VoxelSampler as _;
 use treebuild::build::{build_tree, BuildConfig, BuiltTree};
 use treebuild::render::{dispatch_cap_for_adapter, RtCamera, RtRenderer, SOFTWARE_DISPATCH_CAP};
 use treebuild::world::VoxelWorld;
 
-use crate::camera::OrbitCamera;
 use crate::capture::{CaptureArgs, CaptureError};
 use crate::cutaway::CutawayMode;
 use crate::frustum::{ChunkAabb, Frustum};
@@ -820,14 +819,14 @@ pub fn build_capture_tree(cutaway_z: i32) -> Result<BuiltTree, CaptureError> {
         .map_err(|e| CaptureError::Device(format!("treebuild: {e}")))
 }
 
-/// The RT camera framing exactly the raster capture's frame.
+/// The RT camera framing exactly the raster capture's frame:
+/// the shared `CameraMode` eye/target (`frame::
+/// capture_camera_mode` — the one seating both renderers
+/// read, so the duplicated target-Y = 1.0 orbit construction
+/// that used to live here cannot drift from the raster one).
 pub fn capture_camera(args: &CaptureArgs, aspect: f32) -> RtCamera {
-    let mut camera = OrbitCamera::new(Vec3::new(args.camera_target.0, 1.0, -args.camera_target.1));
-    camera.yaw_deg = args.yaw_deg;
-    camera.pitch_deg = args.pitch_deg;
-    camera.distance = args.distance;
-    camera.clamp();
-    RtCamera::from_world(camera.eye(), camera.target, 60.0, aspect)
+    let et = crate::frame::capture_camera_mode(args).eye_target();
+    RtCamera::from_world(et.eye, et.target, crate::camera::FOV_Y_DEG, aspect)
 }
 
 /// One RT capture's full result (the PNG pixels plus the depth
