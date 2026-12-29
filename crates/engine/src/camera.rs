@@ -190,6 +190,12 @@ impl FpCapture {
     /// a centre-seated x/y, plus `base_lift` (and the entity
     /// `lift`, which a capture flag cannot know; live seating
     /// in a later phase adds the player's own).
+    /// The game tile this capture stands on (Phase 1: the
+    /// scene policy's player tile for captures).
+    pub fn player_tile(&self) -> [i32; 3] {
+        [self.x.floor() as i32, self.y.floor() as i32, self.z]
+    }
+
     pub fn camera(&self, base_lift: f32) -> FirstPersonCamera {
         FirstPersonCamera::new(
             Vec3::new(self.x, self.z as f32 * 3.0 + base_lift, -self.y),

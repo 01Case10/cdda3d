@@ -44,7 +44,7 @@ pub use atmosphere::{
     day_night_at, weather_params, DayNight, Environment, WeatherKind, WeatherParams,
 };
 pub use background::{
-    build_background_grid, classify_background, BackgroundGrid, BackgroundMode,
+    build_background_grid, build_background_grid_fp, classify_background, BackgroundGrid, BackgroundMode,
     BackgroundPolicy, BackgroundUniforms, TileClass, BACKGROUND_WGSL,
 };
 pub use bake::{

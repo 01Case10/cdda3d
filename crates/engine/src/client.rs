@@ -381,6 +381,7 @@ impl LiveWorld {
                 .map(|w| w.billboard_base_lift())
                 .unwrap_or(1.0);
             args.fp = Some(fp.camera(base_lift));
+            args.fp_player_tile = Some(fp.player_tile());
             args.camera_target = (fp.x, fp.y);
             args.cutaway_z = fp.z + 1;
             args.wall_eye_dir =

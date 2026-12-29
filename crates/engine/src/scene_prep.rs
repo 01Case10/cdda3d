@@ -4063,6 +4063,24 @@ pub fn refine_sky_factor_alpha(
 /// step). Tiles are addressed in game coordinates: chunk origin
 /// (block space) + block offset, z from the block's z-level.
 pub fn apply_visibility_mask(map: &mut mesher::chunk::ChunkMap, lit: &crate::frame::LightingScene) {
+    apply_visibility_mask_ceiling(map, lit, None)
+}
+
+/// [`apply_visibility_mask`] with the first-person ceiling
+/// exemption (plan Phase 1 item 3): when `fp_player_z` is
+/// set, a slab block at the base of the level above the
+/// player over a non-Hidden tile survives the mask — it is
+/// the ceiling of the room below, judged by the tile below
+/// (the lit rewrite then presents it with that tile's
+/// light). Without this the mask clears the slab before
+/// the rewrite's exemption can see it and the FP camera
+/// sees sky through the ceiling. Orbit passes `None` and
+/// gets the mask verbatim.
+pub fn apply_visibility_mask_ceiling(
+    map: &mut mesher::chunk::ChunkMap,
+    lit: &crate::frame::LightingScene,
+    fp_player_z: Option<i32>,
+) {
     let mask = lighting::VisibilityMask::new(&lit.grid);
     let per = map.scale.blocks_per_z_level.max(1) as i32;
     for chunk in map.chunks.values_mut() {
@@ -4076,7 +4094,13 @@ pub fn apply_visibility_mask(map: &mut mesher::chunk::ChunkMap, lit: &crate::fra
                         continue;
                     }
                     let tile = [origin[0] + x as i32, origin[1] + y as i32, game_z];
-                    if !mask.is_meshed(tile[0], tile[1], tile[2]) {
+                    let ceiling_slab = fp_player_z.is_some_and(|pz| {
+                        game_z == pz + 1
+                            && (z as i32) % per == 0
+                            && lit.grid.get(tile[0], tile[1], pz).visibility()
+                                != lighting::Visibility::Hidden
+                    });
+                    if !ceiling_slab && !mask.is_meshed(tile[0], tile[1], tile[2]) {
                         chunk.grid.set(x, y, z, mesher::block::Block::AIR);
                     }
                 }

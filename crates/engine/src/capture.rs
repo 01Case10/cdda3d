@@ -95,6 +95,13 @@ pub struct CaptureArgs {
     /// `camera_target` to the FP tile to match). `None` = the
     /// orbit frame, byte-identical to the pre-Phase-0 frame.
     pub fp: Option<crate::camera::FirstPersonCamera>,
+    /// First-person scene policy's player tile (plan Phase 1):
+    /// seated with `fp` by whoever knows the tile — captures
+    /// seat the `--fp` tile, the live loop (Phase 3) the
+    /// actual player tile. `None` with `fp` seated derives
+    /// the tile from the anchor + cutaway seating
+    /// (`scene_policy::ScenePolicy::from_fp`).
+    pub fp_player_tile: Option<[i32; 3]>,
     pub size: (u32, u32),
     /// Stage A internal resolution: when > 1, the frame is
     /// composed at `size / render_scale` and integer-upscaled with
@@ -314,6 +321,13 @@ impl CaptureArgs {
     pub fn hdr(&self) -> bool {
         crate::hdr::is_hdr(self.scene_format)
     }
+
+    /// This frame's scene-build policy (plan Phase 1): orbit
+    /// unless an FP camera is seated. Heading/pitch are not
+    /// part of it — turning never rebuilds the scene.
+    pub fn scene_policy(&self) -> crate::scene_policy::ScenePolicy {
+        crate::scene_policy::ScenePolicy::from_fp(self.fp, self.fp_player_tile, self.cutaway_z)
+    }
 }
 
 impl Default for CaptureArgs {
@@ -333,6 +347,7 @@ impl Default for CaptureArgs {
             pitch_deg: 45.0,
             distance: 28.0,
             fp: None,
+            fp_player_tile: None,
             size: (1280, 720),
             render_scale: 1,
             fsr_mode: hwrt::FsrMode::Off,

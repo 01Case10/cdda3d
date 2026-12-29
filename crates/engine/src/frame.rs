@@ -1915,6 +1915,40 @@ pub fn background_for(
     args: &CaptureArgs,
 ) -> (lighting::BackgroundPolicy, lighting::BackgroundGrid) {
     let level_blocks = mesher::scale::WorldScale::default().blocks_per_z_level as f32;
+    // First-person Phase 1 (item 4): sky for upward rays
+    // crossing no Hidden tile, indoors or out; level/downward
+    // misses black. Real roofs occlude (no cutting in FP), so
+    // there is no inside/outside gate: the policy seats as
+    // Auto with the outside gate forced open, over the FP
+    // classification grid (unseen outdoor air above passes,
+    // enclosed unseen above blackens, no Enclosed class —
+    // nothing is cut open). This overrides the seated
+    // background mode in FP (assistant default: the fixture
+    // ForceSky default and `--background` are orbit capture
+    // controls; an FP frame's background is the FP rule).
+    // One derivation for raster / SW RT / HW RT, as orbit.
+    // No lighting scene (unlit fixture): empty grid, and the
+    // classifier's no-AABB rule is the same horizon rule.
+    if let Some(player_tile) = args.scene_policy().player_tile() {
+        let policy = lighting::BackgroundPolicy::auto(player_tile, true);
+        let grid = match &args.lighting {
+            Some(lit) => {
+                let min_game_z = args
+                    .wire
+                    .as_ref()
+                    .map(|w| w.min_game_z)
+                    .unwrap_or(lit.min_game_z);
+                lighting::build_background_grid_fp(
+                    &lit.grid,
+                    player_tile[2],
+                    min_game_z,
+                    level_blocks,
+                )
+            }
+            None => lighting::BackgroundGrid::empty(level_blocks),
+        };
+        return (policy, grid);
+    }
     let mut policy = args.background;
     if policy.mode != lighting::BackgroundMode::Auto {
         return (policy, lighting::BackgroundGrid::empty(level_blocks));

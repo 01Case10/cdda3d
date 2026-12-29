@@ -1048,12 +1048,32 @@ impl WireScene {
         eye: [i32; 2],
         wall_enabled: bool,
     ) -> ChunkMap {
+        self.filtered_wire_map_cuts(visible_levels, eye, wall_enabled, true)
+    }
+
+    /// [`WireScene::filtered_wire_map_eye`] with the
+    /// conditional roof cut itself switchable (first-person
+    /// Phase 1: no cutting in FP — real roofs occlude the
+    /// eye-level camera, so both cuts are off and this is
+    /// exactly the level filter). Orbit passes
+    /// `roof_enabled = true`, the pre-Phase-1 map.
+    pub fn filtered_wire_map_cuts(
+        &self,
+        visible_levels: &[i32],
+        eye: [i32; 2],
+        wall_enabled: bool,
+        roof_enabled: bool,
+    ) -> ChunkMap {
+        if !roof_enabled && !wall_enabled {
+            return crate::world::filtered_map(&self.map, self.min_game_z, visible_levels);
+        }
+        let no_cuts = std::collections::HashSet::new();
         match self.roof_cut_player_z {
             Some(pz) => crate::world::filtered_map_with_cuts(
                 &self.map,
                 self.min_game_z,
                 visible_levels,
-                &self.roof_cuts,
+                if roof_enabled { &self.roof_cuts } else { &no_cuts },
                 pz + 1,
                 &self.wall_cuts(eye, wall_enabled),
                 pz,

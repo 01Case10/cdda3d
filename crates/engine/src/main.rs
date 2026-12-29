@@ -587,6 +587,7 @@ fn headless_main(args: &[String]) -> ExitCode {
         match engine::camera::FpCapture::parse(&f) {
             Some(fp) => {
                 cap.fp = Some(fp.camera(1.0));
+                cap.fp_player_tile = Some(fp.player_tile());
                 cap.camera_target = (fp.x, fp.y);
                 if value_after(args, "--cutaway").is_none() {
                     cap.cutaway_z = fp.z + 1;

@@ -126,3 +126,166 @@ fn fp_capture_changes_the_image() {
     assert_ne!(fp_png, turned_png, "FP heading must change the image");
     eprintln!("first_person_gate: orbit/FP/turned captures all differ");
 }
+
+/// Phase 1 exit gate, pixel half: changing the contents of
+/// an unseen (Hidden) tile gives a pixel-identical FP frame.
+/// The tile ahead of the camera (6, 4, 0) is marked BLANK;
+/// three frames seat a bookcase model there, a fridge model
+/// there, and nothing there. The black volume replaces all
+/// three — no terrain/furniture leak.
+#[test]
+fn fp_unseen_contents_pixel_identical() {
+    let _lock = gpu_lock();
+    let dir = std::env::temp_dir().join(format!("cdda-voxel-fp-unseen-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let fixture = engine::frame::PropScene::fixture("stub-house").expect("fixture props");
+    let model = |i: usize| fixture.models[i].clone();
+    let place = |furn_id: u32| engine::snapshot_world::FurniturePlacement {
+        x: 6,
+        y: 4,
+        level: 0,
+        furn_id,
+        quarter_turns: 0,
+    };
+    let scene = |name: &str, props: Option<engine::frame::PropScene>| {
+        let mut args = fp_args(dir.join(name), 0.0);
+        args.fp_player_tile = Some([6, 8, 0]);
+        args.lighting = Some(engine::frame::LightingScene::fake_house_marked(
+            12.0,
+            lighting::WeatherKind::Clear,
+            &[[6, 4, 0]],
+            &[],
+        ));
+        args.props = props;
+        args
+    };
+    let bookcase = scene(
+        "bookcase.png",
+        Some(engine::frame::PropScene {
+            models: vec![model(0)],
+            placements: vec![place(fixture.models[0].0)],
+            ground_placements: Vec::new(),
+        }),
+    );
+    let fridge = scene(
+        "fridge.png",
+        Some(engine::frame::PropScene {
+            models: vec![model(2)],
+            placements: vec![place(fixture.models[2].0)],
+            ground_placements: Vec::new(),
+        }),
+    );
+    let empty = scene(
+        "empty.png",
+        Some(engine::frame::PropScene {
+            models: Vec::new(),
+            placements: Vec::new(),
+            ground_placements: Vec::new(),
+        }),
+    );
+
+    let capture = |args: &CaptureArgs| -> Option<Vec<u8>> {
+        match run_capture(args) {
+            Ok(_) => Some(std::fs::read(&args.out).expect("capture PNG readable")),
+            Err(CaptureError::NoAdapter) => None,
+            Err(e) => panic!("capture failed: {e}"),
+        }
+    };
+    let Some(a) = capture(&bookcase) else {
+        eprintln!(
+            "first_person_gate: no wgpu adapter — unseen-contents pixel half NOT RUN; \
+             a skip is not a pass"
+        );
+        return;
+    };
+    let b = capture(&fridge).expect("adapter present for first capture");
+    let c = capture(&empty).expect("adapter present for first capture");
+    assert_eq!(a, b, "unseen bookcase vs fridge must not leak");
+    assert_eq!(a, c, "unseen contents vs nothing must not leak");
+    eprintln!("first_person_gate: unseen contents pixel-identical (3 frames)");
+}
+
+/// Phase 1 exit gate: turning the head triggers no scene
+/// rebuild (cache hit), while orbit/FP never collide in the
+/// cache. Driven through the oracle cached entry (software
+/// tracer) exactly as the live loop drives the cached entry.
+#[test]
+fn fp_turning_no_rebuild_orbit_fp_no_collision() {
+    let _lock = gpu_lock();
+    let Some((device, queue)) = gpu_device() else {
+        eprintln!(
+            "first_person_gate: no wgpu adapter — turning/cache half NOT RUN; \
+             a skip is not a pass"
+        );
+        return;
+    };
+    let mut cache: Option<engine::rt::RtSceneCache> = None;
+    let builds = |cache: &Option<engine::rt::RtSceneCache>| {
+        cache.as_ref().map(|c| c.build_count()).unwrap_or(0)
+    };
+    let render = |cache: &mut Option<engine::rt::RtSceneCache>, args: &CaptureArgs| {
+        let outcome =
+            engine::frame::render_frame_with_rt_cache_oracle(&device, &queue, args, cache, None)
+                .expect("cached frame renders");
+        let (img, _) =
+            engine::frame::readback_rgba(&device, &queue, &outcome.texture, outcome.size)
+                .expect("readback");
+        img.as_raw().clone()
+    };
+
+    let mut north = fp_args(PathBuf::from("unused.png"), 0.0);
+    north.fp_player_tile = Some([6, 8, 0]);
+    let north_px = render(&mut cache, &north);
+    assert_eq!(builds(&cache), 1, "first FP frame builds");
+
+    // Turn 90 degrees and pitch, reseating the wall-eye
+    // quadrant as a capture/live seating would: no rebuild.
+    let mut turned = fp_args(PathBuf::from("unused.png"), 90.0);
+    turned.fp_player_tile = Some([6, 8, 0]);
+    turned.fp = Some(FirstPersonCamera::new(Vec3::new(6.5, 1.0, -8.5), 90.0, 25.0));
+    turned.wall_eye_dir = [-1, 1];
+    let turned_px = render(&mut cache, &turned);
+    assert_eq!(builds(&cache), 1, "turning must not rebuild the scene");
+    assert_ne!(north_px, turned_px, "turned frame must differ");
+
+    // Orbit through the same cache: policy differs, rebuild.
+    let mut orbit = north.clone();
+    orbit.fp = None;
+    orbit.fp_player_tile = None;
+    render(&mut cache, &orbit);
+    assert_eq!(builds(&cache), 2, "orbit must not reuse the FP scene");
+
+    // Back to FP: rebuild again (single-entry cache), then
+    // turning is a hit again.
+    render(&mut cache, &north);
+    assert_eq!(builds(&cache), 3, "FP must not reuse the orbit scene");
+    render(&mut cache, &turned);
+    assert_eq!(builds(&cache), 3, "turning still a cache hit");
+    eprintln!("first_person_gate: turning = cache hit, orbit/FP no collision");
+}
+
+fn gpu_device() -> Option<(wgpu::Device, wgpu::Queue)> {
+    pollster::block_on(async {
+        let mut instance_desc = wgpu::InstanceDescriptor::new_without_display_handle();
+        instance_desc.backends = wgpu::Backends::all();
+        let instance = wgpu::Instance::new(instance_desc);
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions::default())
+            .await
+            .ok()?;
+        adapter
+            .request_device(&wgpu::DeviceDescriptor {
+                default_queue: wgpu::QueueDescriptor { label: None },
+                label: Some("first-person-gate"),
+                required_features: wgpu::Features::empty(),
+                required_limits: treebuild::render::rt_device_limits(),
+                memory_hints: Default::default(),
+                experimental_features: wgpu::ExperimentalFeatures::disabled(),
+                trace: wgpu::Trace::Off,
+            })
+            .await
+            .ok()
+    })
+}

@@ -21,6 +21,7 @@ use treebuild::world::VoxelWorld;
 use crate::capture::{CaptureArgs, CaptureError};
 use crate::cutaway::CutawayMode;
 use crate::frustum::{ChunkAabb, Frustum};
+use crate::scene_policy::ScenePolicy;
 use crate::world;
 
 // ---------------------------------------------------------------------
@@ -706,12 +707,175 @@ pub fn world_for_levels_lit_svm(
     apply_lit_contract(base, lit)
 }
 
+
+/// Material id of the FP unseen fill: no material. Both
+/// tracers bounds-check `material_id` against the texture
+/// spec and fall back to the flat cell colour (black), so
+/// the fill can never sample a real tile's texture. It is
+/// stamped AFTER variant/shore/blend preparation, whose
+/// virtual-id allocation keys on the world's max material
+/// id and must never see this sentinel.
+const FP_UNSEEN_MATERIAL_ID: u32 = u32::MAX;
+
+/// First-person Phase 1, item 3 spike — what data actually
+/// distinguishes above/below cases at build time:
+/// - The light grid carries per tile: lit/seen (=> Visibility),
+///   `outside` (the game's `is_outside && !is_roofed`), and
+///   `occluding` (full-height opaque terrain). It carries NO
+///   terrain id, so "ground vs open air vs water vs furniture"
+///   at a Hidden tile is indistinguishable here.
+/// - The built map carries blocks, but a roof slab (the
+///   `roof_result` slab at the base of the level above) and an
+///   upper storey's floor slab are the same shape: one slab
+///   block at a level's base. Both are the ceiling of the
+///   tile below, so the policy treats them as one case.
+/// Chosen assistant defaults from that data:
+/// - Above (player z + 1) Hidden + outside: unseen outdoor
+///   air — left empty, sky shows (background grid passes it).
+/// - Above Hidden + not outside: enclosed unseen volume —
+///   no fill above the ceiling slab; the slab itself is kept
+///   (below) and the background class blackens escapes.
+/// - The ceiling slab over a seen tile is kept even when the
+///   level above is Hidden, presented with the tile below's
+///   light (the room it ceilings), not the unseen level's.
+///   Without this, the visibility contract drops the slab
+///   with its Hidden level and the FP camera sees sky through
+///   the ceiling — the Phase 0 black-ceiling defect's twin.
+/// - Below (player z - 1) Hidden: a black floor slab at that
+///   level's base (ground-slab height), whatever it really
+///   is — ground, shaft or basement ceiling space all read
+///   as unseen black one level down, never as real contents.
+/// - At player z Hidden: the full-storey black volume
+///   (item 2), outside or not — at eye level an unseen tile
+///   is a wall of unknown, and the game marking it Hidden
+///   means it is beyond sight, not open air the player can
+///   see across (that tile would be Visible).
+fn fp_ceiling_slab_presentation(
+    tile: [i32; 3],
+    block_z: i32,
+    per: i32,
+    lit: &crate::frame::LightingScene,
+    policy: ScenePolicy,
+) -> Option<(lighting::TileLight, lighting::Visibility)> {
+    let player = policy.player_tile()?;
+    if tile[2] != player[2] + 1 || block_z.rem_euclid(per) != 0 {
+        return None;
+    }
+    let below = [tile[0], tile[1], player[2]];
+    let below_light = lit.grid.get(below[0], below[1], below[2]);
+    let below_vis = below_light.visibility();
+    if below_vis == lighting::Visibility::Hidden {
+        return None;
+    }
+    Some((below_light, below_vis))
+}
+
+/// Stamp the FP unseen fill into a coarse world (items 2-3):
+/// storey-height black volumes on Hidden tiles at the
+/// player's z, black floor slabs on Hidden tiles below.
+/// Above the player nothing is stamped (outside air stays
+/// empty; enclosed above is ceiling slab + background).
+/// Call AFTER variant/shore/blend preparation (see
+/// `FP_UNSEEN_MATERIAL_ID`) and before frustum prune/tree
+/// build, so the fill occludes primary/shadow/AO rays and
+/// writes depth like real geometry. Orbit: no-op.
+fn stamp_fp_unseen(
+    world: &mut VoxelWorld,
+    lit: &crate::frame::LightingScene,
+    policy: ScenePolicy,
+) {
+    let Some(player) = policy.player_tile() else {
+        return;
+    };
+    let per = mesher::scale::WorldScale::default()
+        .blocks_per_z_level
+        .max(1) as i32;
+    let black = treebuild::world::VoxelCell {
+        color: [0.0, 0.0, 0.0],
+        alpha: 1.0,
+        material_id: FP_UNSEEN_MATERIAL_ID,
+        // LIT_BLANK: lit_factor 0 in both tracers — plain
+        // unlit black even if a future shade term reads the
+        // albedo differently.
+        lit: treebuild::world::LIT_BLANK,
+        flags: 0,
+        sky_exposed: false,
+        top_open: false,
+        sheltered_shell: false,
+    };
+    for (tile, t) in lit.grid.iter_tiles() {
+        if t.visibility() != lighting::Visibility::Hidden {
+            continue;
+        }
+        let height = if tile[2] == player[2] {
+            per // storey-height volume at eye level
+        } else if tile[2] == player[2] - 1 {
+            1 // black floor slab below
+        } else {
+            continue;
+        };
+        let base = (tile[2] - lit.min_game_z) * per;
+        for bz in base..base + height {
+            world.set([tile[0], tile[1], bz], black);
+        }
+    }
+}
+
+/// Omit the fine model on the player's own tile (item 5):
+/// remove every fine cell whose containing tile is the
+/// player tile. Post-stamp removal (not a placement filter)
+/// so the coarse tile the model suppressed stays suppressed
+/// — a stair tile keeps its floor slab, not its full-height
+/// coarse column. The player's own entity sprite is Phase 2
+/// and is NOT removed here. Orbit: no-op.
+fn remove_own_tile_fine(
+    fine_world: &mut VoxelWorld,
+    min_game_z: i32,
+    policy: ScenePolicy,
+) {
+    let Some(player) = policy.player_tile() else {
+        return;
+    };
+    let per = mesher::scale::WorldScale::default()
+        .blocks_per_z_level
+        .max(1) as i32;
+    let cells: Vec<[i32; 3]> = fine_world
+        .iter()
+        .map(|(pos, _)| *pos)
+        .filter(|pos| {
+            let tile = [
+                pos[0].div_euclid(mesher::fine::FINE),
+                pos[1].div_euclid(mesher::fine::FINE),
+                min_game_z + pos[2].div_euclid(per * mesher::fine::FINE),
+            ];
+            tile == player
+        })
+        .collect();
+    for pos in cells {
+        fine_world.remove(pos);
+    }
+}
+
 /// The Phase 7 §12 RT contract applied to an already-built
 /// base world (sky exposure from the grid, BLANK voxels dropped,
 /// MEMORIZED presentation pinned, visible voxels carrying the
 /// game's lit level) — source-agnostic: the fixture worlds
 /// above and the wire-fed world below both take it.
-fn apply_lit_contract(mut base: VoxelWorld, lit: &crate::frame::LightingScene) -> VoxelWorld {
+fn apply_lit_contract(base: VoxelWorld, lit: &crate::frame::LightingScene) -> VoxelWorld {
+    apply_lit_contract_policy(base, lit, ScenePolicy::Orbit)
+}
+
+/// [`apply_lit_contract`] under a scene policy. Orbit is the
+/// contract verbatim; FP additionally keeps ceiling slabs
+/// over seen tiles (item 3, see
+/// [`fp_ceiling_slab_presentation`]). The black unseen fill
+/// is stamped separately, after variant preparation
+/// ([`stamp_fp_unseen`]).
+fn apply_lit_contract_policy(
+    mut base: VoxelWorld,
+    lit: &crate::frame::LightingScene,
+    policy: ScenePolicy,
+) -> VoxelWorld {
     // Phase 10 (10.6): sky exposure from the scene's light
     // grid — the wire outside[] feed (see SkyExposure).
     SkyExposure::from_grid(&lit.grid, lit.min_game_z).apply(&mut base);
@@ -722,12 +886,20 @@ fn apply_lit_contract(mut base: VoxelWorld, lit: &crate::frame::LightingScene) -
         // VoxelWorld coords are block coords: x/y are tile units
         // (1 block per tile horizontally), z is blocks.
         let tile = [pos[0], pos[1], lit.min_game_z + pos[2] / per];
-        let vis = mask.visibility(tile[0], tile[1], tile[2]);
+        let mut vis = mask.visibility(tile[0], tile[1], tile[2]);
+        let mut tile_light = lit.grid.get(tile[0], tile[1], tile[2]);
         if !lighting::include_in_tree(vis) {
-            continue; // BLANK: never enters the tree
+            // FP ceiling slab over a seen tile: kept, with
+            // the room below's presentation (item 3).
+            match fp_ceiling_slab_presentation(tile, pos[2], per, lit, policy) {
+                Some((below_light, below_vis)) => {
+                    tile_light = below_light;
+                    vis = below_vis;
+                }
+                None => continue, // BLANK: never enters the tree
+            }
         }
         let mut cell = *cell;
-        let tile_light = lit.grid.get(tile[0], tile[1], tile[2]);
         // Sheltered top (2026-12-24, Joey's call): a roof covers
         // every sheltered tile's column — explicit level above
         // or the implicit roof_result roof — and cutaway removes
@@ -793,10 +965,41 @@ pub fn world_from_wire_mapped(
     wall_eye: [i32; 2],
     wall_enabled: bool,
 ) -> VoxelWorld {
+    world_from_wire_mapped_policy(
+        visible_levels,
+        wire,
+        vehicles,
+        mats,
+        wall_eye,
+        wall_enabled,
+        ScenePolicy::Orbit,
+    )
+}
+
+/// [`world_from_wire_mapped`] under a scene policy: FP
+/// disables BOTH cuts (conditional roof + wall, item 1) —
+/// the filtered map is the plain level filter, and the
+/// caller seats `CutawayMode::All` levels. Orbit is the
+/// mapped form verbatim.
+fn world_from_wire_mapped_policy(
+    visible_levels: &[i32],
+    wire: &crate::wire::WireScene,
+    vehicles: Option<&crate::frame::VehicleScene>,
+    mats: Option<&crate::scene_prep::VehicleMaterials>,
+    wall_eye: [i32; 2],
+    wall_enabled: bool,
+    policy: ScenePolicy,
+) -> VoxelWorld {
     // The wire filtered map carries the conditional cutaway
     // (Joey 2026-11-30) and the wall cutaway (2026-12-24),
-    // as on the raster path.
-    let mut filtered = wire.filtered_wire_map_eye(visible_levels, wall_eye, wall_enabled);
+    // as on the raster path. FP cuts neither.
+    let cuts = policy.cuts_enabled();
+    let mut filtered = wire.filtered_wire_map_cuts(
+        visible_levels,
+        wall_eye,
+        wall_enabled && cuts,
+        cuts,
+    );
     if let Some(v) = vehicles {
         crate::scene_prep::stamp_vehicles_mapped(&mut filtered, v, mats);
     }
@@ -1408,6 +1611,15 @@ struct RtCacheKey {
     // must rebuild, orbiting within a quadrant must not.
     wall_eye_dir: [i32; 2],
     wall_cutaway: bool,
+    // First-person scene policy (Phase 1): orbit and FP
+    // builds differ (levels, cuts, unseen fill, own-tile
+    // omission), and FP builds differ by player tile — the
+    // policy is a build input. Heading/pitch are NOT in it:
+    // turning the head traces from the held scene. In FP the
+    // wall-cutaway fields and cutaway_z above are normalized
+    // away in `from_args` (the FP build reads none of them),
+    // so a heading-driven wall-eye reseat cannot rebuild.
+    scene_policy: ScenePolicy,
     // Source glow (2026-12-26): emitters now change built
     // geometry (depicted source voxels recolour), so the
     // active glow set is a build input — toggling lights
@@ -1497,9 +1709,15 @@ fn hash_vehicles(v: &crate::frame::VehicleScene) -> u64 {
 
 impl RtCacheKey {
     fn from_args(args: &CaptureArgs) -> Self {
+        let scene_policy = args.scene_policy();
         Self {
             snapshot: args.snapshot.clone(),
-            cutaway_z: args.cutaway_z,
+            // FP builds at CutawayMode::All: cutaway_z is not
+            // a build input there (player z rides the policy).
+            cutaway_z: match scene_policy.player_tile() {
+                Some(tile) => tile[2],
+                None => args.cutaway_z,
+            },
             textures: args.textures.clone(),
             fine_props: args.fine_props,
             wire_map: args.wire.as_ref().map(|w| std::sync::Arc::as_ptr(&w.map) as usize),
@@ -1542,8 +1760,17 @@ impl RtCacheKey {
                 .and_then(|w| w.vehicles.as_ref())
                 .or(args.vehicles.as_ref())
                 .map(hash_vehicles),
-            wall_eye_dir: args.wall_eye_dir,
-            wall_cutaway: args.wall_cutaway,
+            // FP cuts no walls: the eye quadrant / toggle are
+            // not build inputs, and normalizing them is what
+            // makes turning (which reseats the quadrant in
+            // captures) a cache hit.
+            wall_eye_dir: if scene_policy.is_first_person() {
+                [0, 0]
+            } else {
+                args.wall_eye_dir
+            },
+            wall_cutaway: args.wall_cutaway && scene_policy.cuts_enabled(),
+            scene_policy,
             source_glow: {
                 use std::hash::{Hash, Hasher};
                 let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -2131,7 +2358,11 @@ fn build_rt_scene(
     // *before* the tree build so the virtual material ids land in
     // the side-table; without textures the world is untouched and
     // the render is exactly the pre-2d one.
-    let levels = capture_visible_levels(args.cutaway_z);
+    // First-person Phase 1: the scene policy decides levels
+    // and cuts (orbit: the legacy selection; FP: All levels,
+    // no roof/wall cut). It is in the RtSceneCache key.
+    let policy = args.scene_policy();
+    let levels = policy.visible_levels(args.cutaway_z);
     let sample = args.snapshot == "sample-scene";
     // Vehicle materials: with textures and a named vehicle
     // scene, resolve the vparts once — the world stamps with
@@ -2161,17 +2392,16 @@ fn build_rt_scene(
         _ => None,
     };
     let mut voxel_world = match (wire, &args.lighting) {
-        (Some(w), Some(lit)) => apply_lit_contract(
-            world_from_wire_mapped(&levels, w, eff_vehicles, veh_mats.as_ref(), args.wall_eye_dir, args.wall_cutaway),
+        (Some(w), Some(lit)) => apply_lit_contract_policy(
+            world_from_wire_mapped_policy(&levels, w, eff_vehicles, veh_mats.as_ref(), args.wall_eye_dir, args.wall_cutaway, policy),
             lit,
+            policy,
         ),
-        (Some(w), None) => world_from_wire_mapped(&levels, w, eff_vehicles, veh_mats.as_ref(), args.wall_eye_dir, args.wall_cutaway),
-        (None, Some(lit)) => world_for_levels_lit_svm(
-            &levels,
+        (Some(w), None) => world_from_wire_mapped_policy(&levels, w, eff_vehicles, veh_mats.as_ref(), args.wall_eye_dir, args.wall_cutaway, policy),
+        (None, Some(lit)) => apply_lit_contract_policy(
+            world_for_levels_svm(&levels, args.vehicles.as_ref(), sample, veh_mats.as_ref()),
             lit,
-            args.vehicles.as_ref(),
-            sample,
-            veh_mats.as_ref(),
+            policy,
         ),
         (None, None) => {
             world_for_levels_svm(&levels, args.vehicles.as_ref(), sample, veh_mats.as_ref())
@@ -2221,6 +2451,13 @@ fn build_rt_scene(
     // lit rewrite, just before the tree build, so neighbour
     // reads at chunk borders are unaffected. The live cached
     // path passes `None` and builds the full tree.
+    // FP unseen fill (items 2-3): after variant/shore/blend
+    // prep (its material sentinel must not enter their id
+    // allocation), before prune/tree. No lighting scene =
+    // no visibility data = no fill (unlit fixture posture).
+    if let Some(lit) = &args.lighting {
+        stamp_fp_unseen(&mut voxel_world, lit, policy);
+    }
     timer.mark("prep");
     let anchor = frustum.map(|_| tree_anchor(&voxel_world));
     let culled_chunks = match frustum {
@@ -2355,11 +2592,17 @@ pub fn fine_occlusion_rewrite(
 /// the world is in fine coordinates (`mesher::fine::FINE` cells
 /// per block): a fine cell takes its CONTAINING tile's light —
 /// the 9.6 v1 rule (docs/phase9-fine.md §1).
-fn lit_rewrite(
+/// Lit rewrite under a scene policy: FP keeps ceiling
+/// slabs over seen tiles on the coarse world (item 3) and
+/// omits fine cells on the player's own tile (item 5; the
+/// builders also run [`remove_own_tile_fine`] so the unlit
+/// path omits it too). Orbit is the rewrite verbatim.
+fn lit_rewrite_policy(
     world: &VoxelWorld,
     lit: &crate::frame::LightingScene,
     fine: bool,
     exposure: &SkyExposure,
+    policy: ScenePolicy,
 ) -> VoxelWorld {
     let mask = lighting::VisibilityMask::new(&lit.grid);
     let per = mesher::scale::WorldScale::default().blocks_per_z_level.max(1) as i32;
@@ -2386,11 +2629,29 @@ fn lit_rewrite(
         } else {
             exposure.exposed(pos[0], pos[1], pos[2])
         };
-        let vis = mask.visibility(tile[0], tile[1], tile[2]);
-        if !lighting::include_in_tree(vis) {
-            continue; // BLANK: never enters the tree
+        // FP item 5: the fine model on the player's own
+        // tile never enters the tree.
+        if fine && policy.player_tile() == Some(tile) {
+            continue;
         }
-        let tile_light = lit.grid.get(tile[0], tile[1], tile[2]);
+        let mut vis = mask.visibility(tile[0], tile[1], tile[2]);
+        let mut tile_light = lit.grid.get(tile[0], tile[1], tile[2]);
+        if !lighting::include_in_tree(vis) {
+            // FP ceiling slab over a seen tile (coarse only;
+            // a fine cell is never the slab).
+            let kept = if fine {
+                None
+            } else {
+                fp_ceiling_slab_presentation(tile, pos[2], per, lit, policy)
+            };
+            match kept {
+                Some((below_light, below_vis)) => {
+                    tile_light = below_light;
+                    vis = below_vis;
+                }
+                None => continue, // BLANK: never enters the tree
+            }
+        }
         // Sheltered top (2026-12-24, Joey's call): a roof covers
         // every sheltered tile's column — explicit level above
         // or the implicit roof_result roof — and cutaway removes
@@ -2474,7 +2735,11 @@ fn build_rt_scene_props(
     frustum: Option<&Frustum>,
 ) -> Result<BuiltRtScene, CaptureError> {
     let mut timer = RtPhaseTimer::new();
-    let levels = capture_visible_levels(args.cutaway_z);
+    // First-person Phase 1: the scene policy decides levels
+    // and cuts (orbit: the legacy selection; FP: All levels,
+    // no roof/wall cut). It is in the RtSceneCache key.
+    let policy = args.scene_policy();
+    let levels = policy.visible_levels(args.cutaway_z);
     let sample = args.snapshot == "sample-scene";
     let scale = mesher::scale::WorldScale::default();
     let map = if sample {
@@ -2509,7 +2774,11 @@ fn build_rt_scene_props(
     let kept: Vec<crate::snapshot_world::FurniturePlacement>;
     let placements: &[crate::snapshot_world::FurniturePlacement] = match &args.lighting {
         Some(lit) => {
-            crate::scene_prep::apply_visibility_mask(&mut filtered, lit);
+            crate::scene_prep::apply_visibility_mask_ceiling(
+                &mut filtered,
+                lit,
+                policy.player_tile().map(|t| t[2]),
+            );
             kept = props
                 .placements
                 .iter()
@@ -2571,8 +2840,8 @@ fn build_rt_scene_props(
         // grid (the wire outside[] feed), as in
         // world_for_levels_lit_sv.
         let exposure = SkyExposure::from_grid(&lit.grid, lit.min_game_z);
-        coarse_world = lit_rewrite(&coarse_world, lit, false, &exposure);
-        fine_world = lit_rewrite(&fine_world, lit, true, &exposure);
+        coarse_world = lit_rewrite_policy(&coarse_world, lit, false, &exposure, policy);
+        fine_world = lit_rewrite_policy(&fine_world, lit, true, &exposure, policy);
         // Geometric fine-prop occlusion (8c-A): after the
         // game's per-tile light is applied, step down fine
         // cells the stamped geometry encloses.
@@ -2633,6 +2902,14 @@ fn build_rt_scene_props(
     // a prop whose coarse tile is culled cannot leave a
     // floating fine tree behind. The live cached path passes
     // `None` and builds both trees whole.
+    // FP unseen fill + own-tile fine omission (items 2-3,
+    // 5): after variant prep, before prune/tree. The lit
+    // rewrite already omitted own-tile fine cells; this
+    // covers the unlit path too (idempotent).
+    if let Some(lit) = &args.lighting {
+        stamp_fp_unseen(&mut coarse_world, lit, policy);
+    }
+    remove_own_tile_fine(&mut fine_world, world::HOUSE_MIN_GAME_Z, policy);
     timer.mark("prep");
     let coarse_anchor = frustum.map(|_| tree_anchor(&coarse_world));
     let fine_anchor = frustum.map(|_| tree_anchor(&fine_world));
@@ -2724,11 +3001,21 @@ fn build_rt_scene_wire_props(
     frustum: Option<&Frustum>,
 ) -> Result<BuiltRtScene, CaptureError> {
     let mut timer = RtPhaseTimer::new();
-    let levels = capture_visible_levels(args.cutaway_z);
+    // First-person Phase 1: the scene policy decides levels
+    // and cuts (orbit: the legacy selection; FP: All levels,
+    // no roof/wall cut). It is in the RtSceneCache key.
+    let policy = args.scene_policy();
+    let levels = policy.visible_levels(args.cutaway_z);
     let scale = mesher::scale::WorldScale::default();
     // The wire filtered map carries the conditional cutaway
     // (Joey 2026-11-30), as on the other wire paths.
-    let mut filtered = wire.filtered_wire_map_eye(&levels, args.wall_eye_dir, args.wall_cutaway);
+    let cuts = policy.cuts_enabled();
+    let mut filtered = wire.filtered_wire_map_cuts(
+        &levels,
+        args.wall_eye_dir,
+        args.wall_cutaway && cuts,
+        cuts,
+    );
     let empty_props = crate::frame::PropScene {
         models: Vec::new(),
         placements: Vec::new(),
@@ -2807,7 +3094,11 @@ fn build_rt_scene_wire_props(
     let kept: Vec<crate::snapshot_world::FurniturePlacement>;
     let placements: &[crate::snapshot_world::FurniturePlacement] = match &args.lighting {
         Some(lit) => {
-            crate::scene_prep::apply_visibility_mask(&mut filtered, lit);
+            crate::scene_prep::apply_visibility_mask_ceiling(
+                &mut filtered,
+                lit,
+                policy.player_tile().map(|t| t[2]),
+            );
             kept = props
                 .placements
                 .iter()
@@ -2899,8 +3190,8 @@ fn build_rt_scene_wire_props(
     stamp_top_open_fine(&mut fine_world, &wire.map);
     if let Some(lit) = &args.lighting {
         let exposure = SkyExposure::from_grid(&lit.grid, lit.min_game_z);
-        coarse_world = lit_rewrite(&coarse_world, lit, false, &exposure);
-        fine_world = lit_rewrite(&fine_world, lit, true, &exposure);
+        coarse_world = lit_rewrite_policy(&coarse_world, lit, false, &exposure, policy);
+        fine_world = lit_rewrite_policy(&fine_world, lit, true, &exposure, policy);
         fine_world = fine_occlusion_rewrite(&fine_world, &filtered, &layer);
     }
     timer.mark("world");
@@ -2973,6 +3264,14 @@ fn build_rt_scene_wire_props(
     // a prop whose coarse tile is culled cannot leave a
     // floating fine tree behind. The live cached path passes
     // `None` and builds both trees whole.
+    // FP unseen fill + own-tile fine omission (items 2-3,
+    // 5): after variant prep, before prune/tree. The lit
+    // rewrite already omitted own-tile fine cells; this
+    // covers the unlit path too (idempotent).
+    if let Some(lit) = &args.lighting {
+        stamp_fp_unseen(&mut coarse_world, lit, policy);
+    }
+    remove_own_tile_fine(&mut fine_world, wire.min_game_z, policy);
     timer.mark("prep");
     let coarse_anchor = frustum.map(|_| tree_anchor(&coarse_world));
     let fine_anchor = frustum.map(|_| tree_anchor(&fine_world));
@@ -3521,5 +3820,243 @@ mod hw_state_lock_tests {
         // And it stays usable: later frames lock normally.
         let guard = lock_hw_state(&hw);
         assert!(matches!(*guard, HwState::Failed));
+    }
+}
+
+#[cfg(test)]
+mod fp_policy_tests {
+    use super::*;
+
+    /// Player at [2, 2, 0] in a 5x5x3 window (z -1..=1,
+    /// min_game_z -1, so block bases are z -1 -> 0, z 0 -> 3,
+    /// z 1 -> 6). Everything Visible/outside except:
+    /// - [3, 2, *] Hidden at all three levels (above marked
+    ///   outside: unseen outdoor air),
+    /// - [1, 2, 1] Hidden enclosed above,
+    /// - room tile [2, 1, 0] Visible sheltered, its ceiling
+    ///   tile [2, 1, 1] Hidden sheltered.
+    fn lit_scene() -> crate::frame::LightingScene {
+        let visible = lighting::TileLight::new(proto::LitLevel::BRIGHT, 1).outside(true);
+        let mut grid = lighting::LightGrid::filled([0, 0, -1], [5, 5, 3], visible);
+        for z in [-1, 0, 1] {
+            grid.set(3, 2, z, lighting::TileLight::BLANK.outside(true));
+        }
+        grid.set(1, 2, 1, lighting::TileLight::BLANK);
+        grid.set(
+            2,
+            1,
+            0,
+            lighting::TileLight::new(proto::LitLevel::LIT, 1).outside(false),
+        );
+        grid.set(2, 1, 1, lighting::TileLight::BLANK);
+        crate::frame::LightingScene::from_grid(
+            grid,
+            lighting::Environment::new(12.0, lighting::WeatherKind::Clear),
+            -1,
+        )
+    }
+
+    fn fp() -> ScenePolicy {
+        ScenePolicy::FirstPerson {
+            player_tile: [2, 2, 0],
+        }
+    }
+
+    fn cell(color: [f32; 3], material_id: u32) -> treebuild::world::VoxelCell {
+        treebuild::world::VoxelCell::new(color, material_id)
+    }
+
+    /// Base world: real contents on the Hidden eye-level tile
+    /// (full column), a ceiling slab + upper wall over the
+    /// room tile, and the player's floor slab.
+    fn base_world(hidden_color: [f32; 3], hidden_material: u32) -> VoxelWorld {
+        let mut w = VoxelWorld::new();
+        for bz in 3..6 {
+            w.set([3, 2, bz], cell(hidden_color, hidden_material));
+        }
+        w.set([2, 1, 6], cell([0.5, 0.5, 0.5], 7)); // ceiling slab
+        w.set([2, 1, 7], cell([1.0, 0.0, 0.0], 42)); // upper wall
+        w.set([2, 2, 3], cell([0.2, 0.4, 0.6], 9)); // player floor
+        w
+    }
+
+    fn sorted_cells(w: &VoxelWorld) -> Vec<([i32; 3], treebuild::world::VoxelCell)> {
+        let mut v: Vec<_> = w.iter().map(|(p, c)| (*p, *c)).collect();
+        v.sort_by_key(|(p, _)| *p);
+        v
+    }
+
+    #[test]
+    fn fp_unseen_black_volume_floor_and_empty_air_above() {
+        let lit = lit_scene();
+        let mut w = apply_lit_contract_policy(base_world([1.0, 0.0, 0.0], 42), &lit, fp());
+        // Real contents of the Hidden tile never survive.
+        for bz in 3..6 {
+            assert!(w.get([3, 2, bz]).is_none(), "hidden cell at z {bz}");
+        }
+        stamp_fp_unseen(&mut w, &lit, fp());
+        // Storey-height plain unlit black volume at player z.
+        for bz in 3..6 {
+            let c = w.get([3, 2, bz]).expect("black volume cell");
+            assert_eq!(c.color, [0.0, 0.0, 0.0]);
+            assert_eq!(c.material_id, FP_UNSEEN_MATERIAL_ID);
+            assert_eq!(c.lit, treebuild::world::LIT_BLANK);
+            assert_eq!(c.alpha, 1.0);
+            assert_eq!(c.flags, 0);
+        }
+        // Black floor slab below, one block at the level base.
+        let floor = w.get([3, 2, 0]).expect("black floor");
+        assert_eq!(floor.color, [0.0, 0.0, 0.0]);
+        assert!(w.get([3, 2, 1]).is_none() && w.get([3, 2, 2]).is_none());
+        // Outside air above stays empty; enclosed above gets
+        // no fill either (ceiling slab + background own it).
+        for bz in 6..9 {
+            assert!(w.get([3, 2, bz]).is_none(), "air above at z {bz}");
+            assert!(w.get([1, 2, bz]).is_none(), "enclosed above at z {bz}");
+        }
+    }
+
+    #[test]
+    fn fp_ceiling_slab_kept_with_room_light_orbit_drops_it() {
+        let lit = lit_scene();
+        let w = apply_lit_contract_policy(base_world([1.0, 0.0, 0.0], 42), &lit, fp());
+        let slab = w.get([2, 1, 6]).expect("ceiling slab kept in FP");
+        // Presented with the room below's lit level (LIT),
+        // not the Hidden level above.
+        assert_eq!(slab.lit, proto::LitLevel::LIT.0);
+        assert_eq!(slab.material_id, 7);
+        // The unseen upper wall above the slab still drops.
+        assert!(w.get([2, 1, 7]).is_none());
+        // Orbit: the slab drops with its Hidden level, and no
+        // black fill is stamped.
+        let mut orbit = apply_lit_contract(base_world([1.0, 0.0, 0.0], 42), &lit);
+        assert!(orbit.get([2, 1, 6]).is_none());
+        stamp_fp_unseen(&mut orbit, &lit, ScenePolicy::Orbit);
+        assert!(orbit.get([3, 2, 3]).is_none());
+    }
+
+    #[test]
+    fn fp_changing_unseen_contents_changes_nothing() {
+        let lit = lit_scene();
+        let build = |color, material| {
+            let mut w = apply_lit_contract_policy(base_world(color, material), &lit, fp());
+            stamp_fp_unseen(&mut w, &lit, fp());
+            sorted_cells(&w)
+        };
+        assert_eq!(build([1.0, 0.0, 0.0], 42), build([0.0, 1.0, 0.0], 99));
+    }
+
+    #[test]
+    fn fp_own_tile_fine_model_omitted_neighbour_kept() {
+        let fine = mesher::fine::FINE;
+        let mut w = VoxelWorld::new();
+        // Player tile [2, 2, 0], min_game_z -1: fine z base
+        // is level index 1 * 3 blocks * FINE.
+        let own = [2 * fine + 3, 2 * fine + 4, 3 * fine + 5];
+        let neighbour = [3 * fine + 3, 2 * fine + 4, 3 * fine + 5];
+        let above = [2 * fine + 3, 2 * fine + 4, 6 * fine + 5];
+        w.set(own, cell([1.0, 0.0, 0.0], 1));
+        w.set(neighbour, cell([0.0, 1.0, 0.0], 2));
+        w.set(above, cell([0.0, 0.0, 1.0], 3));
+        remove_own_tile_fine(&mut w, -1, fp());
+        assert!(w.get(own).is_none(), "own-tile model omitted");
+        assert!(w.get(neighbour).is_some(), "neighbour model kept");
+        assert!(w.get(above).is_some(), "model above kept");
+        // Orbit removes nothing.
+        let mut orbit = VoxelWorld::new();
+        orbit.set(own, cell([1.0, 0.0, 0.0], 1));
+        remove_own_tile_fine(&mut orbit, -1, ScenePolicy::Orbit);
+        assert!(orbit.get(own).is_some());
+    }
+
+    #[test]
+    fn fp_levels_keep_roof_no_cut() {
+        // Fixture house: roof slabs at game z 1. Orbit capture
+        // selection at cutaway 0 removes them; FP All keeps
+        // the whole stored window.
+        let scale = mesher::scale::WorldScale::default();
+        let map = world::build_fake_house(scale);
+        let count_level = |levels: &[i32]| {
+            let filtered = world::filtered_map(&map, world::HOUSE_MIN_GAME_Z, levels);
+            let mut n = 0;
+            for chunk in filtered.chunks.values() {
+                for y in 0..chunk.grid.size[1] as i32 {
+                    for x in 0..chunk.grid.size[0] as i32 {
+                        if !chunk.grid.get(x, y, 3).is_air() {
+                            n += 1;
+                        }
+                    }
+                }
+            }
+            n
+        };
+        assert_eq!(count_level(&capture_visible_levels(0)), 0);
+        assert_eq!(count_level(&fp().visible_levels(1)), 144);
+        assert!(!fp().cuts_enabled());
+    }
+
+    #[test]
+    fn fp_cache_key_turning_is_hit_orbit_and_tile_differ() {
+        let mut args = CaptureArgs::default();
+        args.fp = Some(crate::camera::FirstPersonCamera::new(
+            glam::Vec3::new(2.5, 1.0, -2.5),
+            0.0,
+            0.0,
+        ));
+        args.fp_player_tile = Some([2, 2, 0]);
+        args.cutaway_z = 1;
+        args.wall_eye_dir = [1, -1];
+        let key = RtCacheKey::from_args(&args);
+        // Turning: heading/pitch change, wall-eye quadrant
+        // reseat, even a cutaway reseat — same key, cache hit.
+        let mut turned = args.clone();
+        turned.fp = Some(crate::camera::FirstPersonCamera::new(
+            glam::Vec3::new(2.5, 1.0, -2.5),
+            179.0,
+            35.0,
+        ));
+        turned.wall_eye_dir = [-1, 1];
+        turned.wall_cutaway = false;
+        turned.cutaway_z = 0;
+        assert_eq!(RtCacheKey::from_args(&turned), key);
+        // Orbit never collides with FP.
+        let mut orbit = args.clone();
+        orbit.fp = None;
+        orbit.fp_player_tile = None;
+        assert_ne!(RtCacheKey::from_args(&orbit), key);
+        // Moving to another tile is a different build.
+        let mut moved = args.clone();
+        moved.fp_player_tile = Some([3, 2, 0]);
+        assert_ne!(RtCacheKey::from_args(&moved), key);
+    }
+
+    #[test]
+    fn fp_visibility_mask_keeps_ceiling_slab_orbit_clears_it() {
+        // Regression (Phase 1 captures): the props builders
+        // mask the filtered map BEFORE the lit rewrite, so
+        // the mask itself needs the ceiling exemption or the
+        // slab is gone before the rewrite can keep it.
+        let lit = lit_scene();
+        let build = || {
+            let mut map =
+                mesher::chunk::ChunkMap::new(mesher::scale::WorldScale::default());
+            map.add_chunk([0, 0], 3);
+            let blk = mesher::block::Block {
+                id: 7,
+                color: [0.5, 0.5, 0.5, 1.0],
+                pass: mesher::block::Pass::Opaque,
+                tex_layers: None,
+            };
+            map.set_global_block(2, 1, 6, blk); // ceiling slab
+            map.set_global_block(2, 1, 7, blk); // unseen upper wall
+            map
+        };
+        let mut fp_map = build();
+        crate::scene_prep::apply_visibility_mask_ceiling(&mut fp_map, &lit, Some(0));
+        assert!(!fp_map.block_at(2, 1, 6).is_air(), "FP mask keeps ceiling");
+        assert!(fp_map.block_at(2, 1, 7).is_air(), "FP mask clears upper wall");
+        let mut orbit_map = build();
+        crate::scene_prep::apply_visibility_mask(&mut orbit_map, &lit);
+        assert!(orbit_map.block_at(2, 1, 6).is_air(), "orbit mask verbatim");
     }
 }

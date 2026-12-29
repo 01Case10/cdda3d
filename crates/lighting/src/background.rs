@@ -326,6 +326,77 @@ pub fn build_background_grid(
     grid
 }
 
+/// First-person classification grid (plan Phase 1, item 4):
+/// sky for upward rays crossing no `Hidden` tile, indoors or
+/// out; level/downward misses black. The caller seats the
+/// policy as `Auto` with `player_outside = true` (the FP
+/// rule has no inside/outside gate — real roofs occlude, so
+/// an indoor upward ray that escapes through a window or a
+/// missing roof legitimately reaches sky), and this grid
+/// carries the `Hidden` classes the walk must not cross.
+///
+/// Differences from [`build_background_grid`] (the orbit
+/// grid, unchanged):
+/// - No `Enclosed` class: nothing is cut open in FP, so no
+///   cut-open volume needs blackening.
+/// - A `Hidden` tile ABOVE the player that the game marks
+///   `outside` is Pass, not Hidden: it is unseen outdoor air,
+///   which the FP scene policy leaves empty (item 3 — do not
+///   black out the sky). A `Hidden` tile above that is NOT
+///   outside (enclosed/roofed volume above, e.g. an unseen
+///   upper storey) stays Hidden: an upward ray escaping
+///   through where its roof slab is missing reads black, not
+///   sky. Where the slab exists it is geometry and occludes
+///   before the background is ever classified.
+/// - `Hidden` at/below the player stays Hidden (the black
+///   volume / black floor geometry occludes first; the class
+///   is the backstop for rays over/around it).
+/// - The classified z range is the ±1 window around the
+///   player (clipped to the light grid), matching the stored
+///   snapshot window the FP build keeps whole.
+pub fn build_background_grid_fp(
+    light: &LightGrid,
+    player_z: i32,
+    min_game_z: i32,
+    level_blocks: f32,
+) -> BackgroundGrid {
+    let bottom = light.origin[2].max(player_z - 1);
+    let top = (player_z + 1).min(light.origin[2] + light.size[2] as i32 - 1);
+    let origin = [light.origin[0], light.origin[1], bottom];
+    let size_z = (top - origin[2] + 1).max(0) as u32;
+    let size = [light.size[0] as u32, light.size[1] as u32, size_z];
+    let mut classes = vec![TileClass::Pass as u8; (size[0] * size[1] * size[2]) as usize];
+    for z in 0..size[2] as i32 {
+        let game_z = origin[2] + z;
+        for y in 0..size[1] as i32 {
+            for x in 0..size[0] as i32 {
+                let t = light.get(origin[0] + x, origin[1] + y, game_z);
+                if t.visibility() != Visibility::Hidden {
+                    continue;
+                }
+                // Unseen outdoor air above the player: empty
+                // by policy, so the walk passes to sky.
+                if game_z > player_z && t.outside {
+                    continue;
+                }
+                classes[((z as u32 * size[1] + y as u32) * size[0] + x as u32) as usize] =
+                    TileClass::Hidden as u8;
+            }
+        }
+    }
+    let mut grid = BackgroundGrid {
+        origin,
+        size,
+        level_blocks,
+        aabb_min_block_z: (origin[2] - min_game_z) as f32 * level_blocks,
+        player_ground_block_z: (player_z - min_game_z) as f32 * level_blocks,
+        classes,
+        version: 0,
+    };
+    grid.compute_version();
+    grid
+}
+
 /// The GPU uniform block for the classifier. Separate from
 /// `SkyUniforms` (frozen); 64 bytes, four vec4 rows.
 #[repr(C)]
@@ -921,6 +992,54 @@ mod tests {
         }
         let per = t0.elapsed().as_secs_f64() * 1000.0 / 20.0;
         println!("background grid build+pack (132x132 bubble, clipped): {per:.3} ms/frame (checksum {total})");
+    }
+
+    /// FP policy as the engine seats it: Auto, outside gate
+    /// forced open (real roofs occlude instead).
+    fn fp_policy() -> BackgroundPolicy {
+        BackgroundPolicy::auto([5, 5, 0], true)
+    }
+
+    #[test]
+    fn fp_upward_sky_level_and_down_black() {
+        let (light, _) = open_grid();
+        let grid = build_background_grid_fp(&light, 0, 0, 3.0);
+        // Upward, indoors or out (no outside gate): sky.
+        assert!(classify_background(&fp_policy(), &grid, [5.5, 5.5, 1.5], [0.0, 0.0, 1.0]));
+        assert!(classify_background(&fp_policy(), &grid, [5.5, 5.5, 1.5], [1.0, 0.0, 0.2]));
+        // Level and downward misses: black.
+        assert!(!classify_background(&fp_policy(), &grid, [5.5, 5.5, 1.5], [1.0, 0.0, 0.0]));
+        assert!(!classify_background(&fp_policy(), &grid, [5.5, 5.5, 1.5], [0.3, 0.0, -1.0]));
+    }
+
+    #[test]
+    fn fp_hidden_at_player_z_blackens_upward_crossing() {
+        let (mut light, _) = open_grid();
+        light.set(7, 5, 0, tile(LitLevel::BLANK, 0));
+        let grid = build_background_grid_fp(&light, 0, 0, 3.0);
+        assert_eq!(grid.class_at(7, 5, 0), TileClass::Hidden);
+        // Shallow-up ray crossing the Hidden tile: black.
+        assert!(!classify_background(&fp_policy(), &grid, [5.5, 5.5, 1.5], [1.0, 0.0, 0.1]));
+        // Upward ray missing it: sky.
+        assert!(classify_background(&fp_policy(), &grid, [5.5, 5.5, 1.5], [-1.0, 0.0, 0.1]));
+    }
+
+    #[test]
+    fn fp_unseen_outside_air_above_passes_enclosed_above_blackens() {
+        // Hidden + outside above: unseen outdoor air, left
+        // empty by the scene policy — Pass, sky through it.
+        let (mut light, _) = open_grid();
+        light.set(7, 5, 1, tile(LitLevel::BLANK, 0).outside(true));
+        let grid = build_background_grid_fp(&light, 0, 0, 3.0);
+        assert_eq!(grid.class_at(7, 5, 1), TileClass::Pass);
+        assert!(classify_background(&fp_policy(), &grid, [5.5, 5.5, 2.5], [1.0, 0.0, 0.5]));
+        // Hidden + not outside above: enclosed unseen volume
+        // — an upward ray through it reads black.
+        let (mut light, _) = open_grid();
+        light.set(7, 5, 1, tile(LitLevel::BLANK, 0).outside(false));
+        let grid = build_background_grid_fp(&light, 0, 0, 3.0);
+        assert_eq!(grid.class_at(7, 5, 1), TileClass::Hidden);
+        assert!(!classify_background(&fp_policy(), &grid, [5.5, 5.5, 2.5], [1.0, 0.0, 0.5]));
     }
 
     #[test]
