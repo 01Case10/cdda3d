@@ -722,6 +722,10 @@ pub struct FsrScratch {
     pub inputs: Option<FsrInputs>,
     display_depth: Option<((u32, u32), wgpu::Texture, wgpu::TextureView)>,
     pipelines: Option<FsrPipelines>,
+    /// HDR plan phase 1: the format `pipelines` was built
+    /// for; a flip rebuilds instead of silently reusing
+    /// the first format forever.
+    pipelines_format: Option<wgpu::TextureFormat>,
     pub native_fallback: bool,
 }
 
@@ -731,6 +735,10 @@ impl FsrScratch {
         device: &wgpu::Device,
         color_format: wgpu::TextureFormat,
     ) -> &FsrPipelines {
+        if self.pipelines_format != Some(color_format) {
+            self.pipelines = None;
+            self.pipelines_format = Some(color_format);
+        }
         self.pipelines
             .get_or_insert_with(|| FsrPipelines::new(device, color_format))
     }

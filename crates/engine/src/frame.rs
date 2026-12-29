@@ -82,7 +82,7 @@ use crate::capture::{CaptureArgs, CaptureError, RendererKind};
 use crate::cutaway::CutawayMode;
 use crate::frustum::Frustum;
 use crate::overlay::MeshStats;
-use crate::render::{self, Renderer, CAPTURE_FORMAT};
+use crate::render::{self, Renderer};
 
 // ---------------------------------------------------------------------
 // Pass order (gate 2h.1: asserted in code structure)
@@ -116,6 +116,11 @@ pub enum FramePass {
     /// which march the same volume in-shader to their
     /// own fragment depth (§7.6).
     Fog,
+    /// HDR output roll-off (phase 3): conditional, not in
+    /// FRAME_ORDER; after Post/TAA, before UI.
+    HdrOutput,
+    /// Phase 4 debug pattern (conditional).
+    HdrTestPattern,
     /// FSR upscale (dispatch plan slice 1): render-resolution
     /// composition -> display resolution. Conditional like
     /// [`FramePass::EffectQuads`] (FSR off = no upscale pass),
@@ -1611,6 +1616,13 @@ pub struct FrameStats {
     /// pipeline produced the world frame (false on
     /// raster / software RT / HW fallback).
     pub hw_rt_ran: bool,
+    /// HDR frame: TAA was requested but forced off (plan
+    /// phase 2 — history/sharpening assume 0..1). The
+    /// forced-off is also logged once per process.
+    pub hdr_taa_forced_off: bool,
+    /// HDR frame: FSR was requested but forced off (same
+    /// reasoning); the frame rendered native.
+    pub hdr_fsr_forced_off: bool,
 }
 
 /// What the FSR branch did this frame (gate + log surface).
@@ -1628,6 +1640,10 @@ pub struct FsrFrameInfo {
 pub struct FrameOutcome {
     pub texture: wgpu::Texture,
     pub size: (u32, u32),
+    /// The composed texture's format (`args.scene_format`):
+    /// SDR `Rgba8UnormSrgb` or HDR `Rgba16Float`. Readback
+    /// and present key on it.
+    pub format: wgpu::TextureFormat,
     /// Raster: mesh quads drawn. RT: tree leaves (voxels) traced.
     pub quads: usize,
     /// RT only (0 / 0.0 on the raster path): tree nodes,
@@ -1761,6 +1777,82 @@ pub fn readback_rgba(
     let img = image::RgbaImage::from_raw(width, height, pixels)
         .ok_or_else(|| CaptureError::Readback("pixel buffer size mismatch".into()))?;
     Ok((img, distinct.len()))
+}
+
+/// Read an HDR (`Rgba16Float`) offscreen texture back as
+/// linear f32 pixels (plan phase 2: offscreen HDR capture
+/// with float readback, so tests need no HDR monitor).
+pub fn readback_rgba_f32(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    texture: &wgpu::Texture,
+    size: (u32, u32),
+) -> Result<Vec<[f32; 4]>, CaptureError> {
+    let (width, height) = size;
+    let unpadded = width * 8; // rgba16float: 4 channels x 2 bytes
+    let padded = unpadded.div_ceil(256) * 256;
+    let staging = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("frame-staging-hdr"),
+        size: (padded * height) as u64,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("frame-copy-hdr"),
+    });
+    encoder.copy_texture_to_buffer(
+        wgpu::TexelCopyTextureInfo {
+            texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        wgpu::TexelCopyBufferInfo {
+            buffer: &staging,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(padded),
+                rows_per_image: Some(height),
+            },
+        },
+        wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+    );
+    queue.submit([encoder.finish()]);
+    let _ = device.poll(wgpu::PollType::wait_indefinitely());
+    let slice = staging.slice(..);
+    let (tx, rx) = std::sync::mpsc::channel();
+    slice.map_async(wgpu::MapMode::Read, move |r| {
+        let _ = tx.send(r);
+    });
+    let _ = device.poll(wgpu::PollType::wait_indefinitely());
+    let map_result: Result<(), wgpu::BufferAsyncError> = rx
+        .recv()
+        .map_err(|_| CaptureError::Readback("map channel closed".into()))?;
+    map_result.map_err(|e| CaptureError::Readback(e.to_string()))?;
+    let mut pixels = Vec::with_capacity((width * height) as usize);
+    {
+        let data = slice
+            .get_mapped_range()
+            .map_err(|e| CaptureError::Readback(e.to_string()))?;
+        for row in 0..height as usize {
+            let start = row * padded as usize;
+            for x in 0..width as usize {
+                let o = start + x * 8;
+                let mut px = [0.0f32; 4];
+                for (c, slot) in px.iter_mut().enumerate() {
+                    let bits = u16::from_le_bytes([data[o + c * 2], data[o + c * 2 + 1]]);
+                    *slot = crate::hdr::f16_to_f32(bits);
+                }
+                pixels.push(px);
+            }
+        }
+    }
+    staging.unmap();
+    Ok(pixels)
 }
 
 // ---------------------------------------------------------------------
@@ -1976,7 +2068,23 @@ fn render_frame_scaled(
     // renderer, a latched fallback, or a software-tracer
     // frame (signalled via stats.fsr_fell_back) forces the
     // native path, logged once.
+    // HDR plan phase 2: FSR forced off in HDR (its colour
+    // format/history assume 0..1); native render, logged.
     let fsr_mode = crate::fsr::effective_mode(args.fsr_mode);
+    if args.hdr() && fsr_mode.is_on() {
+        static LOGGED: std::sync::atomic::AtomicBool =
+            std::sync::atomic::AtomicBool::new(false);
+        crate::hdr::log_once(
+            &LOGGED,
+            "FSR forced off in HDR (this version); rendering native",
+        );
+        let mut native_args = args.clone();
+        native_args.fsr_mode = hwrt::FsrMode::Off;
+        let mut outcome =
+            render_frame_scaled(device, queue, &native_args, rt_cache, scratch, hw_preferred)?;
+        outcome.stats.hdr_fsr_forced_off = true;
+        return Ok(outcome);
+    }
     if fsr_mode.is_on() {
         let latched = scratch.as_deref().is_some_and(|s| s.fsr.native_fallback);
         if args.renderer != RendererKind::Rt {
@@ -2068,17 +2176,18 @@ fn render_frame_scaled(
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: CAPTURE_FORMAT,
+        format: args.scene_format,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT
             | wgpu::TextureUsages::COPY_SRC
             | wgpu::TextureUsages::TEXTURE_BINDING,
         view_formats: &[],
     });
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-    PresentBlit::new(device, CAPTURE_FORMAT).draw(device, queue, &inner.texture, &view);
+    PresentBlit::new(device, args.scene_format).draw(device, queue, &inner.texture, &view);
     Ok(FrameOutcome {
         texture,
         size: (width, height),
+        format: args.scene_format,
         quads: inner.quads,
         rt_nodes: inner.rt_nodes,
         rt_build_ms: inner.rt_build_ms,
@@ -2111,7 +2220,19 @@ fn render_frame_inner(
     // without scratch get a fresh state: a single
     // jittered reset frame, honestly. AA Off clears
     // any held history, so toggling back on resets.
-    let taa_on = fsr_display.is_none()
+    // HDR plan phase 2: TAA forced off in HDR (history and
+    // sharpening assume 0..1); logged once, flagged in stats.
+    if args.hdr() && args.aa_mode != crate::video::AaMode::Off {
+        static LOGGED: std::sync::atomic::AtomicBool =
+            std::sync::atomic::AtomicBool::new(false);
+        crate::hdr::log_once(
+            &LOGGED,
+            "TAA forced off in HDR (this version)",
+        );
+        stats.hdr_taa_forced_off = true;
+    }
+    let taa_on = !args.hdr()
+        && fsr_display.is_none()
         && crate::video::taa_effective(
             args.aa_mode,
             args.render_scale,
@@ -2295,13 +2416,25 @@ fn render_frame_inner(
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: CAPTURE_FORMAT,
+            format: args.scene_format,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                 | wgpu::TextureUsages::COPY_SRC
                 | wgpu::TextureUsages::COPY_DST
                 | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         });
+        // HDR plan phase 2: SDR copies encoded bytes
+        // (Rgba8Unorm -> Rgba8UnormSrgb, reinterpreted);
+        // HDR copies float-to-float (Rgba16Float ->
+        // Rgba16Float, linear highlights preserved).
+        debug_assert_eq!(
+            frame.color_format,
+            if args.hdr() {
+                wgpu::TextureFormat::Rgba16Float
+            } else {
+                wgpu::TextureFormat::Rgba8Unorm
+            }
+        );
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("frame-rt-copy"),
         });
@@ -2389,6 +2522,7 @@ fn render_frame_inner(
                 return Ok(FrameOutcome {
                     texture: color_texture,
                     size: (width, height),
+                    format: args.scene_format,
                     quads: frame.leaves,
                     rt_nodes: frame.nodes,
                     rt_build_ms: frame.build_ms,
@@ -2401,7 +2535,7 @@ fn render_frame_inner(
                 .expect("FSR branch requires a FrameScratch for pooled inputs");
             scratch_ref
                 .fsr
-                .prepare_inputs(device, queue, &frame, display_size, CAPTURE_FORMAT);
+                .prepare_inputs(device, queue, &frame, display_size, args.scene_format);
             let reactive_view = scratch_ref
                 .fsr
                 .inputs
@@ -2437,7 +2571,7 @@ fn render_frame_inner(
                 queue,
                 &composed,
                 display_size,
-                CAPTURE_FORMAT,
+                args.scene_format,
             );
             stats.passes.push(FramePass::Upscale);
             let display_depth_view = depth.as_ref().map(|(_, view)| {
@@ -2447,7 +2581,7 @@ fn render_frame_inner(
                     view,
                     (width, height),
                     display_size,
-                    CAPTURE_FORMAT,
+                    args.scene_format,
                 )
             });
             let texture = composite_post_ui(
@@ -2466,6 +2600,7 @@ fn render_frame_inner(
             return Ok(FrameOutcome {
                 texture,
                 size: display_size,
+                format: args.scene_format,
                 quads: frame.leaves,
                 rt_nodes: frame.nodes,
                 rt_build_ms: frame.build_ms,
@@ -2502,6 +2637,7 @@ fn render_frame_inner(
         return Ok(FrameOutcome {
             texture,
             size: (width, height),
+            format: args.scene_format,
             quads: frame.leaves,
             rt_nodes: frame.nodes,
             rt_build_ms: frame.build_ms,
@@ -2515,7 +2651,7 @@ fn render_frame_inner(
     // remesh (`scene_prep`), and with a lighting scene it is the
     // lit preparation (visibility mask + per-vertex bake, 2h.3).
     let visible = CutawayMode::HideAbove(0).visible_levels(args.cutaway_z);
-    let mut renderer = Renderer::new(device, CAPTURE_FORMAT);
+    let mut renderer = Renderer::new(device, args.scene_format);
     // Slice 3 (plan D1=A, mesh-time culling): the camera is
     // built BEFORE the `prepare_raster_*` dispatch (it was
     // built after meshing before this slice) and its frustum
@@ -2691,7 +2827,7 @@ fn render_frame_inner(
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: CAPTURE_FORMAT,
+        format: args.scene_format,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT
             | wgpu::TextureUsages::COPY_SRC
             | wgpu::TextureUsages::TEXTURE_BINDING,
@@ -2765,6 +2901,7 @@ fn render_frame_inner(
     Ok(FrameOutcome {
         texture,
         size: (width, height),
+        format: args.scene_format,
         quads,
         rt_nodes: 0,
         rt_build_ms: 0.0,
@@ -2880,7 +3017,7 @@ fn composite_world_overlays(
         let (_, depth_view) = depth
             .as_ref()
             .expect("GTAO requires world depth (raster depth texture or converted RT depth)");
-        let pass = crate::gtao::GtaoPass::new(device);
+        let pass = crate::gtao::GtaoPass::new(device, args.scene_format);
         current = pass.apply(device, queue, &current, depth_view, size);
         stats.passes.push(FramePass::Gtao);
     }
@@ -2928,7 +3065,17 @@ fn composite_world_overlays(
             .as_ref()
             .map(|scene| scene.uniforms())
             .unwrap_or_else(lighting::SkyUniforms::neutral);
-        let pass = fog_slot.get_or_insert_with(|| crate::fog::FogPass::new(device));
+        // HDR plan phase 1: the pooled fog pass is keyed
+        // on the scene format — a flip rebuilds it (its
+        // composite pipeline targets the format).
+        if fog_slot
+            .as_ref()
+            .is_some_and(|pass| pass.scene_format != args.scene_format)
+        {
+            *fog_slot = None;
+        }
+        let pass = fog_slot
+            .get_or_insert_with(|| crate::fog::FogPass::new(device, args.scene_format));
         let volume = pass.prepare(device, queue, args, camera, &sky, size);
         let (fogged, ms) = pass.composite_world(device, queue, &volume, &current, depth_view);
         current = fogged;
@@ -3050,7 +3197,7 @@ fn composite_world_overlays(
                 let color_view = current.create_view(&Default::default());
                 let pass = fx::passes::FieldPass::new_with_reactive_and_fog(
                     device,
-                    CAPTURE_FORMAT,
+                    args.scene_format,
                     render::DEPTH_FORMAT,
                     reactive.map(|_| wgpu::TextureFormat::R8Unorm),
                     fog_volume
@@ -3101,6 +3248,7 @@ fn composite_world_overlays(
             fog_volume
                 .as_ref()
                 .map(|v| v.billboard_overlay(fog_slot.as_ref().expect("fog pass seated"))),
+            args.scene_format,
         )?;
         stats.passes.push(FramePass::Billboards);
     }
@@ -3123,7 +3271,7 @@ fn composite_world_overlays(
             let color_view = current.create_view(&Default::default());
             let pass = fx::passes::EffectQuadPass::new_with_reactive_and_fog(
                 device,
-                CAPTURE_FORMAT,
+                args.scene_format,
                 render::DEPTH_FORMAT,
                 reactive.map(|_| wgpu::TextureFormat::R8Unorm),
                 fog_volume
@@ -3164,7 +3312,7 @@ fn composite_world_overlays(
         let color_view = current.create_view(&Default::default());
         let pass = crate::cursor::CursorPass::new_with_reactive(
             device,
-            CAPTURE_FORMAT,
+            args.scene_format,
             render::DEPTH_FORMAT,
             reactive.map(|_| wgpu::TextureFormat::R8Unorm),
         );
@@ -3207,13 +3355,24 @@ fn composite_post_ui(
     let (width, height) = size;
     let mut current = color;
 
+    // -- HDR test pattern (phase 4): replaces the world,
+    // skips post/TAA, still through output + UI.
+    if args.hdr_test_pattern {
+        let pass = crate::hdr::PatternPass::new(device, args.scene_format);
+        current = pass.draw(device, queue, size);
+        stats.passes.push(FramePass::HdrTestPattern);
+    }
+
     // -- Post (HD-2D stack; the final world pass) ----------------
     if let Some(_defs) = defs {
         // Post runs only when effects were seated explicitly
         // (`--effects` / test defs): the live auto-load above
         // exists for field volumes, and silently grading the
         // live world would change its look unasked.
-        if args.fx_post && (args.effects.is_some() || args.effects_defs.is_some()) {
+        if !args.hdr_test_pattern
+            && args.fx_post
+            && (args.effects.is_some() || args.effects_defs.is_some())
+        {
             let depth_view = depth_view.expect("post requires world depth");
             let out_tex = device.create_texture(&wgpu::TextureDescriptor {
                 texture_binding_view_dimension: None,
@@ -3226,7 +3385,7 @@ fn composite_post_ui(
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
-                format: CAPTURE_FORMAT,
+                format: args.scene_format,
                 // TEXTURE_BINDING: the post output can be the
                 // final frame texture, which PresentBlit samples.
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT
@@ -3236,7 +3395,7 @@ fn composite_post_ui(
             });
             let out_view = out_tex.create_view(&Default::default());
             let color_view = current.create_view(&Default::default());
-            let post = fx::passes::PostPass::new(device, CAPTURE_FORMAT);
+            let post = fx::passes::PostPass::new(device, args.scene_format);
             post.draw(
                 device,
                 queue,
@@ -3255,7 +3414,7 @@ fn composite_post_ui(
     // -- TAA resolve (TAA lane): history accumulation over
     // the composed world frame (post included), before
     // UI/HUD/menu compositing — AA never touches text.
-    if let Some((state, plan)) = taa {
+    if let Some((state, plan)) = taa.filter(|_| !args.hdr_test_pattern) {
         let depth_view = depth_view
             .expect("TAA requires world depth (raster depth texture or converted RT depth)");
         current = state.resolve(
@@ -3269,8 +3428,17 @@ fn composite_post_ui(
             args.renderer,
             &taa_scene_key(args),
             plan,
+            args.scene_format,
         );
         stats.passes.push(FramePass::Taa);
+    }
+
+    // -- HDR output (phase 3): roll off after post,
+    // before UI. SDR never runs it.
+    if args.hdr() && args.hdr_headroom >= 1.0 {
+        let pass = crate::hdr::OutputPass::new(device);
+        current = pass.apply(device, queue, &current, size, args.hdr_headroom);
+        stats.passes.push(FramePass::HdrOutput);
     }
 
     // -- UI (last pass, over the post-processed world) -----------
@@ -3293,7 +3461,7 @@ fn composite_post_ui(
         // 4.12 budgets; GPU completion is the present's wait,
         // not the UI stage's.
         let t0 = Instant::now();
-        let mut pass = ui_share::UiPass::new(device, CAPTURE_FORMAT);
+        let mut pass = ui_share::UiPass::new(device, args.scene_format);
         if !modern_blitz {
             if let Some(ui) = &args.ui {
                 pass.upload(device, queue, &ui.tight, ui.size, None);
@@ -3524,6 +3692,7 @@ fn draw_billboards(
     reactive: Option<&wgpu::TextureView>,
     held_glow_enabled: bool,
     fog: Option<billboard::render::FogOverlay<'_>>,
+    scene_format: wgpu::TextureFormat,
 ) -> Result<usize, CaptureError> {
     // Instance generation (sorting, bob, shadows) reads the eye
     // through billboard's camera type; the projection the pass
@@ -3579,7 +3748,7 @@ fn draw_billboards(
     let eye = camera.eye();
     let mut pass = billboard::render::BillboardPass::new_with_reactive_and_fog(
         device,
-        CAPTURE_FORMAT,
+        scene_format,
         render::DEPTH_FORMAT,
         reactive.map(|_| wgpu::TextureFormat::R8Unorm),
         fog,
@@ -3752,6 +3921,35 @@ fn fs_main(input: VsOut) -> @location(0) vec4<f32> {
 }
 "#;
 
+/// HDR present variant: identity blit x white_scale.
+const BLIT_SCALED_WGSL: &str = r#"
+@group(0) @binding(0) var tex: texture_2d<f32>;
+struct U { white_scale: f32, _p0: f32, _p1: f32, _p2: f32 }
+@group(0) @binding(2) var<uniform> u: U;
+@group(0) @binding(1) var samp: sampler;
+
+struct VsOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+};
+
+@vertex
+fn vs_main(@builtin(vertex_index) vi: u32) -> VsOut {
+    var out: VsOut;
+    let x = f32(i32(vi & 1u) * 4 - 1);
+    let y = f32(i32(vi & 2u) * 2 - 1);
+    out.clip = vec4<f32>(x, y, 0.0, 1.0);
+    out.uv = vec2<f32>(x * 0.5 + 0.5, 0.5 - y * 0.5);
+    return out;
+}
+
+@fragment
+fn fs_main(input: VsOut) -> @location(0) vec4<f32> {
+    let c = textureSample(tex, samp, input.uv);
+    return vec4<f32>(c.rgb * u.white_scale, c.a);
+}
+"#;
+
 /// Fullscreen-triangle present of a composed frame texture onto a
 /// surface. The composed texture is `Rgba8UnormSrgb`: sampling it
 /// decodes sRGB → linear and the sRGB surface encodes on write, so
@@ -3763,6 +3961,8 @@ pub struct PresentBlit {
     pipeline: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
+    format: wgpu::TextureFormat,
+    scaled: std::sync::Mutex<Option<(wgpu::RenderPipeline, wgpu::BindGroupLayout)>>,
 }
 
 impl PresentBlit {
@@ -3835,7 +4035,147 @@ impl PresentBlit {
             pipeline,
             layout,
             sampler,
+            format: surface_format,
+            scaled: std::sync::Mutex::new(None),
         }
+    }
+
+    /// HDR present (phase 3): identity blit x white_scale.
+    /// Only the final surface present scales.
+    pub fn draw_scaled(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        src: &wgpu::Texture,
+        dst_view: &wgpu::TextureView,
+        white_scale: f32,
+    ) {
+        use wgpu::util::DeviceExt;
+        let (pipeline, layout) = {
+            let mut slot = self.scaled.lock().expect("scaled blit lock");
+            if slot.is_none() {
+                let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                    label: Some("present-blit-scaled-layout"),
+                    entries: &[
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 0,
+                            visibility: wgpu::ShaderStages::FRAGMENT,
+                            ty: wgpu::BindingType::Texture {
+                                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                                view_dimension: wgpu::TextureViewDimension::D2,
+                                multisampled: false,
+                            },
+                            count: None,
+                        },
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 1,
+                            visibility: wgpu::ShaderStages::FRAGMENT,
+                            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                            count: None,
+                        },
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 2,
+                            visibility: wgpu::ShaderStages::FRAGMENT,
+                            ty: wgpu::BindingType::Buffer {
+                                ty: wgpu::BufferBindingType::Uniform,
+                                has_dynamic_offset: false,
+                                min_binding_size: None,
+                            },
+                            count: None,
+                        },
+                    ],
+                });
+                let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: Some("present-blit-scaled-shader"),
+                    source: wgpu::ShaderSource::Wgsl(BLIT_SCALED_WGSL.into()),
+                });
+                let pipeline_layout =
+                    device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                        label: Some("present-blit-scaled-pipeline-layout"),
+                        bind_group_layouts: &[Some(&layout)],
+                        immediate_size: 0,
+                    });
+                let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some("present-blit-scaled-pipeline"),
+                    layout: Some(&pipeline_layout),
+                    vertex: wgpu::VertexState {
+                        module: &shader,
+                        entry_point: Some("vs_main"),
+                        buffers: &[],
+                        compilation_options: Default::default(),
+                    },
+                    fragment: Some(wgpu::FragmentState {
+                        module: &shader,
+                        entry_point: Some("fs_main"),
+                        targets: &[Some(wgpu::ColorTargetState {
+                            format: self.format,
+                            blend: None,
+                            write_mask: wgpu::ColorWrites::ALL,
+                        })],
+                        compilation_options: Default::default(),
+                    }),
+                    primitive: wgpu::PrimitiveState {
+                        topology: wgpu::PrimitiveTopology::TriangleList,
+                        ..Default::default()
+                    },
+                    depth_stencil: None,
+                    multisample: Default::default(),
+                    multiview_mask: None,
+                    cache: None,
+                });
+                *slot = Some((pipeline, layout));
+            }
+            slot.as_ref().unwrap().clone()
+        };
+        let uniforms = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("present-blit-scaled-uniforms"),
+            contents: bytemuck::cast_slice(&[white_scale, 0.0, 0.0, 0.0]),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let src_view = src.create_view(&Default::default());
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("present-blit-scaled-bg"),
+            layout: &layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&src_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: uniforms.as_entire_binding(),
+                },
+            ],
+        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("present-blit-scaled-encoder"),
+        });
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("present-blit-scaled-pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: dst_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(&pipeline);
+            pass.set_bind_group(0, &bind_group, &[]);
+            pass.draw(0..3, 0..1);
+        }
+        queue.submit([encoder.finish()]);
     }
 
     pub fn draw(
@@ -3891,5 +4231,8 @@ impl PresentBlit {
 /// Every WGSL module this module hands to wgpu, for the
 /// naga validation gate (readback-removal Step 1).
 pub fn shader_sources() -> Vec<(&'static str, String)> {
-    vec![("frame-blit", BLIT_WGSL.to_string())]
+    vec![
+        ("frame-blit", BLIT_WGSL.to_string()),
+        ("frame-blit-scaled", BLIT_SCALED_WGSL.to_string()),
+    ]
 }

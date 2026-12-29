@@ -135,6 +135,11 @@ pub struct HwRtConfig {
     /// the renderer uploads on version change). Empty
     /// default pairs with ForceSky.
     pub background_grid: std::sync::Arc<lighting::BackgroundGrid>,
+    /// HDR frame (plan phase 2): colour output is linear
+    /// `Rgba16Float` with highlights above 1.0 (one
+    /// extended-sRGB decode at the final store). Default
+    /// false — the SDR `Rgba8Unorm` frame, byte-identical.
+    pub hdr: bool,
 }
 
 impl Default for HwRtConfig {
@@ -150,6 +155,7 @@ impl Default for HwRtConfig {
             emitters: lighting::EmitterUniforms::empty(),
             background: lighting::BackgroundPolicy::default(),
             background_grid: std::sync::Arc::new(lighting::BackgroundGrid::empty(3.0)),
+            hdr: false,
         }
     }
 }

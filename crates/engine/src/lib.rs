@@ -20,6 +20,7 @@ pub mod frustum;
 pub mod fxwire;
 pub mod gpu;
 pub mod gtao;
+pub mod hdr;
 pub mod materials;
 pub mod overlay;
 pub mod render;
@@ -47,6 +48,7 @@ pub fn all_shader_sources() -> Vec<(&'static str, String)> {
     sources.extend(fsr::shader_sources());
     sources.extend(fxwire::shader_sources());
     sources.extend(gtao::shader_sources());
+    sources.extend(hdr::shader_sources());
     sources.extend(render::shader_sources());
     sources.extend(rt::shader_sources());
     sources.extend(taa::shader_sources());

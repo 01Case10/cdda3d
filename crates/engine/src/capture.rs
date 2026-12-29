@@ -276,6 +276,35 @@ pub struct CaptureArgs {
     /// cardinal boundary rebuilds the scene once, not per
     /// frame. Default NE, the yaw-45 default view.
     pub wall_eye_dir: [i32; 2],
+    /// HDR output (plan 2026-12-28): the composed scene
+    /// texture's format, threaded through every pass that
+    /// targets it (world, GTAO, fog composite, fields,
+    /// billboards, effect quads, look cursor, post,
+    /// upscale, UI). `Rgba8UnormSrgb`
+    /// (`render::CAPTURE_FORMAT`, the default) is the SDR
+    /// frame, byte-identical to the pre-HDR composition;
+    /// `Rgba16Float` is the HDR frame (linear values,
+    /// highlights above 1.0). Seated by the live loop from
+    /// the surface choice and by headless capture from
+    /// `--hdr`; `render_frame` is pure in this field.
+    /// Source textures (atlases, texture arrays, the
+    /// Blitz menu texture) never take this format.
+    pub scene_format: wgpu::TextureFormat,
+    /// Display headroom for the HDR output pass (phase 3),
+    /// seated live. 0.0 (default) = no output pass
+    /// (offscreen HDR keeps raw highlights). Live >= 1.
+    pub hdr_headroom: f32,
+    /// Phase 4 debug pattern replaces the world frame
+    /// (still through output roll-off + UI + present).
+    pub hdr_test_pattern: bool,
+}
+
+impl CaptureArgs {
+    /// This frame is the HDR frame (linear `Rgba16Float`
+    /// scene; see `crate::hdr`).
+    pub fn hdr(&self) -> bool {
+        crate::hdr::is_hdr(self.scene_format)
+    }
 }
 
 impl Default for CaptureArgs {
@@ -324,6 +353,9 @@ impl Default for CaptureArgs {
             background_grid: None,
             wall_cutaway: true,
             wall_eye_dir: [1, -1],
+            scene_format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            hdr_headroom: 0.0,
+            hdr_test_pattern: false,
         }
     }
 }
@@ -378,6 +410,14 @@ pub struct CaptureOutcome {
     pub rt_build_ms: f64,
     pub rt_culled_chunks: usize,
     pub distinct_colors: usize,
+    /// HDR captures only: the float readback's maximum RGB
+    /// channel and how many pixels hold a channel above
+    /// reference white (1.0). `None` on the SDR path. The
+    /// PNG written is the 8-bit sRGB encode (clamped), so
+    /// these numbers are the highlight evidence a PNG
+    /// cannot show.
+    pub hdr_max_rgb: Option<f32>,
+    pub hdr_pixels_over_white: Option<usize>,
 }
 
 /// Save a capture image to `args.out` (creating parent dirs).
@@ -476,6 +516,44 @@ async fn run_capture_async(args: &CaptureArgs) -> Result<CaptureOutcome, Capture
     } else {
         crate::frame::render_frame(&device, &queue, args)?
     };
+    if args.hdr() {
+        // Offscreen HDR capture (plan phase 2): float
+        // readback, PNG is the clamped 8-bit encode, the
+        // outcome carries the >1.0 evidence numerically.
+        let pixels =
+            crate::frame::readback_rgba_f32(&device, &queue, &frame.texture, frame.size)?;
+        let mut max_rgb = 0.0f32;
+        let mut over_white = 0usize;
+        let mut bytes = Vec::with_capacity(pixels.len() * 4);
+        for px in &pixels {
+            max_rgb = max_rgb.max(px[0]).max(px[1]).max(px[2]);
+            if px[0] > 1.0 || px[1] > 1.0 || px[2] > 1.0 {
+                over_white += 1;
+            }
+            bytes.push(crate::hdr::encode_u8(px[0]));
+            bytes.push(crate::hdr::encode_u8(px[1]));
+            bytes.push(crate::hdr::encode_u8(px[2]));
+            bytes.push((px[3].clamp(0.0, 1.0) * 255.0).round() as u8);
+        }
+        let distinct: std::collections::HashSet<[u8; 4]> = bytes
+            .chunks_exact(4)
+            .map(|c| [c[0], c[1], c[2], c[3]])
+            .collect();
+        let img = image::RgbaImage::from_raw(frame.size.0, frame.size.1, bytes)
+            .ok_or_else(|| CaptureError::Readback("pixel buffer size mismatch".into()))?;
+        save_capture(args, &img)?;
+        return Ok(CaptureOutcome {
+            out: args.out.clone(),
+            size: frame.size,
+            quads: frame.quads,
+            rt_nodes: frame.rt_nodes,
+            rt_build_ms: frame.rt_build_ms,
+            rt_culled_chunks: frame.rt_culled_chunks,
+            distinct_colors: distinct.len(),
+            hdr_max_rgb: Some(max_rgb),
+            hdr_pixels_over_white: Some(over_white),
+        });
+    }
     let (img, distinct) = crate::frame::readback_rgba(&device, &queue, &frame.texture, frame.size)?;
     save_capture(args, &img)?;
     Ok(CaptureOutcome {
@@ -486,5 +564,7 @@ async fn run_capture_async(args: &CaptureArgs) -> Result<CaptureOutcome, Capture
         rt_build_ms: frame.rt_build_ms,
         rt_culled_chunks: frame.rt_culled_chunks,
         distinct_colors: distinct,
+        hdr_max_rgb: None,
+        hdr_pixels_over_white: None,
     })
 }

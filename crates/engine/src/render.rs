@@ -172,6 +172,57 @@ pub fn world_shader_source() -> String {
     format!("{SKY_WGSL}\n{EMITTER_WGSL}\n{WORLD_WGSL}")
 }
 
+/// HDR variant of the world shader (plan phase 2): raster
+/// has no luminance cap, so non-emissive geometry would
+/// otherwise get brighter than SDR in a float target.
+/// Every non-emissive return clamps to reference white
+/// (1.0); the emissive-marker return (albedo x1.6/x2.2) is
+/// deliberately untouched — it is the highlight. The sky
+/// pass is shared unchanged (sun/moon disc are sky
+/// highlights). Derived from the SDR source by anchored
+/// replacement so the two cannot drift apart; the anchors
+/// are asserted, a drifted SDR shader fails loudly here
+/// instead of silently shipping an unclamped HDR frame.
+pub fn world_shader_source_hdr() -> String {
+    let mut src = world_shader_source();
+    let clamp_return = |src: &mut String, anchor: &str, clamped: &str| {
+        assert!(
+            src.contains(anchor),
+            "HDR world-shader derivation anchor missing: {anchor}"
+        );
+        *src = src.replacen(anchor, clamped, 1);
+    };
+    // Water specular/fresnel return.
+    clamp_return(
+        &mut src,
+        "        return vec4<f32>(col, 1.0);",
+        "        return vec4<f32>(min(col, vec3<f32>(1.0)), 1.0);",
+    );
+    // Flat transparent + opaque returns.
+    clamp_return(
+        &mut src,
+        "            return vec4<f32>(input.color.rgb * (shade + emit), input.color.a);",
+        "            return vec4<f32>(min(input.color.rgb * (shade + emit), vec3<f32>(1.0)), input.color.a);",
+    );
+    clamp_return(
+        &mut src,
+        "        return vec4<f32>(input.color.rgb * cut_stub * (shade + emit), 1.0);",
+        "        return vec4<f32>(min(input.color.rgb * cut_stub * (shade + emit), vec3<f32>(1.0)), 1.0);",
+    );
+    // Textured transparent + opaque returns.
+    clamp_return(
+        &mut src,
+        "        return vec4<f32>(texel.rgb * input.occ * bake_ceil * (shade + emit), texel.a * input.color.a);",
+        "        return vec4<f32>(min(texel.rgb * input.occ * bake_ceil * (shade + emit), vec3<f32>(1.0)), texel.a * input.color.a);",
+    );
+    clamp_return(
+        &mut src,
+        "    return vec4<f32>(texel.rgb * cut_stub * input.occ * bake_ceil * (shade + emit), texel.a);",
+        "    return vec4<f32>(min(texel.rgb * cut_stub * input.occ * bake_ceil * (shade + emit), vec3<f32>(1.0)), texel.a);",
+    );
+    src
+}
+
 /// The sky-pass shader source: the same shared sky WGSL (here
 /// its `sky_color` IS called) plus the fullscreen-triangle
 /// reconstruction of the ray direction from the inverse
@@ -739,13 +790,19 @@ pub struct Renderer {
 }
 
 impl Renderer {
-    /// `format` is the surface format (windowed) or `CAPTURE_FORMAT`
-    /// (headless) — the only difference between the two paths.
+    /// `format` is the scene format: `CAPTURE_FORMAT` (SDR)
+    /// or `Rgba16Float` (HDR — the clamped-geometry world
+    /// shader variant, emissive highlights preserved).
     pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
         use wgpu::util::DeviceExt;
+        let world_src = if crate::hdr::is_hdr(format) {
+            world_shader_source_hdr()
+        } else {
+            world_shader_source()
+        };
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("voxel-shader"),
-            source: wgpu::ShaderSource::Wgsl(world_shader_source().into()),
+            source: wgpu::ShaderSource::Wgsl(world_src.into()),
         });
         // Phase 10 slice 10.3: sky layouts + buffers, initialized
         // to the neutral frame (the §6 default) so a Renderer
@@ -1582,6 +1639,7 @@ pub fn create_depth_view(device: &wgpu::Device, size: (u32, u32)) -> wgpu::Textu
 pub fn shader_sources() -> Vec<(&'static str, String)> {
     vec![
         ("world", world_shader_source()),
+        ("world-hdr", world_shader_source_hdr()),
         ("sky", sky_shader_source()),
     ]
 }

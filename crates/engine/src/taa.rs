@@ -85,7 +85,6 @@ use glam::{Mat4, Vec3};
 
 use crate::camera::OrbitCamera;
 use crate::capture::RendererKind;
-use crate::render::CAPTURE_FORMAT;
 
 /// Assistant default: Halton jitter phase count.
 pub const TAA_PHASES: u32 = 8;
@@ -235,6 +234,10 @@ pub struct TaaState {
     /// target. `None` until the first resolve.
     history: Option<[wgpu::Texture; 2]>,
     history_size: (u32, u32),
+    /// HDR plan phase 1: scene format the history and
+    /// both pipelines were built for. A flip drops
+    /// history and pipelines (keyed cache).
+    format: Option<wgpu::TextureFormat>,
     read: usize,
     frame_index: u64,
     accumulated: u32,
@@ -333,11 +336,18 @@ impl TaaState {
         renderer: RendererKind,
         scene_key: &str,
         plan: TaaPlan,
+        format: wgpu::TextureFormat,
     ) -> wgpu::Texture {
+        if self.format != Some(format) {
+            self.invalidate();
+            self.pipeline = None;
+            self.sharpen_pipeline = None;
+            self.format = Some(format);
+        }
         let (width, height) = (size.0.max(1), size.1.max(1));
         let aspect = width as f32 / height as f32;
         let view_proj = camera.view_projection(aspect);
-        self.ensure_history(device, size);
+        self.ensure_history(device, size, format);
         let write = 1 - self.read;
         let blend = Self::blend(&plan);
         if blend <= 0.0 {
@@ -347,7 +357,7 @@ impl TaaState {
             // UI/present receives.
             let history = self.history.as_ref().expect("history ensured");
             copy_texture(device, queue, &current, &history[write], size);
-            let out = self.sharpen_or_copy(device, queue, &current, size);
+            let out = self.sharpen_or_copy(device, queue, &current, size, format);
             self.finish_frame(view_proj, camera, size, renderer, scene_key, plan, write);
             return out;
         }
@@ -358,7 +368,7 @@ impl TaaState {
             .unwrap_or(view_proj);
         let jittered = jittered_view_projection(camera, aspect, plan.jitter, size);
         let (pipeline, layout) = {
-            let (p, l) = self.pipeline(device);
+            let (p, l) = self.pipeline(device, format);
             (p.clone(), l.clone())
         };
         let uniforms = TaaUniforms {
@@ -474,7 +484,7 @@ impl TaaState {
         // texture itself must stay pre-UI (and
         // unsharpened) for the next frame.
         let resolved = self.history.as_ref().expect("history ensured")[write].clone();
-        let out = self.sharpen_or_copy(device, queue, &resolved, size);
+        let out = self.sharpen_or_copy(device, queue, &resolved, size, format);
         self.finish_frame(view_proj, camera, size, renderer, scene_key, plan, write);
         out
     }
@@ -490,6 +500,7 @@ impl TaaState {
         queue: &wgpu::Queue,
         src: &wgpu::Texture,
         size: (u32, u32),
+        format: wgpu::TextureFormat,
     ) -> wgpu::Texture {
         let (width, height) = (size.0.max(1), size.1.max(1));
         let out = device.create_texture(&wgpu::TextureDescriptor {
@@ -503,7 +514,7 @@ impl TaaState {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: CAPTURE_FORMAT,
+            format,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                 | wgpu::TextureUsages::COPY_SRC
                 | wgpu::TextureUsages::COPY_DST
@@ -517,7 +528,7 @@ impl TaaState {
         }
         let (pipeline, layout) = {
             if self.sharpen_pipeline.is_none() {
-                self.sharpen_pipeline = Some(build_sharpen_pipeline(device));
+                self.sharpen_pipeline = Some(build_sharpen_pipeline(device, format));
             }
             let (p, l) = self.sharpen_pipeline.as_ref().expect("pipeline built");
             (p.clone(), l.clone())
@@ -606,7 +617,12 @@ impl TaaState {
         });
     }
 
-    fn ensure_history(&mut self, device: &wgpu::Device, size: (u32, u32)) {
+    fn ensure_history(
+        &mut self,
+        device: &wgpu::Device,
+        size: (u32, u32),
+        format: wgpu::TextureFormat,
+    ) {
         if self.history.is_some() && self.history_size == size {
             return;
         }
@@ -622,7 +638,7 @@ impl TaaState {
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
-                format: CAPTURE_FORMAT,
+                format,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                     | wgpu::TextureUsages::COPY_SRC
                     | wgpu::TextureUsages::COPY_DST
@@ -638,9 +654,10 @@ impl TaaState {
     fn pipeline(
         &mut self,
         device: &wgpu::Device,
+        format: wgpu::TextureFormat,
     ) -> (&wgpu::RenderPipeline, &wgpu::BindGroupLayout) {
         if self.pipeline.is_none() {
-            self.pipeline = Some(build_pipeline(device));
+            self.pipeline = Some(build_pipeline(device, format));
         }
         let (pipeline, layout) = self.pipeline.as_ref().expect("pipeline built");
         (pipeline, layout)
@@ -838,7 +855,10 @@ fn sample_history(uv: vec2<f32>) -> vec3<f32> {
 }
 "#;
 
-fn build_pipeline(device: &wgpu::Device) -> (wgpu::RenderPipeline, wgpu::BindGroupLayout) {
+fn build_pipeline(
+    device: &wgpu::Device,
+    format: wgpu::TextureFormat,
+) -> (wgpu::RenderPipeline, wgpu::BindGroupLayout) {
     let tex = |binding: u32, sample_type: wgpu::TextureSampleType| wgpu::BindGroupLayoutEntry {
         binding,
         visibility: wgpu::ShaderStages::FRAGMENT,
@@ -895,7 +915,7 @@ fn build_pipeline(device: &wgpu::Device) -> (wgpu::RenderPipeline, wgpu::BindGro
             module: &shader,
             entry_point: Some("fs_main"),
             targets: &[Some(wgpu::ColorTargetState {
-                format: CAPTURE_FORMAT,
+                format,
                 blend: None,
                 write_mask: wgpu::ColorWrites::ALL,
             })],
@@ -971,6 +991,7 @@ struct U {
 
 fn build_sharpen_pipeline(
     device: &wgpu::Device,
+    format: wgpu::TextureFormat,
 ) -> (wgpu::RenderPipeline, wgpu::BindGroupLayout) {
     let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("taa-sharpen-layout"),
@@ -1018,7 +1039,7 @@ fn build_sharpen_pipeline(
             module: &shader,
             entry_point: Some("fs_main"),
             targets: &[Some(wgpu::ColorTargetState {
-                format: CAPTURE_FORMAT,
+                format,
                 blend: None,
                 write_mask: wgpu::ColorWrites::ALL,
             })],

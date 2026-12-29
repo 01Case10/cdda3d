@@ -350,7 +350,7 @@ fn gtao_wall_base_gradient_open_floor_and_sky_unchanged() {
     );
     let (_depth_tex, depth_view) = upload_depth(&device, &queue, &scene);
 
-    let pass = GtaoPass::new(&device);
+    let pass = GtaoPass::new(&device, CAPTURE_FORMAT);
     let out = pass.apply(&device, &queue, &color, &depth_view, size);
     let (img, _) = frame::readback_rgba(&device, &queue, &out, size).expect("readback");
     let lum = |i: usize| -> f32 {
