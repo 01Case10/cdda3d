@@ -14,6 +14,7 @@ pub mod client;
 pub mod cursor;
 pub mod cutaway;
 pub mod fog;
+pub mod fp_effects;
 pub mod frame;
 pub mod fsr;
 pub mod frustum;

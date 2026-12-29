@@ -367,6 +367,17 @@ impl LiveWorld {
             .wall_panels
             .or_else(crate::video::wall_panels_env_override)
             .unwrap_or(false);
+        // Wall-line LOD (perf programme): connect
+        // captures are one-shot, so the hysteresis
+        // previous set is empty (pure radius,
+        // deterministic measurement arms); the env
+        // radius/AD default applies inside wall panels.
+        // A bad env value fails loud, never full-fine.
+        args.wall_lod = crate::scene_prep::wall_lod_seat(
+            args.wall_panels,
+            Default::default(),
+        )
+        .expect("CDDA_VOXEL_WALL_LINE_LOD");
         if let Some(p) = self.player_pos {
             args.camera_target = (p[0] as f32 + 0.5, p[1] as f32 + 0.5);
             args.cutaway_z = p[2];

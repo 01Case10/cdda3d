@@ -479,7 +479,22 @@ fn mesh_filtered_fine(
     map: &mesher::chunk::ChunkMap,
     layer: &FineLayer,
     frustum: Option<&Frustum>,
+    // Live-loop chunk mesh cache (perf programme cache
+    // slice): unchanged chunks skip meshing. `None`
+    // (fixtures, one-shot captures) meshes exactly as
+    // before. The cached mesh is pre-bake; callers
+    // bake the combined mesh per frame as before.
+    mut cache: Option<&mut mesher::chunk_cache::ChunkMeshCache>,
 ) -> (PassMeshes, MeshStats) {
+    if cache
+        .as_deref()
+        .is_some_and(|_| !mesher::chunk_cache::ChunkMeshCache::enabled())
+    {
+        cache = None;
+    }
+    if let Some(c) = cache.as_deref_mut() {
+        c.retain_map(map);
+    }
     let mut combined = PassMeshes::default();
     let mut n_chunks = 0;
     let mut n_culled = 0;
@@ -490,21 +505,39 @@ fn mesh_filtered_fine(
             n_culled += 1;
             continue;
         }
-        let chunk = &map.chunks[&coord];
-        let pm = if chunk.has_fine {
-            // Slope normals ON for the fine path
-            // (docs/fine-slope-normals.md S2): stamped
-            // heightfields shade as continuous planes
-            // instead of banded staircases.
-            mesher::fine::mesh_chunk_fine(map, layer, coord, map.scale, true)
-        } else {
-            map.mesh_chunk(coord, true)
+        let pm = match cache.as_deref_mut() {
+            Some(c) => c.mesh_chunk(map, layer, coord, map.scale, true),
+            None => {
+                let chunk = &map.chunks[&coord];
+                if chunk.has_fine {
+                    // Slope normals ON for the fine path
+                    // (docs/fine-slope-normals.md S2):
+                    // stamped heightfields shade as
+                    // continuous planes instead of
+                    // banded staircases.
+                    mesher::fine::mesh_chunk_fine(
+                        map, layer, coord, map.scale, true,
+                    )
+                } else {
+                    map.mesh_chunk(coord, true)
+                }
+            }
         };
         if let Some(pm) = pm {
             for (dst, src) in combined.meshes.iter_mut().zip(pm.meshes.iter()) {
                 dst.append(src);
             }
             n_chunks += 1;
+        }
+    }
+    if scene_profile_enabled() {
+        if let Some(c) = cache.as_deref() {
+            eprintln!(
+                "[scene-profile] chunk-cache hits={} misses={} entries={}",
+                c.hits(),
+                c.misses(),
+                c.entries()
+            );
         }
     }
     let stats = MeshStats::from_pass_meshes(n_chunks, n_culled, &combined);
@@ -1177,6 +1210,25 @@ const FLAT_QUALITY_SLAB_IDS: [&str; 4] = [
     "t_canvas_roof",
 ];
 
+/// Ground-kind model ids whose coarse fill above the
+/// slab is REAL volume, not a fill-rule artefact:
+/// t_rock / t_soil / t_root_floor are WALL underground
+/// fill (the cave wall IS the column) and t_lake_bed is
+/// WATER_CUBE. Every other Ground-kind tile with fill
+/// above its slab is a walkable surface whose def lacks
+/// FLAT/SWIMMABLE/LIQUID (t_manhole, t_grate, pits,
+/// railroad tracks, ramps -- the 2026-12-29 manhole
+/// column in front of f_trashcan): the wire extension
+/// airs that fill and keeps the tile's own slab, the
+/// general form of the FLAT_QUALITY_SLAB_IDS allowlist
+/// above (which stays for its model-less canvas roof).
+const GROUND_FILL_IDS: [&str; 4] = [
+    "t_rock",
+    "t_soil",
+    "t_root_floor",
+    "t_lake_bed",
+];
+
 fn is_flat_quality_run_axis_id(name: &str) -> bool {
     matches!(name, "t_paper_hard" | "t_bark_wall_broken" | "t_folded_wall")
 }
@@ -1333,6 +1385,187 @@ pub(crate) fn is_w1_id(name: &str) -> bool {
 /// 2026-12-29).
 pub(crate) fn wall_line_enabled() -> bool {
     crate::video::wall_panels_effective(false)
+}
+
+/// Wall-line distance LOD (perf programme slice 3, design
+/// 2026-12-29): a seating decision, not a mesher mode. A
+/// W1 tile farther than `radius` (Euclidean, tile XY, z
+/// ignored) from the player (`wire.wall_inputs.player`)
+/// is not seated fine, so it keeps the coarse column
+/// already in the filtered map -- byte-for-byte the
+/// wall-line-off representation, per tile. Both render
+/// paths call the one seating function, so raster, SW RT
+/// and HW RT agree by construction. Default OFF overall:
+/// LOD exists only inside `CDDA_VOXEL_WALL_LINE=1`.
+///
+/// Hysteresis (design slice 2): a tile inside the band
+/// `radius < d <= radius + WALL_LOD_BAND` seats fine iff
+/// it was fine in the previous build (`prev_fine`), so
+/// boundary oscillation flips at most once per crossing
+/// direction. The seating function is stateless; the
+/// caller owns the previous set (returned in
+/// [`WallLodStats::fine_set`]). Live plumbing
+/// (integration 2026-12-29): the App seats
+/// `CaptureArgs::wall_lod` with its held previous set,
+/// raster/RT seating returns the new set in
+/// `FrameOutcome::wall_lod_fine_set`, and the App feeds
+/// it back next frame. Capture/fixture wrappers pass an
+/// empty set (pure radius, deterministic captures).
+#[derive(Debug, Clone, PartialEq)]
+pub struct WallLod {
+    radius: f32,
+    prev_fine: std::collections::BTreeSet<(i32, i32, i32)>,
+}
+
+/// Assistant-default LOD radius in tiles (design AD:
+/// player's building + immediate neighbours fine,
+/// silhouette pop ~4 px at 960p default view).
+pub(crate) const WALL_LOD_DEFAULT_RADIUS: f32 = 16.0;
+/// Hysteresis band width in tiles beyond the radius.
+pub(crate) const WALL_LOD_BAND: f32 = 2.0;
+
+impl WallLod {
+    pub fn new(
+        radius: f32,
+        prev_fine: std::collections::BTreeSet<(i32, i32, i32)>,
+    ) -> Self {
+        Self { radius, prev_fine }
+    }
+
+    /// Seat `tile` fine? `centre` is the player XY;
+    /// `None` (no wall inputs) fails OPEN to full fine --
+    /// LOD without a centre is undefined, and failing to
+    /// coarse would make fixtures render like a W1
+    /// regression. Cutaway-stubbed tiles are exempt
+    /// (always fine): the stub representation must be
+    /// LOD-invariant or the cut run steps mid-run.
+    /// The seating radius in tiles (RT cache key /
+    /// TAA scene key input: a radius change rebuilds).
+    pub fn radius(&self) -> f32 {
+        self.radius
+    }
+
+    pub(crate) fn seats_fine(
+        &self,
+        tile: (i32, i32, i32),
+        centre: Option<[i32; 2]>,
+        stubbed: bool,
+    ) -> bool {
+        if stubbed {
+            return true;
+        }
+        let Some(c) = centre else { return true };
+        let dx = (tile.0 - c[0]) as f32;
+        let dy = (tile.1 - c[1]) as f32;
+        let d2 = dx * dx + dy * dy;
+        if d2 <= self.radius * self.radius {
+            return true;
+        }
+        let outer = self.radius + WALL_LOD_BAND;
+        d2 <= outer * outer && self.prev_fine.contains(&tile)
+    }
+}
+
+/// What one seating pass decided, for the scene profile
+/// (`lod_fine`/`lod_coarse`/`lod_centre`) and for the
+/// caller's hysteresis state. Counts are W1 candidate
+/// tiles (wall + opening ids with a model): `fine`
+/// seated fine, `coarse` kept their column (beyond
+/// radius, or wall-line off). `centre` is `None` when
+/// the wire scene carried no player position -- the
+/// fail-open case must be visible in the profile, or a
+/// radius that silently did not apply produces
+/// clean-looking wrong measurement numbers.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct WallLodStats {
+    pub fine: usize,
+    pub coarse: usize,
+    pub centre: Option<[i32; 2]>,
+    pub fine_set: std::collections::BTreeSet<(i32, i32, i32)>,
+}
+
+/// `CDDA_VOXEL_WALL_LINE_LOD=<tiles>`: unset = AD default
+/// radius (only consulted when wall-line is on);
+/// `0`/`off` = no LOD (full fine, the measurement arm);
+/// a positive number = that radius. Anything else fails
+/// LOUD (FOG precedent): a typo'd radius in a measurement
+/// run must not produce plausible wrong numbers.
+fn wall_lod_parse(v: Option<&str>) -> Result<Option<f32>, String> {
+    match v {
+        None => Ok(Some(WALL_LOD_DEFAULT_RADIUS)),
+        Some("off") => Ok(None),
+        Some(s) => {
+            let r: f32 = s.parse().map_err(|_| {
+                format!("bad CDDA_VOXEL_WALL_LINE_LOD {s:?}: want tiles, 0 or off")
+            })?;
+            if !r.is_finite() || r < 0.0 {
+                return Err(format!(
+                    "bad CDDA_VOXEL_WALL_LINE_LOD {s:?}: want tiles, 0 or off"
+                ));
+            }
+            Ok(if r == 0.0 { None } else { Some(r) })
+        }
+    }
+}
+
+pub fn wall_lod_from_env() -> Result<Option<WallLod>, String> {
+    wall_lod_seat(true, Default::default())
+}
+
+/// Seat this frame's LOD config: `None` when wall panels
+/// are off (LOD exists only inside wall-line) or the env
+/// disables it (`CDDA_VOXEL_WALL_LINE_LOD=0`/`off`);
+/// otherwise the env/AD radius with the caller's
+/// previous fine set for hysteresis. A bad env value
+/// fails loud at seat time, never silently full-fine.
+pub fn wall_lod_seat(
+    wall_panels: bool,
+    prev_fine: std::collections::BTreeSet<(i32, i32, i32)>,
+) -> Result<Option<WallLod>, String> {
+    if !wall_panels {
+        return Ok(None);
+    }
+    let v = std::env::var("CDDA_VOXEL_WALL_LINE_LOD").ok();
+    Ok(wall_lod_parse(v.as_deref())?.map(|r| WallLod::new(r, prev_fine)))
+}
+
+/// `[scene-profile] lod_fine=...` line, shared by every
+/// seating path so a radius that silently didn't apply
+/// is visible in measurement numbers.
+pub(crate) fn print_lod_profile(stats: &WallLodStats) {
+    if scene_profile_enabled() {
+        eprintln!(
+            "[scene-profile] lod_fine={} lod_coarse={} lod_centre={}",
+            stats.fine,
+            stats.coarse,
+            match stats.centre {
+                Some(c) => format!("{},{}", c[0], c[1]),
+                None => "none".to_string(),
+            }
+        );
+    }
+}
+
+/// Admission predicate for the two W1 seating sites.
+/// Non-W1 classes are never LOD'd in this programme
+/// (design section 7: no class without a measured share
+/// of stamp/mesh/bake); wall-line off or LOD off admits
+/// exactly as before.
+fn wall_lod_admits(
+    lod: Option<&WallLod>,
+    wall_line: bool,
+    name: &str,
+    tile: (i32, i32, i32),
+    centre: Option<[i32; 2]>,
+    stubbed: bool,
+) -> bool {
+    if !wall_line || !(is_w1_wall_id(name) || is_w1_opening_id(name)) {
+        return true;
+    }
+    match lod {
+        None => true,
+        Some(l) => l.seats_fine(tile, centre, stubbed),
+    }
 }
 
 /// Cutaway stub height for wall-line models: 1 coarse
@@ -1748,15 +1981,29 @@ pub(crate) fn extend_prop_scene_with_wire_terrain(
     scale: mesher::scale::WorldScale,
     props: &crate::frame::PropScene,
 ) -> Result<crate::frame::PropScene, String> {
-    extend_prop_scene_with_wire_terrain_mode(
+    let wall_line = wall_line_enabled();
+    // LOD only exists inside wall-line (default off
+    // overall); with wall-line on, the AD radius applies
+    // unless the env disables/overrides it. Stateless
+    // here (empty prev set): captures/gates are pure
+    // radius; live hysteresis state is a named remainder.
+    let lod = if wall_line {
+        wall_lod_from_env()?
+    } else {
+        None
+    };
+    let (scene, stats) = extend_prop_scene_with_wire_terrain_mode(
         map,
         wire,
         textures_dir,
         scale,
         props,
         PanelCutawayMode::from_env(),
-        wall_line_enabled(),
-    )
+        wall_line,
+        lod.as_ref(),
+    )?;
+    print_lod_profile(&stats);
+    Ok(scene)
 }
 
 pub(crate) fn extend_prop_scene_with_wire_terrain_mode(
@@ -1767,10 +2014,21 @@ pub(crate) fn extend_prop_scene_with_wire_terrain_mode(
     props: &crate::frame::PropScene,
     panel_cutaway: PanelCutawayMode,
     wall_line: bool,
-) -> Result<crate::frame::PropScene, String> {
+    lod: Option<&WallLod>,
+) -> Result<(crate::frame::PropScene, WallLodStats), String> {
     use std::collections::{BTreeMap, BTreeSet};
+    let lod_centre = wire
+        .wall_inputs
+        .as_ref()
+        .map(|wi| [wi.player[0], wi.player[1]]);
     let Some(ids) = &wire.material_ids else {
-        return Ok(props.clone());
+        return Ok((
+            props.clone(),
+            WallLodStats {
+                centre: lod_centre,
+                ..Default::default()
+            },
+        ));
     };
     let table =
         materials::MaterialTable::load_cached(textures_dir).map_err(|e| format!("materials: {e}"))?;
@@ -1797,6 +2055,10 @@ pub(crate) fn extend_prop_scene_with_wire_terrain_mode(
     // and cutaway-stubbed tiles (stub-as-fine, D4).
     let mut wall_connect: BTreeSet<(i32, i32, i32)> = BTreeSet::new();
     let mut wall_stub: BTreeSet<(i32, i32, i32)> = BTreeSet::new();
+    // W1 candidate tiles for the LOD stats (wall +
+    // opening ids with a seatable model kind), counted
+    // whether or not LOD seats them.
+    let mut w1_tiles: BTreeSet<(i32, i32, i32)> = BTreeSet::new();
     // Flat-quality floor surfaces: air the column, keep slab.
     let mut slab_surfaces: BTreeSet<(i32, i32, i32)> = BTreeSet::new();
     for (coord, chunk) in &map.chunks {
@@ -1807,43 +2069,88 @@ pub(crate) fn extend_prop_scene_with_wire_terrain_mode(
                     for lx in 0..mesher::chunk::CHUNK_W as i32 {
                         let blk = chunk.grid.get(lx, ly, bz);
                         let id = blk.id;
+                        let x = coord[0] * mesher::chunk::CHUNK_W as i32 + lx;
+                        let y = coord[1] * mesher::chunk::CHUNK_H as i32 + ly;
+                        let Some(name) = ids.get(&id) else {
+                            if (b >= 1 && blk.pass == mesher::block::Pass::Opaque)
+                                || blk.is_cut_stub()
+                            {
+                                barrier.insert((x, y, level));
+                            }
+                            if blk.is_cut_stub() {
+                                wall_stub.insert((x, y, level));
+                            }
+                            continue;
+                        };
+                        let mat = table.get(name);
+                        // Slab surfaces: the allowlisted
+                        // model-less floors, plus any
+                        // Ground-kind tile carrying fill
+                        // above its slab (its def lacks
+                        // FLAT, so build_columns filled the
+                        // level; ordinary Ground models are
+                        // not seated, so the fill would
+                        // render as a coarse column -- the
+                        // t_manhole column). Code-3 Ground
+                        // tiles keep their own stamper's
+                        // airing; GROUND_FILL_IDS keep
+                        // their real fill volume. A slab
+                        // surface is never a barrier or a
+                        // cutaway stub.
+                        let ground_fill = b >= 1
+                            && mat.is_some_and(|m| {
+                                matches!(m.model_kind, materials::ModelKind::Ground)
+                                    && m.model.as_ref().is_some_and(|model| {
+                                        !model.emissive_palette.contains(&3)
+                                    })
+                            })
+                            && !GROUND_FILL_IDS.contains(&name.as_str());
+                        if FLAT_QUALITY_SLAB_IDS.contains(&name.as_str()) || ground_fill {
+                            slab_surfaces.insert((x, y, level));
+                            continue;
+                        }
                         if (b >= 1 && blk.pass == mesher::block::Pass::Opaque)
                             || blk.is_cut_stub()
                         {
-                            barrier.insert((
-                                coord[0] * mesher::chunk::CHUNK_W as i32 + lx,
-                                coord[1] * mesher::chunk::CHUNK_H as i32 + ly,
-                                level,
-                            ));
+                            barrier.insert((x, y, level));
                         }
                         if blk.is_cut_stub() {
-                            wall_stub.insert((
-                                coord[0] * mesher::chunk::CHUNK_W as i32 + lx,
-                                coord[1] * mesher::chunk::CHUNK_H as i32 + ly,
-                                level,
-                            ));
+                            wall_stub.insert((x, y, level));
                         }
-                        let Some(name) = ids.get(&id) else { continue };
-                        if FLAT_QUALITY_SLAB_IDS.contains(&name.as_str()) {
-                            slab_surfaces.insert((
-                                coord[0] * mesher::chunk::CHUNK_W as i32 + lx,
-                                coord[1] * mesher::chunk::CHUNK_H as i32 + ly,
-                                level,
-                            ));
-                            continue;
-                        }
-                        let Some(mat) = table.get(name) else { continue };
+                        let Some(mat) = mat else { continue };
                         if mat.model.is_none() {
                             continue;
                         }
-                        let x = coord[0] * mesher::chunk::CHUNK_W as i32 + lx;
-                        let y = coord[1] * mesher::chunk::CHUNK_H as i32 + ly;
+                        // Connection + stub collection is
+                        // LOD-BLIND (design 1.1): a coarse
+                        // beyond-radius neighbour must still
+                        // count in the mask, or the boundary
+                        // fine panel composes as a run end
+                        // and grows a fin into the coarse
+                        // column. Only admission below is
+                        // radius-gated. (x/y hoisted above
+                        // the slab-surface classification;
+                        // slab surfaces continue before this
+                        // collection and are never W1 ids:
+                        // walls are Fence-kind, openings
+                        // Standing-kind, ground_fill needs
+                        // Ground-kind.)
+
                         if wall_line
                             && (mat.height_voxels >= 3
                                 || is_w1_wall_id(name)
                                 || is_w1_opening_id(name))
                         {
                             wall_connect.insert((x, y, level));
+                        }
+                        if (is_w1_wall_id(name) || is_w1_opening_id(name))
+                            && matches!(
+                                mat.model_kind,
+                                materials::ModelKind::Fence
+                                    | materials::ModelKind::Standing
+                            )
+                        {
+                            w1_tiles.insert((x, y, level));
                         }
                         if b == 0
                             && matches!(mat.model_kind, materials::ModelKind::Ground)
@@ -1855,6 +2162,14 @@ pub(crate) fn extend_prop_scene_with_wire_terrain_mode(
                             ground.entry(name.clone()).or_default().insert((x, y, level));
                         } else if matches!(mat.model_kind, materials::ModelKind::Fence)
                             && (wall_line || !is_w1_wall_id(name))
+                            && wall_lod_admits(
+                                lod,
+                                wall_line,
+                                name,
+                                (x, y, level),
+                                lod_centre,
+                                wall_stub.contains(&(x, y, level)),
+                            )
                         {
                             // W1 wall halves seat only behind
                             // the D8 env gate; off, they keep
@@ -1876,6 +2191,14 @@ pub(crate) fn extend_prop_scene_with_wire_terrain_mode(
                                 || FLAT_QUALITY_LOW_STAIR_IDS.contains(&name.as_str())
                                 || FLAT_QUALITY_FLOOR_RELIEF_IDS.contains(&name.as_str())
                                 || (wall_line && is_w1_opening_id(name)))
+                            && wall_lod_admits(
+                                lod,
+                                wall_line,
+                                name,
+                                (x, y, level),
+                                lod_centre,
+                                wall_stub.contains(&(x, y, level)),
+                            )
                         {
                             standing
                                 .entry(name.clone())
@@ -1887,8 +2210,39 @@ pub(crate) fn extend_prop_scene_with_wire_terrain_mode(
             }
         }
     }
+    // Air slab-surface fill now, before fence/standing
+    // processing reads the map (panel neighbours, run
+    // connections): a manhole column must not read as a
+    // wall to its neighbours either. The slab block
+    // itself (b == 0) is kept verbatim.
+    for &(x, y, level) in &slab_surfaces {
+        for b in 1..per {
+            map.set_global_block(x, y, level * per + b, mesher::block::Block::AIR);
+        }
+    }
+    // LOD verdicts for the profile + hysteresis state,
+    // computed from the same predicate admission used.
+    let mut lod_stats = WallLodStats {
+        centre: lod_centre,
+        ..Default::default()
+    };
+    for tile in &w1_tiles {
+        let fine = wall_line
+            && match lod {
+                None => true,
+                Some(l) => {
+                    l.seats_fine(*tile, lod_centre, wall_stub.contains(tile))
+                }
+            };
+        if fine {
+            lod_stats.fine += 1;
+            lod_stats.fine_set.insert(*tile);
+        } else {
+            lod_stats.coarse += 1;
+        }
+    }
     if groups.is_empty() && standing.is_empty() && ground.is_empty() && slab_surfaces.is_empty() {
-        return Ok(props.clone());
+        return Ok((props.clone(), lod_stats));
     }
     // The scene's own ground blocks, copied verbatim (the
     // same search `stamp_wire_standing_into` performs):
@@ -1938,11 +2292,6 @@ pub(crate) fn extend_prop_scene_with_wire_terrain_mode(
         .map_or(0, |m| m + 1);
     // (x, y, level, slab replacement; None = keep slab)
     let mut suppress: Vec<(i32, i32, i32, Option<mesher::block::Block>)> = Vec::new();
-    suppress.extend(
-        slab_surfaces
-            .iter()
-            .map(|&(x, y, level)| (x, y, level, None)),
-    );
     // Fences compose against the whole fence FAMILY's
     // tiles (see compose_fence_models): a gate connects
     // to the fence row it sits in. No grass block = the
@@ -2386,7 +2735,7 @@ pub(crate) fn extend_prop_scene_with_wire_terrain_mode(
             }
         }
     }
-    Ok(out)
+    Ok((out, lod_stats))
 }
 
 /// The prop-colour scene for a wire world's fine stamping:
@@ -3372,7 +3721,7 @@ fn prepare_raster_fine_v(
     }
     let mut layer = stamp_props_into(&mut filtered, &props.placements, props, &prep, scale)?;
     apply_emitter_source_glow(&mut layer, source_emitters);
-    let (mut meshes, stats) = mesh_filtered_fine(&filtered, &layer, frustum);
+    let (mut meshes, stats) = mesh_filtered_fine(&filtered, &layer, frustum, None);
     identity_bake_textured(&mut meshes);
     Ok((meshes, stats, spec_opt))
 }
@@ -3602,7 +3951,9 @@ pub fn prepare_raster_wire(
     textures_dir: Option<&Path>,
     frustum: Option<&Frustum>,
 ) -> Result<(PassMeshes, MeshStats, Option<TextureSpec>), String> {
-    prepare_raster_wire_eye(
+    let wall_line = wall_line_enabled();
+    let lod = wall_lod_seat(wall_line, Default::default())?;
+    let (meshes, stats, spec, _lod_stats) = prepare_raster_wire_eye(
         visible_levels,
         wire,
         [1, -1],
@@ -3612,8 +3963,11 @@ pub fn prepare_raster_wire(
         textures_dir,
         frustum,
         &[],
-        wall_line_enabled(),
-    )
+        wall_line,
+        lod.as_ref(),
+        None,
+    )?;
+    Ok((meshes, stats, spec))
 }
 
 /// Env-gated scene-prep phase timing
@@ -3644,7 +3998,26 @@ pub fn prepare_raster_wire_eye(
     // `CaptureArgs::wall_panels` live). Pure input:
     // this function never reads the env for it.
     wall_line: bool,
-) -> Result<(PassMeshes, MeshStats, Option<TextureSpec>), String> {
+    // Wall-line LOD config seated by the caller
+    // (`CaptureArgs::wall_lod`; radius + hysteresis
+    // previous set). `None` = full fine. The returned
+    // stats carry the new fine set for the caller's
+    // next frame.
+    lod: Option<&WallLod>,
+    // Live-loop chunk mesh cache (`FrameScratch`):
+    // unchanged chunks skip meshing across publishes.
+    // `None` (fixtures, one-shot captures) meshes
+    // exactly as before. See `mesh_filtered_fine`.
+    mut cache: Option<&mut mesher::chunk_cache::ChunkMeshCache>,
+) -> Result<
+    (
+        PassMeshes,
+        MeshStats,
+        Option<TextureSpec>,
+        WallLodStats,
+    ),
+    String,
+> {
     let scale = mesher::scale::WorldScale::default();
     // The wire scene's filtered map carries the conditional
     // cutaway (Joey 2026-11-30): qualifying buildings' roofs
@@ -3715,7 +4088,7 @@ pub fn prepare_raster_wire_eye(
         let Some(lit) = lit else {
             let (mut meshes, stats) = mesh_filtered(&filtered, frustum);
             identity_bake_textured(&mut meshes);
-            return Ok((meshes, stats, spec_opt));
+            return Ok((meshes, stats, spec_opt, WallLodStats::default()));
         };
         apply_visibility_mask(&mut filtered, lit);
         apply_sky_exposure_alpha(&mut filtered, lit);
@@ -3728,12 +4101,12 @@ pub fn prepare_raster_wire_eye(
             );
             let (mut meshes, stats) = mesh_filtered(&baked, frustum);
             refine_sky_factor_alpha(&mut meshes, lit, scale);
-            return Ok((meshes, stats, spec_opt));
+            return Ok((meshes, stats, spec_opt, WallLodStats::default()));
         }
         let (mut meshes, stats) = mesh_filtered(&filtered, frustum);
         lighting::bake_pass_meshes(&mut meshes, &lit.grid, lit.env, scale, lit.min_game_z);
         refine_sky_factor_alpha(&mut meshes, lit, scale);
-        return Ok((meshes, stats, spec_opt));
+        return Ok((meshes, stats, spec_opt, WallLodStats::default()));
     }
     // Props arms: the base texture spec first (when seated),
     // extended with the prop materials before any stamping —
@@ -3757,9 +4130,10 @@ pub fn prepare_raster_wire_eye(
     let prof = scene_profile_enabled();
     let prof_t0 = std::time::Instant::now();
     let extended_props;
+    let mut lod_stats = WallLodStats::default();
     let props = match tex_ids {
         Some((dir, _)) => {
-            extended_props = extend_prop_scene_with_wire_terrain_mode(
+            let (scene, stats) = extend_prop_scene_with_wire_terrain_mode(
                 &mut filtered,
                 wire,
                 dir,
@@ -3767,7 +4141,11 @@ pub fn prepare_raster_wire_eye(
                 wire.props.as_ref().unwrap_or(&empty_props),
                 PanelCutawayMode::from_env(),
                 wall_line,
+                if wall_line { lod } else { None },
             )?;
+            print_lod_profile(&stats);
+            lod_stats = stats;
+            extended_props = scene;
             &extended_props
         }
         None => wire.props.as_ref().unwrap_or(&empty_props),
@@ -3893,9 +4271,9 @@ pub fn prepare_raster_wire_eye(
             )?;
         }
         apply_emitter_source_glow(&mut layer, source_emitters);
-        let (mut meshes, stats) = mesh_filtered_fine(&filtered, &layer, frustum);
+        let (mut meshes, stats) = mesh_filtered_fine(&filtered, &layer, frustum, cache.as_deref_mut());
         identity_bake_textured(&mut meshes);
-        return Ok((meshes, stats, spec_opt));
+        return Ok((meshes, stats, spec_opt, lod_stats));
     };
     // Lit with props: the fixture lit-fine order — mask first,
     // drop placements whose slab the mask (or the cutaway)
@@ -3954,7 +4332,7 @@ pub fn prepare_raster_wire_eye(
         );
     }
     let prof_t2 = std::time::Instant::now();
-    let (mut meshes, stats) = mesh_filtered_fine(&filtered, &layer, frustum);
+    let (mut meshes, stats) = mesh_filtered_fine(&filtered, &layer, frustum, cache.as_deref_mut());
     if prof {
         eprintln!(
             "[scene-profile] mesh {:.1}ms stats={stats:?}",
@@ -3970,7 +4348,7 @@ pub fn prepare_raster_wire_eye(
             prof_t3.elapsed().as_secs_f64() * 1000.0
         );
     }
-    Ok((meshes, stats, spec_opt))
+    Ok((meshes, stats, spec_opt, lod_stats))
 }
 
 /// The sample scene's form of [`prepare_raster_house_lit_vp`].
@@ -4131,7 +4509,7 @@ fn prepare_raster_lit_fine_v(
         .collect();
     let mut layer = stamp_props_into(&mut filtered, &kept, props, &prep, scale)?;
     apply_emitter_source_glow(&mut layer, source_emitters);
-    let (mut meshes, stats) = mesh_filtered_fine(&filtered, &layer, frustum);
+    let (mut meshes, stats) = mesh_filtered_fine(&filtered, &layer, frustum, None);
     // PerVertex route for every bake mode with props (see the
     // deviation note above): bake the combined meshes.
     lighting::bake_pass_meshes(
@@ -4313,7 +4691,17 @@ pub fn refine_sky_factor_alpha(
         // Collect first (immutable borrows), then assign.
         let mut assignments: Vec<(usize, f32)> = Vec::new();
         for quad in mesh.indices.chunks_exact(6) {
-            let verts: Vec<usize> = quad[..4].iter().map(|&i| i as usize).collect();
+            // Quad indices are [0, 1, 2, 0, 2, 3] (mesh.rs):
+            // the four corners are entries 0, 1, 2, 5 — taking
+            // quad[..4] duplicates corner 0, biases the centre,
+            // and leaves corner 3's alpha unrefined (a sky-factor
+            // gradient across the quad, invisible at naive
+            // per-cell quad size, striped at greedy rectangle
+            // size — perf-greedy-meshing-2026-12-29).
+            let verts: Vec<usize> = [quad[0], quad[1], quad[2], quad[5]]
+                .iter()
+                .map(|&i| i as usize)
+                .collect();
             let n = mesh.normals[verts[0]];
             // Face centre, world -> grid (the bake's conversion).
             let mut c = [0.0f32; 3];
@@ -5335,7 +5723,7 @@ mod panel_orientation_gate {
             (PanelCutawayMode::Drop, false, None),
         ] {
             let mut map = build_map();
-            let scene = extend_prop_scene_with_wire_terrain_mode(
+            let (scene, _lod_stats) = extend_prop_scene_with_wire_terrain_mode(
                 &mut map,
                 &wire(),
                 &dir,
@@ -5343,6 +5731,7 @@ mod panel_orientation_gate {
                 &empty,
                 mode,
                 false,
+                None,
             )
             .expect("wire extend");
             let p = scene.placements.iter().find(|p| p.x == 6 && p.y == 6);
@@ -5579,7 +5968,7 @@ mod flat_quality_seating_gate {
             placements: Vec::new(),
             ground_placements: Vec::new(),
         };
-        let scene = extend_prop_scene_with_wire_terrain_mode(
+        let (scene, _lod_stats) = extend_prop_scene_with_wire_terrain_mode(
             &mut map,
             &wire,
             &dir,
@@ -5587,6 +5976,7 @@ mod flat_quality_seating_gate {
             &empty,
             PanelCutawayMode::Full,
             false,
+            None,
         )
         .expect("wire extend");
         let placed = |x: i32, y: i32| {
@@ -5630,6 +6020,184 @@ mod flat_quality_seating_gate {
         // not started).
         assert!(placed(16, 2).is_none(), "wall does not seat");
         assert_eq!(map.block_at(16, 2, 2).id, 1001, "wall column kept");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod ground_fill_slab_gate {
+    //! Ground-model fill columns (2026-12-29, the
+    //! "trashcan duplicate column"): a terrain def whose
+    //! pack model kind is Ground but whose def lacks
+    //! FLAT/SWIMMABLE/LIQUID (t_manhole, t_grate, pits,
+    //! railroad tracks, ramps -- 56 ids in the live pack)
+    //! is filled to the whole z-level by build_columns'
+    //! fill rule, and ordinary Ground models are not
+    //! seated by the wire extension, so nothing aired
+    //! the fill: the manhole in the street scene rendered
+    //! as a full-height coarse column in front of the
+    //! (correct) f_trashcan fine model. The extension
+    //! must air above-slab fill for Ground-kind tiles,
+    //! keeping their own slab, exactly as the
+    //! FLAT_QUALITY_SLAB_IDS allowlist already did for
+    //! four ids. Controls: t_rock (Ground kind but a
+    //! WALL underground fill) keeps its column, t_wall
+    //! keeps its column, a furniture placement passes
+    //! through untouched.
+    use super::*;
+    use std::path::PathBuf;
+
+    fn fixture_table() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "engine_ground_fill_slab_gate_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("blocks.json"),
+            r#"{"format":"png-layers","tile_size":32,"layer_count":3}"#,
+        )
+        .unwrap();
+        let mats: [(&str, Option<(&str, [usize; 3])>); 6] = [
+            ("t_floor", None),
+            ("t_manhole", Some(("ground", [32, 10, 32]))),
+            ("t_grate", Some(("ground", [32, 10, 32]))),
+            ("t_rock", Some(("ground", [32, 10, 32]))),
+            ("t_wall", Some(("standing", [32, 96, 32]))),
+            ("t_sidewalk", Some(("ground", [32, 10, 32]))),
+        ];
+        let mat_json: Vec<String> = mats
+            .iter()
+            .enumerate()
+            .map(|(i, (id, _))| format!(
+                r#"{{"id":"{id}","resolved_id":"{id}","resolution":"exact","material_index":{i},"top_layer":0,"side_layer":1,"bottom_layer":2,"height_voxels":1,"transparency":"opaque","cutout":false,"transparent":false,"tint":[255,255,255],"sub_model":null,"multitile":false,"subtile_layers":{{}}}}"#
+            ))
+            .collect();
+        let model_json: Vec<String> = mats
+            .iter()
+            .enumerate()
+            .filter_map(|(i, (_, m))| m.map(|(kind, [w, h, d])| format!(
+                r#"{{"material_index":{i},"kind":"{kind}","size":[{w},{h},{d}],"palette":[[120,120,120]],"voxels":"{}"}}"#,
+                vec!["0000"; w * h * d].concat()
+            )))
+            .collect();
+        std::fs::write(
+            dir.join("materials.json"),
+            format!(
+                r#"{{"version":2,"materials":[{}],"macros":[],"models":[{}]}}"#,
+                mat_json.join(","),
+                model_json.join(",")
+            ),
+        )
+        .unwrap();
+        dir
+    }
+
+    #[test]
+    fn ground_kind_fill_airs_above_slab() {
+        let dir = fixture_table();
+        let scale = mesher::scale::WorldScale::default();
+        let mut map = mesher::chunk::ChunkMap::new(scale);
+        map.add_chunk([0, 0], 1);
+        let block = |id: u32| mesher::block::Block {
+            id,
+            ..mesher::block::block_for_tile(mesher::block::TILE_GROUND)
+        };
+        for x in 0..16 {
+            for y in 0..16 {
+                map.set_global_block(x, y, 0, block(1000));
+            }
+        }
+        // Fill-rule columns (bz0..=2), as build_columns
+        // stamps a non-FLAT def.
+        let column = |map: &mut mesher::chunk::ChunkMap, x: i32, id: u32| {
+            for bz in 0..3 {
+                map.set_global_block(x, 2, bz, block(id));
+            }
+        };
+        column(&mut map, 2, 1001); // t_manhole
+        column(&mut map, 4, 1002); // t_grate
+        column(&mut map, 6, 1003); // t_rock (fill control)
+        column(&mut map, 8, 1004); // t_wall (standing control)
+        map.set_global_block(10, 2, 0, block(1005)); // t_sidewalk slab
+        let names = [
+            "t_floor", "t_manhole", "t_grate", "t_rock", "t_wall",
+            "t_sidewalk",
+        ];
+        let wire = crate::wire::WireScene {
+            map: std::sync::Arc::new(mesher::chunk::ChunkMap::new(scale)),
+            min_game_z: 0,
+            props: None,
+            environment: None,
+            lighting: None,
+            fields: Vec::new(),
+            emitters: Vec::new(),
+            material_ids: Some(
+                names.iter().enumerate()
+                    .map(|(i, n)| (1000 + i as u32, n.to_string()))
+                    .collect(),
+            ),
+            entities: Vec::new(),
+            trees: None,
+            tree_roof_ids: std::collections::HashSet::new(),
+            shrubs: None,
+            stairs: None,
+            vehicles: None,
+            roof_cuts: std::collections::HashSet::new(),
+            roof_cut_player_z: None,
+            outside_present: false,
+            wall_inputs: None,
+        };
+        // A modelled furniture placement on the sidewalk
+        // tile (the f_trashcan neighbour): the extension
+        // must pass it through untouched.
+        let props = crate::frame::PropScene {
+            models: vec![(7, crate::materials::PropModelData {
+                size: [2, 4, 2],
+                palette: vec![[40, 120, 40]],
+                emissive_palette: Vec::new(),
+                voxels: vec![0; 2 * 4 * 2],
+            })],
+            placements: vec![FurniturePlacement {
+                x: 10,
+                y: 2,
+                level: 0,
+                furn_id: 7,
+                quarter_turns: 0,
+            }],
+            ground_placements: Vec::new(),
+        };
+        let (scene, _lod_stats) = extend_prop_scene_with_wire_terrain_mode(
+            &mut map,
+            &wire,
+            &dir,
+            scale,
+            &props,
+            PanelCutawayMode::Full,
+            false,
+            None,
+        )
+        .expect("wire extend");
+        for (x, id, what) in [
+            (2, 1001, "t_manhole"),
+            (4, 1002, "t_grate"),
+        ] {
+            assert_eq!(map.block_at(x, 2, 0).id, id, "{what} keeps its slab");
+            assert!(map.block_at(x, 2, 1).is_air(), "{what} fill aired bz1");
+            assert!(map.block_at(x, 2, 2).is_air(), "{what} fill aired bz2");
+            assert!(
+                scene.placements.iter().all(|p| p.x != x),
+                "{what}: no model placement"
+            );
+        }
+        // Underground/wall fill controls keep their columns.
+        assert_eq!(map.block_at(6, 2, 2).id, 1003, "t_rock column kept");
+        assert_eq!(map.block_at(8, 2, 2).id, 1004, "t_wall column kept");
+        // Sidewalk slab and the furniture placement survive.
+        assert_eq!(map.block_at(10, 2, 0).id, 1005, "sidewalk slab kept");
+        assert_eq!(scene.placements.len(), 1, "furniture placement kept");
+        assert_eq!(scene.placements[0].furn_id, 7);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
@@ -6415,7 +6983,7 @@ mod w1_wall_line_gate {
         };
         let seat = |breach: bool, wall_line: bool| {
             let mut map = build(breach);
-            let scene = extend_prop_scene_with_wire_terrain_mode(
+            let (scene, _lod_stats) = extend_prop_scene_with_wire_terrain_mode(
                 &mut map,
                 &wire,
                 &dir,
@@ -6423,6 +6991,7 @@ mod w1_wall_line_gate {
                 &empty,
                 PanelCutawayMode::Full,
                 wall_line,
+                None,
             )
             .expect("wire extend");
             (map, scene)
@@ -6522,5 +7091,916 @@ mod w1_wall_line_gate {
         for id in ["t_concrete_wall", "t_wall_wood", "t_door_metal_c", "t_curtains"] {
             assert!(!is_w1_wall_id(id) && !is_w1_opening_id(id), "{id} not W1");
         }
+    }
+}
+
+#[cfg(test)]
+mod wall_lod_gate {
+    //! Wall-line distance LOD (perf programme slice 3,
+    //! design 2026-12-29): stateless radius seating +
+    //! hysteresis band. Gates G1-G9 from the design plus
+    //! Joey's destruction addendum ("Ensure destroying a
+    //! wall still works after this"): near/far/boundary
+    //! destruction, no reappearance on tier flip,
+    //! neighbour masks recompose, no ghost in either
+    //! render path's seating inputs (raster placements +
+    //! suppressed map; RT coarse map + fine placements
+    //! are the same two objects).
+    use super::*;
+    use std::collections::BTreeSet;
+    use std::path::PathBuf;
+
+    const FLOOR: u32 = 1000;
+    const WALL: u32 = 1002;
+    const DOOR: u32 = 1003;
+    const WINDOW: u32 = 1004;
+
+    fn hex_voxels(
+        h: usize,
+        mut solid: impl FnMut(usize, usize, usize) -> Option<u16>,
+    ) -> String {
+        let mut out = String::with_capacity(32 * h * 32 * 4);
+        for y in 0..h {
+            for z in 0..32usize {
+                for x in 0..32usize {
+                    match solid(x, y, z) {
+                        Some(v) => out.push_str(&format!("{v:04x}")),
+                        None => out.push_str("ffff"),
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn fixture_table(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "engine_wall_lod_gate_{}_{}",
+            tag,
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("blocks.json"),
+            r#"{"format":"png-layers","tile_size":32,"layer_count":3}"#,
+        )
+        .unwrap();
+        // Wall west half + foundation skirt (W1 shape);
+        // door jambs + swung fin; window panel. All
+        // 64 tall so the stub truncation to 32 is visible.
+        let wall = hex_voxels(64, |x, y, z| {
+            if y < 2 {
+                Some(1)
+            } else if x <= 25 && (6..=25).contains(&z) {
+                Some(0)
+            } else {
+                None
+            }
+        });
+        let door = hex_voxels(64, |x, y, z| {
+            if y < 2 {
+                Some(1)
+            } else if y < 56 && ((x == 2 || x == 28) && (6..=25).contains(&z)) {
+                Some(0)
+            } else if y < 56 && x == 5 && (8..=31).contains(&z) {
+                Some(0)
+            } else {
+                None
+            }
+        });
+        let window = hex_voxels(64, |x, y, z| {
+            if y < 2 {
+                Some(1)
+            } else if (10..=50).contains(&y) && (6..=25).contains(&z) {
+                Some(0)
+            } else if y < 10 && (6..=25).contains(&z) {
+                Some(0)
+            } else {
+                let _ = x;
+                None
+            }
+        });
+        let mats: [(&str, Option<(&str, &str)>); 5] = [
+            ("t_floor", None),
+            ("t_grass", None),
+            ("t_wall", Some(("fence", &wall))),
+            ("t_door_o", Some(("standing", &door))),
+            ("t_window_domestic", Some(("standing", &window))),
+        ];
+        let mat_json: Vec<String> = mats
+            .iter()
+            .enumerate()
+            .map(|(i, (id, _))| format!(
+                r#"{{"id":"{id}","resolved_id":"{id}","resolution":"exact","material_index":{i},"top_layer":0,"side_layer":1,"bottom_layer":2,"height_voxels":3,"transparency":"opaque","cutout":false,"transparent":false,"tint":[255,255,255],"sub_model":null,"multitile":false,"subtile_layers":{{}}}}"#
+            ))
+            .collect();
+        let model_json: Vec<String> = mats
+            .iter()
+            .enumerate()
+            .filter_map(|(i, (_, m))| {
+                m.map(|(kind, voxels)| format!(
+                    r#"{{"material_index":{i},"kind":"{kind}","size":[32,64,32],"palette":[[228,220,205],[146,142,136]],"voxels":"{voxels}"}}"#
+                ))
+            })
+            .collect();
+        std::fs::write(
+            dir.join("materials.json"),
+            format!(
+                r#"{{"version":2,"materials":[{}],"macros":[],"models":[{}]}}"#,
+                mat_json.join(","),
+                model_json.join(",")
+            ),
+        )
+        .unwrap();
+        dir
+    }
+
+    fn block(id: u32) -> mesher::block::Block {
+        mesher::block::Block {
+            id,
+            ..mesher::block::block_for_tile(mesher::block::TILE_GROUND)
+        }
+    }
+
+    /// Tiles: (x, y, id, stubbed). Floor slab everywhere
+    /// else; a listed tile is a full column (slab + fill)
+    /// or, stubbed, the marked bottom block only.
+    fn build_map(tiles: &[(i32, i32, u32, bool)]) -> mesher::chunk::ChunkMap {
+        let scale = mesher::scale::WorldScale::default();
+        let mut map = mesher::chunk::ChunkMap::new(scale);
+        for cx in 0..4 {
+            for cy in 0..2 {
+                map.add_chunk([cx, cy], 1);
+            }
+        }
+        for x in 0..48 {
+            for y in 0..24 {
+                map.set_global_block(x, y, 0, block(FLOOR));
+            }
+        }
+        for &(x, y, id, stub) in tiles {
+            if stub {
+                let mut b = block(id);
+                b.color[3] = mesher::block::CUT_STUB_ALPHA;
+                map.set_global_block(x, y, 0, b);
+            } else {
+                for bz in 0..3 {
+                    map.set_global_block(x, y, bz, block(id));
+                }
+            }
+        }
+        map
+    }
+
+    fn wire(player: Option<[i32; 3]>) -> crate::wire::WireScene {
+        let scale = mesher::scale::WorldScale::default();
+        let names = ["t_floor", "t_grass", "t_wall", "t_door_o", "t_window_domestic"];
+        crate::wire::WireScene {
+            map: std::sync::Arc::new(mesher::chunk::ChunkMap::new(scale)),
+            min_game_z: 0,
+            props: None,
+            environment: None,
+            lighting: None,
+            fields: Vec::new(),
+            emitters: Vec::new(),
+            material_ids: Some(
+                names
+                    .iter()
+                    .enumerate()
+                    .map(|(i, n)| (1000 + i as u32, n.to_string()))
+                    .collect(),
+            ),
+            entities: Vec::new(),
+            trees: None,
+            tree_roof_ids: std::collections::HashSet::new(),
+            shrubs: None,
+            stairs: None,
+            vehicles: None,
+            roof_cuts: std::collections::HashSet::new(),
+            roof_cut_player_z: None,
+            outside_present: false,
+            wall_inputs: player.map(|p| crate::cutaway::WallCutInputs {
+                player: p,
+                ..Default::default()
+            }),
+        }
+    }
+
+    fn run(
+        dir: &Path,
+        tiles: &[(i32, i32, u32, bool)],
+        player: Option<[i32; 3]>,
+        wall_line: bool,
+        lod: Option<&WallLod>,
+    ) -> (
+        mesher::chunk::ChunkMap,
+        crate::frame::PropScene,
+        WallLodStats,
+    ) {
+        let scale = mesher::scale::WorldScale::default();
+        let empty = crate::frame::PropScene {
+            models: Vec::new(),
+            placements: Vec::new(),
+            ground_placements: Vec::new(),
+        };
+        let mut map = build_map(tiles);
+        let (scene, stats) = extend_prop_scene_with_wire_terrain_mode(
+            &mut map,
+            &wire(player),
+            dir,
+            scale,
+            &empty,
+            PanelCutawayMode::Full,
+            wall_line,
+            lod,
+        )
+        .expect("wire extend");
+        (map, scene, stats)
+    }
+
+    fn placed(scene: &crate::frame::PropScene) -> BTreeSet<(i32, i32)> {
+        scene.placements.iter().map(|p| (p.x, p.y)).collect()
+    }
+
+    fn model_at<'a>(
+        scene: &'a crate::frame::PropScene,
+        x: i32,
+        y: i32,
+    ) -> &'a materials::PropModelData {
+        let p = scene
+            .placements
+            .iter()
+            .find(|p| p.x == x && p.y == y)
+            .unwrap_or_else(|| panic!("placement at ({x},{y})"));
+        scene
+            .models
+            .iter()
+            .find(|(id, _)| *id == p.furn_id)
+            .map(|(_, m)| m)
+            .expect("placement model")
+    }
+
+    #[test]
+    fn g1_radius_seating() {
+        let dir = fixture_table("g1");
+        let lod = WallLod::new(4.0, BTreeSet::new());
+        let tiles = [
+            (2, 5, DOOR, false),
+            (3, 5, WALL, false),
+            (4, 5, WALL, false), // d = R: fine
+            (5, 5, WALL, false), // d = R+1: coarse
+            (5, 6, DOOR, false), // beyond: coarse opening
+        ];
+        let (map, scene, stats) = run(&dir, &tiles, Some([0, 5, 0]), true, Some(&lod));
+        assert_eq!(
+            placed(&scene),
+            [(2, 5), (3, 5), (4, 5)].into_iter().collect(),
+            "only within-R W1 tiles seat fine"
+        );
+        // Coarse beyond R: column intact, slab not dressed.
+        assert_eq!(map.block_at(5, 5, 0).id, WALL, "coarse slab kept");
+        assert_eq!(map.block_at(5, 5, 1).id, WALL, "coarse fill kept");
+        assert_eq!(map.block_at(5, 6, 1).id, DOOR, "coarse door column kept");
+        // Fine within R: suppressed, slab dressed as floor.
+        assert_eq!(map.block_at(4, 5, 0).id, FLOOR, "fine slab dressed");
+        assert!(map.block_at(4, 5, 1).is_air(), "fine fill aired");
+        assert_eq!(stats.fine, 3);
+        assert_eq!(stats.coarse, 2);
+        assert_eq!(stats.centre, Some([0, 5]));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn g2_connection_blindness() {
+        // Fine corner tile (4,5): west neighbour fine,
+        // north neighbour (4,4) beyond R (d=sqrt(17)>4)
+        // coarse. The mask must still count the north
+        // tile: corner L (north arm, no east protrusion),
+        // not a W-only run end completing east.
+        let dir = fixture_table("g2");
+        let lod = WallLod::new(4.0, BTreeSet::new());
+        let tiles = [
+            (3, 5, WALL, false),
+            (4, 5, WALL, false),
+            (4, 4, WALL, false),
+        ];
+        let (map, scene, _stats) = run(&dir, &tiles, Some([0, 5, 0]), true, Some(&lod));
+        assert_eq!(placed(&scene), [(3, 5), (4, 5)].into_iter().collect());
+        assert_eq!(map.block_at(4, 4, 1).id, WALL, "north neighbour coarse");
+        let m = model_at(&scene, 4, 5);
+        assert!(m.get(15, 2, 0).is_some(), "north arm toward coarse tile");
+        assert!(m.get(0, 2, 15).is_some(), "west arm");
+        assert!(m.get(30, 2, 15).is_none(), "no run-end fin east");
+        assert!(m.get(15, 2, 30).is_none(), "no south arm");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn g3_stub_exemption() {
+        // Stubbed wall + stubbed door far beyond R seat
+        // fine (stub models); non-stub neighbours at the
+        // same distance stay coarse.
+        let dir = fixture_table("g3");
+        let lod = WallLod::new(4.0, BTreeSet::new());
+        let tiles = [
+            (20, 5, WALL, true),
+            (21, 5, WALL, false),
+            (20, 7, DOOR, true),
+            (21, 7, DOOR, false),
+        ];
+        let (map, scene, stats) = run(&dir, &tiles, Some([0, 5, 0]), true, Some(&lod));
+        assert_eq!(placed(&scene), [(20, 5), (20, 7)].into_iter().collect());
+        assert_eq!(model_at(&scene, 20, 5).size[1], WALL_LINE_STUB_H);
+        assert_eq!(model_at(&scene, 20, 7).size[1], WALL_LINE_STUB_H);
+        assert_eq!(map.block_at(21, 5, 1).id, WALL, "non-stub far wall coarse");
+        assert_eq!(map.block_at(21, 7, 1).id, DOOR, "non-stub far door coarse");
+        assert_eq!((stats.fine, stats.coarse), (2, 2));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn g4_bake_agreement() {
+        // South face of wall tile (4,5): coarse plane at
+        // grid y=6, fine panel plane inset 6/32
+        // (y=5+26/32). Same grid sample => identical bake.
+        let mut grid = lighting::LightGrid::filled(
+            [0, 0, 0],
+            [12, 12, 1],
+            lighting::TileLight::new(proto::LitLevel::DARK, 255),
+        );
+        for x in 0..12 {
+            grid.set(
+                x,
+                6,
+                0,
+                lighting::TileLight::new(proto::LitLevel::BRIGHT, 255),
+            );
+        }
+        let scale = mesher::scale::WorldScale::default();
+        let bake = |plane_y: f32| -> Vec<[f32; 4]> {
+            let mut meshes = PassMeshes::default();
+            // World (x, height, -y_grid); south normal
+            // grid +y = world -z.
+            meshes.meshes[0].push_quad(
+                [
+                    [4.0, 1.0, -plane_y],
+                    [5.0, 1.0, -plane_y],
+                    [5.0, 2.0, -plane_y],
+                    [4.0, 2.0, -plane_y],
+                ],
+                [0.0, 0.0, -1.0],
+                [0.8, 0.8, 0.8, 1.0],
+            );
+            lighting::bake_pass_meshes(
+                &mut meshes,
+                &grid,
+                lighting::Environment::neutral(),
+                scale,
+                0,
+            );
+            meshes.meshes[0].colors.clone()
+        };
+        let coarse = bake(6.0);
+        let fine = bake(5.0 + 26.0 / 32.0);
+        assert_eq!(coarse, fine, "fine/coarse side-face bake agrees");
+        assert!(
+            coarse.iter().all(|c| c[0] > 0.5),
+            "bake sampled the bright air tile, not the dark wall tile: {coarse:?}"
+        );
+    }
+
+    #[test]
+    fn g5_mask_interaction() {
+        // Unseen (BLANK) near-fine and far-coarse tiles:
+        // the visibility mask airs both slabs; the kept
+        // filter then drops the fine placement. Neither
+        // arm resurrects geometry in unseen space.
+        let dir = fixture_table("g5");
+        let lod = WallLod::new(4.0, BTreeSet::new());
+        let tiles = [(2, 5, WALL, false), (20, 5, WALL, false)];
+        let (mut map, scene, _stats) =
+            run(&dir, &tiles, Some([0, 5, 0]), true, Some(&lod));
+        assert_eq!(placed(&scene), [(2, 5)].into_iter().collect());
+        let lit = crate::frame::LightingScene::from_grid(
+            lighting::LightGrid::new([0, 0, 0], [48, 24, 1]),
+            lighting::Environment::neutral(),
+            0,
+        );
+        apply_visibility_mask(&mut map, &lit);
+        assert!(map.block_at(2, 5, 0).is_air(), "fine slab masked out");
+        assert!(map.block_at(20, 5, 0).is_air(), "coarse slab masked out");
+        assert!(map.block_at(20, 5, 1).is_air(), "coarse fill masked out");
+        let kept: Vec<_> = scene
+            .placements
+            .iter()
+            .filter(|p| !map.block_at(p.x, p.y, 0).is_air())
+            .collect();
+        assert!(kept.is_empty(), "masked fine placement drops");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn g6_default_off_identity() {
+        let dir = fixture_table("g6");
+        let tiles = [
+            (2, 5, WALL, false),
+            (3, 5, DOOR, false),
+            (20, 5, WALL, false),
+        ];
+        // Wall-line off: LOD config present but inert;
+        // identical seating + map to no-LOD.
+        let lod = WallLod::new(1.0, BTreeSet::new());
+        let (map_a, scene_a, stats_a) =
+            run(&dir, &tiles, Some([0, 5, 0]), false, Some(&lod));
+        let (map_b, scene_b, _stats_b) = run(&dir, &tiles, Some([0, 5, 0]), false, None);
+        assert!(scene_a.placements.is_empty(), "wall-line off seats no W1");
+        assert_eq!(placed(&scene_a), placed(&scene_b));
+        for x in 0..24 {
+            for bz in 0..3 {
+                assert_eq!(
+                    map_a.block_at(x, 5, bz).id,
+                    map_b.block_at(x, 5, bz).id,
+                    "off identity at x{x} bz{bz}"
+                );
+            }
+        }
+        assert_eq!((stats_a.fine, stats_a.coarse), (0, 3));
+        // Wall-line on + LOD off: full fine (W1 today).
+        let (_map, scene, stats) = run(&dir, &tiles, Some([0, 5, 0]), true, None);
+        assert_eq!(placed(&scene).len(), 3, "LOD off = all fine");
+        assert_eq!((stats.fine, stats.coarse), (3, 0));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn g7_centre_none_fail_open() {
+        let dir = fixture_table("g7");
+        let lod = WallLod::new(1.0, BTreeSet::new());
+        let tiles = [(20, 5, WALL, false), (21, 5, DOOR, false)];
+        let (_map, scene, stats) = run(&dir, &tiles, None, true, Some(&lod));
+        assert_eq!(placed(&scene).len(), 2, "no centre: seat everything");
+        assert_eq!(stats.centre, None);
+        assert_eq!((stats.fine, stats.coarse), (2, 0));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn g8_hysteresis() {
+        let dir = fixture_table("g8");
+        let tiles = [(5, 5, WALL, false)];
+        let seat = |player_x: i32, prev: BTreeSet<(i32, i32, i32)>| {
+            let lod = WallLod::new(4.0, prev);
+            let (_m, scene, stats) =
+                run(&dir, &tiles, Some([player_x, 5, 0]), true, Some(&lod));
+            (placed(&scene).contains(&(5, 5)), stats.fine_set)
+        };
+        // d=5 in the band: fine iff previously fine.
+        let (fine, set) = seat(0, BTreeSet::new());
+        assert!(!fine && set.is_empty(), "band tile, no history: coarse");
+        let (fine, set) = seat(0, [(5, 5, 0)].into_iter().collect());
+        assert!(fine && set.contains(&(5, 5, 0)), "band tile, was fine: fine");
+        // d=7 beyond R+band: never fine, history dropped.
+        let (fine, set) = seat(-2, [(5, 5, 0)].into_iter().collect());
+        assert!(!fine && set.is_empty(), "beyond band: coarse, forgotten");
+        // Oscillation walk: approach, retreat through
+        // the band, return — flips once per direction.
+        let mut prev = BTreeSet::new();
+        let mut seq = Vec::new();
+        for px in [1, 0, -1, -2, -1, 0, 1] {
+            let (fine, set) = seat(px, prev);
+            seq.push(fine);
+            prev = set;
+        }
+        assert_eq!(
+            seq,
+            vec![true, true, true, false, false, false, true],
+            "hysteresis walk d=4,5,6,7,6,5,4"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn g9_env_parse() {
+        assert_eq!(wall_lod_parse(None).unwrap(), Some(16.0), "unset: AD 16");
+        assert_eq!(wall_lod_parse(Some("0")).unwrap(), None);
+        assert_eq!(wall_lod_parse(Some("off")).unwrap(), None);
+        assert_eq!(wall_lod_parse(Some("16")).unwrap(), Some(16.0));
+        assert_eq!(wall_lod_parse(Some("12.5")).unwrap(), Some(12.5));
+        for bad in ["", "abc", "-4", "NaN", "inf", "16x"] {
+            assert!(wall_lod_parse(Some(bad)).is_err(), "{bad:?} fails loud");
+        }
+    }
+
+    #[test]
+    fn destruction_near_far_boundary() {
+        let dir = fixture_table("destroy");
+        // NEAR (fine): row x2..6, destroy x4 (floor).
+        let lod = WallLod::new(16.0, BTreeSet::new());
+        let row: Vec<_> = (2..=6).map(|x| (x, 5, WALL, false)).collect();
+        let (_m, scene, stats) = run(&dir, &row, Some([0, 5, 0]), true, Some(&lod));
+        assert_eq!(placed(&scene).len(), 5);
+        let breached: Vec<_> = row.iter().copied().filter(|t| t.0 != 4).collect();
+        let lod2 = WallLod::new(16.0, stats.fine_set.clone());
+        let (map, scene, stats2) =
+            run(&dir, &breached, Some([0, 5, 0]), true, Some(&lod2));
+        assert!(!placed(&scene).contains(&(4, 5)), "near breach: no remnant");
+        assert_eq!(map.block_at(4, 5, 0).id, FLOOR, "flooring restored");
+        assert!(map.block_at(4, 5, 1).is_air(), "no ghost column (RT coarse)");
+        assert!(!stats2.fine_set.contains(&(4, 5, 0)), "forgotten by LOD state");
+        // Neighbours recompose as run ends flush to breach.
+        assert!(model_at(&scene, 3, 5).get(31, 2, 15).is_some(), "west end flush");
+        assert!(model_at(&scene, 5, 5).get(0, 2, 15).is_some(), "east end flush");
+
+        // FAR (coarse): row x18..20 beyond R=4, destroy
+        // x19. Coarse neighbours keep columns; breach is
+        // plain floor, no placement either path.
+        let lod = WallLod::new(4.0, BTreeSet::new());
+        let far: Vec<_> = (18..=20).map(|x| (x, 5, WALL, false)).collect();
+        let (_m, scene, stats) = run(&dir, &far, Some([0, 5, 0]), true, Some(&lod));
+        assert!(scene.placements.is_empty(), "far row coarse");
+        assert_eq!(stats.coarse, 3);
+        let far_breached: Vec<_> =
+            far.iter().copied().filter(|t| t.0 != 19).collect();
+        let (map, scene, stats) =
+            run(&dir, &far_breached, Some([0, 5, 0]), true, Some(&lod));
+        assert!(scene.placements.is_empty(), "far breach: nothing seats");
+        assert_eq!(map.block_at(19, 5, 0).id, FLOOR);
+        assert!(map.block_at(19, 5, 1).is_air(), "far breach: no ghost");
+        assert_eq!(map.block_at(18, 5, 1).id, WALL, "coarse neighbour intact");
+        assert_eq!(map.block_at(20, 5, 1).id, WALL, "coarse neighbour intact");
+        assert_eq!(stats.coarse, 2);
+
+        // BOUNDARY: x5 in the hysteresis band, was fine;
+        // destroy it, then walk toward it across the
+        // boundary (tier flip): never reappears.
+        let tiles = [(4, 5, WALL, false), (5, 5, WALL, false), (6, 5, WALL, false)];
+        let lod = WallLod::new(4.0, [(5, 5, 0)].into_iter().collect());
+        let (_m, scene, stats) = run(&dir, &tiles, Some([0, 5, 0]), true, Some(&lod));
+        assert!(placed(&scene).contains(&(5, 5)), "band wall fine before");
+        let breached: Vec<_> = tiles.iter().copied().filter(|t| t.0 != 5).collect();
+        let mut prev = stats.fine_set;
+        for px in [0, 1, 2, 3] {
+            let lod = WallLod::new(4.0, prev);
+            let (map, scene, stats) =
+                run(&dir, &breached, Some([px, 5, 0]), true, Some(&lod));
+            assert!(
+                !placed(&scene).contains(&(5, 5)),
+                "destroyed band wall reappeared at player x{px}"
+            );
+            assert_eq!(map.block_at(5, 5, 0).id, FLOOR);
+            assert!(map.block_at(5, 5, 1).is_air(), "no ghost at x{px}");
+            prev = stats.fine_set;
+        }
+        // Neighbour mask after breach, player near: x4
+        // connects west only (x3 absent here, x5 gone)
+        // and completes as an end toward the breach; x6
+        // likewise from the east. No arm into the breach
+        // beyond the tile edge, no north/south fin.
+        let lod = WallLod::new(4.0, prev);
+        let (_m, scene, _s) = run(&dir, &breached, Some([3, 5, 0]), true, Some(&lod));
+        let m4 = model_at(&scene, 4, 5);
+        assert!(m4.get(31, 2, 15).is_some(), "x4 end flush to breach");
+        assert!(m4.get(15, 2, 0).is_none(), "x4 no north fin");
+        let m6 = model_at(&scene, 6, 5);
+        assert!(m6.get(0, 2, 15).is_some(), "x6 end flush to breach");
+        assert!(m6.get(15, 2, 30).is_none(), "x6 no south fin");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn destruction_door_window() {
+        // Openings destroy like walls in both tiers:
+        // near door (fine) and far window (coarse) leave
+        // floor only; surviving neighbours still seat /
+        // keep columns as their tier dictates.
+        let dir = fixture_table("destroy_open");
+        let lod = WallLod::new(4.0, BTreeSet::new());
+        let tiles = [
+            (2, 5, WALL, false),
+            (3, 5, DOOR, false),
+            (4, 5, WALL, false),
+            (20, 5, WALL, false),
+            (21, 5, WINDOW, false),
+            (22, 5, WALL, false),
+        ];
+        let (_m, scene, stats) = run(&dir, &tiles, Some([0, 5, 0]), true, Some(&lod));
+        assert_eq!(placed(&scene).len(), 3, "near run fine incl door");
+        assert_eq!(stats.coarse, 3, "far run coarse incl window");
+        let breached: Vec<_> = tiles
+            .iter()
+            .copied()
+            .filter(|t| t.0 != 3 && t.0 != 21)
+            .collect();
+        let lod2 = WallLod::new(4.0, stats.fine_set);
+        let (map, scene, _s) = run(&dir, &breached, Some([0, 5, 0]), true, Some(&lod2));
+        assert!(!placed(&scene).contains(&(3, 5)), "door gone, no remnant");
+        assert!(!placed(&scene).contains(&(21, 5)), "window gone, no remnant");
+        assert_eq!(map.block_at(3, 5, 0).id, FLOOR);
+        assert!(map.block_at(3, 5, 1).is_air());
+        assert_eq!(map.block_at(21, 5, 0).id, FLOOR);
+        assert!(map.block_at(21, 5, 1).is_air(), "no coarse window ghost");
+        assert_eq!(placed(&scene), [(2, 5), (4, 5)].into_iter().collect());
+        assert_eq!(map.block_at(20, 5, 1).id, WALL, "far neighbour coarse");
+        assert_eq!(map.block_at(22, 5, 1).id, WALL, "far neighbour coarse");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    /// Stamp + greedy-mesh a seated scene exactly as the
+    /// raster wire path does (prep -> stamp -> fine mesh,
+    /// greedy default on), for meshed-geometry assertions.
+    fn mesh_seated(
+        map: &mut mesher::chunk::ChunkMap,
+        scene: &crate::frame::PropScene,
+    ) -> PassMeshes {
+        let scale = mesher::scale::WorldScale::default();
+        let mut spec = None;
+        let prep = prep_prop_spec(scene, &mut spec);
+        let layer =
+            stamp_props_into(map, &scene.placements, scene, &prep, scale)
+                .expect("stamp seated scene");
+        mesh_filtered_fine(map, &layer, None, None).0
+    }
+
+    /// Quad centroids in grid coords (gx, gy, height):
+    /// world (x, up, z) -> grid (x, -z, up).
+    fn quad_centroids(meshes: &PassMeshes) -> Vec<[f32; 3]> {
+        let mut out = Vec::new();
+        for mesh in &meshes.meshes {
+            for quad in mesh.indices.chunks_exact(6) {
+                let mut c = [0.0f32; 3];
+                for &i in &quad[..4] {
+                    let p = mesh.positions[i as usize];
+                    c[0] += p[0] / 4.0;
+                    c[1] += -p[2] / 4.0;
+                    c[2] += p[1] / 4.0;
+                }
+                out.push(c);
+            }
+        }
+        out
+    }
+
+    /// No meshed quad above the floor slab inside tile
+    /// (tx, ty): the ghost-geometry assertion on the
+    /// actual greedy mesh, not just seating inputs.
+    fn assert_no_ghost_above_slab(meshes: &PassMeshes, tx: i32, ty: i32) {
+        for c in quad_centroids(meshes) {
+            // Strict interior (epsilon): a neighbour's end
+            // face lies ON the breach boundary plane
+            // (centroid exactly tx) and is legitimate
+            // exposed geometry, not a ghost.
+            assert!(
+                !(c[0] > tx as f32 + 0.01
+                    && c[0] < (tx + 1) as f32 - 0.01
+                    && c[1] > ty as f32 + 0.01
+                    && c[1] < (ty + 1) as f32 - 0.01
+                    && c[2] > 1.01),
+                "ghost quad above slab in destroyed tile ({tx},{ty}): centroid {c:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn destruction_greedy_lod_meshed() {
+        // Integration (2026-12-29): greedy meshing + LOD
+        // seating together, destruction near (fine) / far
+        // (coarse) / boundary (hysteresis band), asserted
+        // on the MESHED geometry: no ghost quads in the
+        // breach, neighbour end faces present in the
+        // merged mesh, flooring quad restored.
+        let dir = fixture_table("destroy_meshed");
+
+        // NEAR: row x2..6 fine at R=16, destroy x4.
+        let lod = WallLod::new(16.0, BTreeSet::new());
+        let row: Vec<_> = (2..=6).map(|x| (x, 5, WALL, false)).collect();
+        let (mut map, scene, stats) =
+            run(&dir, &row, Some([0, 5, 0]), true, Some(&lod));
+        let before = mesh_seated(&mut map, &scene);
+        // Greedy actually merged: 5 panels naive would be
+        // ~19k quads; merged (incl. the whole map's coarse
+        // floor mesh) measures 3,726.
+        assert!(
+            before.total_quads() < 4000,
+            "greedy merged the row: {} quads",
+            before.total_quads()
+        );
+        let breached: Vec<_> =
+            row.iter().copied().filter(|t| t.0 != 4).collect();
+        let lod2 = WallLod::new(16.0, stats.fine_set.clone());
+        let (mut map, scene, _s) =
+            run(&dir, &breached, Some([0, 5, 0]), true, Some(&lod2));
+        let after = mesh_seated(&mut map, &scene);
+        assert_no_ghost_above_slab(&after, 4, 5);
+        // Neighbour end faces exposed in merged mesh:
+        // +x-normal quads on plane gx=4 (west neighbour's
+        // east end) and -x-normal on gx=5, panel band.
+        let end_quads = |nx: f32, plane: f32| {
+            after
+                .meshes
+                .iter()
+                .flat_map(|m| {
+                    m.indices.chunks_exact(6).filter(move |q| {
+                        let n = m.normals[q[0] as usize];
+                        (n[0] - nx).abs() < 1e-6
+                            && (m.positions[q[0] as usize][0] - plane).abs()
+                                < 1e-4
+                            && m.positions[q[0] as usize][1] > 1.01
+                    })
+                })
+                .count()
+        };
+        assert!(end_quads(1.0, 4.0) > 0, "west end face exposed");
+        assert!(end_quads(-1.0, 5.0) > 0, "east end face exposed");
+        // Flooring restored: an up-facing quad at slab
+        // top inside the breach tile.
+        let floor_quad = after.meshes.iter().any(|m| {
+            m.indices.chunks_exact(6).any(|q| {
+                let n = m.normals[q[0] as usize];
+                if n[1] <= 0.99 {
+                    return false;
+                }
+                let (mut cx, mut gy) = (0.0f32, 0.0f32);
+                for &i in &q[..4] {
+                    cx += m.positions[i as usize][0] / 4.0;
+                    gy += -m.positions[i as usize][2] / 4.0;
+                }
+                cx >= 4.0 && cx < 5.0 && gy >= 5.0 && gy < 6.0
+            })
+        });
+        assert!(floor_quad, "floor quad restored in breach");
+
+        // FAR: row x18..20 coarse at R=4, destroy x19;
+        // meshed breach has no ghost, coarse neighbours
+        // still mesh as columns.
+        let lod = WallLod::new(4.0, BTreeSet::new());
+        let far: Vec<_> = (18..=20).map(|x| (x, 5, WALL, false)).collect();
+        let far_breached: Vec<_> =
+            far.iter().copied().filter(|t| t.0 != 19).collect();
+        let (mut map, scene, _s) =
+            run(&dir, &far_breached, Some([0, 5, 0]), true, Some(&lod));
+        let after = mesh_seated(&mut map, &scene);
+        assert_no_ghost_above_slab(&after, 19, 5);
+        assert!(
+            quad_centroids(&after).iter().any(|c| {
+                c[0] >= 18.0 && c[0] < 19.0 && c[2] > 1.01
+            }),
+            "coarse west neighbour still meshes"
+        );
+
+        // BOUNDARY: x5 in band was fine, destroyed, then
+        // player walks across the boundary: meshed
+        // geometry never regrows the wall at any step.
+        let tiles = [(4, 5, WALL, false), (5, 5, WALL, false), (6, 5, WALL, false)];
+        let lod = WallLod::new(4.0, [(5, 5, 0)].into_iter().collect());
+        let (_m, _scene, stats) =
+            run(&dir, &tiles, Some([0, 5, 0]), true, Some(&lod));
+        let breached: Vec<_> =
+            tiles.iter().copied().filter(|t| t.0 != 5).collect();
+        let mut prev = stats.fine_set;
+        for px in [0, 1, 2, 3] {
+            let lod = WallLod::new(4.0, prev);
+            let (mut map, scene, stats) =
+                run(&dir, &breached, Some([px, 5, 0]), true, Some(&lod));
+            let meshes = mesh_seated(&mut map, &scene);
+            assert_no_ghost_above_slab(&meshes, 5, 5);
+            prev = stats.fine_set;
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn hysteresis_fixed_point() {
+        // The RT cache key excludes the hysteresis
+        // previous set on this invariant: seating with
+        // prev = the set the last seating produced
+        // reproduces that set exactly (same wire/centre/
+        // radius), so a cache hit under the fed-back set
+        // serves the scene a rebuild would seat.
+        let dir = fixture_table("hyst_fixed");
+        let tiles: Vec<_> = (2..=10).map(|x| (x, 5, WALL, false)).collect();
+        // R=4, player x0: x2..4 inside, x5..6 band.
+        let lod = WallLod::new(4.0, [(5, 5, 0)].into_iter().collect());
+        let (_m, _s, stats) =
+            run(&dir, &tiles, Some([0, 5, 0]), true, Some(&lod));
+        assert!(stats.fine_set.contains(&(5, 5, 0)), "band tile kept fine");
+        assert!(!stats.fine_set.contains(&(6, 5, 0)), "band tile not in prev stays coarse");
+        let lod2 = WallLod::new(4.0, stats.fine_set.clone());
+        let (_m, _s, stats2) =
+            run(&dir, &tiles, Some([0, 5, 0]), true, Some(&lod2));
+        assert_eq!(stats2.fine_set, stats.fine_set, "fixed point");
+        assert_eq!(stats2.fine, stats.fine);
+        assert_eq!(stats2.coarse, stats.coarse);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    /// Stamp + mesh through the chunk mesh cache, the
+    /// live raster path's shape.
+    fn mesh_seated_cached(
+        map: &mut mesher::chunk::ChunkMap,
+        scene: &crate::frame::PropScene,
+        cache: &mut mesher::chunk_cache::ChunkMeshCache,
+    ) -> PassMeshes {
+        let scale = mesher::scale::WorldScale::default();
+        let mut spec = None;
+        let prep = prep_prop_spec(scene, &mut spec);
+        let layer =
+            stamp_props_into(map, &scene.placements, scene, &prep, scale)
+                .expect("stamp seated scene");
+        mesh_filtered_fine(map, &layer, None, Some(cache)).0
+    }
+
+    fn meshes_equal(a: &PassMeshes, b: &PassMeshes) -> bool {
+        a.meshes.iter().zip(b.meshes.iter()).all(|(x, y)| {
+            x.positions == y.positions
+                && x.indices == y.indices
+                && x.normals == y.normals
+                && x.colors == y.colors
+                && x.layers == y.layers
+        })
+    }
+
+    #[test]
+    fn chunk_mesh_cache_destruction_invalidation() {
+        // Cache slice gate (greedy report spec): prime
+        // with a wall run, destroy middle + chunk-border
+        // tiles, assert the stale wall mesh is not
+        // served, exposed neighbour faces are present,
+        // unchanged chunks hit, and border destruction
+        // invalidates BOTH adjacent chunks.
+        let dir = fixture_table("chunk_cache");
+        // Row x2..6 (chunk 0), row x11..13 straddling
+        // the chunk 0/1 border (x11 edge, x12 border
+        // tile of chunk 1), wall x30 (chunk 2, coarse
+        // at R=16 from player x0). Map is 48x24 =
+        // 4x2 chunks, all meshed (no frustum).
+        let mut tiles: Vec<(i32, i32, u32, bool)> =
+            (2..=6).map(|x| (x, 5, WALL, false)).collect();
+        tiles.extend((11..=13).map(|x| (x, 5, WALL, false)));
+        tiles.push((30, 5, WALL, false));
+        let lod = WallLod::new(16.0, BTreeSet::new());
+        let mut cache = mesher::chunk_cache::ChunkMeshCache::new();
+
+        let (mut map, scene, stats) =
+            run(&dir, &tiles, Some([0, 5, 0]), true, Some(&lod));
+        let prime = mesh_seated_cached(&mut map, &scene, &mut cache);
+        assert_eq!(cache.misses(), 8, "prime meshes every chunk");
+        assert_eq!(cache.hits(), 0);
+
+        // Unchanged republish (restamp from scratch):
+        // every chunk hits, mesh identical.
+        let (mut map, scene, _s) =
+            run(&dir, &tiles, Some([0, 5, 0]), true, Some(&lod));
+        let again = mesh_seated_cached(&mut map, &scene, &mut cache);
+        assert_eq!(cache.hits(), 8, "unchanged chunks all hit");
+        assert_eq!(cache.misses(), 8, "no remesh on republish");
+        assert!(meshes_equal(&prime, &again), "hit mesh identical");
+
+        // Destroy middle x4 + border x12.
+        let breached: Vec<_> = tiles
+            .iter()
+            .copied()
+            .filter(|t| t.0 != 4 && t.0 != 12)
+            .collect();
+        let lod2 = WallLod::new(16.0, stats.fine_set.clone());
+        let (mut map, scene, _s) =
+            run(&dir, &breached, Some([0, 5, 0]), true, Some(&lod2));
+        let after = mesh_seated_cached(&mut map, &scene, &mut cache);
+        // Exactly chunk 0 (x4 + border ring x12) and
+        // chunk 1 (x12) remesh; the other 6 hit,
+        // including chunk 2 with the far wall.
+        assert_eq!(cache.misses(), 10, "exactly affected chunks remesh");
+        assert_eq!(cache.hits(), 14, "unchanged chunks still hit");
+        // No stale wall served: no ghost quads in either
+        // breach, neighbour end faces exposed.
+        assert_no_ghost_above_slab(&after, 4, 5);
+        assert_no_ghost_above_slab(&after, 12, 5);
+        let end_quads = |nx: f32, plane: f32| {
+            after
+                .meshes
+                .iter()
+                .flat_map(|m| {
+                    m.indices.chunks_exact(6).filter(move |q| {
+                        let n = m.normals[q[0] as usize];
+                        (n[0] - nx).abs() < 1e-6
+                            && (m.positions[q[0] as usize][0] - plane).abs()
+                                < 1e-4
+                            && m.positions[q[0] as usize][1] > 1.01
+                    })
+                })
+                .count()
+        };
+        assert!(end_quads(1.0, 4.0) > 0, "x3 end face exposed");
+        assert!(end_quads(-1.0, 5.0) > 0, "x5 end face exposed");
+        assert!(end_quads(1.0, 12.0) > 0, "x11 end face exposed");
+        assert!(end_quads(-1.0, 13.0) > 0, "x13 end face exposed");
+        // Cached result equals a from-scratch mesh of
+        // the breached scene, quad for quad.
+        let (mut map, scene, _s) =
+            run(&dir, &breached, Some([0, 5, 0]), true, Some(&lod2));
+        let fresh = mesh_seated(&mut map, &scene);
+        assert!(
+            meshes_equal(&after, &fresh),
+            "cached mesh equals uncached mesh after destruction"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

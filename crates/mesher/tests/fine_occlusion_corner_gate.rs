@@ -176,7 +176,26 @@ fn step_tread_shows_an_occlusion_gradient() {
 fn plateau_corners_keep_full_light() {
     let mesh = mesh(&scene(|_lx, _ly| 16), true);
     let quads = top_quads(&mesh);
-    assert!(quads.len() > 100, "plateau top quads: {}", quads.len());
+    // Greedy fine meshing merges the plateau top into a few
+    // rectangles; coverage is the invariant, not quad count:
+    // the top quads tile the whole 32x32 tile (1 block^2).
+    let top_area: f32 = quads
+        .iter()
+        .map(|(_, corners)| {
+            let xs: Vec<f32> = corners.iter().map(|(p, _)| p[0]).collect();
+            let zs: Vec<f32> = corners.iter().map(|(p, _)| p[2]).collect();
+            let w = xs.iter().fold(f32::MIN, |a, &b| a.max(b))
+                - xs.iter().fold(f32::MAX, |a, &b| a.min(b));
+            let d = zs.iter().fold(f32::MIN, |a, &b| a.max(b))
+                - zs.iter().fold(f32::MAX, |a, &b| a.min(b));
+            w * d
+        })
+        .sum();
+    assert!(
+        (top_area - 1.0).abs() < 1e-4,
+        "plateau top coverage {top_area}, want 1.0 ({} quads)",
+        quads.len()
+    );
     for (_centre, corners) in &quads {
         for (_pos, colour) in corners {
             assert_eq!(
@@ -192,19 +211,26 @@ fn flag_off_keeps_the_flat_factor() {
     let scene = step_scene();
     let off = mesh(&scene, false);
     let (near, far) = tread_factors(&off, 15);
-    assert!(near.len() >= 40 && far.len() >= 40);
+    // Greedy merging stacks the uniform tread column into
+    // rectangles, so corner samples are few; every sampled
+    // corner must still carry the flat factor.
+    assert!(!near.is_empty() && !far.is_empty());
     for f in near.iter().chain(far.iter()) {
         assert!(
             (f - 0.89).abs() < 1e-4,
             "flag-off tread corner factor {f}, want the legacy flat 0.89"
         );
     }
-    // Geometry is the opt-in's too: same quad count either way.
+    // Geometry is the opt-in's too: same surface either way
+    // (quad counts may differ — greedy merging sees uniform
+    // faces with the flag off that carry gradients with it
+    // on).
     let on = mesh(&scene, true);
-    assert_eq!(
-        on.quad_count(),
-        off.quad_count(),
-        "per-corner occlusion must not change the geometry"
+    assert!(
+        (on.surface_area() - off.surface_area()).abs() < 1e-4,
+        "per-corner occlusion must not change the geometry: {} vs {}",
+        on.surface_area(),
+        off.surface_area()
     );
     for n in &off.normals {
         let axis = (n[0].abs() == 1.0 && n[1] == 0.0 && n[2] == 0.0)

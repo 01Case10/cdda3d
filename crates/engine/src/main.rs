@@ -639,10 +639,16 @@ fn headless_main(args: &[String]) -> ExitCode {
     // else the Ray-traced default. The settings file is
     // the windowed app's; headless never reads it (the
     // video slices' existing split).
+    cap.ao_env_override = engine::video::ao_env_override().is_some();
     cap.ao_mode = engine::video::ao_env_override().unwrap_or_default();
     if let Some(a) = value_after(args, "--ao") {
         match AoMode::parse(&a) {
-            Some(mode) => cap.ao_mode = mode,
+            Some(mode) => {
+                cap.ao_mode = mode;
+                // --ao is an explicit override like the env:
+                // it wins over the FP GTAO->RTAO rule.
+                cap.ao_env_override = true;
+            }
             None => {
                 eprintln!("headless-capture: --ao must be base|gtao|rt (got '{a}')");
                 return ExitCode::from(2);
@@ -711,6 +717,15 @@ fn headless_main(args: &[String]) -> ExitCode {
                 eprintln!("headless-capture: --wall-panels must be on|off (got '{v}')");
                 return ExitCode::from(2);
             }
+        }
+    }
+    // Wall-line LOD: env radius/AD default inside wall
+    // panels, one-shot pure radius (empty hysteresis).
+    match engine::scene_prep::wall_lod_seat(cap.wall_panels, Default::default()) {
+        Ok(lod) => cap.wall_lod = lod,
+        Err(e) => {
+            eprintln!("headless-capture: {e}");
+            return ExitCode::from(2);
         }
     }
     if let Some(s) = value_after(args, "--render-scale") {
@@ -1008,6 +1023,12 @@ struct App {
     /// every presented frame repaid the full build and the RT
     /// demo ran at 0 fps.
     rt_cache: Option<engine::rt::RtSceneCache>,
+    /// Wall-line LOD hysteresis state: the fine set the
+    /// last rendered frame seated, fed back as the next
+    /// frame's previous set (`CaptureArgs::wall_lod`)
+    /// so boundary tiles flip at most once per crossing
+    /// direction. Empty until wall panels first seat.
+    wall_lod_prev: std::collections::BTreeSet<(i32, i32, i32)>,
     /// Per-dispatch workgroup cap for the RT renderer, decided
     /// from the window's adapter in `resumed` (see
     /// `treebuild::render::dispatch_cap_for_adapter`): software
@@ -1215,6 +1236,14 @@ impl App {
                 .map(engine::frame::TransientScene::fixture_burst),
             ..CaptureArgs::default()
         };
+        // Wall-line LOD initial seating (env radius/AD
+        // default inside wall panels; hysteresis set
+        // starts empty = pure radius first frame).
+        frame_args.wall_lod = engine::scene_prep::wall_lod_seat(
+            frame_args.wall_panels,
+            Default::default(),
+        )
+        .expect("CDDA_VOXEL_WALL_LINE_LOD");
         // Live session seating (`--connect-window`): the frame
         // renders the session's wire world, so the fixture
         // companions come off — a fake-house light grid or sky
@@ -1336,6 +1365,7 @@ impl App {
             fps_counter: FpsCounter::new(),
             pacer,
             rt_cache: None,
+            wall_lod_prev: Default::default(),
             rt_dispatch_cap: treebuild::render::SOFTWARE_DISPATCH_CAP,
             ui_store,
             router,
@@ -1494,6 +1524,8 @@ impl App {
         // AO applies live: seat it for the next frame
         // (env override above the setting).
         self.frame_args.ao_mode = self.effective_ao();
+        self.frame_args.ao_env_override =
+            engine::video::ao_env_override().is_some();
         // AA applies live likewise (TAA lane; history
         // resets itself on the toggle in render_frame).
         self.frame_args.aa_mode = self.video.settings.aa;
@@ -1508,6 +1540,7 @@ impl App {
         // scene reload is needed.
         self.frame_args.wall_panels =
             engine::video::wall_panels_effective(self.video.settings.wall_panels);
+        self.seat_wall_lod();
         self.pacer.mark_world_dirty();
         settings
     }
@@ -1683,6 +1716,8 @@ impl App {
                                 pending.previous.wall_panels = wanted.wall_panels;
                             }
                             self.frame_args.ao_mode = self.effective_ao();
+                            self.frame_args.ao_env_override =
+                                engine::video::ao_env_override().is_some();
                             self.frame_args.aa_mode = self.video.settings.aa;
                             self.frame_args.live_emitters_enabled =
                                 engine::video::live_emitters_effective(
@@ -1695,6 +1730,7 @@ impl App {
                                 engine::video::wall_panels_effective(
                                     self.video.settings.wall_panels,
                                 );
+                            self.seat_wall_lod();
                             self.pacer.mark_world_dirty();
                             self.persist_video_settings();
                         }
@@ -2267,6 +2303,8 @@ impl App {
             }
         }
         self.frame_args.ao_mode = self.effective_ao();
+        self.frame_args.ao_env_override =
+            engine::video::ao_env_override().is_some();
         self.frame_args.aa_mode = self.video.settings.aa;
         self.frame_args.wall_cutaway = engine::video::wall_cutaway_env_override()
             .unwrap_or(self.video.settings.wall_cutaway);
@@ -2274,6 +2312,7 @@ impl App {
             engine::video::live_emitters_effective(self.video.settings.live_emitters);
         self.frame_args.wall_panels =
             engine::video::wall_panels_effective(self.video.settings.wall_panels);
+        self.seat_wall_lod();
         let a = &mut self.frame_args;
         a.camera_target = (self.camera.target.x, -self.camera.target.z);
         a.yaw_deg = self.camera.yaw_deg;
@@ -2334,6 +2373,19 @@ impl App {
     /// `render_frame`, the live demo is back to rebuilding the
     /// scene every frame (the 2026-11-24 0 fps bug) while the
     /// frame-level gates stay green.
+    /// Seat `frame_args.wall_lod` from the current
+    /// wall-panels value + held hysteresis set. Called
+    /// wherever wall_panels reseats (settings sync,
+    /// video pick, per-frame sync) so radius/env and
+    /// previous set are always the frame's inputs.
+    fn seat_wall_lod(&mut self) {
+        self.frame_args.wall_lod = engine::scene_prep::wall_lod_seat(
+            self.frame_args.wall_panels,
+            self.wall_lod_prev.clone(),
+        )
+        .expect("CDDA_VOXEL_WALL_LINE_LOD");
+    }
+
     fn render_world_frame(
         &mut self,
         device: &wgpu::Device,
@@ -2353,6 +2405,14 @@ impl App {
             &mut self.rt_cache,
             Some(&mut self.frame_scratch),
         )?;
+        // LOD hysteresis feedback: the set this frame
+        // seated is the next frame's previous set. Only
+        // while wall panels are on -- toggling off/on
+        // restarts from pure radius, and a fixture frame
+        // (no wire walls) must not clear live state.
+        if self.frame_args.wall_panels && self.frame_args.wire.is_some() {
+            self.wall_lod_prev = outcome.wall_lod_fine_set.clone();
+        }
         if let Some(stats) = &outcome.stats.mesh_stats {
             self.overlay.stats = *stats;
             self.overlay.rt_voxels = None;

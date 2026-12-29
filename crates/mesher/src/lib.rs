@@ -11,6 +11,7 @@
 
 pub mod block;
 pub mod chunk;
+pub mod chunk_cache;
 pub mod connect;
 pub mod fine;
 pub mod grid;

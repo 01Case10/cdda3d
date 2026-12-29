@@ -1102,6 +1102,11 @@ pub struct RtFrameOut {
     /// built tree (0 on the unpruned / cached path).
     pub culled_chunks: usize,
     pub texture_stats: Option<crate::textures::TextureStats>,
+    /// Wall-line LOD fine set the built scene seated
+    /// (empty off the wire-props builder): hysteresis
+    /// feedback for the live loop, carried on the built
+    /// scene so cache hits report the same set.
+    pub wall_lod_fine_set: std::collections::BTreeSet<(i32, i32, i32)>,
 }
 
 /// A fully built RT scene: the renderer (compiled pipelines),
@@ -1176,6 +1181,7 @@ pub struct BuiltRtScene {
     /// built tree (0 on the unpruned / cached path).
     culled_chunks: usize,
     texture_stats: Option<crate::textures::TextureStats>,
+    wall_lod_fine_set: std::collections::BTreeSet<(i32, i32, i32)>,
 }
 
 // ---------------------------------------------------------------------
@@ -1403,6 +1409,7 @@ fn try_render_hw_rt(
         build_ms: frame.stats.blas_build_ms,
         culled_chunks: built.culled_chunks,
         texture_stats: built.texture_stats.clone(),
+        wall_lod_fine_set: built.wall_lod_fine_set.clone(),
     })
 }
 
@@ -1463,7 +1470,7 @@ fn render_built_rt(
             (width, height),
             sky,
             emitters,
-            args.ao_mode,
+            args.effective_ao_mode(),
             jitter,
             args.fsr_mode,
             &bg_policy,
@@ -1513,7 +1520,7 @@ fn render_built_rt(
                 &camera,
                 (width, height),
                 true,
-                ao_shade(args.ao_mode),
+                ao_shade(args.effective_ao_mode()),
                 jitter.unwrap_or([0.0; 2]),
             )
         } else {
@@ -1524,7 +1531,7 @@ fn render_built_rt(
                 &camera,
                 (width, height),
                 true,
-                ao_shade(args.ao_mode),
+                ao_shade(args.effective_ao_mode()),
                 jitter.unwrap_or([0.0; 2]),
             )
         }
@@ -1577,6 +1584,7 @@ fn render_built_rt(
         build_ms,
         culled_chunks: built.culled_chunks,
         texture_stats: built.texture_stats.clone(),
+        wall_lod_fine_set: built.wall_lod_fine_set.clone(),
     }
 }
 
@@ -1626,6 +1634,20 @@ struct RtCacheKey {
     // toggling the row must rebuild, not trace the
     // cached other seating.
     wall_panels: bool,
+    // Wall-line LOD radius bits (2026-12-29): the radius
+    // reseats the fine/coarse boundary, so it is a build
+    // input. The hysteresis previous set is deliberately
+    // NOT in the key: it can only change via the live
+    // loop's feedback of the set the last build seated,
+    // and seating with that set as previous reproduces
+    // the same set (band tiles stay fine, inside-radius
+    // tiles are fine regardless) -- so a hit under the
+    // fed-back set serves exactly the scene a rebuild
+    // would seat, and keying on it would force a second
+    // rebuild after every player move. A previous set
+    // from a different wire scene cannot alias: the wire
+    // map identity above changes with the publish.
+    wall_lod_radius: Option<u32>,
     // Source glow (2026-12-26): emitters now change built
     // geometry (depicted source voxels recolour), so the
     // active glow set is a build input — toggling lights
@@ -1778,6 +1800,11 @@ impl RtCacheKey {
             wall_cutaway: args.wall_cutaway && scene_policy.cuts_enabled(),
             scene_policy,
             wall_panels: args.wall_panels,
+            wall_lod_radius: if args.wall_panels {
+                args.wall_lod.as_ref().map(|l| l.radius().to_bits())
+            } else {
+                None
+            },
             source_glow: {
                 use std::hash::{Hash, Hasher};
                 let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -2550,6 +2577,7 @@ fn build_rt_scene(
         build_ms,
         culled_chunks,
         texture_stats,
+        wall_lod_fine_set: Default::default(),
     })
 }
 
@@ -2980,6 +3008,7 @@ fn build_rt_scene_props(
         build_ms,
         culled_chunks,
         texture_stats,
+        wall_lod_fine_set: Default::default(),
     })
 }
 
@@ -3035,18 +3064,28 @@ fn build_rt_scene_wire_props(
     // the furniture placements below — previously the
     // wire paths never seated fence models at all.
     let extended_props;
+    let mut lod_stats = crate::scene_prep::WallLodStats::default();
     let props: &crate::frame::PropScene = match (&args.textures, &wire.material_ids) {
         (Some(dir), Some(_)) => {
-            extended_props = crate::scene_prep::extend_prop_scene_with_wire_terrain_mode(
-                &mut filtered,
-                wire,
-                dir,
-                scale,
-                wire.props.as_ref().unwrap_or(&empty_props),
-                crate::scene_prep::PanelCutawayMode::from_env(),
-                args.wall_panels,
-            )
-            .map_err(CaptureError::Device)?;
+            let (scene, stats) =
+                crate::scene_prep::extend_prop_scene_with_wire_terrain_mode(
+                    &mut filtered,
+                    wire,
+                    dir,
+                    scale,
+                    wire.props.as_ref().unwrap_or(&empty_props),
+                    crate::scene_prep::PanelCutawayMode::from_env(),
+                    args.wall_panels,
+                    if args.wall_panels {
+                        args.wall_lod.as_ref()
+                    } else {
+                        None
+                    },
+                )
+                .map_err(CaptureError::Device)?;
+            crate::scene_prep::print_lod_profile(&stats);
+            lod_stats = stats;
+            extended_props = scene;
             &extended_props
         }
         _ => wire.props.as_ref().unwrap_or(&empty_props),
@@ -3344,6 +3383,7 @@ fn build_rt_scene_wire_props(
         build_ms,
         culled_chunks,
         texture_stats,
+        wall_lod_fine_set: lod_stats.fine_set,
     })
 }
 
@@ -4037,6 +4077,49 @@ mod fp_policy_tests {
         let mut moved = args.clone();
         moved.fp_player_tile = Some([3, 2, 0]);
         assert_ne!(RtCacheKey::from_args(&moved), key);
+    }
+
+    #[test]
+    fn wall_lod_cache_key_radius_matters_prev_set_does_not() {
+        // Integration 2026-12-29: radius reseats the
+        // fine/coarse boundary (build input); the
+        // hysteresis previous set is excluded on the
+        // fixed-point invariant (scene_prep
+        // hysteresis_fixed_point gate), so feeding back
+        // the seated set must stay a cache hit, not force
+        // a second rebuild after every player move.
+        let mut args = CaptureArgs::default();
+        args.wall_panels = true;
+        args.wall_lod = Some(crate::scene_prep::WallLod::new(
+            16.0,
+            Default::default(),
+        ));
+        let key = RtCacheKey::from_args(&args);
+        let mut fed_back = args.clone();
+        fed_back.wall_lod = Some(crate::scene_prep::WallLod::new(
+            16.0,
+            [(1, 2, 0), (3, 4, 0)].into_iter().collect(),
+        ));
+        assert_eq!(RtCacheKey::from_args(&fed_back), key);
+        let mut other_radius = args.clone();
+        other_radius.wall_lod = Some(crate::scene_prep::WallLod::new(
+            8.0,
+            Default::default(),
+        ));
+        assert_ne!(RtCacheKey::from_args(&other_radius), key);
+        let mut lod_off = args.clone();
+        lod_off.wall_lod = None;
+        assert_ne!(RtCacheKey::from_args(&lod_off), key);
+        // Wall panels off: LOD config is inert, key
+        // normalizes it away.
+        let mut panels_off = args.clone();
+        panels_off.wall_panels = false;
+        let mut panels_off_lod = panels_off.clone();
+        panels_off_lod.wall_lod = None;
+        assert_eq!(
+            RtCacheKey::from_args(&panels_off),
+            RtCacheKey::from_args(&panels_off_lod)
+        );
     }
 
     #[test]

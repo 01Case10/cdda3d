@@ -172,6 +172,17 @@ pub struct CaptureArgs {
     /// `render_frame` is pure in this field: raster and
     /// RT wire seating both read it, never the env.
     pub wall_panels: bool,
+    /// Wall-line distance LOD for this frame (perf
+    /// programme 2026-12-29): radius + hysteresis
+    /// previous fine set, seated by the caller via
+    /// `scene_prep::wall_lod_seat` (env
+    /// `CDDA_VOXEL_WALL_LINE_LOD`, AD radius 16, only
+    /// inside `wall_panels`). `None` = full fine.
+    /// `render_frame` is pure in this field; the new
+    /// fine set returns in
+    /// `FrameOutcome::wall_lod_fine_set` for the live
+    /// loop to feed back.
+    pub wall_lod: Option<crate::scene_prep::WallLod>,
     /// Volumetric fog (plan 2026-12-26, slice 1):
     /// default Off = byte-identical frame (plan D3).
     /// Seated by `--fog` / `CDDA_VOXEL_FOG` in `main`;
@@ -258,6 +269,14 @@ pub struct CaptureArgs {
     /// Default `RayTraced` (assistant default: goldens do
     /// not move).
     pub ao_mode: crate::video::AoMode,
+    /// Whether `ao_mode` came from an explicit env/CLI
+    /// override (`CDDA_VOXEL_AO` > legacy `CDDA_VOXEL_RTAO`
+    /// > `--ao`) rather than the Video Options row /
+    /// default, seated by whoever resolved it. First-person
+    /// replaces GTAO with RTAO (plan Phase 2 item 5) but an
+    /// explicit override still wins (`crate::fp_effects`);
+    /// `render_frame` is pure in this field.
+    pub ao_env_override: bool,
     /// Anti-aliasing mode (TAA lane, 2026-12-16): the
     /// Video-options row's engine-confirmed value,
     /// seated by the live loop from the video settings
@@ -337,6 +356,23 @@ impl CaptureArgs {
     pub fn scene_policy(&self) -> crate::scene_policy::ScenePolicy {
         crate::scene_policy::ScenePolicy::from_fp(self.fp, self.fp_player_tile, self.cutaway_z)
     }
+
+    /// The AO mode this frame renders with: FP replaces
+    /// GTAO with RTAO unless explicitly overridden (plan
+    /// Phase 2 item 5, `crate::fp_effects`).
+    pub fn effective_ao_mode(&self) -> crate::video::AoMode {
+        crate::fp_effects::effective_ao_mode(
+            self.fp.is_some(),
+            self.ao_mode,
+            self.ao_env_override,
+        )
+    }
+
+    /// Whether volumetric fog runs this frame: forced off
+    /// in FP (plan Phase 2 item 4, `crate::fp_effects`).
+    pub fn fog_enabled(&self) -> bool {
+        crate::fp_effects::fog_enabled(self.fp.is_some(), self.fog.mode)
+    }
 }
 
 impl Default for CaptureArgs {
@@ -369,6 +405,7 @@ impl Default for CaptureArgs {
             live_emitters: Vec::new(),
             live_emitters_enabled: false,
             wall_panels: false,
+            wall_lod: None,
             fog: crate::fog::FogSettings::default(),
             billboards: None,
             ui: None,
@@ -382,6 +419,7 @@ impl Default for CaptureArgs {
             fine_props: false,
             props: None,
             ao_mode: crate::video::AoMode::RayTraced,
+            ao_env_override: false,
             aa_mode: crate::video::AaMode::Off,
             aa_frames: 1,
             background: lighting::BackgroundPolicy::default(),

@@ -1571,6 +1571,12 @@ pub struct FrameScratch {
     /// 1), created lazily on the first fog-on frame so
     /// fog-off frames allocate nothing.
     pub fog: Option<crate::fog::FogPass>,
+    /// Chunk mesh cache (perf programme cache slice):
+    /// pre-bake chunk meshes held across publishes so
+    /// unchanged chunks skip meshing on the raster wire
+    /// path. Content-keyed; destruction invalidates
+    /// exactly the affected chunks.
+    pub chunk_mesh_cache: mesher::chunk_cache::ChunkMeshCache,
 }
 
 impl FrameScratch {
@@ -1660,6 +1666,11 @@ pub struct FrameOutcome {
     pub rt_build_ms: f64,
     pub rt_culled_chunks: usize,
     pub stats: FrameStats,
+    /// Wall-line LOD fine set this frame seated (empty
+    /// when wall panels/LOD off or no wire walls): the
+    /// live loop feeds it back as the next frame's
+    /// hysteresis previous set (`CaptureArgs::wall_lod`).
+    pub wall_lod_fine_set: std::collections::BTreeSet<(i32, i32, i32)>,
 }
 
 // ---------------------------------------------------------------------
@@ -1885,7 +1896,7 @@ fn taa_scene_key(args: &CaptureArgs) -> String {
     // NOT ride it (they arrive every snapshot).
     let (mode, outside) = args.background.flip_key();
     format!(
-        "{}|{}|{}|{}|{}|{}|{}|{},{}",
+        "{}|{}|{}|{}|{}|{}|{}|{}|{},{}",
         args.snapshot,
         u8::from(args.wire.is_some()),
         args.cutaway_z,
@@ -1895,6 +1906,14 @@ fn taa_scene_key(args: &CaptureArgs) -> String {
         // Wall panels toggle rebuilds the scene; TAA
         // history from the other seating must not smear.
         u8::from(args.wall_panels),
+        // LOD radius likewise (a radius change reseats
+        // the boundary; per-move band flips are world
+        // edits under the neighborhood clamp, as grid
+        // changes are).
+        args.wall_lod
+            .as_ref()
+            .map(|l| l.radius().to_bits())
+            .unwrap_or(0),
         args.wall_eye_dir[0],
         args.wall_eye_dir[1]
     )
@@ -2244,6 +2263,7 @@ fn render_frame_scaled(
         rt_build_ms: inner.rt_build_ms,
         rt_culled_chunks: inner.rt_culled_chunks,
         stats: inner.stats,
+        wall_lod_fine_set: inner.wall_lod_fine_set,
     })
 }
 
@@ -2517,8 +2537,8 @@ fn render_frame_inner(
             || args.billboards.is_some()
             || args.transients.is_some()
             || args.look_cursor.is_some()
-            || args.ao_mode == crate::video::AoMode::Gtao
-            || args.fog.mode != crate::fog::FogMode::Off
+            || args.effective_ao_mode() == crate::video::AoMode::Gtao
+            || args.fog_enabled()
             || taa_plan.is_some()
             || fsr_display.is_some();
         let depth = if needs_depth {
@@ -2579,6 +2599,7 @@ fn render_frame_inner(
                     rt_build_ms: frame.build_ms,
                     rt_culled_chunks: frame.culled_chunks,
                     stats,
+                    wall_lod_fine_set: frame.wall_lod_fine_set.clone(),
                 });
             }
             let scratch_ref = scratch
@@ -2657,6 +2678,7 @@ fn render_frame_inner(
                 rt_build_ms: frame.build_ms,
                 rt_culled_chunks: frame.culled_chunks,
                 stats,
+                wall_lod_fine_set: frame.wall_lod_fine_set.clone(),
             });
         }
         // Slice 4 (plan D3=A): the overlays reuse the frustum
@@ -2694,6 +2716,7 @@ fn render_frame_inner(
             rt_build_ms: frame.build_ms,
             rt_culled_chunks: frame.culled_chunks,
             stats,
+            wall_lod_fine_set: frame.wall_lod_fine_set.clone(),
         });
     }
 
@@ -2740,6 +2763,10 @@ fn render_frame_inner(
                     &[]
                 },
                 args.wall_panels,
+                args.wall_lod.as_ref(),
+                scratch
+                    .as_deref_mut()
+                    .map(|s| &mut s.chunk_mesh_cache),
             )
             .map_err(CaptureError::Device)?,
         ),
@@ -2768,8 +2795,12 @@ fn render_frame_inner(
     // emitters), so a headlight lens cannot glow in one
     // renderer and stay paint in the other.
     let source_emitters = frame_emitters(args);
+    let mut wall_lod_fine_set = std::collections::BTreeSet::new();
     let (meshes, mstats, spec) = match wire_prepared {
-        Some(prepared) => prepared,
+        Some((meshes, mstats, spec, lod_stats)) => {
+            wall_lod_fine_set = lod_stats.fine_set;
+            (meshes, mstats, spec)
+        }
         None => match (&args.lighting, sample, effective_props) {
         (Some(lit), false, Some(p)) => crate::scene_prep::prepare_raster_house_lit_vpe(
             &visible,
@@ -2959,6 +2990,7 @@ fn render_frame_inner(
         rt_build_ms: 0.0,
         rt_culled_chunks: 0,
         stats,
+        wall_lod_fine_set,
     })
 }
 
@@ -3065,7 +3097,9 @@ fn composite_world_overlays(
     // texture / converted RT depth). RT shade AO is off in
     // this mode (rt.rs), so there is no double AO; raster
     // per-corner fine-prop mesher AO stays (declared gap).
-    if args.ao_mode == crate::video::AoMode::Gtao {
+    // Phase 2 item 5: FP renders RTAO instead of GTAO
+    // (explicit env/CLI override wins; see fp_effects).
+    if args.effective_ao_mode() == crate::video::AoMode::Gtao {
         let (_, depth_view) = depth
             .as_ref()
             .expect("GTAO requires world depth (raster depth texture or converted RT depth)");
@@ -3109,7 +3143,8 @@ fn composite_world_overlays(
     // volume in-shader to their own fragment depth
     // (§7.6). Fog Off = nothing runs, nothing allocates,
     // overlay shaders are the pre-fog variants.
-    let fog_volume = if args.fog.mode != crate::fog::FogMode::Off {
+    // Phase 2 item 4: fog is forced off in FP.
+    let fog_volume = if args.fog_enabled() {
         let (_, depth_view) = depth
             .expect("fog requires world depth (raster depth texture or converted RT depth)");
         let sky = args
@@ -3260,7 +3295,7 @@ fn composite_world_overlays(
                     view_proj,
                     camera.eye(),
                     args.fx_time,
-                    fx::passes::soft_fade_z(camera.distance(), 0.35),
+                    crate::fp_effects::soft_fade(camera),
                 );
                 let prepared = pass.prepare(device, &instances, &uniforms, &depth_copy_view);
                 pass.draw_with_reactive(
@@ -3297,6 +3332,7 @@ fn composite_world_overlays(
             taa_jitter,
             reactive,
             args.live_emitters_enabled,
+            args.lighting.as_ref(),
             fog_volume
                 .as_ref()
                 .map(|v| v.billboard_overlay(fog_slot.as_ref().expect("fog pass seated"))),
@@ -3334,7 +3370,7 @@ fn composite_world_overlays(
                 view_proj,
                 camera.eye(),
                 args.fx_time,
-                fx::passes::soft_fade_z(camera.distance(), 0.35),
+                crate::fp_effects::soft_fade(camera),
             );
             let prepared = pass.prepare(device, &quads, &uniforms);
             pass.draw_with_reactive(device, queue, &prepared, &color_view, depth_view, reactive);
@@ -3454,7 +3490,9 @@ fn composite_post_ui(
                 &color_view,
                 depth_view,
                 &out_view,
-                &fx::post::PostConfig::default(),
+                // Phase 2 item 4: tilt-shift DoF forced
+                // off in FP (focal band is orbit-seated).
+                &crate::fp_effects::post_config(camera.is_first_person()),
                 fx::passes::projected_depth(camera.distance()),
                 size,
             );
@@ -3743,6 +3781,7 @@ fn draw_billboards(
     jitter: Option<[f32; 2]>,
     reactive: Option<&wgpu::TextureView>,
     held_glow_enabled: bool,
+    lighting: Option<&LightingScene>,
     fog: Option<billboard::render::FogOverlay<'_>>,
     scene_format: wgpu::TextureFormat,
 ) -> Result<usize, CaptureError> {
@@ -3776,6 +3815,13 @@ fn draw_billboards(
     // seen / 60-tile filter in wire::billboard_entities that built
     // scene.entities — both run, neither replaces the other.
     let mut visible = filter_billboard_entities(scene, frustum, camera.eye());
+    // Phase 2 item 1: the player's own entity leaves the
+    // draw list in FP; its blob shadow goes with it
+    // (shadows derive from the kept set in build_frame).
+    // In --fp captures the camera is free, so the sprite
+    // is gone even off the player tile — own body hidden
+    // is a mode rule, not a tile rule.
+    crate::fp_effects::retain_drawn_entities(&mut visible, camera.is_first_person());
     // Held-item lens glow follows the live-emitters toggle:
     // off = the item depicts dark, exactly as the spill
     // transport stops. Stripped on the cloned visible set,
@@ -3795,6 +3841,20 @@ fn draw_billboards(
         ),
         None => billboard::scene::build_frame(&scene.atlas, &visible, &bb_cam, scene.time_s),
     };
+    // Phase 2 item 2: FP creature tint follows the tile's
+    // lit factor, so a creature in a dark room stops
+    // glowing. FP only — orbit keeps the white tint
+    // byte-identical. No lighting scene seated = no lit
+    // data = white (fail open, as the wire seen cull).
+    if camera.is_first_person() {
+        if let Some(lighting) = lighting {
+            crate::fp_effects::apply_creature_tint(
+                &mut built.instances,
+                &visible,
+                &lighting.grid,
+            );
+        }
+    }
     // Stand the creatures on the surface the scene's world
     // renders, not the level base (see `BillboardScene::base_lift`).
     let lift = scene.base_lift;

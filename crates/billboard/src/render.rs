@@ -268,8 +268,13 @@ struct VsOut { @builtin(position) clip: vec4<f32>, @location(0) uv: vec2<f32>, @
     return out;
 }
 @fragment fn fs_main(input: VsOut) -> @location(0) vec4<f32> {
-    let col = textureSample(t_atlas, s_atlas, input.uv);
+    var col = textureSample(t_atlas, s_atlas, input.uv);
     if (col.a < 0.5) { discard; }
+    // Tint + hit flash, same terms as the blend shader
+    // (Phase 2 creature tint must not depend on which
+    // alpha mode a caller picks; orbit tint is white).
+    col = vec4<f32>(mix(col.rgb, vec3<f32>(1.0, 0.85, 0.8) * col.a, input.tint.a), col.a);
+    col = vec4<f32>(col.rgb * input.tint.rgb, col.a);
     return vec4<f32>(col.rgb / max(col.a, 1e-4), 1.0);
 }
 "#;

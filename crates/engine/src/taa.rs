@@ -171,6 +171,15 @@ pub fn tuning() -> TaaTuning {
 /// under all three per frame.
 pub const TAA_CUT_TARGET_JUMP: f32 = 8.0;
 pub const TAA_CUT_ANGLE_JUMP_DEG: f32 = 30.0;
+/// Assistant default (FP plan Phase 2 item 6): the FP eye
+/// jump that counts as a teleport. The orbit target
+/// threshold (8 units) is far too lax at eye level — a
+/// blink, a stair snap (1 tile + one storey = ~3.2 units)
+/// or a respawn would smear history across the jump. A
+/// confirmed one-tile move glides (Phase 3) in per-frame
+/// steps well under a tile, so 1.5 units separates glide
+/// from snap with margin on both sides.
+pub const TAA_FP_CUT_EYE_JUMP: f32 = 1.5;
 
 /// Radical-inverse Halton sequence element (index >= 1),
 /// the same sequence hwrt's FSR jitter uses.
@@ -257,9 +266,11 @@ pub struct TaaState {
 /// The camera-cut verdict for one frame against the previous
 /// frame's camera identity, per mode. Orbit keeps its exact
 /// pre-Phase-0 rule (target/yaw/pitch/distance jumps).
-/// First-person has no orbit fields: an eye jump past the same
-/// target threshold, or a forward-direction swing past the
-/// same angle threshold, is the cut.
+/// First-person has no orbit fields: an eye jump past the
+/// FP teleport threshold ([`TAA_FP_CUT_EYE_JUMP`], Phase 2
+/// item 6 — tighter than the orbit target threshold), or a
+/// forward-direction swing past the same angle threshold,
+/// is the cut.
 fn camera_cut(prev: &PrevFrame, camera: &CameraMode) -> bool {
     match camera {
         CameraMode::Orbit(cam) => {
@@ -271,7 +282,7 @@ fn camera_cut(prev: &PrevFrame, camera: &CameraMode) -> bool {
         }
         CameraMode::FirstPerson(_) => {
             let et = camera.eye_target();
-            et.eye.distance(prev.eye) > TAA_CUT_TARGET_JUMP
+            et.eye.distance(prev.eye) > TAA_FP_CUT_EYE_JUMP
                 || et.forward().angle_between(prev.forward).to_degrees()
                     > TAA_CUT_ANGLE_JUMP_DEG
         }
@@ -1247,6 +1258,58 @@ mod tests {
         assert!(!camera_cut(&prev, &mode(stepped)), "one tile: no cut");
         let teleported = FirstPersonCamera::new(fp.anchor + Vec3::X * 20.0, 0.0, 0.0);
         assert!(camera_cut(&prev, &mode(teleported)), "teleport: cut");
+        // Phase 2 item 6: the FP eye threshold is tighter
+        // than the orbit target threshold — a two-tile
+        // blink and a stair snap (one tile + one storey)
+        // reset, where the old 8-unit rule smeared.
+        let blinked = FirstPersonCamera::new(fp.anchor + Vec3::X * 2.0, 0.0, 0.0);
+        assert!(camera_cut(&prev, &mode(blinked)), "two-tile blink: cut");
+        let stairs = FirstPersonCamera::new(fp.anchor + Vec3::new(1.0, 3.0, 0.0), 0.0, 0.0);
+        assert!(camera_cut(&prev, &mode(stairs)), "stair snap: cut");
+        let glide = FirstPersonCamera::new(fp.anchor + Vec3::X * 0.2, 5.0, 0.0);
+        assert!(!camera_cut(&prev, &mode(glide)), "glide step + small turn: no cut");
+        let pitched = FirstPersonCamera::new(fp.anchor, 0.0, 45.0);
+        assert!(camera_cut(&prev, &mode(pitched)), "45° pitch swing: cut");
+    }
+
+    /// Phase 2 item 6: a mode switch resets even when the
+    /// eye barely moves (orbit eye seated at the FP eye).
+    #[test]
+    fn begin_resets_on_mode_switch() {
+        let mut state = TaaState::new();
+        let fp = FirstPersonCamera::new(Vec3::new(5.5, 1.0, -5.5), 0.0, 0.0);
+        let et = fp.eye_target();
+        state.prev = Some(PrevFrame {
+            view_proj: Mat4::IDENTITY,
+            first_person: false,
+            eye: et.eye,
+            forward: et.forward(),
+            target: et.target,
+            yaw_deg: 0.0,
+            pitch_deg: 45.0,
+            distance: 28.0,
+            size: (320, 180),
+            renderer: RendererKind::Rt,
+            scene_key: "wire".to_string(),
+        });
+        assert!(
+            state
+                .begin(&CameraMode::FirstPerson(fp), (320, 180), RendererKind::Rt, "wire")
+                .reset,
+            "orbit -> FP resets"
+        );
+        state.prev.as_mut().unwrap().first_person = true;
+        assert!(
+            state
+                .begin(
+                    &CameraMode::Orbit(OrbitCamera::new(Vec3::new(5.5, 1.0, -5.5))),
+                    (320, 180),
+                    RendererKind::Rt,
+                    "wire"
+                )
+                .reset,
+            "FP -> orbit resets"
+        );
     }
 }
 

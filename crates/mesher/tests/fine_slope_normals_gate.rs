@@ -130,7 +130,9 @@ fn plateau_keeps_axis_normals() {
     let scene = scene(|_lx, _ly| 16);
     let mesh = mesh(&scene, true);
     let quads = top_quads(&mesh);
-    assert!(quads.len() > 100, "plateau top quads: {}", quads.len());
+    // Greedy fine meshing merges the plateau top into
+    // rectangles; every merged corner must stay axis.
+    assert!(!quads.is_empty(), "plateau top quads: {}", quads.len());
     for (_centre, normals) in &quads {
         for n in normals {
             assert_eq!(*n, [0.0, 1.0, 0.0], "plateau corner must stay axis");
@@ -144,7 +146,9 @@ fn cliff_keeps_axis_normals() {
     let scene = scene(|lx, _ly| if lx < 16 { 8 } else { 24 });
     let mesh = mesh(&scene, true);
     let quads = top_quads(&mesh);
-    assert!(quads.len() > 100, "cliff top quads: {}", quads.len());
+    // Greedy fine meshing merges each cliff shelf into
+    // rectangles; every merged corner must stay axis.
+    assert!(!quads.is_empty(), "cliff top quads: {}", quads.len());
     for (_centre, normals) in &quads {
         for n in normals {
             assert_eq!(*n, [0.0, 1.0, 0.0], "cliff corner must stay axis");

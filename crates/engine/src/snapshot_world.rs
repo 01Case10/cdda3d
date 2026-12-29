@@ -867,7 +867,22 @@ pub fn stamp_terrain<'m>(
     resolve: &dyn Fn(&str) -> Option<(&'m PropModelData, ModelKind, ModelSurface)>,
     block_for: &dyn Fn([u8; 3]) -> Block,
 ) -> Result<StampReport, StampError> {
-    stamp_terrain_with_wall_line(
+    let wall_line = crate::scene_prep::wall_line_enabled();
+    // LOD env applies here too, but the snapshot path
+    // carries no player position, so the centre is None
+    // and seating fails OPEN to full fine (the design's
+    // centre-none rule) -- an explicit exception, not a
+    // silent hole: this path has no production caller
+    // (gates/fixtures only), and a caller that knows the
+    // player tile uses stamp_terrain_with_wall_lod. A
+    // malformed radius still fails loud.
+    let lod = if wall_line {
+        crate::scene_prep::wall_lod_from_env()
+            .unwrap_or_else(|e| panic!("{e}"))
+    } else {
+        None
+    };
+    stamp_terrain_with_wall_lod(
         map,
         layer,
         table,
@@ -875,7 +890,9 @@ pub fn stamp_terrain<'m>(
         scale,
         resolve,
         block_for,
-        crate::scene_prep::wall_line_enabled(),
+        wall_line,
+        lod.as_ref(),
+        None,
     )
 }
 
@@ -902,6 +919,34 @@ pub fn stamp_terrain_with_wall_line<'m>(
     resolve: &dyn Fn(&str) -> Option<(&'m PropModelData, ModelKind, ModelSurface)>,
     block_for: &dyn Fn([u8; 3]) -> Block,
     wall_line: bool,
+) -> Result<StampReport, StampError> {
+    stamp_terrain_with_wall_lod(
+        map, layer, table, columns, scale, resolve, block_for, wall_line, None, None,
+    )
+}
+
+/// [`stamp_terrain_with_wall_line`] plus the distance-LOD
+/// seating decision (perf slice 3): a W1 tile beyond
+/// `lod`'s radius from `lod_centre` (player XY) is skipped
+/// and keeps its coarse column, exactly as on the wire
+/// path. Fence neighbour masks stay LOD-blind (`def_at`
+/// is built from every column), so a fine panel at the
+/// boundary meets the coarse neighbour flush. No stub
+/// exemption here: the snapshot path has no cutaway, so
+/// there are no stubbed tiles. `lod_centre: None` fails
+/// open to full fine.
+#[allow(clippy::too_many_arguments)]
+pub fn stamp_terrain_with_wall_lod<'m>(
+    map: &mut ChunkMap,
+    layer: &mut FineLayer,
+    table: &DefTable,
+    columns: &[ColumnSpec],
+    scale: WorldScale,
+    resolve: &dyn Fn(&str) -> Option<(&'m PropModelData, ModelKind, ModelSurface)>,
+    block_for: &dyn Fn([u8; 3]) -> Block,
+    wall_line: bool,
+    lod: Option<&crate::scene_prep::WallLod>,
+    lod_centre: Option<[i32; 2]>,
 ) -> Result<StampReport, StampError> {
     use std::collections::HashMap;
     // (x, y, level index) -> def id, for fence neighbour
@@ -952,10 +997,15 @@ pub fn stamp_terrain_with_wall_line<'m>(
                 skipped += 1;
                 continue;
             };
-            if !wall_line && crate::scene_prep::is_w1_id(string_id) {
-                // W1 default-off gate (see
-                // stamp_terrain_with_wall_line): the tile
-                // keeps its coarse column.
+            if crate::scene_prep::is_w1_id(string_id)
+                && (!wall_line
+                    || lod.is_some_and(|l| {
+                        !l.seats_fine((c.x, c.y, z), lod_centre, false)
+                    }))
+            {
+                // W1 default-off gate / beyond-LOD-radius
+                // (see stamp_terrain_with_wall_lod): the
+                // tile keeps its coarse column.
                 skipped += 1;
                 continue;
             }
@@ -1206,9 +1256,175 @@ pub fn stamp_snapshot_terrain_with_wall_line<'m>(
     block_for: &dyn Fn([u8; 3]) -> Block,
     wall_line: bool,
 ) -> Result<StampReport, StampError> {
+    stamp_snapshot_terrain_with_wall_lod(
+        map, layer, defs, snapshot, scale, resolve, block_for, wall_line, None, None,
+    )
+}
+
+/// [`stamp_snapshot_terrain_with_wall_line`] plus the
+/// distance-LOD seating decision (see
+/// [`stamp_terrain_with_wall_lod`]).
+#[allow(clippy::too_many_arguments)]
+pub fn stamp_snapshot_terrain_with_wall_lod<'m>(
+    map: &mut ChunkMap,
+    layer: &mut FineLayer,
+    defs: &proto::TileDefsT,
+    snapshot: &proto::SnapshotT,
+    scale: WorldScale,
+    resolve: &dyn Fn(&str) -> Option<(&'m PropModelData, ModelKind, ModelSurface)>,
+    block_for: &dyn Fn([u8; 3]) -> Block,
+    wall_line: bool,
+    lod: Option<&crate::scene_prep::WallLod>,
+    lod_centre: Option<[i32; 2]>,
+) -> Result<StampReport, StampError> {
     let table = DefTable::from_tiledefs(defs);
     let columns = columns_from_snapshot(snapshot);
-    stamp_terrain_with_wall_line(
-        map, layer, &table, &columns, scale, resolve, block_for, wall_line,
+    stamp_terrain_with_wall_lod(
+        map, layer, &table, &columns, scale, resolve, block_for, wall_line, lod,
+        lod_centre,
     )
+}
+
+#[cfg(test)]
+mod wall_lod_snapshot_gate {
+    //! LOD + destruction on the snapshot path (perf slice
+    //! 3, design 2.6): the radius decision applies in
+    //! stamp_terrain_with_wall_lod, and a destroyed
+    //! (absent) wall stamps nothing in either tier.
+    use super::*;
+    use crate::scene_prep::WallLod;
+    use std::collections::BTreeSet;
+
+    fn wall_model() -> PropModelData {
+        // Fence half: west half solid, 64 tall.
+        let mut voxels = vec![PropModelData::EMPTY; 32 * 64 * 32];
+        for y in 0..64 {
+            for z in 6..=25 {
+                for x in 0..=25 {
+                    voxels[(y * 32 + z) * 32 + x] = 0;
+                }
+            }
+        }
+        PropModelData {
+            size: [32, 64, 32],
+            palette: vec![[228, 220, 205]],
+            emissive_palette: Vec::new(),
+            voxels,
+        }
+    }
+
+    fn run(
+        cols: &[ColumnSpec],
+        lod: Option<&WallLod>,
+        centre: Option<[i32; 2]>,
+    ) -> FineLayer {
+        let defs = proto::samples::sample_terrain_tiledefs();
+        let table = DefTable::from_tiledefs(&defs);
+        let scale = WorldScale::default();
+        let mut map = ChunkMap::new(scale);
+        for cx in 0..4 {
+            map.add_chunk([cx, 0], 1);
+        }
+        let mut layer = FineLayer::new(96);
+        let model = wall_model();
+        let resolve = |id: &str| {
+            if id == "t_wall" {
+                Some((&model, ModelKind::Fence, ModelSurface::default()))
+            } else {
+                None
+            }
+        };
+        let block_for = |rgb: [u8; 3]| {
+            let mut b = mesher::block::block_for_tile(mesher::block::TILE_GROUND);
+            b.color = [
+                rgb[0] as f32 / 255.0,
+                rgb[1] as f32 / 255.0,
+                rgb[2] as f32 / 255.0,
+                1.0,
+            ];
+            b
+        };
+        stamp_terrain_with_wall_lod(
+            &mut map,
+            &mut layer,
+            &table,
+            cols,
+            scale,
+            &resolve,
+            &block_for,
+            true,
+            lod,
+            centre,
+        )
+        .expect("stamp");
+        layer
+    }
+
+    fn col(x: i32) -> ColumnSpec {
+        ColumnSpec {
+            x,
+            y: 5,
+            z_min: 0,
+            terrain: vec![proto::samples::TER_WALL],
+        }
+    }
+
+    #[test]
+    fn snapshot_lod_radius_and_destruction() {
+        // Row x2..6 near, x20..22 far; centre (0,5), R=4.
+        let cols: Vec<ColumnSpec> =
+            [2, 3, 4, 5, 6, 20, 21, 22, 23].iter().map(|&x| col(x)).collect();
+        let lod = WallLod::new(4.0, BTreeSet::new());
+        let layer = run(&cols, Some(&lod), Some([0, 5]));
+        for x in [2, 3, 4] {
+            assert!(
+                !layer.volumes_for_tile((x, 5)).is_empty(),
+                "near x{x} seats fine on snapshot path"
+            );
+        }
+        for x in [5, 6, 20, 21, 22, 23] {
+            assert!(
+                layer.volumes_for_tile((x, 5)).is_empty(),
+                "beyond-R x{x} keeps coarse column (no stamp)"
+            );
+        }
+        // Centre-none fails open (env wrapper posture).
+        let layer = run(&cols, Some(&lod), None);
+        assert!(
+            !layer.volumes_for_tile((21, 5)).is_empty(),
+            "centre-none seats everything"
+        );
+        // Destruction: near x3 and far x21 removed from
+        // the columns; neither stamps, neighbours keep
+        // their tier. Then centre moves to the far row
+        // (tier flip): destroyed far wall stays absent,
+        // surviving far walls now seat fine.
+        let breached: Vec<ColumnSpec> = cols
+            .iter()
+            .filter(|c| c.x != 3 && c.x != 21)
+            .cloned()
+            .collect();
+        let layer = run(&breached, Some(&lod), Some([0, 5]));
+        assert!(layer.volumes_for_tile((3, 5)).is_empty(), "near breach absent");
+        assert!(layer.volumes_for_tile((21, 5)).is_empty(), "far breach absent");
+        // x4 still seats: its mask counts the coarse x5
+        // (LOD-blind def_at). x2 is now an isolated fence
+        // tile (mask 0) and skips -- pre-existing snapshot
+        // fence semantics, not an LOD effect.
+        assert!(!layer.volumes_for_tile((4, 5)).is_empty(), "near neighbour fine");
+        let layer = run(&breached, Some(&lod), Some([21, 5]));
+        assert!(
+            layer.volumes_for_tile((21, 5)).is_empty(),
+            "destroyed wall does not reappear on tier flip"
+        );
+        // x22 (x20 is isolated after the breach: mask 0).
+        assert!(
+            !layer.volumes_for_tile((22, 5)).is_empty(),
+            "surviving far wall seats fine when near"
+        );
+        assert!(
+            layer.volumes_for_tile((2, 5)).is_empty(),
+            "formerly-near wall now coarse"
+        );
+    }
 }

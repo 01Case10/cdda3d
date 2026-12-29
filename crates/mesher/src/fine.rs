@@ -235,6 +235,32 @@ impl FineVolume {
         n
     }
 
+    /// Full content hash for the chunk mesh cache key
+    /// (`chunk_cache`): tile, z range, and every
+    /// column's runs in order. Two volumes with the
+    /// same hash are interchangeable for meshing (up
+    /// to 64-bit collision).
+    pub fn content_hash(&self, state: &mut u64) {
+        use crate::chunk_cache::{block_hash, hash_mix};
+        hash_mix(state, self.tile.0 as i64 as u64);
+        hash_mix(state, self.tile.1 as i64 as u64);
+        hash_mix(state, self.z0 as i64 as u64);
+        hash_mix(state, self.depth_z as i64 as u64);
+        for col in &self.columns {
+            hash_mix(state, col.len() as u64);
+            for run in col {
+                hash_mix(state, run.len as u64);
+                match &run.block {
+                    None => hash_mix(state, 0),
+                    Some(b) => {
+                        hash_mix(state, 1);
+                        block_hash(state, b);
+                    }
+                }
+            }
+        }
+    }
+
     /// Actual heap footprint estimate: this struct, the column
     /// vector's capacity, and every column's run-vector
     /// capacity times `size_of::<FineRun>()`. This is the
@@ -661,9 +687,15 @@ impl<'a> FineSampler<'a> {
 /// looking along `dir` (the counting core of
 /// [`face_occlusion`]): the opaque cells beside `a` in the
 /// face plane plus the cell straight ahead at `a + dir`.
-fn occlusion_count(sampler: &FineSampler, a: [i32; 3], dir: [i32; 3]) -> u32 {
+/// Cell lookup the mesher's geometry helpers read through:
+/// the [`FineSampler`] for the naive path, a dense per-volume
+/// grid for the greedy path (perf Slice 1). Both resolve a
+/// fine coordinate to exactly the sampler's block.
+type CellGet<'a> = &'a dyn Fn(i32, i32, i32) -> Block;
+
+fn occlusion_count(get: CellGet, a: [i32; 3], dir: [i32; 3]) -> u32 {
     let opaque = |p: [i32; 3]| {
-        let b = sampler.block_at_fine(p[0], p[1], p[2]);
+        let b = get(p[0], p[1], p[2]);
         !b.is_air() && b.pass == Pass::Opaque
     };
     let mut count = 0u32;
@@ -690,8 +722,12 @@ fn occlusion_factor(count: u32) -> f32 {
 }
 
 pub fn face_occlusion(sampler: &FineSampler, fx: i32, fy: i32, fz: i32, dir: [i32; 3]) -> f32 {
+    face_occlusion_get(&|x, y, z| sampler.block_at_fine(x, y, z), fx, fy, fz, dir)
+}
+
+fn face_occlusion_get(get: CellGet, fx: i32, fy: i32, fz: i32, dir: [i32; 3]) -> f32 {
     let a = [fx + dir[0], fy + dir[1], fz + dir[2]];
-    occlusion_factor(occlusion_count(sampler, a, dir))
+    occlusion_factor(occlusion_count(get, a, dir))
 }
 
 /// Per-corner occlusion (docs/fine-slope-normals.md §13):
@@ -717,6 +753,24 @@ pub fn corner_occlusion(
     dir: [i32; 3],
     corner: [f32; 3],
 ) -> f32 {
+    corner_occlusion_get(
+        &|x, y, z| sampler.block_at_fine(x, y, z),
+        fx,
+        fy,
+        fz,
+        dir,
+        corner,
+    )
+}
+
+fn corner_occlusion_get(
+    get: CellGet,
+    fx: i32,
+    fy: i32,
+    fz: i32,
+    dir: [i32; 3],
+    corner: [f32; 3],
+) -> f32 {
     let mut a = [fx + dir[0], fy + dir[1], fz + dir[2]];
     for axis in 0..3 {
         if dir[axis] != 0 {
@@ -724,7 +778,7 @@ pub fn corner_occlusion(
         }
         a[axis] += if corner[axis] > 0.5 { 1 } else { -1 };
     }
-    occlusion_factor(occlusion_count(sampler, a, dir))
+    occlusion_factor(occlusion_count(get, a, dir))
 }
 
 /// A stamped cell's overall occlusion: the mean of
@@ -864,8 +918,8 @@ const SLOPE_FIT_COLS: i32 = 3;
 /// (a cliff or a void — not this face's sheet). Occupancy is
 /// `!is_air` via the sampler, so coarse-expanded columns
 /// resolve exactly like stamped ones.
-fn surface_top(sampler: &FineSampler, fx: i32, fy: i32, fz: i32, limit: i32) -> Option<i32> {
-    let solid = |z: i32| !sampler.block_at_fine(fx, fy, z).is_air();
+fn surface_top(get: CellGet, fx: i32, fy: i32, fz: i32, limit: i32) -> Option<i32> {
+    let solid = |z: i32| !get(fx, fy, z).is_air();
     if solid(fz) {
         let mut z = fz;
         while solid(z + 1) {
@@ -896,10 +950,11 @@ fn surface_top(sampler: &FineSampler, fx: i32, fy: i32, fz: i32, limit: i32) -> 
 /// [`SLOPE_EDGE_THRESHOLD`] from the face's own top are
 /// excluded from the fit, and too few samples falls the
 /// corner back to the axis normal.
-fn top_corner_normal(sampler: &FineSampler, fx: i32, fy: i32, fz: i32, dx: i32, dy: i32) -> [f32; 3] {
-    let h0 = fz + 1;
-    let vx = fx + dx;
-    let vy = fy + dy;
+/// [`top_corner_normal`] keyed by the grid vertex `(vx, vy)`
+/// and the face's top height `h0` (= cell fz + 1): the form
+/// the greedy path caches per shared vertex.
+fn top_corner_normal_at(get: CellGet, vx: i32, vy: i32, h0: i32) -> [f32; 3] {
+    let fz = h0 - 1;
     // Least-squares plane over the 6x6 columns around the
     // vertex (centres at +-0.5 .. +-2.5). A 1-cell difference
     // oscillates between 0 and the full step on any slope
@@ -916,7 +971,7 @@ fn top_corner_normal(sampler: &FineSampler, fx: i32, fy: i32, fz: i32, dx: i32, 
     let (mut su, mut sv, mut sh) = (0.0f64, 0.0f64, 0.0f64);
     for cx in (vx - SLOPE_FIT_COLS)..=(vx + SLOPE_FIT_COLS - 1) {
         for cy in (vy - SLOPE_FIT_COLS)..=(vy + SLOPE_FIT_COLS - 1) {
-            let Some(h) = surface_top(sampler, cx, cy, fz, SLOPE_EDGE_THRESHOLD) else {
+            let Some(h) = surface_top(get, cx, cy, fz, SLOPE_EDGE_THRESHOLD) else {
                 continue;
             };
             if (h - h0).abs() > SLOPE_EDGE_THRESHOLD {
@@ -969,31 +1024,31 @@ fn top_corner_normal(sampler: &FineSampler, fx: i32, fy: i32, fz: i32, dx: i32, 
 /// other side face (wall, cliff, same-height neighbour)
 /// returns `None` and keeps the axis normal.
 fn riser_corner_normals(
-    sampler: &FineSampler,
+    get: CellGet,
     fx: i32,
     fy: i32,
     fz: i32,
     dir: [i32; 3],
     di: usize,
+    top_normal: &mut dyn FnMut(i32, i32, i32) -> [f32; 3],
 ) -> Option<[[f32; 3]; 4]> {
-    let hn = surface_top(sampler, fx + dir[0], fy + dir[1], fz, SLOPE_EDGE_THRESHOLD)?;
+    let hn = surface_top(get, fx + dir[0], fy + dir[1], fz, SLOPE_EDGE_THRESHOLD)?;
     let h0 = fz + 1;
     if hn >= h0 || h0 - hn > SLOPE_EDGE_THRESHOLD {
         return None;
     }
+    // Top-edge corners take this cell's gradient at the
+    // corner vertex (height h0); bottom-edge corners the
+    // lower neighbour sheet's gradient at the same vertex
+    // (height fz) — the vertex form of the original
+    // cell+offset calls, identical by construction.
     let mut out = [[0.0f32; 3]; 4];
     for (i, c) in FACE_CORNERS[di].iter().enumerate() {
+        let (vx, vy) = (fx + c[0] as i32, fy + c[1] as i32);
         out[i] = if c[2] > 0.5 {
-            top_corner_normal(sampler, fx, fy, fz, c[0] as i32, c[1] as i32)
+            top_normal(vx, vy, h0)
         } else {
-            top_corner_normal(
-                sampler,
-                fx + dir[0],
-                fy + dir[1],
-                fz - 1,
-                c[0] as i32 - dir[0],
-                c[1] as i32 - dir[1],
-            )
+            top_normal(vx, vy, fz)
         };
     }
     Some(out)
@@ -1004,17 +1059,20 @@ fn riser_corner_normals(
 /// face, exactly as `mesh_naive` emits them, with the fine
 /// boundary rule of the module docs applied to faces against
 /// fine tiles) plus every stamped fine cell of every volume
-/// whose tile lies in this chunk (one quad per face the
-/// [`FineSampler`] leaves visible, at fine scale — cell edge
-/// `scale.block_size / FINE`).
+/// whose tile lies in this chunk, at fine scale (cell edge
+/// `scale.block_size / FINE`), greedy-merged into rectangles
+/// of identical rendered attributes (perf Slice 1, see
+/// `mesh_volume_greedy` — image-identical to the naive
+/// per-cell mesh by construction).
 ///
 /// The two passes append into one [`PassMeshes`], coarse
 /// first, then fine volumes in ascending tile order (and
 /// ascending `z0` within a tile), so the output order is
 /// deterministic. Fine quads are textured from the stamped
-/// cell's `tex_layers` with per-cell `[0, 1]` UVs (the
+/// cell's `tex_layers` with world-anchored UVs (the
 /// `mesh_naive` `quad_uvs` / `layer_for_dir` behaviour at
-/// fine-cell scale).
+/// fine-cell scale; stamped prop cells carry palette words,
+/// whose solid texel makes UVs unobservable).
 ///
 /// Returns `None` iff the chunk is absent from `coarse`.
 /// This function does NOT check `Chunk::has_fine`: the
@@ -1075,194 +1133,767 @@ pub fn mesh_chunk_fine(
         }
     }
 
-    // -- Fine pass ------------------------------------------------
+    // -- Fine pass (greedy, perf Slice 1) ------------------------
+    // Each volume's visible faces merge into rectangles of
+    // identical rendered attributes (see `mesh_volume_greedy`
+    // for the exactness argument). Volumes the dense grid
+    // cannot represent exactly (overlapping volumes on one
+    // tile) and the `CDDA_VOXEL_FINE_GREEDY=0` kill switch
+    // take the naive per-cell path, byte-identical to the
+    // pre-greedy mesher.
     let sampler = FineSampler::new(coarse, layer);
-    let inv = 1.0 / FINE as f32;
     for tile in layer.tiles_in_chunk(coord) {
         let mut volumes: Vec<&FineVolume> = layer.volumes_for_tile(tile).iter().collect();
         volumes.sort_by_key(|v| v.z0);
         for vol in volumes {
-            for fz in vol.z0..vol.z0 + vol.depth_z {
-                for ly in 0..FINE {
-                    for lx in 0..FINE {
-                        let Some(cell) = vol.get(lx, ly, fz) else {
-                            continue;
-                        };
-                        if cell.is_air() {
+            let quads = if fine_greedy_enabled() {
+                match FineGrid::build(coarse, layer, vol) {
+                    Some(grid) => mesh_volume_greedy(&grid, vol, scale, slope_normals),
+                    None => mesh_volume_naive(&sampler, vol, slope_normals),
+                }
+            } else {
+                mesh_volume_naive(&sampler, vol, slope_normals)
+            };
+            for quad in &quads {
+                emit_fine_quad(&mut out, quad, scale);
+            }
+        }
+    }
+    Some(out)
+}
+
+/// Kill switch for greedy fine meshing (assistant default,
+/// Joey's call): `CDDA_VOXEL_FINE_GREEDY=0`/`off` restores
+/// the naive per-cell fine mesher for A/B captures. Read
+/// once per process; unset means greedy (the shipped path —
+/// image-identical by construction, see
+/// [`mesh_volume_greedy`]).
+pub fn fine_greedy_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        !matches!(
+            std::env::var("CDDA_VOXEL_FINE_GREEDY").as_deref(),
+            Ok("0") | Ok("off")
+        )
+    })
+}
+
+/// One fine quad ready to emit: a single cell face or a
+/// merged rectangle. Corners are fine-grid vertex
+/// coordinates in `FACE_CORNERS[di]` order.
+struct FineQuad {
+    pass: Pass,
+    di: usize,
+    /// Legacy emission order key `(fz, ly, lx, di)` of the
+    /// quad's minimum cell, so merged and single quads
+    /// interleave in the naive mesher's order (transparent
+    /// blending order stays as close to legacy as a merged
+    /// rectangle allows).
+    order: (i32, i32, i32, usize),
+    corners: [[i32; 3]; 4],
+    /// Minimum fine cell of the quad (the `quad_uvs` level
+    /// base anchor).
+    quad_min: [i32; 3],
+    normals: [[f32; 3]; 4],
+    colors: [[f32; 4]; 4],
+    /// Recorded per-corner occlusion factors for a textured
+    /// quad under the slope opt-in (fine-slope-normals §14);
+    /// `None` emits the plain textured/flat variants exactly
+    /// as the naive mesher did.
+    occ_rec: Option<[f32; 4]>,
+    layer: Option<u32>,
+}
+
+fn emit_fine_quad(out: &mut PassMeshes, quad: &FineQuad, scale: WorldScale) {
+    let inv = 1.0 / FINE as f32;
+    // Grid corners in BLOCK units (fine coordinate / FINE),
+    // so `to_world` at the coarse scale and the world-anchored
+    // UVs both fall out of the naive mesher's own helpers.
+    let grid_corners = quad
+        .corners
+        .map(|c| [c[0] as f32 * inv, c[1] as f32 * inv, c[2] as f32 * inv]);
+    let corners = grid_corners.map(|g| to_world(g, scale));
+    let mesh = &mut out.meshes[quad.pass.index()];
+    match quad.layer {
+        Some(tex_layer) => {
+            let quad_min = [
+                quad.quad_min[0] as f32 * inv,
+                quad.quad_min[1] as f32 * inv,
+                quad.quad_min[2] as f32 * inv,
+            ];
+            let uvs = quad_uvs(
+                quad.di,
+                &grid_corners,
+                quad_min,
+                scale.blocks_per_z_level as f32,
+                tex_layer,
+            );
+            match quad.occ_rec {
+                Some(rec) => mesh.push_quad_textured_per_corner_colors_occ(
+                    corners,
+                    quad.normals,
+                    quad.colors,
+                    rec,
+                    uvs,
+                    tex_layer,
+                ),
+                None => mesh.push_quad_textured_per_corner_colors(
+                    corners,
+                    quad.normals,
+                    quad.colors,
+                    uvs,
+                    tex_layer,
+                ),
+            }
+        }
+        None => mesh.push_quad_per_corner_colors(corners, quad.normals, quad.colors),
+    }
+}
+
+/// Per-face rendered attributes of one visible fine face,
+/// computed exactly as the naive mesher computed them
+/// (slope normals, corner/flat occlusion shading).
+struct FaceAttrs {
+    normals: [[f32; 3]; 4],
+    colors: [[f32; 4]; 4],
+    /// Uniform occlusion factor when all four corners share
+    /// one (always true with the slope opt-in off); `None`
+    /// when the corners differ — such a face never merges,
+    /// because a rectangle would interpolate the factor
+    /// linearly where the naive mesh interpolates per cell.
+    uniform_occ: Option<f32>,
+    occ_rec: Option<[f32; 4]>,
+    layer: Option<u32>,
+}
+
+fn face_attrs(
+    get: CellGet,
+    cell: Block,
+    fx: i32,
+    fy: i32,
+    fz: i32,
+    di: usize,
+    slope_normals: bool,
+    top_normal: &mut dyn FnMut(i32, i32, i32) -> [f32; 3],
+) -> FaceAttrs {
+    let dir = FACE_DIRS[di];
+    let normal = normal_to_world(dir);
+    // Slope normals (docs/fine-slope-normals.md S1): with the
+    // opt-in, a stamped cell's +Z face carries per-corner
+    // gradient normals and a side face that is a slope riser
+    // takes the sheet's plane normal. Every other face (and
+    // every face with the opt-in off) keeps the axis normal.
+    let corner_normals: Option<[[f32; 3]; 4]> = if !slope_normals {
+        None
+    } else if di == 4 {
+        Some(FACE_CORNERS[di].map(|c| top_normal(fx + c[0] as i32, fy + c[1] as i32, fz + 1)))
+    } else if di <= 3 {
+        riser_corner_normals(get, fx, fy, fz, dir, di, top_normal)
+    } else {
+        None
+    };
+    // Geometric occlusion (Stage H, 8c-A): darken the face by
+    // the stamped geometry around it; per-corner under the
+    // slope opt-in (§13), flat per-face otherwise. A face in
+    // the open keeps factor 1.0 — its colour is the cell's
+    // own, byte-identical to the pre-pass mesher.
+    let shade = |occ: f32| {
+        if occ >= 1.0 {
+            cell.color
+        } else {
+            [
+                cell.color[0] * occ,
+                cell.color[1] * occ,
+                cell.color[2] * occ,
+                cell.color[3],
+            ]
+        }
+    };
+    let corner_occs: Option<[f32; 4]> = if slope_normals {
+        Some(FACE_CORNERS[di].map(|c| corner_occlusion_get(get, fx, fy, fz, dir, c)))
+    } else {
+        None
+    };
+    let (colors, uniform_occ) = match corner_occs {
+        Some(occs) => {
+            let uniform = if occs.iter().all(|o| *o == occs[0]) {
+                Some(occs[0])
+            } else {
+                None
+            };
+            (occs.map(|o| shade(o)), uniform)
+        }
+        None => {
+            let occ = face_occlusion_get(get, fx, fy, fz, dir);
+            ([shade(occ); 4], Some(occ))
+        }
+    };
+    let normals = corner_normals.unwrap_or([normal; 4]);
+    let layer = layer_for_dir(cell, di);
+    // §14/§15: a textured face under the opt-in records its
+    // corner factors in `tex_occlusion` (the light bake
+    // discards a textured vertex's RGB); a corner whose
+    // shading normal is TILTED records 1.0 — the fitted
+    // normal already shades its step.
+    let occ_rec = match (layer, corner_occs) {
+        (Some(_), Some(occs)) => Some([0, 1, 2, 3].map(|i| {
+            if normals[i] == normal {
+                occs[i]
+            } else {
+                1.0
+            }
+        })),
+        _ => None,
+    };
+    FaceAttrs {
+        normals,
+        colors,
+        uniform_occ,
+        occ_rec,
+        layer,
+    }
+}
+
+fn single_quad(
+    cell: Block,
+    fx: i32,
+    fy: i32,
+    fz: i32,
+    di: usize,
+    attrs: FaceAttrs,
+) -> FineQuad {
+    FineQuad {
+        pass: cell.pass,
+        di,
+        order: (fz, fy, fx, di),
+        corners: FACE_CORNERS[di].map(|c| [fx + c[0] as i32, fy + c[1] as i32, fz + c[2] as i32]),
+        quad_min: [fx, fy, fz],
+        normals: attrs.normals,
+        colors: attrs.colors,
+        occ_rec: attrs.occ_rec,
+        layer: attrs.layer,
+    }
+}
+
+/// The naive per-cell fine mesher for one volume — the
+/// pre-greedy behaviour, kept as the exact fallback for
+/// volumes the dense grid cannot represent and for the
+/// `CDDA_VOXEL_FINE_GREEDY=0` A/B switch.
+fn mesh_volume_naive(
+    sampler: &FineSampler,
+    vol: &FineVolume,
+    slope_normals: bool,
+) -> Vec<FineQuad> {
+    let get = |x: i32, y: i32, z: i32| sampler.block_at_fine(x, y, z);
+    let mut top_normal = |vx: i32, vy: i32, h0: i32| top_corner_normal_at(&get, vx, vy, h0);
+    let mut quads = Vec::new();
+    for fz in vol.z0..vol.z0 + vol.depth_z {
+        for ly in 0..FINE {
+            for lx in 0..FINE {
+                let Some(cell) = vol.get(lx, ly, fz) else {
+                    continue;
+                };
+                if cell.is_air() {
+                    continue;
+                }
+                let (fx, fy) = (vol.tile.0 * FINE + lx, vol.tile.1 * FINE + ly);
+                for (di, dir) in FACE_DIRS.iter().enumerate() {
+                    let neighbor = get(fx + dir[0], fy + dir[1], fz + dir[2]);
+                    if !face_visible(cell, neighbor) {
+                        continue;
+                    }
+                    let attrs =
+                        face_attrs(&get, cell, fx, fy, fz, di, slope_normals, &mut top_normal);
+                    quads.push(single_quad(cell, fx, fy, fz, di, attrs));
+                }
+            }
+        }
+    }
+    quads
+}
+
+/// Dense sampler-equivalent grid over one volume plus the
+/// margin every mesher query can reach: stamped cells of
+/// the 3x3 tiles around the volume, coarse-expanded blocks
+/// elsewhere — exactly [`FineSampler::block_at_fine`] for
+/// every cell in the box, at array-lookup cost instead of
+/// BTreeMap + run-scan cost (the naive mesher's dominant
+/// expense: ~25 sampler lookups per visible face).
+///
+/// Margins: x/y 4 (slope fit columns reach 3 cells past a
+/// face cell, occlusion 2, neighbour 1); z 10 (surface-top
+/// walks reach 9 past the face cell, riser bottom-corner
+/// fits start one lower).
+struct FineGrid {
+    origin: [i32; 3],
+    dims: [usize; 3],
+    cells: Vec<u32>,
+    palette: Vec<Block>,
+}
+
+impl FineGrid {
+    fn intern(&mut self, block: Block) -> u32 {
+        match self.palette.iter().position(|b| *b == block) {
+            Some(i) => i as u32,
+            None => {
+                self.palette.push(block);
+                (self.palette.len() - 1) as u32
+            }
+        }
+    }
+
+    fn index(&self, fx: i32, fy: i32, fz: i32) -> usize {
+        let x = (fx - self.origin[0]) as usize;
+        let y = (fy - self.origin[1]) as usize;
+        let z = (fz - self.origin[2]) as usize;
+        debug_assert!(x < self.dims[0] && y < self.dims[1] && z < self.dims[2]);
+        (z * self.dims[1] + y) * self.dims[0] + x
+    }
+
+    fn get(&self, fx: i32, fy: i32, fz: i32) -> Block {
+        self.palette[self.cells[self.index(fx, fy, fz)] as usize]
+    }
+
+    /// Build the grid for `vol`, or `None` when a tile in the
+    /// 3x3 neighbourhood holds z-overlapping volumes — the
+    /// sampler resolves those first-volume-wins with coarse
+    /// fallthrough on unstamped cells, which a single dense
+    /// grid cannot represent; the caller takes the naive
+    /// path for that volume.
+    fn build(coarse: &ChunkMap, layer: &FineLayer, vol: &FineVolume) -> Option<FineGrid> {
+        for ty in vol.tile.1 - 1..=vol.tile.1 + 1 {
+            for tx in vol.tile.0 - 1..=vol.tile.0 + 1 {
+                let vols = layer.volumes_for_tile((tx, ty));
+                for (i, a) in vols.iter().enumerate() {
+                    for b in &vols[i + 1..] {
+                        if a.z0 < b.z0 + b.depth_z && b.z0 < a.z0 + a.depth_z {
+                            return None;
+                        }
+                    }
+                }
+            }
+        }
+        let origin = [
+            vol.tile.0 * FINE - 4,
+            vol.tile.1 * FINE - 4,
+            vol.z0 - 10,
+        ];
+        let dims = [
+            (FINE + 8) as usize,
+            (FINE + 8) as usize,
+            (vol.depth_z + 20) as usize,
+        ];
+        let mut grid = FineGrid {
+            origin,
+            dims,
+            cells: vec![0; dims[0] * dims[1] * dims[2]],
+            palette: Vec::new(),
+        };
+        // Coarse-expanded fill: one coarse block covers a
+        // 32^3 fine box; fill each intersecting box.
+        let lo = [
+            origin[0].div_euclid(FINE),
+            origin[1].div_euclid(FINE),
+            origin[2].div_euclid(FINE),
+        ];
+        let hi = [
+            (origin[0] + dims[0] as i32 - 1).div_euclid(FINE),
+            (origin[1] + dims[1] as i32 - 1).div_euclid(FINE),
+            (origin[2] + dims[2] as i32 - 1).div_euclid(FINE),
+        ];
+        for bz in lo[2]..=hi[2] {
+            for by in lo[1]..=hi[1] {
+                for bx in lo[0]..=hi[0] {
+                    let idx = grid.intern(coarse.block_at(bx, by, bz));
+                    let x0 = (bx * FINE).max(origin[0]);
+                    let x1 = (bx * FINE + FINE).min(origin[0] + dims[0] as i32);
+                    let y0 = (by * FINE).max(origin[1]);
+                    let y1 = (by * FINE + FINE).min(origin[1] + dims[1] as i32);
+                    let z0 = (bz * FINE).max(origin[2]);
+                    let z1 = (bz * FINE + FINE).min(origin[2] + dims[2] as i32);
+                    for fz in z0..z1 {
+                        for fy in y0..y1 {
+                            let row = grid.index(x0, fy, fz);
+                            grid.cells[row..row + (x1 - x0) as usize].fill(idx);
+                        }
+                    }
+                }
+            }
+        }
+        // Stamped cells of the 3x3 tiles overwrite the coarse
+        // expansion (a stamped air cell overwrites too — the
+        // sampler returns it verbatim).
+        for ty in vol.tile.1 - 1..=vol.tile.1 + 1 {
+            for tx in vol.tile.0 - 1..=vol.tile.0 + 1 {
+                for v in layer.volumes_for_tile((tx, ty)) {
+                    for ly in 0..FINE {
+                        let fy = ty * FINE + ly;
+                        if fy < origin[1] || fy >= origin[1] + dims[1] as i32 {
                             continue;
                         }
-                        let (fx, fy) = (tile.0 * FINE + lx, tile.1 * FINE + ly);
-                        let mesh = &mut out.meshes[cell.pass.index()];
-                        for (di, dir) in FACE_DIRS.iter().enumerate() {
-                            let neighbor =
-                                sampler.block_at_fine(fx + dir[0], fy + dir[1], fz + dir[2]);
-                            if !face_visible(cell, neighbor) {
+                        for lx in 0..FINE {
+                            let fx = tx * FINE + lx;
+                            if fx < origin[0] || fx >= origin[0] + dims[0] as i32 {
                                 continue;
                             }
-                            // Grid corners in BLOCK units (fine
-                            // coordinate / FINE), so `to_world`
-                            // at the coarse scale and the
-                            // per-cell [0,1] UVs both fall out of
-                            // the naive mesher's own helpers.
-                            let grid_corners = FACE_CORNERS[di].map(|c| {
-                                [
-                                    (fx as f32 + c[0]) * inv,
-                                    (fy as f32 + c[1]) * inv,
-                                    (fz as f32 + c[2]) * inv,
-                                ]
-                            });
-                            let corners = grid_corners.map(|g| to_world(g, scale));
-                            let normal = normal_to_world(*dir);
-                            // Slope normals (docs/fine-slope-
-                            // normals.md S1): with the opt-in,
-                            // a stamped cell's +Z face carries
-                            // per-corner gradient normals so a
-                            // fine staircase shades as one
-                            // inclined plane. Every other face
-                            // (and every face with the opt-in
-                            // off) keeps the axis normal.
-                            let corner_normals: Option<[[f32; 3]; 4]> =
-                                if !slope_normals {
-                                    None
-                                } else if di == 4 {
-                                    Some(FACE_CORNERS[di].map(|c| {
-                                        top_corner_normal(
-                                            &sampler,
-                                            fx,
-                                            fy,
-                                            fz,
-                                            c[0] as i32,
-                                            c[1] as i32,
-                                        )
-                                    }))
-                                } else if di <= 3 {
-                                    // Side face: the plane
-                                    // normal too when it is a
-                                    // slope riser.
-                                    riser_corner_normals(&sampler, fx, fy, fz, *dir, di)
-                                } else {
-                                    None
+                            let col = &v.columns[FineVolume::column_index(lx, ly)];
+                            let mut off = 0i32;
+                            for run in col {
+                                let z_start = v.z0 + off;
+                                off += run.len as i32;
+                                let Some(block) = run.block else {
+                                    continue;
                                 };
-                            // Geometric occlusion (Stage H,
-                            // 8c-A): darken the face by the
-                            // stamped geometry around it. A
-                            // face in the open keeps factor
-                            // 1.0 — its colour is the cell's
-                            // own, byte-identical to the
-                            // pre-pass mesher. Under the
-                            // slope opt-in the factor is
-                            // PER-CORNER (docs/fine-slope-
-                            // normals.md §13): each corner
-                            // counts the occluders around
-                            // its own front cell, so a step
-                            // darkens only the tread corners
-                            // beside it and the factor
-                            // interpolates across the face
-                            // instead of stamping one flat
-                            // notch. Flag off keeps the
-                            // legacy flat per-face factor
-                            // exactly.
-                            let shade = |occ: f32| {
-                                if occ >= 1.0 {
-                                    cell.color
-                                } else {
-                                    [
-                                        cell.color[0] * occ,
-                                        cell.color[1] * occ,
-                                        cell.color[2] * occ,
-                                        cell.color[3],
-                                    ]
+                                let idx = grid.intern(block);
+                                let z0 = z_start.max(origin[2]);
+                                let z1 = (v.z0 + off).min(origin[2] + dims[2] as i32);
+                                for fz in z0..z1 {
+                                    let i = grid.index(fx, fy, fz);
+                                    grid.cells[i] = idx;
                                 }
-                            };
-                            // Under the opt-in the raw corner
-                            // factors are kept alongside the
-                            // shaded colours: a textured face
-                            // records them in the mesh's
-                            // tex_occlusion (§14) because the
-                            // light bake discards a textured
-                            // vertex's RGB.
-                            let corner_occs: Option<[f32; 4]> = if slope_normals {
-                                Some(FACE_CORNERS[di].map(|c| {
-                                    corner_occlusion(&sampler, fx, fy, fz, *dir, c)
-                                }))
-                            } else {
-                                None
-                            };
-                            let corner_colors: [[f32; 4]; 4] = match corner_occs {
-                                Some(occs) => occs.map(|o| shade(o)),
-                                None => {
-                                    let occ = face_occlusion(&sampler, fx, fy, fz, *dir);
-                                    [shade(occ); 4]
-                                }
-                            };
-                            let normals4 = corner_normals.unwrap_or([normal; 4]);
-                            match layer_for_dir(cell, di) {
-                                Some(tex_layer) => {
-                                    let quad_min =
-                                        [fx as f32 * inv, fy as f32 * inv, fz as f32 * inv];
-                                    let uvs = quad_uvs(
-                                        di,
-                                        &grid_corners,
-                                        quad_min,
-                                        scale.blocks_per_z_level as f32,
-                                        tex_layer,
-                                    );
-                                    match corner_occs {
-                                        Some(occs) => {
-                                            // §15: a corner whose
-                                            // shading normal is
-                                            // TILTED (slope-treated)
-                                            // records 1.0 — the
-                                            // fitted normal already
-                                            // shades its step, and
-                                            // the step occluding
-                                            // itself on top of that
-                                            // drew a dark line at
-                                            // every step of the
-                                            // vehicle slopes.
-                                            // Axis-shaded corners
-                                            // keep their factor:
-                                            // there the darkening
-                                            // is other geometry's
-                                            // shadow (a tread
-                                            // beside a cliff, a
-                                            // wall contact).
-                                            let rec = [0, 1, 2, 3].map(|i| {
-                                                if normals4[i] == normal {
-                                                    occs[i]
-                                                } else {
-                                                    1.0
-                                                }
-                                            });
-                                            mesh.push_quad_textured_per_corner_colors_occ(
-                                                corners,
-                                                normals4,
-                                                corner_colors,
-                                                rec,
-                                                uvs,
-                                                tex_layer,
-                                            )
-                                        }
-                                        None => mesh.push_quad_textured_per_corner_colors(
-                                            corners,
-                                            normals4,
-                                            corner_colors,
-                                            uvs,
-                                            tex_layer,
-                                        ),
-                                    }
-                                }
-                                None => mesh.push_quad_per_corner_colors(
-                                    corners,
-                                    normals4,
-                                    corner_colors,
-                                ),
                             }
                         }
                     }
                 }
             }
         }
+        Some(grid)
     }
-    Some(out)
+}
+
+/// Light-bake zone pattern of one face: per corner, the
+/// inputs `lighting::bake_pass_meshes` derives its sample
+/// from — the solid tile behind the vertex and the vertex's
+/// tile-corner rounding (see the bake: side faces average
+/// around the rounded horizontal corner of the air tile in
+/// front, top/bottom around the rounded corner of the own
+/// tile; the sky-factor refine samples the quad centre's
+/// tile). Two faces may merge only when their patterns are
+/// identical: then every per-cell vertex in the rectangle
+/// bakes to the same sample the rectangle's corners bake
+/// to (constant region), or the sample varies along one
+/// axis only and the rectangle is one cell wide along it
+/// (gradient column/row stacked the other way) — either
+/// way interpolation over the rectangle equals the naive
+/// per-cell interpolation exactly. Identical patterns also
+/// keep the rectangle inside one tile and one z-level, so
+/// the sky refine's centre sample and the side-face UV
+/// level base agree with every constituent cell.
+type BakeZone = [[i32; 5]; 4];
+
+fn bake_zone(cell: [i32; 3], di: usize, per: i32) -> BakeZone {
+    let dir = FACE_DIRS[di];
+    let inv = 1.0 / FINE as f32;
+    FACE_CORNERS[di].map(|c| {
+        let vf = [
+            cell[0] + c[0] as i32,
+            cell[1] + c[1] as i32,
+            cell[2] + c[2] as i32,
+        ];
+        // Mirror the bake's f32 arithmetic: grid position in
+        // block units, solid point half a block behind the
+        // face plane.
+        let gp = [vf[0] as f32 * inv, vf[1] as f32 * inv, vf[2] as f32 * inv];
+        let sp = [
+            gp[0] - dir[0] as f32 * 0.5,
+            gp[1] - dir[1] as f32 * 0.5,
+            gp[2] - dir[2] as f32 * 0.5,
+        ];
+        [
+            sp[0].floor() as i32,
+            sp[1].floor() as i32,
+            (sp[2].floor() as i32).div_euclid(per),
+            gp[0].round() as i32,
+            gp[1].round() as i32,
+        ]
+    })
+}
+
+/// Merge key for one uniform face: every rendered attribute
+/// a fragment can observe. Colour carries the alpha
+/// markers (emissive codes 1-4, dormant source code 3,
+/// translucent codes 5/6 real opacity, water/cut-stub), the
+/// layer word carries palette slot / texture layer, the
+/// normal and occlusion factor are the uniform per-corner
+/// values. Block id is not rendered and is not in the key.
+#[derive(Clone, Copy, PartialEq)]
+struct FaceKey {
+    pass: Pass,
+    color: [u32; 4],
+    layer: Option<u32>,
+    normal: [u32; 3],
+    occ: u32,
+}
+
+/// One direction/plane mask of mergeable faces.
+struct FaceMask {
+    di: usize,
+    axis: usize,
+    u_ax: usize,
+    v_ax: usize,
+    plane: i32,
+    u0: i32,
+    v0: i32,
+    u_len: usize,
+    v_len: usize,
+    cells: Vec<Option<FaceKey>>,
+    /// Interned bake-zone id per mask position.
+    zone_ids: Vec<u32>,
+}
+
+impl FaceMask {
+    fn new(vol: &FineVolume, di: usize, plane: i32, per: i32) -> FaceMask {
+        let dir = FACE_DIRS[di];
+        let axis = (0..3).find(|&a| dir[a] != 0).unwrap();
+        let others: Vec<usize> = (0..3).filter(|&a| a != axis).collect();
+        let (u_ax, v_ax) = (others[0], others[1]);
+        let origin_of = |a: usize| {
+            if a == 2 {
+                vol.z0
+            } else if a == 0 {
+                vol.tile.0 * FINE
+            } else {
+                vol.tile.1 * FINE
+            }
+        };
+        let len_of = |a: usize| {
+            if a == 2 {
+                vol.depth_z as usize
+            } else {
+                FINE as usize
+            }
+        };
+        let (u0, v0) = (origin_of(u_ax), origin_of(v_ax));
+        let (u_len, v_len) = (len_of(u_ax), len_of(v_ax));
+        // Intern the bake-zone pattern of every position
+        // once; patterns repeat across the mask (a handful
+        // of distinct zones per plane).
+        let mut patterns: Vec<BakeZone> = Vec::new();
+        let mut zone_ids = Vec::with_capacity(u_len * v_len);
+        for v in 0..v_len {
+            for u in 0..u_len {
+                let mut cell = [0i32; 3];
+                cell[axis] = plane;
+                cell[u_ax] = u0 + u as i32;
+                cell[v_ax] = v0 + v as i32;
+                let zone = bake_zone(cell, di, per);
+                let id = match patterns.iter().position(|p| *p == zone) {
+                    Some(i) => i as u32,
+                    None => {
+                        patterns.push(zone);
+                        (patterns.len() - 1) as u32
+                    }
+                };
+                zone_ids.push(id);
+            }
+        }
+        FaceMask {
+            di,
+            axis,
+            u_ax,
+            v_ax,
+            plane,
+            u0,
+            v0,
+            u_len,
+            v_len,
+            cells: vec![None; u_len * v_len],
+            zone_ids,
+        }
+    }
+
+    fn extract(&self, slope_normals: bool, out: &mut Vec<FineQuad>) {
+        let mut used = vec![false; self.u_len * self.v_len];
+        for v in 0..self.v_len {
+            for u in 0..self.u_len {
+                let at = v * self.u_len + u;
+                let Some(key) = self.cells[at] else {
+                    continue;
+                };
+                if used[at] {
+                    continue;
+                }
+                let zone = self.zone_ids[at];
+                let matches = |uu: usize, vv: usize| {
+                    let i = vv * self.u_len + uu;
+                    !used[i] && self.cells[i] == Some(key) && self.zone_ids[i] == zone
+                };
+                // Expand along u, then along v while the
+                // whole strip matches (the coarse greedy
+                // mesher's rectangle extraction).
+                let mut w = 1;
+                while u + w < self.u_len && matches(u + w, v) {
+                    w += 1;
+                }
+                let mut h = 1;
+                'grow: while v + h < self.v_len {
+                    for uu in u..u + w {
+                        if !matches(uu, v + h) {
+                            break 'grow;
+                        }
+                    }
+                    h += 1;
+                }
+                for vv in v..v + h {
+                    for uu in u..u + w {
+                        used[vv * self.u_len + uu] = true;
+                    }
+                }
+                let mut cell_min = [0i32; 3];
+                cell_min[self.axis] = self.plane;
+                cell_min[self.u_ax] = self.u0 + u as i32;
+                cell_min[self.v_ax] = self.v0 + v as i32;
+                let mut extents = [1i32; 3];
+                extents[self.u_ax] = w as i32;
+                extents[self.v_ax] = h as i32;
+                let color = key.color.map(f32::from_bits);
+                let occ = f32::from_bits(key.occ);
+                let shaded = if occ >= 1.0 {
+                    color
+                } else {
+                    [color[0] * occ, color[1] * occ, color[2] * occ, color[3]]
+                };
+                let normal = key.normal.map(f32::from_bits);
+                let axis_normal = normal_to_world(FACE_DIRS[self.di]);
+                out.push(FineQuad {
+                    pass: key.pass,
+                    di: self.di,
+                    order: (cell_min[2], cell_min[1], cell_min[0], self.di),
+                    corners: FACE_CORNERS[self.di].map(|c| {
+                        [
+                            cell_min[0] + c[0] as i32 * extents[0],
+                            cell_min[1] + c[1] as i32 * extents[1],
+                            cell_min[2] + c[2] as i32 * extents[2],
+                        ]
+                    }),
+                    quad_min: cell_min,
+                    normals: [normal; 4],
+                    colors: [shaded; 4],
+                    // §14/§15 record, exactly when the
+                    // naive path writes one: textured face
+                    // under the slope opt-in, factor 1.0
+                    // for a tilted shading normal.
+                    occ_rec: if slope_normals && key.layer.is_some() {
+                        Some([if normal == axis_normal { occ } else { 1.0 }; 4])
+                    } else {
+                        None
+                    },
+                    layer: key.layer,
+                });
+            }
+        }
+    }
+}
+
+/// Greedy fine meshing for one volume (perf Slice 1,
+/// 2026-12-29): merge coplanar adjacent visible faces into
+/// rectangles when every rendered attribute is identical —
+/// colour incl. alpha markers, texture/palette layer word,
+/// uniform normal, uniform occlusion factor — and the
+/// light-bake zone pattern matches ([`bake_zone`]).
+///
+/// Why the image is preserved exactly:
+/// - geometry: rectangles tile exactly the naive unit
+///   faces (same plane, same union, no overlap);
+/// - colour/normal/occlusion are constant over the
+///   rectangle and equal to every constituent cell's, so
+///   interpolation is identical; faces whose corner
+///   normals or occlusion factors vary (slope treads,
+///   pocket edges) never enter a mask and emit as naive
+///   singles with their exact per-corner values;
+/// - texture: stamped prop cells carry a palette word
+///   (one solid texel, `textureLoad` at mip 0 — UVs are
+///   never sampled) or no layer (flat); a real texture
+///   layer's UVs are world-anchored affine functions of
+///   position, so rectangle-corner UVs interpolate to the
+///   per-cell values (the zone rule keeps side faces
+///   inside one z-level, so the UV level base agrees);
+/// - light bake + sky-factor refine: the zone rule (see
+///   [`bake_zone`]);
+/// - RT (software treebuild and HW RT) never consumes
+///   this mesh — it builds from the fine layer directly —
+///   so only the raster image is at stake.
+/// - transparent-pass rectangles keep legacy order by
+///   minimum cell; blending against other translucent
+///   surfaces can differ from naive only where the naive
+///   order itself interleaved the rectangle's cells with
+///   the other surface (a pre-existing view-dependent
+///   artifact of unsorted alpha blending).
+fn mesh_volume_greedy(
+    grid: &FineGrid,
+    vol: &FineVolume,
+    scale: WorldScale,
+    slope_normals: bool,
+) -> Vec<FineQuad> {
+    let get = |x: i32, y: i32, z: i32| grid.get(x, y, z);
+    // Slope plane fits are per grid vertex; adjacent faces
+    // share vertices, so cache by (vx, vy, h0).
+    let mut normal_cache: std::collections::HashMap<(i32, i32, i32), [f32; 3]> =
+        std::collections::HashMap::new();
+    let per = scale.blocks_per_z_level.max(1) as i32;
+    let mut masks: BTreeMap<(usize, i32), FaceMask> = BTreeMap::new();
+    let mut quads: Vec<FineQuad> = Vec::new();
+
+    for ly in 0..FINE {
+        for lx in 0..FINE {
+            let (fx, fy) = (vol.tile.0 * FINE + lx, vol.tile.1 * FINE + ly);
+            let col = &vol.columns[FineVolume::column_index(lx, ly)];
+            let mut off = 0i32;
+            for run in col {
+                let z_start = vol.z0 + off;
+                off += run.len as i32;
+                let Some(cell) = run.block else {
+                    continue;
+                };
+                if cell.is_air() {
+                    continue;
+                }
+                for fz in z_start..vol.z0 + off {
+                    for (di, dir) in FACE_DIRS.iter().enumerate() {
+                        let neighbor = get(fx + dir[0], fy + dir[1], fz + dir[2]);
+                        if !face_visible(cell, neighbor) {
+                            continue;
+                        }
+                        let attrs = {
+                            let mut top_normal = |vx: i32, vy: i32, h0: i32| {
+                                *normal_cache
+                                    .entry((vx, vy, h0))
+                                    .or_insert_with(|| top_corner_normal_at(&get, vx, vy, h0))
+                            };
+                            face_attrs(&get, cell, fx, fy, fz, di, slope_normals, &mut top_normal)
+                        };
+                        let uniform_normal =
+                            attrs.normals.iter().all(|n| *n == attrs.normals[0]);
+                        let uniform_color =
+                            attrs.colors.iter().all(|c| *c == attrs.colors[0]);
+                        match (uniform_normal, uniform_color, attrs.uniform_occ) {
+                            (true, true, Some(occ)) => {
+                                let axis = (0..3).find(|&a| dir[a] != 0).unwrap();
+                                let plane = [fx, fy, fz][axis];
+                                let mask = masks
+                                    .entry((di, plane))
+                                    .or_insert_with(|| FaceMask::new(vol, di, plane, per));
+                                let cell3 = [fx, fy, fz];
+                                let u = (cell3[mask.u_ax] - mask.u0) as usize;
+                                let v = (cell3[mask.v_ax] - mask.v0) as usize;
+                                mask.cells[v * mask.u_len + u] = Some(FaceKey {
+                                    pass: cell.pass,
+                                    color: cell.color.map(f32::to_bits),
+                                    layer: attrs.layer,
+                                    normal: attrs.normals[0].map(f32::to_bits),
+                                    occ: occ.to_bits(),
+                                });
+                            }
+                            _ => quads.push(single_quad(cell, fx, fy, fz, di, attrs)),
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for mask in masks.values() {
+        mask.extract(slope_normals, &mut quads);
+    }
+    quads.sort_by_key(|q| q.order);
+    quads
 }

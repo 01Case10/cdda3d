@@ -178,22 +178,35 @@ fn water_marker_reaches_raster_vertices() {
     let (map, layer) = scene(ModelSurface::Water);
     let scale = WorldScale::default();
     let meshes = mesh_chunk_fine(&map, &layer, [0, 0], scale, false).expect("chunk meshes");
-    let mut water_up_verts = 0usize;
+    // Greedy fine meshing merges the puddle top into
+    // rectangles, so marker coverage is measured by area:
+    // at least 2x32 fine cells of water-marked up face.
+    let mut water_up_area = 0.0f32;
     let mut plain_up_verts = 0usize;
     for pass in &meshes.meshes {
-        for (normal, color) in pass.normals.iter().zip(pass.colors.iter()) {
-            if normal[1] > 0.5 {
-                if (color[3] - WATER_ALPHA).abs() < 0.01 {
-                    water_up_verts += 1;
-                } else {
-                    plain_up_verts += 1;
-                }
+        for quad in pass.indices.chunks_exact(6) {
+            let i0 = quad[0] as usize;
+            if pass.normals[i0][1] <= 0.5 {
+                continue;
+            }
+            if (pass.colors[i0][3] - WATER_ALPHA).abs() < 0.01 {
+                let p: Vec<[f32; 3]> = quad[..4]
+                    .iter()
+                    .map(|&i| pass.positions[i as usize])
+                    .collect();
+                let w = p.iter().map(|v| v[0]).fold(f32::MIN, f32::max)
+                    - p.iter().map(|v| v[0]).fold(f32::MAX, f32::min);
+                let d = p.iter().map(|v| v[2]).fold(f32::MIN, f32::max)
+                    - p.iter().map(|v| v[2]).fold(f32::MAX, f32::min);
+                water_up_area += w * d;
+            } else {
+                plain_up_verts += 4;
             }
         }
     }
     assert!(
-        water_up_verts >= 4 * 2 * 32,
-        "puddle top faces carry the marker into the mesh ({water_up_verts} verts)"
+        water_up_area >= 2.0 * 32.0 / (32.0 * 32.0),
+        "puddle top faces carry the marker into the mesh ({water_up_area} area)"
     );
     assert!(plain_up_verts > 0, "grass tops stay unmarked");
 }
