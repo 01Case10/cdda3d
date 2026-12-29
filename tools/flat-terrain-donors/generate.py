@@ -36,6 +36,15 @@ floor slab then carries the donor texture as a floor.
 
 Tint parameters below are ASSISTANT DEFAULTS for Joey's call,
 shown on the mockup sheet before any install.
+
+D3 machinery (2026-12-28 quality rework): the five D3 ids
+get shaped fine models from d3_models.py (built from their
+CDDA defs, donor-palette tones) instead of a donor model
+clone -- a cloned furniture model seated as terrain read
+as a machinery-textured pillar. Their material still
+clones the donor (fallback coarse texture), with
+height_voxels 1 / non-multitile / no sub_model like the
+B4 machine materials. Non-D3 output is unchanged.
 """
 import argparse
 import colorsys
@@ -45,6 +54,8 @@ import os
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+from d3_models import build_model_entry  # noqa: E402
 
 # --- tint transforms (assistant defaults, Joey to ratify) ---
 # black_glass: HSV saturation x0.20, value x0.45 (x0.32
@@ -219,15 +230,28 @@ def main():
             mat["cutout"] = False
             entry["model"] = None
         else:
-            donor_model = model_by_idx.get(donor["material_index"])
-            if donor_model is None:
-                print(f"refusing: donor {d['donor']} has no model for {d['id']}",
-                      file=sys.stderr)
-                return 2
-            model = copy.deepcopy(donor_model)
-            model["material_index"] = next_mi
-            if tint is not None:
-                model["palette"] = [tint_rgb(c, tint) for c in model["palette"]]
+            shaped = build_model_entry(d["id"], next_mi)
+            if shaped is not None:
+                # D3 shaped fine model (d3_models.py); the
+                # material clone above is only the fallback
+                # coarse texture. Match B4 machine material
+                # shape: height 1, non-multitile, no
+                # furniture sub_model.
+                mat["height_voxels"] = 1
+                mat["multitile"] = False
+                mat["subtile_layers"] = {}
+                mat["sub_model"] = None
+                model = shaped
+            else:
+                donor_model = model_by_idx.get(donor["material_index"])
+                if donor_model is None:
+                    print(f"refusing: donor {d['donor']} has no model for {d['id']}",
+                          file=sys.stderr)
+                    return 2
+                model = copy.deepcopy(donor_model)
+                model["material_index"] = next_mi
+                if tint is not None:
+                    model["palette"] = [tint_rgb(c, tint) for c in model["palette"]]
             new_models.append(model)
             entry["model"] = {"kind": model.get("kind", "standing"),
                               "size": model["size"]}

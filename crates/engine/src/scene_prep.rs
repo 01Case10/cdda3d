@@ -1051,8 +1051,33 @@ fn is_machine_directional_id(name: &str) -> bool {
             | "t_slot_machine"
             | "t_ticket_vendor"
             | "t_ticket_machine"
+            // D3 machinery (2026-12-28): chamber/hatch/
+            // cluster/trefoil faces the room.
+            | "t_nanofab_body"
+            | "t_cvdbody"
+            | "t_milking_machine"
+            | "t_nuclear_reactor"
     )
 }
+
+/// D3 machinery batch (2026-12-28, flat-terrain quality
+/// rework): shaped fine models (tools/flat-terrain-donors/
+/// d3_models.py, from the CDDA defs) seat by resolved
+/// material id. Before this they were in NO standing
+/// allowlist, so the wire path never seated or suppressed
+/// them and the fill rule rendered each as a full-height
+/// coarse pillar (Joey: "fix the pillar representation").
+/// The four machines face by wall-adjacency inference
+/// (is_machine_directional_id); the brick oven base is a
+/// flat stacked-brick platform, radial. Not panel ids:
+/// wall cutaway does not chop them.
+const D3_TERRAIN_MODEL_IDS: [&str; 5] = [
+    "t_nanofab_body",
+    "t_cvdbody",
+    "t_milking_machine",
+    "t_nuclear_reactor",
+    "t_brick_oven_base",
+];
 
 /// B6 vegetation/organic batch (2026-12-25, Joey D1
 /// allowlist): radial organic objects seat shaped
@@ -1473,6 +1498,7 @@ pub(crate) fn extend_prop_scene_with_wire_terrain_mode(
                                 || PANEL_TERRAIN_MODEL_IDS.contains(&name.as_str())
                                 || POST_TERRAIN_MODEL_IDS.contains(&name.as_str())
                                 || MACHINE_TERRAIN_MODEL_IDS.contains(&name.as_str())
+                                || D3_TERRAIN_MODEL_IDS.contains(&name.as_str())
                                 || VEG_TERRAIN_MODEL_IDS.contains(&name.as_str())
                                 || B3_STANDING_IDS.contains(&name.as_str())
                                 || SHELTER_TERRAIN_MODEL_IDS.contains(&name.as_str())
@@ -4831,6 +4857,25 @@ mod b4_machines_gate {
         let open = PanelNeighbour { open: true, enclosed: true, ..Default::default() };
         assert_eq!(panel_quarter_turns([wall, open, open, open]), 0);
         assert_eq!(panel_quarter_turns([open, open, wall, open]), 2);
+    }
+}
+
+#[cfg(test)]
+mod d3_machinery_gate {
+    use super::*;
+
+    #[test]
+    fn d3_allowlist_seats_and_orientation() {
+        assert_eq!(D3_TERRAIN_MODEL_IDS.len(), 5);
+        for id in D3_TERRAIN_MODEL_IDS {
+            assert!(!is_panel_terrain_id(id), "{id} must not take panel cutaway");
+            assert!(!MACHINE_TERRAIN_MODEL_IDS.contains(&id), "{id} not B4");
+        }
+        // Machines face the room; brick base is radial.
+        for id in ["t_nanofab_body", "t_cvdbody", "t_milking_machine", "t_nuclear_reactor"] {
+            assert!(is_machine_directional_id(id), "{id} directional");
+        }
+        assert!(!is_machine_directional_id("t_brick_oven_base"));
     }
 }
 
