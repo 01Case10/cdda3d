@@ -73,6 +73,7 @@ use proto::{
     MenuGridT, MenuGroupT, MenuLineT, MenuRowKind,
     MenuRowT, MenuViewT, MsgCategory, MsgSegKind, UiFrameT, UiMode, VideoRequestKind, VideoResolutionT,
     VideoSettingsRequestT, VideoStateT, WindowMode,
+    MenuStyle as WireMenuStyle, UiStyleOverrideT, UiStyleRequestT,
 };
 use ui_share::frame::frame_notification;
 use ui_share::store::{DirtyRect, StoreError, UiShmStore};
@@ -1708,9 +1709,12 @@ impl FontSet {
 /// presentation of the same `UiView` data (search, detail
 /// pane, applicable verbs only). Presentation only: the
 /// state machine, the rules paths and the turn semantics
-/// are identical in both styles, and the setting is sim-side
-/// (the wire carries only the rendered grid, so no proto
-/// change). Inventory is the first Modern menu; every other
+/// are identical in both styles. The setting was sim-side
+/// until fork Modern-UI publish F0 (2026-12-29, plan
+/// §2.4 E2): the ENGINE now owns it (persisted in its
+/// settings file) and sends it in `UiStyleRequest` after
+/// HelloAck and on every change; this state is the sim's
+/// applied copy. Inventory is the first Modern menu; every other
 /// state renders Classic until its own slice lands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuStyle {
@@ -1723,6 +1727,25 @@ impl MenuStyle {
         match self {
             MenuStyle::Classic => "Classic",
             MenuStyle::Modern => "Modern",
+        }
+    }
+
+    /// The wire form (`proto::MenuStyle`, F0 plan §2.4).
+    pub fn to_wire(self) -> WireMenuStyle {
+        match self {
+            MenuStyle::Classic => WireMenuStyle::Classic,
+            MenuStyle::Modern => WireMenuStyle::Modern,
+        }
+    }
+
+    /// A wire style: Modern only for the explicit
+    /// Modern value; Classic and any unknown future
+    /// value read as Classic (open enum, never a
+    /// panic — the VideoHolder sanitise shape).
+    pub fn from_wire(style: WireMenuStyle) -> MenuStyle {
+        match style {
+            WireMenuStyle::Modern => MenuStyle::Modern,
+            _ => MenuStyle::Classic,
         }
     }
 }
@@ -1754,6 +1777,24 @@ impl MenuId {
 
     fn index(self) -> usize {
         self as usize
+    }
+
+    /// The wire `menu_id` spelling a `UiStyleOverride`
+    /// carries for this menu (F0 plan §2.4): the
+    /// MenuView menu_id, lowercase.
+    pub fn wire_id(self) -> &'static str {
+        match self {
+            MenuId::Inventory => "inventory",
+            MenuId::Crafting => "crafting",
+            MenuId::Character => "character",
+        }
+    }
+
+    /// The menu a wire override names, if it is one of
+    /// the three override menus; anything else is
+    /// ignored by receivers (plan §2.4 [AD]).
+    pub fn from_wire_id(id: &str) -> Option<MenuId> {
+        MenuId::ALL.into_iter().find(|menu| menu.wire_id() == id)
     }
 }
 
@@ -6104,6 +6145,22 @@ pub struct Ui {
     /// the UiFrame, whose grid still shows the confirmed
     /// values).
     pending_video_request: Option<VideoSettingsRequestT>,
+    /// Modern UI (real game) publish toggle (F0, plan
+    /// §2.4): the engine-confirmed value from its last
+    /// `UiStyleRequest`, or `None` before any arrives
+    /// (the row renders disabled, "not available in
+    /// this session", like the Video rows). Display
+    /// only in the sim [AD]: the sim always publishes
+    /// its grid + MenuView pairing, so `ui_publish`
+    /// never gates sim publish — gating it would break
+    /// the Classic grid. It gates the FORK's publish.
+    ui_publish: Option<bool>,
+    /// A style/toggle pick waiting to ride the next UI
+    /// publish (`World::ui_messages` takes it, the
+    /// `pending_video_request` shape): the engine
+    /// persists it and echoes the authoritative
+    /// `UiStyleRequest` back.
+    pending_ui_style_request: Option<UiStyleRequestT>,
     store: UiShmStore,
     kind: StoreKind,
     width: u32,
@@ -6739,6 +6796,8 @@ impl Ui {
             menu_overrides: [None; 3],
             video: None,
             pending_video_request: None,
+            ui_publish: None,
+            pending_ui_style_request: None,
             store,
             kind,
             width,
@@ -7036,8 +7095,8 @@ impl Ui {
         let now_pending = self.video.as_ref().is_some_and(|v| v.pending_confirm);
         if self.state == UiState::Options {
             if now_pending && !was_pending {
-                self.cursor = 13; // Keep row
-            } else if !now_pending && self.cursor > 12 {
+                self.cursor = 14; // Keep row
+            } else if !now_pending && self.cursor > 13 {
                 self.cursor = 5; // Window mode row
             }
         }
@@ -7047,6 +7106,112 @@ impl Ui {
     /// (the `take_transfer_click` shape).
     pub fn take_video_request(&mut self) -> Option<VideoSettingsRequestT> {
         self.pending_video_request.take()
+    }
+
+    /// The engine-confirmed Modern UI (real game)
+    /// publish toggle (F0): `None` until the engine's
+    /// first `UiStyleRequest` arrives (row disabled).
+    pub fn ui_publish(&self) -> Option<bool> {
+        self.ui_publish
+    }
+
+    /// Apply the engine's authoritative `UiStyleRequest`
+    /// (F0, plan §2.4 E2 — the engine is the single
+    /// style owner for both peers): the global style and
+    /// the three per-menu overrides replace wholesale
+    /// (an override absent from the message clears; one
+    /// naming an unknown menu is ignored), and the
+    /// publish toggle records for the Options row.
+    /// `ui_publish` itself is NOT applied to sim
+    /// publish [AD]: the sim always publishes its grid
+    /// + MenuView pairing in both styles, and gating it
+    /// on the fork's toggle would break the Classic
+    /// grid — the toggle gates the fork only. Any
+    /// queued pick is superseded by the echo.
+    pub fn apply_ui_style_request(&mut self, req: &UiStyleRequestT) {
+        self.menu_style = MenuStyle::from_wire(req.global_style);
+        self.menu_overrides = [None; 3];
+        for over in req.overrides.as_deref().unwrap_or(&[]) {
+            let Some(menu) = over.menu_id.as_deref().and_then(MenuId::from_wire_id)
+            else {
+                continue;
+            };
+            self.menu_overrides[menu.index()] =
+                Some(MenuStyle::from_wire(over.style));
+        }
+        self.ui_publish = Some(req.ui_publish);
+        self.pending_ui_style_request = None;
+    }
+
+    /// The full current style state as a wire
+    /// `UiStyleRequest` — the shape an Options pick
+    /// sends the engine (plan §2.4 [AD] same shape both
+    /// ways). `ui_publish` carries the confirmed value
+    /// (`false` before any echo: a style pick from a
+    /// fixture session must not claim publish is on).
+    pub fn ui_style_request(&self) -> UiStyleRequestT {
+        let mut req = UiStyleRequestT::default();
+        req.ui_publish = self.ui_publish.unwrap_or(false);
+        req.global_style = self.menu_style.to_wire();
+        req.overrides = Some(
+            MenuId::ALL
+                .iter()
+                .filter_map(|menu| {
+                    self.menu_override(*menu).map(|style| {
+                        let mut over = UiStyleOverrideT::default();
+                        over.menu_id = Some(menu.wire_id().to_string());
+                        over.style = style.to_wire();
+                        over
+                    })
+                })
+                .collect(),
+        );
+        req
+    }
+
+    /// Queue the current style state as an Options pick
+    /// for the engine to persist + echo (F0). Style and
+    /// override picks apply locally at once (the
+    /// pre-F0 behaviour — the Options document switches
+    /// style the moment the radio moves) and queue
+    /// this; the engine's echo re-applies the same
+    /// values, so it is idempotent, and a clamped pick
+    /// would visibly correct itself on the echo. The
+    /// publish toggle is the exception: it holds its
+    /// confirmed display until the echo (the Video-row
+    /// shape), because publish is the engine/fork's to
+    /// gate, not the sim's.
+    fn queue_ui_style_pick(&mut self) {
+        self.pending_ui_style_request = Some(self.ui_style_request());
+    }
+
+    /// Take a queued style/toggle pick for the next UI
+    /// publish (the `take_video_request` shape).
+    pub fn take_ui_style_request(&mut self) -> Option<UiStyleRequestT> {
+        self.pending_ui_style_request.take()
+    }
+
+    /// The Modern UI (real game) row's (label, value)
+    /// text, shared by the grid renderer and
+    /// `options_menu_view` (row parity, the
+    /// `video_row_texts` shape). Before any engine echo
+    /// it reads "not available in this session" — never
+    /// an invented value.
+    fn ui_publish_row_text(&self) -> (String, String) {
+        match self.ui_publish {
+            Some(true) => (
+                "Modern UI (real game): On".to_string(),
+                "On".to_string(),
+            ),
+            Some(false) => (
+                "Modern UI (real game): Off".to_string(),
+                "Off".to_string(),
+            ),
+            None => (
+                "Modern UI (real game): not available in this session".to_string(),
+                "not available in this session".to_string(),
+            ),
+        }
     }
 
     /// The eight Video rows' (label, value) text, shared by
@@ -8374,6 +8539,25 @@ impl Ui {
                 video_enabled[i],
             ));
         }
+        // Modern UI (real game) row (F0, plan §2.4):
+        // after the Video rows, same row model — stable
+        // id ui-publish, checked_text the confirmed
+        // value, disabled before the engine's first
+        // UiStyleRequest echo.
+        let (label, checked) = self.ui_publish_row_text();
+        rows.push(row(
+            "ui-publish".to_string(),
+            label,
+            Some(
+                "Experimental: the real game publishes its menus                      to this window. Off by default."
+                    .to_string(),
+            ),
+            MenuRowKind::Row,
+            self.cursor == 13,
+            checked,
+            Self::OPTIONS_SELECT_ROWS[13] as i32,
+            self.ui_publish.is_some(),
+        ));
         // Keep/Revert rows (slice 4, D7=A): present only
         // while the engine's echo says a confirm is
         // pending. The prompt + countdown rides the Keep
@@ -8398,9 +8582,9 @@ impl Ui {
                     label.to_string(),
                     detail,
                     MenuRowKind::Row,
-                    self.cursor == i + 13,
+                    self.cursor == i + 14,
                     format!("{seconds} s"),
-                    Self::OPTIONS_SELECT_ROWS[i + 13] as i32,
+                    Self::OPTIONS_SELECT_ROWS[i + 14] as i32,
                     true,
                 ));
             }
@@ -37404,15 +37588,18 @@ impl Ui {
     /// hit-test, so the three can never disagree about
     /// which row is which. The cursor indexes the live
     /// prefix (`options_row_count`).
-    const OPTIONS_SELECT_ROWS: [usize; 15] = [5, 8, 14, 15, 16, 18, 19, 20, 21, 22, 23, 24, 25, 27, 28];
+    const OPTIONS_SELECT_ROWS: [usize; 16] =
+        [5, 8, 14, 15, 16, 18, 19, 20, 21, 22, 23, 24, 25, 26, 28, 29];
 
-    /// How many Options rows are live right now: 13, or 15
-    /// while a keep/revert confirm is pending (slice 4).
+    /// How many Options rows are live right now: 14, or
+    /// 16 while a keep/revert confirm is pending
+    /// (slice 4; the Modern UI (real game) row is 13,
+    /// F0).
     fn options_row_count(&self) -> usize {
         if self.video.as_ref().is_some_and(|v| v.pending_confirm) {
-            15
+            16
         } else {
-            13
+            14
         }
     }
 
@@ -37506,6 +37693,25 @@ impl Ui {
             (Some(MenuStyle::Modern), false) => None,
         };
         self.set_menu_override(menu, next);
+        // F0: the engine owns style persistence — queue
+        // the pick for it to persist + echo.
+        self.queue_ui_style_pick();
+        true
+    }
+
+    /// Cycle the Modern UI (real game) row (F0): queue
+    /// the toggled publish state as a `UiStyleRequest`
+    /// pick. The row keeps showing the confirmed value
+    /// until the engine's echo lands (the Video-row
+    /// shape). Returns false (no request) before any
+    /// echo — the row is disabled then.
+    fn options_cycle_ui_publish(&mut self) -> bool {
+        let Some(on) = self.ui_publish else {
+            return false;
+        };
+        let mut req = self.ui_style_request();
+        req.ui_publish = !on;
+        self.pending_ui_style_request = Some(req);
         true
     }
 
@@ -37629,8 +37835,8 @@ impl Ui {
             return false;
         }
         let kind = match self.cursor {
-            13 => VideoRequestKind::Keep,
-            14 => VideoRequestKind::Revert,
+            14 => VideoRequestKind::Keep,
+            15 => VideoRequestKind::Revert,
             _ => return false,
         };
         self.pending_video_request = Some(video.confirm_request(kind));
@@ -37645,8 +37851,11 @@ impl Ui {
         if let Some(menu) = self.options_override_menu() {
             return self.options_cycle_override(menu, true);
         }
-        if self.cursor >= 13 {
+        if self.cursor >= 14 {
             return self.options_answer_confirm();
+        }
+        if self.cursor == 13 {
+            return self.options_cycle_ui_publish();
         }
         if self.cursor >= 5 {
             return self.options_cycle_video(true);
@@ -37660,6 +37869,7 @@ impl Ui {
             return false;
         }
         self.set_menu_style(style);
+        self.queue_ui_style_pick();
         true
     }
 
@@ -37669,8 +37879,11 @@ impl Ui {
         if let Some(menu) = self.options_override_menu() {
             return self.options_cycle_override(menu, false);
         }
-        if self.cursor >= 13 {
+        if self.cursor >= 14 {
             return self.options_answer_confirm();
+        }
+        if self.cursor == 13 {
+            return self.options_cycle_ui_publish();
         }
         if self.cursor >= 5 {
             return self.options_cycle_video(false);
@@ -37679,6 +37892,7 @@ impl Ui {
             return false;
         }
         self.set_menu_style(MenuStyle::Classic);
+        self.queue_ui_style_pick();
         true
     }
 
@@ -37688,8 +37902,11 @@ impl Ui {
         if let Some(menu) = self.options_override_menu() {
             return self.options_cycle_override(menu, true);
         }
-        if self.cursor >= 13 {
+        if self.cursor >= 14 {
             return self.options_answer_confirm();
+        }
+        if self.cursor == 13 {
+            return self.options_cycle_ui_publish();
         }
         if self.cursor >= 5 {
             return self.options_cycle_video(true);
@@ -37698,6 +37915,7 @@ impl Ui {
             return false;
         }
         self.set_menu_style(MenuStyle::Modern);
+        self.queue_ui_style_pick();
         true
     }
 
@@ -38056,8 +38274,12 @@ impl Ui {
             self.video.is_none(),
             self.video.is_none(),
         ];
+        // Modern UI (real game) row (F0): same text as
+        // the MenuView row; dim before any echo.
+        let (ui_publish_line, _) = self.ui_publish_row_text();
+        let ui_publish_disabled = self.ui_publish.is_none();
         // Keep/revert confirm (slice 4): prompt line on
-        // row 26, Keep/Revert rows below it, only while
+        // row 27, Keep/Revert rows below it, only while
         // the echo says a confirm is pending.
         let confirm_line = self.video.as_ref().and_then(|v| v.confirm_text());
         let row_count = self.options_row_count();
@@ -38096,12 +38318,16 @@ impl Ui {
                     let fg = if video_disabled[i - 5] { COL_DIM } else { COL_FG };
                     g.text(lx + 2, y, &video_lines[i - 5], fg, bg)
                 }
-                13 => g.text(lx + 2, y, "Keep", COL_FG, bg),
+                13 => {
+                    let fg = if ui_publish_disabled { COL_DIM } else { COL_FG };
+                    g.text(lx + 2, y, &ui_publish_line, fg, bg)
+                }
+                14 => g.text(lx + 2, y, "Keep", COL_FG, bg),
                 _ => g.text(lx + 2, y, "Revert", COL_FG, bg),
             };
         }
         if let Some(line) = &confirm_line {
-            put(g, 26, line, COL_ACCENT);
+            put(g, 27, line, COL_ACCENT);
         }
         put(g, 6, "Same actions as Classic. Nothing removed.", COL_DIM);
         put(
@@ -38118,14 +38344,14 @@ impl Ui {
             g.text_bold(lx, 17, "Video", COL_FG, COL_BG);
         }
         // Footer: only when it cannot collide with the
-        // last content row (Control scheme on 25, or
-        // Revert on 28 while a confirm is pending). At
+        // last content row (Modern UI (real game) on 26,
+        // or Revert on 29 while a confirm is pending). At
         // small grid heights the footer yields instead
         // of overwriting a selectable row; rows past
         // the grid bottom truncate (keyboard still
         // reaches them) — the pre-existing small-height
         // shape, kept honest rather than hidden.
-        let last_content_row = if confirm_line.is_some() { 28 } else { 25 };
+        let last_content_row = if confirm_line.is_some() { 29 } else { 26 };
         if rows >= 1 && cols >= 4 && rows - 1 > last_content_row {
             g.text(
                 1,
