@@ -265,7 +265,7 @@ SnapshotT Exporter::build_snapshot( const ViewSpec &view )
     snap.epoch = epoch_;
     // Phase 10 piggyback: a Snapshot ALWAYS carries the current
     // environment, and sending it re-arms the send rule (§2.3).
-    snap.environment = std::make_unique<EnvironmentUpdateT>( stamp_env( adapter_.environment() ) );
+    snap.environment = std::make_unique<EnvironmentUpdateT>( stamp_env( adapter_.environment(), snap.seq ) );
     emitter_cache_ = adapter_.emitters();
     for( const EmitterVal &e : emitter_cache_ ) {
         snap.emitters.push_back( std::make_unique<LightEmitterT>( emitter_to_wire( e ) ) );
@@ -362,7 +362,7 @@ DeltaT Exporter::build_delta()
     // boundary it rides the Delta (§2.2/§2.3); otherwise absent.
     const EnvVal env = adapter_.environment();
     if( env_due( env ) ) {
-        d.environment = std::make_unique<EnvironmentUpdateT>( stamp_env( env ) );
+        d.environment = std::make_unique<EnvironmentUpdateT>( stamp_env( env, seq_ + 1 ) ); // carrier seq, assigned below
     }
     // Live emitters: full-set replace on change (present-but-
     // empty = all off); unchanged = absent.
@@ -394,10 +394,10 @@ bool Exporter::env_due( const EnvVal &env ) const
     return env.turn - last_env_turn_ >= kEnvIntervalTurns;
 }
 
-EnvironmentUpdateT Exporter::stamp_env( const EnvVal &env )
+EnvironmentUpdateT Exporter::stamp_env( const EnvVal &env, uint64_t seq )
 {
     EnvironmentUpdateT w;
-    w.seq = ++env_seq_;
+    w.seq = seq;
     w.epoch = epoch_;
     w.turn = env.turn;
     w.time_of_day_sec = env.time_of_day_sec;
@@ -433,7 +433,7 @@ std::optional<EnvironmentUpdateT> Exporter::build_environment_update()
 {
     const EnvVal env = adapter_.environment();
     if( !env_due( env ) ) { return std::nullopt; }
-    return stamp_env( env );
+    return stamp_env( env, ++seq_ ); // standalone: consumes shared stream seq
 }
 
 void Exporter::mark_dirty_submap( int sx, int sy, int z ) { dirty_.insert( BlockKey{ sx, sy, z } ); }

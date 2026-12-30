@@ -616,8 +616,46 @@ pub(crate) fn stamp_props_into(
     prep: &PropPrep,
     scale: mesher::scale::WorldScale,
 ) -> Result<FineLayer, String> {
+    stamp_props_into_bounded(map, placements, props, prep, scale, None)
+}
+
+/// Phase 5: `bound` = FP player tile; placements and ground
+/// placements beyond `FP_BUILD_RADIUS_TILES` are not stamped.
+pub(crate) fn stamp_props_into_bounded(
+    map: &mut mesher::chunk::ChunkMap,
+    placements: &[FurniturePlacement],
+    props: &crate::frame::PropScene,
+    prep: &PropPrep,
+    scale: mesher::scale::WorldScale,
+    bound: Option<[i32; 3]>,
+) -> Result<FineLayer, String> {
+    let bounded_placements: Vec<FurniturePlacement>;
+    let placements: &[FurniturePlacement] = match bound {
+        Some(player) => {
+            bounded_placements = placements
+                .iter()
+                .copied()
+                .filter(|p| crate::scene_policy::within_fp_build_radius(player, p.x, p.y))
+                .collect();
+            &bounded_placements
+        }
+        None => placements,
+    };
+    let bounded_ground: Vec<FurniturePlacement>;
+    let ground_placements: &[FurniturePlacement] = match bound {
+        Some(player) => {
+            bounded_ground = props
+                .ground_placements
+                .iter()
+                .copied()
+                .filter(|p| crate::scene_policy::within_fp_build_radius(player, p.x, p.y))
+                .collect();
+            &bounded_ground
+        }
+        None => &props.ground_placements,
+    };
     let mut layer = FineLayer::new(scale.blocks_per_z_level as i32 * FINE);
-    if (placements.is_empty() && props.ground_placements.is_empty()) || props.models.is_empty() {
+    if (placements.is_empty() && ground_placements.is_empty()) || props.models.is_empty() {
         map.refresh_fine_flags(&layer);
         return Ok(layer);
     }
@@ -644,7 +682,7 @@ pub(crate) fn stamp_props_into(
     crate::snapshot_world::stamp_wire_ground(
         map,
         &mut layer,
-        &props.ground_placements,
+        ground_placements,
         scale,
         &resolve,
     )
@@ -2809,6 +2847,34 @@ pub(crate) fn stamp_wire_standing_into(
     scale: mesher::scale::WorldScale,
     kind: WireStandingKind,
 ) -> Result<(), String> {
+    stamp_wire_standing_into_bounded(map, layer, wire, scene, prep, scale, kind, None)
+}
+
+/// Phase 5: `bound` = FP player tile (see stamp_props_into_bounded).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn stamp_wire_standing_into_bounded(
+    map: &mut mesher::chunk::ChunkMap,
+    layer: &mut mesher::fine::FineLayer,
+    wire: &crate::wire::WireScene,
+    scene: &crate::frame::PropScene,
+    prep: &PropPrep,
+    scale: mesher::scale::WorldScale,
+    kind: WireStandingKind,
+    bound: Option<[i32; 3]>,
+) -> Result<(), String> {
+    let bounded_placements: Vec<crate::snapshot_world::FurniturePlacement>;
+    let placements: &[crate::snapshot_world::FurniturePlacement] = match bound {
+        Some(player) => {
+            bounded_placements = scene
+                .placements
+                .iter()
+                .copied()
+                .filter(|p| crate::scene_policy::within_fp_build_radius(player, p.x, p.y))
+                .collect();
+            &bounded_placements
+        }
+        None => &scene.placements,
+    };
     // Ground replacement for the modelled tile's slab:
     // grass preferred (the surface trees/shrubs stand on
     // outdoors), then dirt/floor so a grass-less scene
@@ -2863,8 +2929,7 @@ pub(crate) fn stamp_wire_standing_into(
     // city oblique's edge dots, 2026-12-08). A tree with no
     // model has no placement and keeps its slab as the
     // fallback canopy.
-    let modelled: Vec<(i32, i32, u32)> = scene
-        .placements
+    let modelled: Vec<(i32, i32, u32)> = placements
         .iter()
         .filter(|p| resolve(p.furn_id).is_some())
         .map(|p| (p.x, p.y, p.level))
@@ -2874,7 +2939,7 @@ pub(crate) fn stamp_wire_standing_into(
             crate::snapshot_world::stamp_slab_top_standing(
                 map,
                 layer,
-                &scene.placements,
+                placements,
                 scale,
                 &resolve,
                 grass_block,
@@ -2883,7 +2948,7 @@ pub(crate) fn stamp_wire_standing_into(
         WireStandingKind::Stairs => crate::snapshot_world::stamp_level_standing(
             map,
             layer,
-            &scene.placements,
+            placements,
             scale,
             &resolve,
             None,

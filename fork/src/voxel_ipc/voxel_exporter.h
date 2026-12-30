@@ -131,9 +131,16 @@ class Exporter
         // acceptance criterion and wins. Flagged in the slice report.
         static constexpr int64_t kEnvIntervalTurns = 100;
         bool env_due( const EnvVal &env ) const;
-        // Stamp env into a wire EnvironmentUpdate (seq/epoch), record
-        // it as the last-sent environment, and return it.
-        cdda::ipc::EnvironmentUpdateT stamp_env( const EnvVal &env );
+        // Stamp env into a wire EnvironmentUpdate, record it as
+        // the last-sent environment, and return it. The seq is
+        // the SHARED stream counter (engine seq tracker spans all
+        // carriers): a piggybacked env carries its carrier
+        // Snapshot/Delta seq, a standalone EnvironmentUpdate
+        // consumes the next shared seq (sim convention,
+        // world.rs compose_flush). A separate env counter reads
+        // as duplicate/gap on the engine and forces resyncs
+        // (Phase 5 fork-parity fix, 2026-12-29).
+        cdda::ipc::EnvironmentUpdateT stamp_env( const EnvVal &env, uint64_t seq );
 
         IGameAdapter &adapter_;
         uint64_t seq_ = 0;
@@ -145,7 +152,6 @@ class Exporter
         bool has_sent_env_ = false;
         EnvVal last_env_{};
         int64_t last_env_turn_ = 0;
-        uint64_t env_seq_ = 0;
         ViewSpec last_view_{};
         std::set<BlockKey> dirty_;
         std::map<BlockKey, std::array<TileVal, kTilesPerBlock>> cache_;

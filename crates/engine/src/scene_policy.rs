@@ -39,6 +39,26 @@
 //!    screen. (The player's own entity sprite is Phase 2.)
 
 use crate::camera::FirstPersonCamera;
+
+/// Phase 5 build bound (assistant default, Joey's to flip):
+/// FP scene geometry is built only within this Chebyshev
+/// radius (tiles) of the player tile. Measured 2026-12-29
+/// (llvmpipe, city 144x144): unbounded FP build 8.5 s with
+/// 1.01M fine leaves; the coarse unseen fill was only
+/// 2,571 leaves — fine prop stamping over the whole map
+/// dominates, so the bound covers prop/standing stamps,
+/// unseen fill and the coarse/fine worlds alike. Beyond
+/// the radius: no geometry, background rule applies
+/// (sky up / black level-down); nothing unseen leaks —
+/// distant seen geometry simply is not built, the same
+/// contract as frustum prune. Orbit is unbounded.
+pub const FP_BUILD_RADIUS_TILES: i32 = 48;
+
+/// Whether tile (x, y) is inside the FP build bound.
+pub fn within_fp_build_radius(player: [i32; 3], x: i32, y: i32) -> bool {
+    (x - player[0]).abs() <= FP_BUILD_RADIUS_TILES
+        && (y - player[1]).abs() <= FP_BUILD_RADIUS_TILES
+}
 use crate::cutaway::CutawayMode;
 
 /// The scene-build policy for one frame.

@@ -807,6 +807,11 @@ fn stamp_fp_unseen(
         if t.visibility() != lighting::Visibility::Hidden {
             continue;
         }
+        // Phase 5 build bound: no black volume beyond the
+        // radius (background rule covers it, nothing leaks).
+        if !crate::scene_policy::within_fp_build_radius(player, tile[0], tile[1]) {
+            continue;
+        }
         let height = if tile[2] == player[2] {
             per // storey-height volume at eye level
         } else if tile[2] == player[2] - 1 {
@@ -3178,14 +3183,14 @@ fn build_rt_scene_wire_props(
     };
     let prep = crate::scene_prep::prep_prop_spec(&color_scene, &mut spec_opt);
     let mut layer =
-        crate::scene_prep::stamp_props_into(&mut filtered, placements, props, &prep, scale)
+        crate::scene_prep::stamp_props_into_bounded(&mut filtered, placements, props, &prep, scale, policy.player_tile())
             .map_err(CaptureError::Device)?;
     // Tree, shrub and stair seating (the raster wire
     // path's twin): the models stamp into the same fine
     // layer, after the lit mask above so a model on a
     // masked-out tile drops with its column like any prop.
     if let Some(trees) = &wire.trees {
-        crate::scene_prep::stamp_wire_standing_into(
+        crate::scene_prep::stamp_wire_standing_into_bounded(
             &mut filtered,
             &mut layer,
             wire,
@@ -3193,11 +3198,12 @@ fn build_rt_scene_wire_props(
             &prep,
             scale,
             crate::scene_prep::WireStandingKind::Tree,
+            policy.player_tile(),
         )
         .map_err(CaptureError::Device)?;
     }
     if let Some(shrubs) = &wire.shrubs {
-        crate::scene_prep::stamp_wire_standing_into(
+        crate::scene_prep::stamp_wire_standing_into_bounded(
             &mut filtered,
             &mut layer,
             wire,
@@ -3205,11 +3211,12 @@ fn build_rt_scene_wire_props(
             &prep,
             scale,
             crate::scene_prep::WireStandingKind::Shrub,
+            policy.player_tile(),
         )
         .map_err(CaptureError::Device)?;
     }
     if let Some(stairs) = &wire.stairs {
-        crate::scene_prep::stamp_wire_standing_into(
+        crate::scene_prep::stamp_wire_standing_into_bounded(
             &mut filtered,
             &mut layer,
             wire,
@@ -3217,6 +3224,7 @@ fn build_rt_scene_wire_props(
             &prep,
             scale,
             crate::scene_prep::WireStandingKind::Stairs,
+            policy.player_tile(),
         )
         .map_err(CaptureError::Device)?;
     }
@@ -3228,6 +3236,22 @@ fn build_rt_scene_wire_props(
     }
     let mut coarse_world = VoxelWorld::from_chunk_map(&filtered);
     let mut fine_world = VoxelWorld::from_fine_layer(&layer);
+    // Phase 5 build bound: drop coarse/fine cells beyond the
+    // radius before top-open/lit rewrites and tree build.
+    // Coarse coords are tile units; fine coords are
+    // tile * FINE (treebuild::world::from_fine_layer).
+    if let Some(player) = policy.player_tile() {
+        let r = crate::scene_policy::FP_BUILD_RADIUS_TILES;
+        coarse_world = coarse_world.subset_box(
+            [player[0] - r, player[1] - r, i32::MIN / 2],
+            [player[0] + r + 1, player[1] + r + 1, i32::MAX / 2],
+        );
+        let f = mesher::fine::FINE;
+        fine_world = fine_world.subset_box(
+            [(player[0] - r) * f, (player[1] - r) * f, i32::MIN / 2],
+            [(player[0] + r + 1) * f, (player[1] + r + 1) * f, i32::MAX / 2],
+        );
+    }
     // Top-face sun stamp (2026-11-30), judged on the
     // unfiltered wire map exactly as the coarse-only wire
     // builder's `world_from_wire_mapped` does — without it

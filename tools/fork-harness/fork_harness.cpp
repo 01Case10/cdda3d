@@ -712,6 +712,13 @@ int main( int argc, char **argv )
         w.env = seq[2]; // midnight
         ipc::DeltaT d = exp.build_delta();
         bool delta_ok = d.environment && d.environment->weather_id == seq[2].weather_id;
+        // Shared stream seq (Phase 5): piggyback env carries the
+        // carrier seq; standalone env updates consume the shared
+        // counter in order (snapshot, tenth, storm, flip, delta).
+        bool seq_ok = s.environment->seq == s.seq &&
+                      tenth->seq == s.seq + 1 && storm->seq == s.seq + 2 &&
+                      flip->seq == s.seq + 3 && d.seq == s.seq + 4 &&
+                      d.environment->seq == d.seq;
         // Per-tile sky exposure reaches the wire: the house interior is
         // not sky-exposed, the field outside is.
         bool outside_ok = true;
@@ -727,7 +734,7 @@ int main( int argc, char **argv )
             }
         }
         report( "10.1b", snap_ok && quiet_after_snap && quiet9 && tenth_ok && storm_ok &&
-                flip_ok && delta_ok && outside_ok,
+                flip_ok && delta_ok && seq_ok && outside_ok,
                 "snapshot carries env; 9 quiet game-minutes none, 10th one; weather change and lightning flip each exactly one; delta piggybacks when due; outside[] matches adapter sky_exposed per tile" );
     }
 
