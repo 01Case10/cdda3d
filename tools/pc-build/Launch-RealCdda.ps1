@@ -218,6 +218,25 @@ if (-not $SkipEngineBuild) {
 if (-not (Test-Path $engineExe)) { throw "missing $engineExe (build first)" }
 
 # --- 3-5. launch game, wait for socket, launch engine ----------------------
+# cataclysm.exe links MSYS2 UCRT64 runtime DLLs (libintl, libiconv,
+# zlib, winpthread, ...). It runs from the checkout dir, so without
+# ucrt64\bin on PATH the loader kills it instantly with
+# 0xC0000135 STATUS_DLL_NOT_FOUND (Joey PC run 2026-12-29).
+# Resolve MSYS2 the same way Build-CddaVoxel.ps1 does and prepend.
+$msysCandidates = @()
+if (-not [string]::IsNullOrEmpty($Msys2Root)) { $msysCandidates += $Msys2Root }
+if (-not [string]::IsNullOrEmpty($env:MSYS2_ROOT)) { $msysCandidates += $env:MSYS2_ROOT }
+$msysCandidates += "C:\msys64"
+$msysCandidates += "D:\msys64"
+foreach ($cand in $msysCandidates) {
+    $ucrtBin = Join-Path $cand "ucrt64\bin"
+    if (Test-Path $ucrtBin) {
+        $env:Path = "$ucrtBin;$env:Path"
+        Write-Host "   PATH: prepended $ucrtBin (game runtime DLLs)"
+        break
+    }
+}
+
 Remove-Item $SocketPath -Force -ErrorAction SilentlyContinue
 Remove-Item "$SocketPath.ui-shm" -Force -ErrorAction SilentlyContinue
 
@@ -238,6 +257,9 @@ try {
     while ((Get-Date) -lt $deadline) {
         if (Test-Path $SocketPath) { $ready = $true; break }
         if ($game.HasExited) {
+            if ($game.ExitCode -eq -1073741515) {
+                throw "cataclysm.exe exited early with 0xC0000135 STATUS_DLL_NOT_FOUND before creating $SocketPath -- a runtime DLL was not found. The launcher prepends MSYS2 ucrt64\bin to PATH; check that MSYS2 is installed (default C:\msys64, or pass -Msys2Root) and that its ucrt64\bin holds the UCRT64 runtime DLLs."
+            }
             throw "cataclysm.exe exited early (code $($game.ExitCode)) before creating $SocketPath -- check its console output; a bad --ipc-path or unapplied hooks are the first suspects"
         }
         Start-Sleep -Milliseconds 250
