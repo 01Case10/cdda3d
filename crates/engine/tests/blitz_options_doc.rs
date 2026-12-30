@@ -131,12 +131,17 @@ fn assert_options_rows(doc: &HtmlDocument, global: MenuStyle) {
         doc.query_selector("#overrides").unwrap().is_some(),
         "overrides section"
     );
-    // Three override rows; the eight video rows carry their
-    // own class since slice 3 templated the Video section.
+    // Three override rows; the eight video rows and the
+    // Modern UI (real game) row (F0) carry their own
+    // class since slice 3 templated the Video section.
     let rows = doc.query_selector_all(".override-row").unwrap();
     assert_eq!(rows.len(), 3, "three override rows");
     let video_rows = doc.query_selector_all(".video-row").unwrap();
-    assert_eq!(video_rows.len(), 8, "eight video rows");
+    assert_eq!(video_rows.len(), 9, "eight video rows + Modern UI row");
+    assert!(
+        doc.query_selector("#ui-publish").unwrap().is_some(),
+        "Modern UI (real game) row"
+    );
     assert!(
         doc.query_selector("#video").unwrap().is_some(),
         "video section"
@@ -717,12 +722,12 @@ fn blitz_options_renders_to_texture() {
 /// pick rides first in `ui_messages`, so `apply_input`'s
 /// return is where the VideoSettingsRequest is observed
 /// (the shared `forward_blitz_click` discards it).
-fn click_video_row(
+fn click_row_msgs(
     world: &mut World,
     reg: &DefRegistry,
     harness: &mut Harness,
     selector: &str,
-) -> (Option<usize>, Option<VideoSettingsRequestT>) {
+) -> (Option<usize>, Vec<MessageT>) {
     let (x, y) = harness.center_of(selector);
     let ev = mouse_pointer_event(x, y);
     let recorded = harness.dispatch_recorded([
@@ -737,15 +742,25 @@ fn click_video_row(
     let hit = harness.hit(x, y).expect("click point hits the document");
     let row = blitz_hit_row(harness, hit.node_id);
     let Some(row) = row else {
-        return (None, None);
+        return (None, Vec::new());
     };
     let input = blitz_menu::grid_click_input(world, row);
     let msgs = world.apply_input(reg, &input);
+    (Some(row), msgs)
+}
+
+fn click_video_row(
+    world: &mut World,
+    reg: &DefRegistry,
+    harness: &mut Harness,
+    selector: &str,
+) -> (Option<usize>, Option<VideoSettingsRequestT>) {
+    let (row, msgs) = click_row_msgs(world, reg, harness, selector);
     let request = msgs.into_iter().find_map(|m| match m {
         MessageT::VideoSettingsRequest(req) => Some(*req),
         _ => None,
     });
-    (Some(row), request)
+    (row, request)
 }
 
 /// A VideoState echo as the engine sends it after handshake
@@ -795,9 +810,16 @@ fn options_html_of(world: &World) -> String {
 fn blitz_options_video_rows_from_echo_and_clicks() {
     let (mut world, reg) = open_options();
     world.ui.apply_video_state(&video_echo(WindowMode::Windowed));
+    // F0: the engine's UiStyleRequest echo confirms
+    // publish Off (the default), as live.
+    let mut style_req = proto::UiStyleRequestT::default();
+    style_req.ui_publish = false;
+    style_req.global_style = proto::MenuStyle::Classic;
+    world.ui.apply_ui_style_request(&style_req);
     let html = options_html_of(&world);
     for token in [
         "Video",
+        "Modern UI (real game)",
         "Window mode",
         "Windowed",
         "Resolution",
@@ -1049,6 +1071,33 @@ fn blitz_options_video_rows_from_echo_and_clicks() {
         html.contains("Control scheme"),
         "control-scheme row present before the echo: {html}"
     );
+
+    // Modern UI (real game) row (F0): first click moves
+    // the cursor, second toggles Off -> On and queues a
+    // UiStyleRequest pick; the row holds Off until the
+    // engine echo.
+    let mut harness = Harness::from_html(&blitz_menu::options_html(&world.ui));
+    let (row, msgs) = click_row_msgs(&mut world, &reg, &mut harness, "#ui-publish");
+    assert_eq!(row, Some(13), "click hits the Modern UI row");
+    assert!(
+        !msgs.iter().any(|m| matches!(m, MessageT::UiStyleRequest(_))),
+        "first click queues no pick"
+    );
+    let (row, msgs) = click_row_msgs(&mut world, &reg, &mut harness, "#ui-publish");
+    assert_eq!(row, Some(13), "second click still hits the Modern UI row");
+    let pick = msgs
+        .into_iter()
+        .find_map(|m| match m {
+            MessageT::UiStyleRequest(req) => Some(*req),
+            _ => None,
+        })
+        .expect("ui-publish click queues a UiStyleRequest pick");
+    assert!(pick.ui_publish, "click toggles publish Off -> On");
+    let html = options_html_of(&world);
+    assert!(
+        html.contains("Modern UI (real game)"),
+        "ui-publish row present before the echo: {html}"
+    );
 }
 
 /// Slice 3: before any VideoState echo (fixture session, fork
@@ -1061,13 +1110,13 @@ fn blitz_options_video_rows_disabled_before_echo() {
     let html = options_html_of(&world);
     assert_eq!(
         html.matches("not available in this session").count(),
-        8,
-        "all video rows say not available: {html}"
+        9,
+        "all video rows + Modern UI row say not available: {html}"
     );
     assert_eq!(
         html.matches("disabled").count(),
-        8,
-        "all video rows carry the disabled class: {html}"
+        9,
+        "all video rows + Modern UI row carry the disabled class: {html}"
     );
     let mut harness = Harness::from_html(&blitz_menu::options_html(&world.ui));
     let (row, _) = click_video_row(&mut world, &reg, &mut harness, "#video-mode");
@@ -1108,23 +1157,23 @@ fn blitz_options_video_confirm_rows_and_clicks() {
     ] {
         assert!(html.contains(token), "confirm section shows {token:?}: {html}");
     }
-    assert_eq!(world.ui.cursor(), 13, "echo transition focuses Keep");
+    assert_eq!(world.ui.cursor(), 14, "echo transition focuses Keep");
 
     // Cursor already on Keep: one click answers Keep.
     let mut harness = Harness::from_html(&blitz_menu::options_html(&world.ui));
     let (row, request) = click_video_row(&mut world, &reg, &mut harness, "#video-keep");
-    assert_eq!(row, Some(13), "click hits the Keep row");
+    assert_eq!(row, Some(14), "click hits the Keep row");
     let request = request.expect("Keep click queues a request");
     assert_eq!(request.kind, VideoRequestKind::Keep);
 
     // Revert: first click moves the cursor, second answers.
     let mut harness = Harness::from_html(&blitz_menu::options_html(&world.ui));
     let (row, request) = click_video_row(&mut world, &reg, &mut harness, "#video-revert");
-    assert_eq!(row, Some(14), "click hits the Revert row");
-    assert_eq!(world.ui.cursor(), 14, "first click moves the cursor");
+    assert_eq!(row, Some(15), "click hits the Revert row");
+    assert_eq!(world.ui.cursor(), 15, "first click moves the cursor");
     assert!(request.is_none(), "first click queues no request");
     let (row, request) = click_video_row(&mut world, &reg, &mut harness, "#video-revert");
-    assert_eq!(row, Some(14), "second click still hits the Revert row");
+    assert_eq!(row, Some(15), "second click still hits the Revert row");
     let request = request.expect("Revert click queues a request");
     assert_eq!(request.kind, VideoRequestKind::Revert);
 

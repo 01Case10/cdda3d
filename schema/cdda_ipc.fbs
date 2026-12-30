@@ -1360,6 +1360,57 @@ table VideoSettingsRequest {
   control_scheme: ControlSchemeMode = Unspecified;
 }
 
+/// Menu presentation style (fork Modern-UI publish plan
+/// §2.4, F0 2026-12-29): Classic is CDDA 0.I-1 exactly,
+/// Modern is the engine's Blitz presentation of the same
+/// published data. Additive only: never renumber.
+enum MenuStyle : ubyte {
+  Classic = 0,
+  Modern = 1,
+}
+
+/// One per-menu style override (plan §2.4): `menu_id`
+/// uses the sim's MenuView menu_id spelling. Only
+/// "inventory" / "crafting" / "character" are honoured
+/// today [AD: mirror the sim's three override rows, no
+/// more]; an override naming any other menu is ignored
+/// by receivers, never an error.
+table UiStyleOverride {
+  menu_id: string;
+  style: MenuStyle;
+}
+
+/// Engine <-> game: the authoritative menu-style state
+/// (plan §2.4, F0). The ENGINE is the single owner
+/// (persisted in its settings file, like the Video
+/// rows): it sends this right after HelloAck, on every
+/// Options-row change, and again on reconnect, so a
+/// peer never has to guess the style before a Modern
+/// menu exists (the chicken-and-egg the plan names).
+/// The same shape travels game -> engine as an Options
+/// pick [AD: one message both ways, the
+/// VideoState/VideoSettingsRequest pair collapsed —
+/// the pick carries the full desired state, the engine
+/// persists it and echoes the authoritative state back
+/// in this same shape].
+///
+/// `ui_publish` is the live on/off for the real fork
+/// publishing MenuView/HudView/UiFrame (default OFF —
+/// Joey's default-off rule; the HelloAck capability
+/// "ui-publish-v1" is advertised only while it is on,
+/// so a toggle-off handshake is byte-identical to
+/// before this message existed). The sim ignores
+/// `ui_publish` [AD: the sim always publishes its grid
+/// + MenuView pairing; gating it would break the
+/// Classic grid] and applies only the style fields.
+/// `overrides` absent/empty = every menu follows
+/// `global_style`.
+table UiStyleRequest {
+  ui_publish: bool;
+  global_style: MenuStyle;
+  overrides: [UiStyleOverride];
+}
+
 // ---------------------------------------------------------------------------
 // Envelope: one frame = one of these
 // ---------------------------------------------------------------------------
@@ -1408,6 +1459,13 @@ union Message {
   // readers see an unknown member and ignore it (the
   // grid sidebar still renders).
   HudView,
+  // Fork Modern-UI publish F0 (2026-12-29, plan §2.4):
+  // appended LAST for the same reason. Old readers see
+  // an unknown member and ignore it (the fork then
+  // never publishes UI and the sim keeps its local
+  // style — exactly today's behaviour). No
+  // PROTOCOL_VERSION bump: additive only.
+  UiStyleRequest,
 }
 
 table Envelope {

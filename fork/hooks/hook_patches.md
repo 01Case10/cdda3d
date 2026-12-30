@@ -225,3 +225,35 @@ loading happens during data init, and the mirror is inert data
 the mirror never recorded still exports as the stable placeholder
 `group_<index>` — the indices themselves come from the game's own
 bitsets and are exact with or without H8.
+
+## H9 — `src/ui_manager.cpp`: UI publish at redraw tail (1 line + include)
+
+F0 fork Modern-UI publish (plan 2026-12-29 §2.3, D2=A grid capture,
+D3=B Classic fallback). The tail of `ui_adaptor::redraw_invalidated()`,
+after `imclient->end_frame()`, is the one point every adaptor redraw
+passes through — menus, chargen tabs, and the text/number popups that
+call `redraw_invalidated()` directly and would bypass a
+`ui_manager::redraw()` hook. At that point curses cells are staged
+into `newscr` and the ImGui frame has ended into its ncurses windows,
+so the composited grid capture (`voxel_ui_capture.cpp`, `mvwin_wch`
+readback) reads the finished frame. Add the include at the top of
+ui_manager.cpp:
+
+```cpp
+#include "voxel_ipc/voxel_hooks.h"
+```
+
+and one line after `imgui_frame_started = false;` at the tail of
+`redraw_invalidated()` (ui_manager.cpp:473-474 on 0.I-1):
+
+```cpp
+voxel_ipc::hook_ui_redraw( static_cast<int>( ui_stack.size() ) ); // cdda-voxel H9
+```
+
+`ui_stack` is file-static in ui_manager.cpp, so its depth rides along
+(menu_active heuristic input; F1's surface registry replaces it).
+No-op unless UI publish is enabled (HelloAck capabilities
+`ui-publish-v1` + `ui-shm-v1` and `UiStyleRequest.ui_publish`, or
+`CDDA_VOXEL_UI_PUBLISH=1`): capture never runs while the toggle is
+off (default OFF). Applied by `tools/fork-apply/apply_fork.py` as the
+H9 include + H9 redraw tail anchored edits.

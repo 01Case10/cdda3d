@@ -103,6 +103,13 @@ fn main() -> ExitCode {
     let mut live_session: Option<
         std::thread::JoinHandle<Result<engine::client::ConnectReport, String>>,
     > = None;
+    // F0 (plan §2.4): resolve the settings BEFORE the
+    // session spawns — the session sends the
+    // authoritative UiStyleRequest immediately after
+    // HelloAck, so it needs the persisted toggle/style
+    // up front. The same launch then moves into the
+    // window config below.
+    let video_launch = VideoLaunch::resolve(video_overrides);
     let live_link = match value_after(&args, "--connect-window") {
         Some(socket) => {
             let (tx, rx) = std::sync::mpsc::channel::<engine::client::LiveInput>();
@@ -127,6 +134,10 @@ fn main() -> ExitCode {
             // Video options (slice 2): the session forwards
             // Options picks here; the app applies + echoes.
             let (video_tx, video_rx) = std::sync::mpsc::channel::<proto::VideoSettingsRequestT>();
+            // F0: Options style/toggle picks from the
+            // game, forwarded by the session thread.
+            let (ui_style_tx, ui_style_rx) =
+                std::sync::mpsc::channel::<proto::UiStyleRequestT>();
             let session_clock = std::time::Instant::now();
             live_session = Some(engine::client::spawn_connect(
                 std::path::Path::new(&socket),
@@ -154,6 +165,10 @@ fn main() -> ExitCode {
                     // (see `App::new`).
                     billboards_dir: value_after(&args, "--textures").map(std::path::PathBuf::from),
                     video_requests: Some(video_tx),
+                    ui_style: Some(engine::video::ui_style_request(
+                        &video_launch.settings,
+                    )),
+                    ui_style_requests: Some(ui_style_tx),
                 },
             ));
             Some(LiveWindowLink {
@@ -165,6 +180,7 @@ fn main() -> ExitCode {
                 clock_start: session_clock,
                 input: tx,
                 video_requests: video_rx,
+                ui_style_requests: ui_style_rx,
             })
         }
         None => None,
@@ -280,7 +296,7 @@ fn main() -> ExitCode {
         hdr_mode,
         paper_white_nits,
         hdr_test_pattern: args.iter().any(|a| a == "--hdr-test-pattern"),
-        video_launch: VideoLaunch::resolve(video_overrides),
+        video_launch,
         live: live_link,
     });
     // The window is closed and the app (with the key channel's
@@ -326,6 +342,13 @@ struct LiveWindowLink {
     /// `apply_video_settings`, and echoes the corrected
     /// `VideoState` back on `input`.
     video_requests: std::sync::mpsc::Receiver<proto::VideoSettingsRequestT>,
+    /// Fork Modern-UI publish F0 (plan §2.4): style/
+    /// toggle picks from the game's Options rows,
+    /// forwarded by the session thread; the app drains
+    /// them in `about_to_wait`, persists, and echoes
+    /// the authoritative `UiStyleRequest` back on
+    /// `input`.
+    ui_style_requests: std::sync::mpsc::Receiver<proto::UiStyleRequestT>,
 }
 
 /// Shared by the headless and windowed entry points: build the
@@ -529,10 +552,18 @@ fn connect_config(args: &[String]) -> Result<engine::client::ConnectConfig, Stri
     } else {
         None
     };
+    // F0 (plan §2.4): a headless --connect session is
+    // still the engine — seat the persisted toggle/style
+    // (settings file + env override) so a fork smoke
+    // session publishes exactly as the windowed one
+    // would. Picks have no app to apply to and are
+    // logged/dropped by the session.
+    let settings = VideoLaunch::resolve(engine::video::CliOverrides::default()).settings;
     Ok(engine::client::ConnectConfig {
         captures,
         models_dir: textures.clone(),
         billboards_dir: textures,
+        ui_style: Some(engine::video::ui_style_request(&settings)),
         ..Default::default()
     })
 }
@@ -1174,6 +1205,11 @@ struct App {
     /// `None` outside a live session (the fixture app's
     /// Options rows stay disabled — no echo ever sent).
     live_video_requests: Option<std::sync::mpsc::Receiver<proto::VideoSettingsRequestT>>,
+    /// Fork Modern-UI publish F0 (plan §2.4):
+    /// style/toggle picks forwarded by the session
+    /// thread, drained in `about_to_wait`. `None`
+    /// outside a live session.
+    live_ui_style_requests: Option<std::sync::mpsc::Receiver<proto::UiStyleRequestT>>,
     /// When the remembered windowed size last changed by
     /// dragging: the `VideoState` echo for a drag is
     /// coalesced until the size settles (a drag fires a
@@ -1301,6 +1337,7 @@ impl App {
             live_clock_start,
             live_input,
             live_video_requests,
+            live_ui_style_requests,
         ) = match cfg.live {
             Some(link) => {
                 frame_args.sky = None;
@@ -1346,9 +1383,10 @@ impl App {
                     Some(link.clock_start),
                     Some(link.input),
                     Some(link.video_requests),
+                    Some(link.ui_style_requests),
                 )
             }
-            None => (None, None, None, None, None, None, None, None),
+            None => (None, None, None, None, None, None, None, None, None),
         };
         // Stub UI: a fixed 640x360 synthetic frame in an in-memory
         // store (the compositor stretches it to the window).
@@ -1434,6 +1472,7 @@ impl App {
             pan_offset: Vec3::ZERO,
             video: cfg.video_launch,
             live_video_requests,
+            live_ui_style_requests,
             video_drag_echo_since: None,
             video_pending: None,
             video_confirm_echo_second: None,
@@ -1866,6 +1905,70 @@ impl App {
             engine::video::video_state(&self.video.settings, &modes, native, remaining);
         let _ = tx.send(engine::client::LiveInput::VideoState(Box::new(state)));
         self.video_drag_echo_since = None;
+    }
+
+    /// Echo the authoritative menu-style state to the
+    /// game (F0, plan §2.4): after every applied
+    /// Options-row pick. The initial state rides
+    /// `ConnectConfig::ui_style` (sent by the session
+    /// immediately after HelloAck); this is the
+    /// on-change send. Rides the live input channel
+    /// like the VideoState echo. No live session = no
+    /// echo.
+    fn send_ui_style_request(&mut self) {
+        let Some(tx) = &self.live_input else {
+            return;
+        };
+        let req = engine::video::ui_style_request(&self.video.settings);
+        let _ = tx.send(engine::client::LiveInput::UiStyleRequest(Box::new(req)));
+    }
+
+    /// Handle one game -> engine `UiStyleRequest` pick
+    /// (F0, plan §2.4): apply to the persisted settings
+    /// (a pending keep/revert confirm's `previous`
+    /// takes the pick too, the AO/wall-panels shape —
+    /// a later Revert must not undo a style change),
+    /// persist at once (no keep/revert: a style change
+    /// cannot black-screen), and echo the authoritative
+    /// state back. Turning ui-publish ON here cannot
+    /// add the HelloAck capability mid-session (see
+    /// `client::hello_ack`) — it takes effect on the
+    /// next session; turning it OFF applies at once.
+    fn handle_ui_style_request(&mut self, pick: proto::UiStyleRequestT) {
+        self.video.settings =
+            engine::video::apply_ui_style_pick(self.video.settings, &pick);
+        if let Some(pending) = &mut self.video_pending {
+            pending.previous =
+                engine::video::apply_ui_style_pick(pending.previous, &pick);
+        }
+        self.persist_video_settings();
+        self.send_ui_style_request();
+    }
+
+    /// Drain style/toggle picks forwarded by the
+    /// session thread (F0). Called from
+    /// `about_to_wait` beside `drain_video_requests`.
+    fn drain_ui_style_requests(&mut self) {
+        let mut picks = Vec::new();
+        let mut disconnected = false;
+        if let Some(rx) = &self.live_ui_style_requests {
+            loop {
+                match rx.try_recv() {
+                    Ok(pick) => picks.push(pick),
+                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        disconnected = true;
+                        break;
+                    }
+                }
+            }
+        }
+        for pick in picks {
+            self.handle_ui_style_request(pick);
+        }
+        if disconnected {
+            self.live_ui_style_requests = None;
+        }
     }
 
     /// Restore the confirmed settings over a pending
@@ -3500,6 +3603,7 @@ impl ApplicationHandler for App {
         // size (coalesced 250 ms after the last resize, so
         // a drag does not make the sim republish per pixel).
         self.drain_video_requests();
+        self.drain_ui_style_requests();
         // Slice 4: the keep/revert countdown ticks here,
         // engine-side — auto-revert fires even if the sim
         // is on another screen (or wedged), and the row
@@ -5035,6 +5139,7 @@ mod app_wiring_tests {
                 clock_start: std::time::Instant::now(),
                 input: tx,
                 video_requests: std::sync::mpsc::channel().1,
+                ui_style_requests: std::sync::mpsc::channel().1,
             }),
         });
         // A published wire scene whose only entity is the
@@ -5747,6 +5852,7 @@ mod app_wiring_tests {
                 clock_start: std::time::Instant::now(),
                 input: tx,
                 video_requests: std::sync::mpsc::channel().1,
+                ui_style_requests: std::sync::mpsc::channel().1,
             }),
         });
         assert!(!app.poll_live(), "nothing published: no wake");
@@ -5824,6 +5930,7 @@ mod app_wiring_tests {
                 clock_start: std::time::Instant::now(),
                 input: tx,
                 video_requests: std::sync::mpsc::channel().1,
+                ui_style_requests: std::sync::mpsc::channel().1,
             }),
         });
         assert!(app.pacer.should_render(), "first frame always renders");
@@ -5923,6 +6030,7 @@ mod app_wiring_tests {
                 clock_start: std::time::Instant::now(),
                 input: tx,
                 video_requests: std::sync::mpsc::channel().1,
+                ui_style_requests: std::sync::mpsc::channel().1,
             }),
         });
         let publish = |app: &mut App, x: i32, y: i32| {
@@ -5993,6 +6101,7 @@ mod app_wiring_tests {
                 clock_start: std::time::Instant::now(),
                 input: tx,
                 video_requests: std::sync::mpsc::channel().1,
+                ui_style_requests: std::sync::mpsc::channel().1,
             }),
         });
         let publish = |app: &mut App, x: i32, y: i32| {
@@ -6073,6 +6182,7 @@ mod app_wiring_tests {
                 clock_start: std::time::Instant::now(),
                 input: tx,
                 video_requests: std::sync::mpsc::channel().1,
+                ui_style_requests: std::sync::mpsc::channel().1,
             }),
         });
         let publish = |app: &mut App, x: i32, y: i32| {
@@ -6144,6 +6254,7 @@ mod app_wiring_tests {
                 clock_start: std::time::Instant::now(),
                 input: tx2,
                 video_requests: std::sync::mpsc::channel().1,
+                ui_style_requests: std::sync::mpsc::channel().1,
             }),
         });
         let publish2 = |app: &mut App, x: i32, y: i32| {
@@ -6467,6 +6578,7 @@ mod app_wiring_tests {
                 clock_start: std::time::Instant::now(),
                 input: tx,
                 video_requests: std::sync::mpsc::channel().1,
+                ui_style_requests: std::sync::mpsc::channel().1,
             }),
         });
         assert!(app.pan_allowed(), "MapInput: pan allowed");
@@ -6590,6 +6702,7 @@ mod app_wiring_tests {
                 clock_start: std::time::Instant::now(),
                 input: tx,
                 video_requests: std::sync::mpsc::channel().1,
+                ui_style_requests: std::sync::mpsc::channel().1,
             }),
         });
         assert!(app.frame_args.ui.is_none(), "no UI before any publish");
@@ -6657,6 +6770,7 @@ mod app_wiring_tests {
                 clock_start: std::time::Instant::now(),
                 input: tx,
                 video_requests: video_rx,
+                ui_style_requests: std::sync::mpsc::channel().1,
             }),
         });
         let pick = |mode: proto::WindowMode, w: u32, h: u32| {
@@ -6712,6 +6826,100 @@ mod app_wiring_tests {
         assert!(!state.pending_confirm);
     }
 
+    /// Fork Modern-UI publish F0 wiring (plan §2.4): a
+    /// style/toggle pick forwarded by the session is
+    /// drained by the app, applied to the persisted
+    /// settings at once, and the authoritative
+    /// UiStyleRequest echo goes back on the live input
+    /// channel. Defaults before any pick: publish off,
+    /// Classic, no overrides.
+    #[test]
+    fn ui_style_pick_drains_persists_and_echoes() {
+        let dir = std::env::temp_dir().join(format!(
+            "cdda-voxel-ui-style-test-{}",
+            std::process::id()
+        ));
+        let path = dir.join("settings.json");
+        let (tx, rx) = std::sync::mpsc::channel::<engine::client::LiveInput>();
+        let (style_tx, style_rx) =
+            std::sync::mpsc::channel::<proto::UiStyleRequestT>();
+        let mut app = App::new(WindowConfig {
+            renderer_kind: RendererKind::Raster,
+            textures_dir: None,
+            effects: None,
+            billboards: None,
+            ui_stub: false,
+            light_hour: None,
+            vehicle_fixture: false,
+            transient_fixture_ms: None,
+            render_scale: 1,
+            fine_props: false,
+            hdr_mode: engine::hdr::HdrMode::Off,
+            paper_white_nits: None,
+            hdr_test_pattern: false,
+            video_launch: VideoLaunch {
+                settings: VideoSettings::default(),
+                settings_path: Some(path.clone()),
+                cli_overridden: false,
+            },
+            live: Some(LiveWindowLink {
+                share: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                ui_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                menu_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                hud_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                transient_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                clock_start: std::time::Instant::now(),
+                input: tx,
+                video_requests: std::sync::mpsc::channel().1,
+                ui_style_requests: style_rx,
+            }),
+        });
+        assert!(!app.video.settings.ui_publish, "publish defaults off");
+        assert_eq!(
+            app.video.settings.menu_style,
+            engine::video::UiMenuStyle::Classic
+        );
+
+        let mut pick = proto::UiStyleRequestT::default();
+        pick.ui_publish = true;
+        pick.global_style = proto::MenuStyle::Modern;
+        let mut over = proto::UiStyleOverrideT::default();
+        over.menu_id = Some("inventory".to_string());
+        over.style = proto::MenuStyle::Classic;
+        pick.overrides = Some(vec![over]);
+        style_tx.send(pick).expect("send pick");
+        app.drain_ui_style_requests();
+
+        assert!(app.video.settings.ui_publish);
+        assert_eq!(
+            app.video.settings.menu_style,
+            engine::video::UiMenuStyle::Modern
+        );
+        assert_eq!(
+            app.video.settings.menu_style_overrides[0],
+            Some(engine::video::UiMenuStyle::Classic)
+        );
+        // Persisted at once (no keep/revert for style).
+        let on_disk = engine::video::load(Some(&path));
+        assert!(on_disk.ui_publish, "toggle persists at once");
+        assert_eq!(on_disk.menu_style, engine::video::UiMenuStyle::Modern);
+        // Authoritative echo back on the input channel.
+        match rx.try_recv() {
+            Ok(engine::client::LiveInput::UiStyleRequest(req)) => {
+                assert_eq!(
+                    req.ui_publish,
+                    engine::video::ui_publish_effective(true)
+                );
+                assert_eq!(req.global_style, proto::MenuStyle::Modern);
+                let overs = req.overrides.expect("echo overrides");
+                assert_eq!(overs.len(), 1);
+                assert_eq!(overs[0].menu_id.as_deref(), Some("inventory"));
+            }
+            other => panic!("expected UiStyleRequest echo, got {:?}", other.map(|_| ())),
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     /// Video options slice 4 scenario (fake clock): an
     /// exclusive pick applies but does NOT persist; the
     /// countdown re-echoes per second and auto-reverts at
@@ -6742,6 +6950,9 @@ mod app_wiring_tests {
             control_scheme: engine::wasd::ControlScheme::Classic,
             wasd_remaps: engine::wasd::WasdRemaps::default(),
             wasd_chord_window_ms: engine::wasd::WASD_CHORD_WINDOW_DEFAULT_MS,
+            ui_publish: false,
+            menu_style: engine::video::UiMenuStyle::Classic,
+            menu_style_overrides: [None; 3],
         };
         engine::video::save(&path, &confirmed).expect("seed settings file");
         let (tx, rx) = std::sync::mpsc::channel::<engine::client::LiveInput>();
@@ -6775,6 +6986,7 @@ mod app_wiring_tests {
                 clock_start: std::time::Instant::now(),
                 input: tx,
                 video_requests: video_rx,
+                ui_style_requests: std::sync::mpsc::channel().1,
             }),
         });
         let req = |kind: proto::VideoRequestKind, mode: proto::WindowMode, w: u32, h: u32| {

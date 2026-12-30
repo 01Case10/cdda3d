@@ -400,6 +400,22 @@ fn serve_one(
                     send(&mut stream, &msg)?;
                 }
             }
+            MessageT::UiStyleRequest(req) => {
+                // F0 (plan §2.4): the engine's
+                // authoritative style/toggle state (sent
+                // right after HelloAck and on every
+                // change); apply + republish so the
+                // Options rows show the confirmed values.
+                eprintln!(
+                    "sim-server: ui style ui_publish={} global_style={:?} overrides={}",
+                    req.ui_publish,
+                    req.global_style,
+                    req.overrides.as_ref().map_or(0, |v| v.len())
+                );
+                for msg in world.apply_ui_style_request(reg, &req) {
+                    send(&mut stream, &msg)?;
+                }
+            }
             MessageT::PickResult(p) => {
                 // S4: recorded on the world (a pick is a query
                 // answer — it never mutates the world). The one

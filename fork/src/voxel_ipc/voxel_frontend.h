@@ -6,15 +6,30 @@
 // (Hello -> HelloAck -> TileDefs -> Snapshot), then flushes a Delta at
 // every boundary. Shutdown (wire message, peer EOF, or heartbeat
 // timeout) stops the frontend without touching simulation state.
+//
+// F0 (fork Modern-UI publish, plan 2026-12-29 §2/§5): publish_ui()
+// sends the HudView -> MenuView -> UiFrame triple (grid rasterised
+// into <socket>.ui-shm) when -- and only when -- UI publish is
+// enabled: HelloAck capabilities "ui-publish-v1" + "ui-shm-v1" AND
+// UiStyleRequest.ui_publish, OR the CDDA_VOXEL_UI_PUBLISH=1 env
+// override [AD: env alone enables, for development against an
+// engine that does not advertise yet]. Default OFF: no shm file is
+// created, no UI frames are sent, capture never runs (the H9 hook
+// checks ui_publish_active() before capturing).
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "voxel_exporter.h"
 #include "voxel_hooks.h" // frontend_requested/set_frontend_requested decls
 #include "voxel_input.h"
 #include "voxel_server.h"
+#include "voxel_ui_shm.h"
+#include "voxel_ui_types.h"
 
 namespace voxel_ipc
 {
@@ -37,9 +52,10 @@ class Frontend
         void on_creatures_changed() { if( exp_ ) { exp_->mark_entities_dirty(); } }
         void on_vehicles_changed() { if( exp_ ) { exp_->mark_vehicles_dirty(); } }
 
-        // Drain peer messages into the input queue (Input/Ping/Shutdown),
-        // driving the handshake if it has not completed yet. Called at
-        // send boundaries and from the H6 input hook, which is what lets
+        // Drain peer messages into the input queue (Input/Ping/Shutdown,
+        // plus F0: UiStyleRequest/Resize/ResyncRequest), driving the
+        // handshake if it has not completed yet. Called at send
+        // boundaries and from the H6 input hook, which is what lets
         // engine input wake a game blocked waiting for a key. Returns
         // false when the peer is gone (frontend disabled).
         bool poll_peer();
@@ -48,9 +64,52 @@ class Frontend
         Exporter *exporter() { return exp_.get(); }
         bool peer_alive( uint64_t now_ms ) const { return !hb_.timed_out( now_ms ); }
 
+        // --- F0 UI publish ---
+        // True when capture+publish should run: frontend enabled,
+        // HelloAck received (UI keys off ack_received_, not
+        // handshaken_ -- TileDefs wait for defs, the main menu does
+        // not; plan §2.3), and the gating above satisfied.
+        bool ui_publish_active() const;
+        // A forced republish is pending (ack transition / reconnect,
+        // UiStyleRequest, Resize, ResyncRequest): the next capture
+        // point (H9 redraw, H6 idle slice, send boundary) must
+        // capture and publish even if the grid hash is unchanged.
+        bool ui_force_pending() const { return ui_force_publish_; }
+        // Publish one UI triple in wire order Hud -> Menu -> UiFrame.
+        // menu/hud may be nullptr (F0 grid-only); a payload whose
+        // effective style is Classic is suppressed (MenuView only
+        // for effectively-Modern surfaces, HudView iff global
+        // Modern -- plan §2.4), and a suppressed/absent payload
+        // still pairs: the UiFrame clears the engine slot.
+        // Change-hash gated: unchanged payload = no shm rewrite, no
+        // traffic. Store-write failure drops the whole triple (no
+        // dangling pairing messages) and leaves the hash untouched
+        // so the next redraw retries. Returns true when the engine
+        // is up to date (published now or already current), false
+        // when disabled/gated/invalid/dropped.
+        bool publish_ui( const UiGridFrame &grid,
+                         const UiMenuData *menu = nullptr,
+                         const UiHudData *hud = nullptr );
+        uint64_t ui_publish_count() const { return ui_publish_count_; }
+        bool ack_received() const { return ack_received_; }
+        bool handshaken() const { return handshaken_; }
+        // HelloAck facts (F0: stored, previously discarded).
+        uint32_t screen_width() const { return screen_width_; }
+        uint32_t screen_height() const { return screen_height_; }
+        float dpi() const { return dpi_; }
+        const std::string &engine_version() const { return engine_version_; }
+        const std::vector<std::string> &capabilities() const { return capabilities_; }
+        bool has_capability( const std::string &tag ) const;
+        // UiStyleRequest state (engine-owned style, plan §2.4).
+        bool ui_publish_requested() const { return ui_publish_requested_; }
+        UiMenuStyle global_style() const { return global_style_; }
+        UiMenuStyle effective_style( const std::string &menu_id ) const;
+
     private:
         Frontend() = default;
         bool handshake_done();
+        void handle_peer_message( const cdda::ipc::MessageUnion &m );
+        void reset_session_state();
         void send_snapshot( const ViewSpec &view );
         void send_delta();
 
@@ -59,6 +118,8 @@ class Frontend
         bool hello_sent_ = false;
         bool ack_received_ = false;
         bool handshaken_ = false;
+        bool client_accepted_ = false;
+        bool version_mismatch_ = false;
         std::string path_;
         IGameAdapter *adapter_ = nullptr;
         std::unique_ptr<Exporter> exp_;
@@ -66,6 +127,23 @@ class Frontend
         BoundedOutbox outbox_;
         InputInjector input_;
         Heartbeat hb_;
+        // HelloAck / Resize geometry.
+        uint32_t screen_width_ = 0;
+        uint32_t screen_height_ = 0;
+        float dpi_ = 0.0f;
+        std::string engine_version_;
+        std::vector<std::string> capabilities_;
+        // UI publish gating + change detection.
+        bool env_ui_publish_ = false; // CDDA_VOXEL_UI_PUBLISH=1 at enable()
+        bool ui_publish_requested_ = false;
+        UiMenuStyle global_style_ = UiMenuStyle::Classic;
+        std::vector<std::pair<std::string, UiMenuStyle>> style_overrides_;
+        UiShmWriter ui_shm_;
+        bool ui_force_publish_ = false;
+        bool ui_has_hash_ = false;
+        uint64_t ui_last_hash_ = 0;
+        uint64_t ui_publish_count_ = 0;
+        UiGridFrame ui_last_grid_; // for the dirty-rect bbox
 };
 
 // frontend_requested()/set_frontend_requested()/frontend_ipc_path()

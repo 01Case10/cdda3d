@@ -27,6 +27,20 @@ guard collision). Monster/vpart wire ids are factory get_all()
 indices (no upstream `string_id<T>::id()` specialization for those
 types).
 
+**F0 fork Modern-UI publish (2026-12-29, in progress):** grid-capture
+publish plumbing per `fork-modern-ui-publish-plan-2026-12-29` (D2=A:
+`mvwin_wch(newscr)` capture into the shm store). Lane C pieces:
+`tools/newscr-spike/` (MSYS2 ncursesw readback spike — Linux VM
+PASS 26/26, **MSYS2 UNVERIFIED**, Joey's PC run is the gate);
+applied-tree CI job `applied-tree-build-and-test` in ci-nightly.yml
+(all hooks via apply_fork.py vs pristine pinned 0.I-1, build
+cataclysm+cata_test, run `[voxel]`); ci.yml header-diff extended to
+the fork copy of `cdda_ipc_generated.h`; fork-harness HB1/IDLE1
+(heartbeat boundaries, idle-connect handshake) + UI
+serializer/shm round-trip vs Rust proto + ui-share reader
+(`tools/fork-harness/README.md`). Workflow files ride the bundle —
+the GitHub connector cannot push `.github/workflows/`.
+
 ## 1. File map (repo `fork/` → CDDA checkout)
 
 | Repo path | Lands at | Role |

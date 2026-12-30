@@ -863,6 +863,12 @@ fn describe(msg: &MessageT) -> String {
             v.mode,
             v.resolution.as_ref().map(|r| (r.width, r.height))
         ),
+        MessageT::UiStyleRequest(v) => format!(
+            "UiStyleRequest ui_publish={} global_style={:?} overrides={}",
+            v.ui_publish,
+            v.global_style,
+            v.overrides.as_ref().map_or(0, |o| o.len())
+        ),
         MessageT::HudView(h) => format!(
             "HudView sidebar={} body={} log={}",
             h.sidebar.as_ref().map_or(0, |v| v.len()),
@@ -1741,6 +1747,7 @@ fn message_kind_name(msg: &MessageT) -> &'static str {
         MessageT::VideoState(_) => "VideoState",
         MessageT::VideoSettingsRequest(_) => "VideoSettingsRequest",
         MessageT::HudView(_) => "HudView",
+        MessageT::UiStyleRequest(_) => "UiStyleRequest",
         MessageT::Input(_) => "Input",
         MessageT::Ping(_) => "Ping",
         MessageT::Pong(_) => "Pong",

@@ -10,7 +10,8 @@ use crate::{
     MenuViewT, MessageT,
     PickResultT, PingT, PongT, ResizeT, ShutdownT, SnapshotT, SubmapBlockT, TileChangeT, TileDefT,
     TileDefsT, TileKind, UiFrameT, UiMode, VehiclePartStateT, VehicleT, VideoRequestKind, VideoResolutionT,
-    VideoSettingsRequestT, VideoStateT, WindowMode, PROTOCOL_VERSION,
+    VideoSettingsRequestT, VideoStateT, WindowMode, MenuStyle, UiStyleOverrideT, UiStyleRequestT,
+    PROTOCOL_VERSION,
 };
 
 /// The canonical sample environment: noon, clear, spring (Phase 10).
@@ -946,6 +947,21 @@ pub fn sample_video_settings_request() -> VideoSettingsRequestT {
     }
 }
 
+/// The canonical sample UiStyleRequest (fork Modern-UI
+/// publish F0, plan §2.4): publish on, global Modern,
+/// one Classic override — non-default in every field so
+/// the round-trip gate covers the whole shape.
+pub fn sample_ui_style_request() -> UiStyleRequestT {
+    UiStyleRequestT {
+        ui_publish: true,
+        global_style: MenuStyle::Modern,
+        overrides: Some(vec![UiStyleOverrideT {
+            menu_id: Some("inventory".into()),
+            style: MenuStyle::Classic,
+        }]),
+    }
+}
+
 /// One sample of every union member, for the round-trip gate (1.1).
 pub fn all_sample_messages() -> Vec<MessageT> {
     vec![
@@ -1069,5 +1085,9 @@ pub fn all_sample_messages() -> Vec<MessageT> {
         // VideoSettingsRequest — same order here.
         MessageT::VideoState(Box::new(sample_video_state())),
         MessageT::VideoSettingsRequest(Box::new(sample_video_settings_request())),
+        // Fork Modern-UI publish F0 (2026-12-29, plan
+        // §2.4): appended last in the union, so it sits
+        // last here too.
+        MessageT::UiStyleRequest(Box::new(sample_ui_style_request())),
     ]
 }

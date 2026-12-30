@@ -8,9 +8,26 @@
 #include "avatar.h" // get_avatar()
 #include "map.h" // get_map()
 #include "voxel_real_adapter.h"
+#include "voxel_ui_capture.h"
 
 namespace voxel_ipc
 {
+namespace
+{
+// Last adaptor stack depth H9 observed; the idle/force capture
+// path (H6 slice, send boundary) has no stack access of its own
+// and reuses it for the menu_active heuristic.
+int g_last_adaptor_depth = 0;
+
+void capture_and_publish( int adaptor_stack_depth )
+{
+    if( !hook_ui_publish_active() ) { return; }
+    UiGridFrame grid;
+    if( capture_ui_grid( grid, adaptor_stack_depth ) ) {
+        hook_publish_ui_grid( grid );
+    }
+}
+} // namespace
 
 void enable_frontend( const std::string &ipc_path )
 {
@@ -24,6 +41,20 @@ void enable_frontend( const std::string &ipc_path )
     enable_frontend_with_adapter( adapter, ipc_path );
 }
 
+void hook_ui_redraw( int adaptor_stack_depth )
+{
+    g_last_adaptor_depth = adaptor_stack_depth;
+    // Capture is the expensive part (per-cell newscr readback);
+    // it runs only when publish is active, so toggle-off redraws
+    // pay one branch. Change-hash gating lives in publish_ui.
+    capture_and_publish( adaptor_stack_depth );
+}
+
+void hook_ui_publish_current()
+{
+    capture_and_publish( g_last_adaptor_depth );
+}
+
 } // namespace voxel_ipc
 
 // Hook H3/H4 entry point (global, one line at each hook site;
@@ -33,4 +64,12 @@ void voxel_ipc_hook_send_boundary()
     if( !voxel_ipc::hook_frontend_active() ) { return; }
     const tripoint_bub_ms pos = get_avatar().pos_bub( get_map() );
     voxel_ipc::hook_send_boundary( pos.x(), pos.y(), pos.z() );
+    // F0: a forced UI republish pending at a boundary (ack /
+    // style / resize / resync consumed in the poll above) captures
+    // here. The steady-state publish point is H9; capturing at
+    // every boundary as well would double the readback cost for a
+    // hash-identical grid. F5 HUD publish revisits this.
+    if( voxel_ipc::hook_ui_force_pending() ) {
+        voxel_ipc::hook_ui_publish_current();
+    }
 }

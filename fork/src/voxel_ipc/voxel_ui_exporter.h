@@ -1,0 +1,41 @@
+// CDDA Voxel Frontend -- F0 UI serializer (module TU: FlatBuffers
+// 24.3.25 via the generated header, no game headers; SKIP_PRECOMPILE
+// via the H2 CMake glob like every voxel_ipc TU).
+//
+// Plain structs (voxel_ui_types.h) -> wire payloads. Each builder
+// returns the framed wire bytes (u32 LE length + Envelope, via
+// voxel_server frame_message) ready for BoundedOutbox, so the
+// harness can decode them with decode_payload / Rust proto without
+// a Frontend. Wire ORDER (HudView -> MenuView -> UiFrame, pairing
+// invariant) is the Frontend's job, not this TU's (plan §2.2).
+#pragma once
+
+#include <cstdint>
+#include <vector>
+
+#include "cdda_ipc_generated.h"
+#include "voxel_ui_shm.h" // UiShmFrameInfo
+#include "voxel_ui_types.h"
+
+namespace voxel_ipc
+{
+
+// Payload conversions (also useful to the harness directly).
+cdda::ipc::MenuRowT ui_row_to_wire( const UiMenuRowData &row );
+cdda::ipc::MenuLineT ui_line_to_wire( const UiLineData &line );
+cdda::ipc::MenuViewT ui_menu_to_wire( const UiMenuData &menu );
+cdda::ipc::HudViewT ui_hud_to_wire( const UiHudData &hud );
+
+// UiFrame notification for one published shm frame. mode:
+// menu_active -> UiInput, else MapInput (F0 heuristic lives in the
+// capture; this mapping is the wire rule). Terrain rect stays
+// unknown (-1 schema default) and look cursor inactive in F0 --
+// F5/F12 fill them.
+cdda::ipc::UiFrameT ui_frame_to_wire( const UiShmFrameInfo &info, bool menu_active );
+
+// Framed envelopes, ready for BoundedOutbox::push(frame, false).
+std::vector<uint8_t> frame_ui_menu( const UiMenuData &menu );
+std::vector<uint8_t> frame_ui_hud( const UiHudData &hud );
+std::vector<uint8_t> frame_ui_frame( const UiShmFrameInfo &info, bool menu_active );
+
+} // namespace voxel_ipc

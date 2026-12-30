@@ -23,10 +23,15 @@ libraries (cataclysm-common / cataclysm-tiles-common) at end of file
 OBJECT libraries propagates ws2_32 to cataclysm, cataclysm-tiles and
 cata_test, which all link one of them. POSIX needs no extra library.
 
-Idempotent, in two independent pieces (module sources, ws2_32 link):
-each is applied only if its marker is absent, so a checkout patched
-by an older version of this script gains the ws2_32 block on re-run
-instead of being left silently unlinked.
+Idempotent, in three independent pieces (module sources, ws2_32
+link, SKIP_PRECOMPILE_HEADERS): each is applied only if its marker
+is absent, so a checkout patched by an older version of this
+script gains the missing blocks on re-run instead of being left
+silently unlinked / PCH-poisoned. The PCH skip mirrors
+tools/fork-apply/apply_fork.py's supplement: pch/main-pch.hpp
+reaches upstream's flatbuffers 1.12.0, which guard-collides with
+the staged 24.3.25 headers in module TUs (F0's voxel_ui_* TUs
+included; the glob picks them up with no list edit).
 
 Fails loudly (exit 1) if the anchor glob is not found verbatim, so a
 future upstream rebase surfaces here instead of silently dropping the
@@ -38,6 +43,7 @@ import sys
 
 MARKER = "# cdda-voxel: voxel_ipc module (tools/pc-build)"
 WS2_MARKER = "# cdda-voxel: voxel_ipc ws2_32 (tools/pc-build)"
+PCH_MARKER = "# cdda-voxel: voxel_ipc PCH skip (tools/pc-build)"
 
 # 0.I-1's glob is a single line (the master pin's multi-line form with
 # cata_allocator_c.c does not exist on this base — verified against
@@ -77,6 +83,21 @@ WS2_INSERT = (
 )
 
 
+# Appended at end of src/CMakeLists.txt (same placement as the
+# ws2_32 block; source properties are directory-scoped).
+PCH_INSERT = (
+    "\n" + PCH_MARKER + " -- pch/main-pch.hpp\n"
+    "# includes upstream flatbuffers 1.12.0 flexbuffers; force-\n"
+    "# including it into voxel_ipc TUs guard-collides with the\n"
+    "# staged 24.3.25 headers. Mirrors apply_fork.py supplement.\n"
+    "file(GLOB VOXEL_IPC_SOURCES_PCH ${CMAKE_CURRENT_SOURCE_DIR}/voxel_ipc/*.cpp)\n"
+    "foreach(_voxel_src IN LISTS VOXEL_IPC_SOURCES_PCH)\n"
+    "    set_source_files_properties(${_voxel_src} PROPERTIES\n"
+    "        SKIP_PRECOMPILE_HEADERS ON)\n"
+    "endforeach()\n"
+)
+
+
 def main() -> int:
     if len(sys.argv) != 2:
         print("usage: patch_cmake.py <path-to-src/CMakeLists.txt>", file=sys.stderr)
@@ -97,6 +118,11 @@ def main() -> int:
             text += "\n"
         text += WS2_INSERT
         changed.append("ws2_32 link (Windows)")
+    if PCH_MARKER not in text:
+        if not text.endswith("\n"):
+            text += "\n"
+        text += PCH_INSERT
+        changed.append("SKIP_PRECOMPILE_HEADERS")
     if not changed:
         print("patch_cmake: already applied, leaving %s unchanged" % path)
         return 0

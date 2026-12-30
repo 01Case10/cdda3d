@@ -5557,6 +5557,13 @@ fn open_options_video_world_staged(
     // the Classic default, as a live engine would.
     state.control_scheme = proto::ControlSchemeMode::Classic;
     world.ui.apply_video_state(&state);
+    // F0: the staging UiStyleRequest confirms the
+    // publish-Off default + Modern global (the style
+    // this capture seats), as a live engine would.
+    let mut style_req = proto::UiStyleRequestT::default();
+    style_req.ui_publish = false;
+    style_req.global_style = proto::MenuStyle::Modern;
+    world.ui.apply_ui_style_request(&style_req);
     if !pending_confirm {
         // Cursor to the Window mode row (row 5) by real
         // inputs. (Pending: the echo transition already
@@ -6077,9 +6084,10 @@ pub fn render_menu_frame(
 /// order (0 = Modern radio, 1 = Classic radio, 2..4 = overrides,
 /// 5..12 = video rows, slice 2 + AO-modes + TAA + live-emitters
 /// + wall-panels + first-person + control-scheme Options-row
-/// lanes; 13..14 = Keep/Revert, slice 4 — present in the
-/// document only while a confirm is pending).
-pub const OPTIONS_ROW_SELECTORS: [&str; 15] = [
+/// lanes; 13 = Modern UI (real game), F0; 14..15 =
+/// Keep/Revert, slice 4 — present in the document only
+/// while a confirm is pending).
+pub const OPTIONS_ROW_SELECTORS: [&str; 16] = [
     "#modern-radio",
     "#classic-radio",
     "#ov-inventory",
@@ -6093,16 +6101,18 @@ pub const OPTIONS_ROW_SELECTORS: [&str; 15] = [
     "#video-wall-panels",
     "#video-first-person",
     "#video-control-scheme",
+    "#ui-publish",
     "#video-keep",
     "#video-revert",
 ];
 
 /// The grid rows those rows live on — must match
 /// `Ui::OPTIONS_SELECT_ROWS`
-/// ([5, 8, 14, 15, 16, 18, 19, 20, 21, 22, 23, 24, 25, 27, 28]).
+/// ([5, 8, 14, 15, 16, 18, 19, 20, 21, 22, 23, 24, 25, 26, 28, 29]).
 /// The forwarding layer translates a document hit into the grid
 /// click for that row.
-pub const OPTIONS_GRID_ROWS: [usize; 15] = [5, 8, 14, 15, 16, 18, 19, 20, 21, 22, 23, 24, 25, 27, 28];
+pub const OPTIONS_GRID_ROWS: [usize; 16] =
+    [5, 8, 14, 15, 16, 18, 19, 20, 21, 22, 23, 24, 25, 26, 28, 29];
 
 fn mouse_input(x: i32, y: i32) -> InputT {
     let mut input = InputT::default();

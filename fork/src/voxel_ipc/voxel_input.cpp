@@ -261,6 +261,14 @@ input_event get_input_event_or_platform( input_manager &mgr, keyboard_mode mode,
                           std::chrono::milliseconds( timeout_ms );
     for( ;; ) {
         hook_poll_peer();
+        // F0 idle-connect / style / resize / resync: a forced UI
+        // republish became pending in the poll above (e.g. the
+        // HelloAck just landed while this menu blocks) -- capture
+        // the already-drawn grid from newscr and publish it now,
+        // without waiting for a keypress redraw (plan §2.3).
+        if( hook_ui_force_pending() ) {
+            hook_ui_publish_current();
+        }
         QueuedInput q;
         while( hook_next_queued_input( q ) ) {
             input_event evt = to_input_event( q );

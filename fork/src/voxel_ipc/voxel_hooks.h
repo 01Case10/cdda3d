@@ -6,11 +6,14 @@
 // This is the ONLY voxel header game translation units may include:
 // it pulls in neither the FlatBuffers-generated IPC header (24.3.25,
 // guard-collides with upstream's vendored 1.12.0) nor game headers.
+// voxel_ui_types.h (plain structs, F0) is safe on both sides.
 // Definitions live in voxel_hooks_frontend.cpp (Frontend side) and
 // voxel_hooks_game.cpp (game side).
 #pragma once
 
 #include <string>
+
+#include "voxel_ui_types.h"
 
 namespace voxel_ipc
 {
@@ -51,5 +54,23 @@ bool hook_frontend_active();
 bool hook_poll_peer();
 bool hook_next_queued_input( QueuedInput &out );
 
+// --- F0 UI publish (H9) ---
+// H9 entry point, game side: called at the tail of
+// ui_adaptor::redraw_invalidated() after imclient->end_frame()
+// (one anchored edit in tools/fork-apply). adaptor_stack_depth is
+// ui_stack.size() at the hook site (the stack is file-static in
+// ui_manager.cpp). No-op unless UI publish is active -- capture
+// never runs while the toggle is off.
+void hook_ui_redraw( int adaptor_stack_depth );
+// Capture the current grid (newscr retains the last composited
+// frame while a menu blocks in handle_input) and publish it.
+// Game side; called from the H6 slice and the send-boundary
+// wrapper when a forced republish is pending (idle-connect,
+// UiStyleRequest, Resize, ResyncRequest).
+void hook_ui_publish_current();
+// Frontend side: gating + force state + the publish itself.
+bool hook_ui_publish_active();
+bool hook_ui_force_pending();
+bool hook_publish_ui_grid( const UiGridFrame &grid );
 
 } // namespace voxel_ipc
