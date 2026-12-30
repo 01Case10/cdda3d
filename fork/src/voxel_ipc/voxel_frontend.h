@@ -14,8 +14,16 @@
 // UiStyleRequest.ui_publish, OR the CDDA_VOXEL_UI_PUBLISH=1 env
 // override [AD: env alone enables, for development against an
 // engine that does not advertise yet]. Default OFF: no shm file is
-// created, no UI frames are sent, capture never runs (the H9 hook
-// checks ui_publish_active() before capturing).
+// created and capture never runs (the H9 hook checks
+// ui_publish_active() before capturing).
+//
+// fp-review fix 1: menu/map MODE is signalled regardless of that
+// toggle. publish_mode() sends a mode-only UiFrame (zero-geometry
+// sentinel, voxel_ui_exporter.h) on change to any peer
+// advertising "ui-mode-v1" -- the engine always does -- so FP
+// arrows / WASD / hjkl route raw inside real-game menus in the
+// default configuration. Grid publish stays default-off; its
+// flip is F14, not this lane.
 #pragma once
 
 #include <cstdint>
@@ -125,6 +133,15 @@ class Frontend
         uint64_t ui_dispatch_dropped() const { return ui_dispatch_dropped_; }
         // Outbox delta evictions (plan §6.10 publish-storm meter).
         uint64_t outbox_dropped_deltas() const { return outbox_.dropped_deltas(); }
+        // fp-review fix 1: signal menu/map mode on change,
+        // independent of ui_publish_active() (see file header).
+        // Gated only on enabled + HelloAck + "ui-mode-v1"
+        // capability; deduped against the last mode sent by
+        // either path (a grid publish also records its mode).
+        // Returns true when the peer's mode is current (sent now
+        // or already current), false when gated off. No shm file,
+        // no capture: one compare per redraw while unchanged.
+        bool publish_mode( bool menu_active );
         bool ack_received() const { return ack_received_; }
         bool handshaken() const { return handshaken_; }
         // HelloAck facts (F0: stored, previously discarded).
@@ -209,6 +226,10 @@ class Frontend
         uint64_t burst_start_ms_ = 0;
         uint64_t ui_dispatch_count_ = 0;
         uint64_t ui_dispatch_dropped_ = 0;
+        // Last menu/map mode sent to this peer (either path);
+        // -1 = none yet this session, so the first observation
+        // always sends (idle-connect / pre-world main menu).
+        int ui_last_mode_sent_ = -1;
 };
 
 // frontend_requested()/set_frontend_requested()/frontend_ipc_path()

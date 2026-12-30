@@ -66,11 +66,8 @@ struct UiGridFrame {
     int rows = 0;
     std::vector<UiGridCell> cells;
     // True when a menu/UI surface (not bare gameplay) owns input.
-    // Drives UiFrame.mode (UiInput vs MapInput). F0 heuristic [AD]:
-    // set game-side from the ui_adaptor stack depth at the H9 hook
-    // (depth > 1 = something stacked over the background pane);
-    // F1's main-menu builder / surface registry replaces the
-    // heuristic with per-surface truth. See voxel_ui_capture.cpp.
+    // Drives UiFrame.mode (UiInput vs MapInput), set game-side by
+    // menu_active_from_depth() below.
     bool menu_active = false;
     // Adaptor stack depth the capture observed (0 = unknown, e.g.
     // harness fixtures). Diagnostic / heuristic input only; not
@@ -82,6 +79,38 @@ struct UiGridFrame {
                cells.size() == static_cast<size_t>( cols ) * static_cast<size_t>( rows );
     }
 };
+
+// Menu-vs-map from the ui_adaptor stack depth (fp-review fix 1).
+// Every ui_adaptor ctor pushes onto the file-static ui_stack and
+// its dtor erases (0.I-1 src/ui_manager.cpp), so depth counts the
+// live surfaces. Validated against the applied tree's source
+// (runtime depths UNVERIFIED -- no fork run in this lane):
+//   gameplay        depth 1: main() holds the single main
+//                   adaptor across do_turn() (src/main.cpp,
+//                   game::create_or_get_main_ui_adaptor);
+//                   no background pane in gameplay.
+//   main menu /     depth 2: background_pane (itself an adaptor)
+//   pre-world       + the menu adaptor (src/main_menu.cpp);
+//                   chargen / loading stack further.
+//   inventory,      depth >= 2: a selector / show_window /
+//   look, popup,    cataimgui adaptor over the main adaptor.
+//   uilist, text
+// So depth > 1 is exact for gameplay-vs-menu, not a guess at a
+// baseline: the gameplay baseline IS 1 by construction, and a
+// recorded-baseline variant would need a hook that can tell the
+// do_turn boundary from the game::draw boundary (H3/H4 share one
+// wrapper) to learn anything this does not already state.
+// Named exceptions, both degrading safely to UiInput (pointer
+// releases, raw arrows/hjkl still answer; only camera-relative
+// translation is lost): direction prompts (choose_direction's
+// static_popup, depth 2) and the wait/activity popup
+// (g->wait_popup, depth 2 while an activity runs). Depth 0 =
+// unknown (no H9 observation yet) reads as map: the engine's
+// pre-signal default, corrected by the first redraw.
+inline bool menu_active_from_depth( int adaptor_stack_depth )
+{
+    return adaptor_stack_depth > 1;
+}
 
 // --- Menu payload (wire MenuView / MenuRow mirror) ------------------
 //

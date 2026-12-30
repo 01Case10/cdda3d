@@ -38,7 +38,7 @@
 use std::path::PathBuf;
 
 use proto::{
-    decode_message, encode_message, AaMode, AoMode, LiveEmittersMode, WallPanelsMode, CraftRequirementKind, CraftRequirementsViewT, InputKind,
+    decode_message, encode_message, AaMode, AoMode, HeldItemMode, LiveEmittersMode, WallPanelsMode, CraftRequirementKind, CraftRequirementsViewT, InputKind,
     InputT, MessageT, UiFrameT, UiMode, VideoRequestKind, VideoResolutionT, VideoStateT,
     WindowMode, MenuStyle as WireMenuStyle, UiStyleOverrideT, UiStyleRequestT,
 };
@@ -1962,6 +1962,10 @@ fn t_video_options_rows_both_styles() {
             ),
             "{style:?} disabled wall-panels row: {rows:?}"
         );
+        assert!(
+            contains(&rows, "Show held item: not available in this session"),
+            "{style:?} disabled show-held-item row: {rows:?}"
+        );
         drive(&mut world, &reg, "jjjjj");
         assert_eq!(world.ui.cursor(), 5, "{style:?} cursor on Window mode");
         let msgs = world.apply_input(&reg, &key_code_input(KEY_RIGHT));
@@ -1994,9 +1998,15 @@ fn t_video_options_rows_both_styles() {
             contains(&rows, "Wall panels (fine walls): Off"),
             "{style:?} wall-panels row shows Off for Unspecified: {rows:?}"
         );
+        // Likewise show_held_item Unspecified displays
+        // On, the plan-intent default-ON behaviour.
+        assert!(
+            contains(&rows, "Show held item: On"),
+            "{style:?} show-held-item row shows On for Unspecified: {rows:?}"
+        );
         let view = world.ui.options_menu_view();
         let view_rows = view.rows.expect("rows");
-        assert_eq!(view_rows.len(), 14, "{style:?} fourteen rows");
+        assert_eq!(view_rows.len(), 15, "{style:?} fifteen rows");
         assert_eq!(view_rows[5].id.as_deref(), Some("video-mode"));
         assert_eq!(view_rows[6].id.as_deref(), Some("video-resolution"));
         assert_eq!(view_rows[7].id.as_deref(), Some("video-ao"));
@@ -2004,11 +2014,12 @@ fn t_video_options_rows_both_styles() {
         assert_eq!(view_rows[9].id.as_deref(), Some("video-live-emitters"));
         assert_eq!(view_rows[10].id.as_deref(), Some("video-wall-panels"));
         assert_eq!(view_rows[11].id.as_deref(), Some("video-first-person"));
-        assert_eq!(view_rows[12].id.as_deref(), Some("video-control-scheme"));
+        assert_eq!(view_rows[12].id.as_deref(), Some("video-show-held-item"));
+        assert_eq!(view_rows[13].id.as_deref(), Some("video-control-scheme"));
         // F0: the Modern UI (real game) row, disabled
         // before any UiStyleRequest echo.
-        assert_eq!(view_rows[13].id.as_deref(), Some("ui-publish"));
-        assert!(!view_rows[13].enabled, "{style:?} ui-publish disabled before echo");
+        assert_eq!(view_rows[14].id.as_deref(), Some("ui-publish"));
+        assert!(!view_rows[14].enabled, "{style:?} ui-publish disabled before echo");
         for row in &view_rows[5..] {
             let label = row.label.as_deref().unwrap();
             assert!(
@@ -2022,8 +2033,9 @@ fn t_video_options_rows_both_styles() {
         assert_eq!(view_rows[8].checked_text.as_deref(), Some("Off"));
         assert_eq!(view_rows[9].checked_text.as_deref(), Some("On"));
         assert_eq!(view_rows[10].checked_text.as_deref(), Some("Off"));
+        assert_eq!(view_rows[12].checked_text.as_deref(), Some("On"));
         assert_eq!(
-            view_rows[13].checked_text.as_deref(),
+            view_rows[14].checked_text.as_deref(),
             Some("not available in this session")
         );
 
@@ -2353,6 +2365,74 @@ fn t_video_options_rows_both_styles() {
             vec![WallPanelsMode::On],
             "{style:?} Left toggles Off -> On"
         );
+
+        // Show held item row (held-item plan Version 1
+        // item 6): j j past First person (11) to Show
+        // held item (12). Right toggles On -> Off,
+        // Enter -> On, Left -> Off; picks carry current
+        // mode/resolution and wall panels, row holds
+        // until the echo. Both styles: Classic grid row
+        // and Modern MenuView row are the one row model.
+        drive(&mut world, &reg, "jj");
+        assert_eq!(world.ui.cursor(), 12, "{style:?} cursor on Show held item");
+        let held_requests = |msgs: &[MessageT]| -> Vec<HeldItemMode> {
+            msgs.iter()
+                .filter_map(|m| match m {
+                    MessageT::VideoSettingsRequest(req) => Some(req.show_held_item),
+                    _ => None,
+                })
+                .collect()
+        };
+        let msgs = world.apply_input(&reg, &key_code_input(KEY_RIGHT));
+        assert_eq!(
+            held_requests(&msgs),
+            vec![HeldItemMode::Off],
+            "{style:?} Right toggles On -> Off"
+        );
+        assert_eq!(
+            requests(&msgs),
+            vec![(WindowMode::Fullscreen, (1920, 1080))],
+            "{style:?} show-held-item pick carries current mode/resolution"
+        );
+        assert_eq!(
+            wall_requests(&msgs),
+            vec![WallPanelsMode::Off],
+            "{style:?} show-held-item pick carries current wall panels"
+        );
+        let rows = world.ui_grid().row_strings();
+        assert!(
+            contains(&rows, "Show held item: On"),
+            "{style:?} unconfirmed show-held-item pick is not displayed: {rows:?}"
+        );
+        let mut echo = video_state(WindowMode::Fullscreen, (1920, 1080), 144_000);
+        echo.ao = AoMode::Gtao;
+        echo.live_emitters = LiveEmittersMode::On;
+        echo.wall_panels = WallPanelsMode::Off;
+        echo.show_held_item = HeldItemMode::Off;
+        world.apply_video_state(&reg, &echo);
+        let rows = world.ui_grid().row_strings();
+        assert!(
+            contains(&rows, "Show held item: Off"),
+            "{style:?} echo updates show-held-item row: {rows:?}"
+        );
+        let msgs = world.apply_input(&reg, &enter_input());
+        assert_eq!(
+            held_requests(&msgs),
+            vec![HeldItemMode::On],
+            "{style:?} Enter toggles Off -> On"
+        );
+        let mut echo = video_state(WindowMode::Fullscreen, (1920, 1080), 144_000);
+        echo.ao = AoMode::Gtao;
+        echo.live_emitters = LiveEmittersMode::On;
+        echo.wall_panels = WallPanelsMode::Off;
+        echo.show_held_item = HeldItemMode::On;
+        world.apply_video_state(&reg, &echo);
+        let msgs = world.apply_input(&reg, &key_code_input(KEY_LEFT));
+        assert_eq!(
+            held_requests(&msgs),
+            vec![HeldItemMode::Off],
+            "{style:?} Left toggles On -> Off"
+        );
     }
 }
 
@@ -2409,7 +2489,7 @@ fn t_video_confirm_rows_both_styles() {
             !contains(&rows, "Keep this display mode?"),
             "{style:?} no confirm rows before pending: {rows:?}"
         );
-        assert_eq!(world.ui.options_menu_view().rows.expect("rows").len(), 14);
+        assert_eq!(world.ui.options_menu_view().rows.expect("rows").len(), 15);
 
         // Pending echo: prompt + countdown + Keep/Revert
         // in grid AND MenuView, cursor focused on Keep.
@@ -2423,10 +2503,10 @@ fn t_video_confirm_rows_both_styles() {
         assert!(contains(&rows, "Revert"), "{style:?} Revert row: {rows:?}");
         let view = world.ui.options_menu_view();
         let view_rows = view.rows.expect("rows");
-        assert_eq!(view_rows.len(), 16, "{style:?} sixteen rows while pending");
-        assert_eq!(view_rows[14].id.as_deref(), Some("video-keep"));
-        assert_eq!(view_rows[15].id.as_deref(), Some("video-revert"));
-        for row in &view_rows[14..] {
+        assert_eq!(view_rows.len(), 17, "{style:?} seventeen rows while pending");
+        assert_eq!(view_rows[15].id.as_deref(), Some("video-keep"));
+        assert_eq!(view_rows[16].id.as_deref(), Some("video-revert"));
+        for row in &view_rows[15..] {
             let label = row.label.as_deref().unwrap();
             assert!(
                 contains(&rows, label),
@@ -2434,11 +2514,11 @@ fn t_video_confirm_rows_both_styles() {
             );
         }
         assert_eq!(
-            view_rows[14].detail.as_deref(),
+            view_rows[15].detail.as_deref(),
             Some("Keep this display mode? Reverts in 15 s"),
             "{style:?} prompt rides the Keep detail"
         );
-        assert_eq!(world.ui.cursor(), 14, "{style:?} cursor focuses Keep");
+        assert_eq!(world.ui.cursor(), 15, "{style:?} cursor focuses Keep");
 
         // Countdown echo ticks the prompt down.
         world.apply_video_state(&reg, &video_state(WindowMode::Fullscreen, Some(9_000)));
@@ -2462,8 +2542,8 @@ fn t_video_confirm_rows_both_styles() {
 
         // Cursor to Keep (from wherever re-entry left it)
         // and Enter answers Keep; rows hold until echo.
-        drive(&mut world, &reg, "jjjjjjjjjjjjjj");
-        assert_eq!(world.ui.cursor(), 14, "{style:?} cursor on Keep");
+        drive(&mut world, &reg, "jjjjjjjjjjjjjjj");
+        assert_eq!(world.ui.cursor(), 15, "{style:?} cursor on Keep");
         let msgs = world.apply_input(&reg, &enter_input());
         assert_eq!(
             request_kinds(&msgs),
@@ -2483,14 +2563,14 @@ fn t_video_confirm_rows_both_styles() {
             !contains(&rows, "Keep this display mode?"),
             "{style:?} confirm rows gone after Keep: {rows:?}"
         );
-        assert_eq!(world.ui.options_menu_view().rows.expect("rows").len(), 14);
+        assert_eq!(world.ui.options_menu_view().rows.expect("rows").len(), 15);
         assert_eq!(world.ui.cursor(), 5, "{style:?} cursor falls back to Window mode");
 
         // Pending again: j to Revert, Enter answers Revert.
         world.apply_video_state(&reg, &video_state(WindowMode::Fullscreen, Some(15_000)));
-        assert_eq!(world.ui.cursor(), 14, "{style:?} Keep focused again");
+        assert_eq!(world.ui.cursor(), 15, "{style:?} Keep focused again");
         drive(&mut world, &reg, "j");
-        assert_eq!(world.ui.cursor(), 15, "{style:?} cursor on Revert");
+        assert_eq!(world.ui.cursor(), 16, "{style:?} cursor on Revert");
         let msgs = world.apply_input(&reg, &enter_input());
         assert_eq!(
             request_kinds(&msgs),
@@ -2500,7 +2580,7 @@ fn t_video_confirm_rows_both_styles() {
 
         // A video pick while pending still queues a Pick
         // (the engine implicitly reverts first).
-        drive(&mut world, &reg, "kkkkkkkkkk");
+        drive(&mut world, &reg, "kkkkkkkkkkk");
         assert_eq!(world.ui.cursor(), 5, "{style:?} cursor on Window mode");
         let msgs = world.apply_input(&reg, &key_code_input(0x1011)); // Right
         assert_eq!(
@@ -2570,8 +2650,8 @@ fn t_ui_style_request_apply_and_options_pick_both_styles() {
             ),
             "{style:?} disabled ui-publish row: {rows:?}"
         );
-        drive(&mut world, &reg, "jjjjjjjjjjjjj");
-        assert_eq!(world.ui.cursor(), 13, "{style:?} cursor on Modern UI row");
+        drive(&mut world, &reg, "jjjjjjjjjjjjjj");
+        assert_eq!(world.ui.cursor(), 14, "{style:?} cursor on Modern UI row");
         let msgs = world.apply_input(&reg, &key_code_input(0x1011)); // Right
         assert!(style_picks(&msgs).is_empty(), "{style:?} no echo, no pick");
 
@@ -2607,9 +2687,9 @@ fn t_ui_style_request_apply_and_options_pick_both_styles() {
             "{style:?} row shows confirmed Off: {rows:?}"
         );
         let view_rows = world.ui.options_menu_view().rows.expect("rows");
-        assert_eq!(view_rows[13].id.as_deref(), Some("ui-publish"));
-        assert!(view_rows[13].enabled, "{style:?} row enabled after echo");
-        assert_eq!(view_rows[13].checked_text.as_deref(), Some("Off"));
+        assert_eq!(view_rows[14].id.as_deref(), Some("ui-publish"));
+        assert!(view_rows[14].enabled, "{style:?} row enabled after echo");
+        assert_eq!(view_rows[14].checked_text.as_deref(), Some("Off"));
 
         // Right cycles the toggle: pick queued carrying
         // the full state, display holds until the echo.
@@ -2636,7 +2716,7 @@ fn t_ui_style_request_apply_and_options_pick_both_styles() {
         // Style radio pick (cursor to the Modern radio,
         // Enter): applies locally at once and queues a
         // pick carrying the confirmed publish value.
-        drive(&mut world, &reg, "kkkkkkkkkkkkk");
+        drive(&mut world, &reg, "kkkkkkkkkkkkkk");
         assert_eq!(world.ui.cursor(), 0, "{style:?} cursor on Modern radio");
         let msgs = world.apply_input(&reg, &enter_input());
         assert_eq!(world.ui.menu_style(), MenuStyle::Modern, "{style:?}");

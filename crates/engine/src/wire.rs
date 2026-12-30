@@ -1052,6 +1052,27 @@ impl WireScene {
         }
     }
 
+    /// The move-answer facts this scene carries
+    /// (fp-review fix 2): the player entity's tile and
+    /// the environment sample's turn. The WASD repeat
+    /// gate (`wasd::MoveReplyGate`) releases a held
+    /// repeat only when one of these changes between
+    /// publishes — a UI frame or light-only delta
+    /// republishes the same stamp and answers nothing.
+    /// Turn is `None` until companions seat an
+    /// environment sample (`with_companions`); position
+    /// is `None` with no player entity.
+    pub fn move_stamp(&self) -> crate::wasd::MoveStamp {
+        crate::wasd::MoveStamp {
+            player_pos: self
+                .entities
+                .iter()
+                .find(|e| e.sprite_id == "player_male" || e.sprite_id == "player_female")
+                .map(|e| e.pos),
+            turn: self.environment.as_ref().map(|env| env.turn),
+        }
+    }
+
     /// The black-unseen background policy for this scene
     /// (Joey, 2026-12-24): `Auto` from the ACTUAL player
     /// tile — never the camera target, which pans — and the

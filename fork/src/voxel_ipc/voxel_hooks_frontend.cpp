@@ -89,6 +89,12 @@ bool hook_ui_force_pending()
     return Frontend::instance().ui_force_pending();
 }
 
+bool hook_publish_ui_mode( bool menu_active )
+{
+    return frontend_requested() &&
+           Frontend::instance().publish_mode( menu_active );
+}
+
 bool hook_publish_ui_grid( const UiGridFrame &grid )
 {
     // publish_ui seats the top registered surface at its

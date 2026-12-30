@@ -36,6 +36,12 @@
 //!   shadows then sprites, depth-tested against the same depth,
 //!   projected with the *world* camera via
 //!   `prepare_with_view_proj`.
+//! - *held item*: the FP viewmodel quad — wielded
+//!   overlay sprite, whole canvas, bottom-right UI-icon
+//!   seating (Joey 2026-12-30; centred seating rejected
+//!   pending redrawn FP sprites, see `crate::viewmodel`),
+//!   drawn in `composite_post_ui` after post+TAA, before
+//!   HDR/UI, no depth test. `FrameStats::held_item`.
 //! - *look cursor*: `cursor::CursorPass` (2026-11-30) — the
 //!   look-around highlight box over the cursor's tile column,
 //!   drawn after billboards, before post, depth-tested against
@@ -79,7 +85,6 @@ use glam::Vec3;
 
 use crate::camera::{CameraMode, OrbitCamera};
 use crate::capture::{CaptureArgs, CaptureError, RendererKind};
-use crate::cutaway::CutawayMode;
 use crate::frustum::Frustum;
 use crate::overlay::MeshStats;
 use crate::render::{self, Renderer};
@@ -1617,6 +1622,9 @@ pub struct FrameStats {
     /// Look-cursor overlay (2026-11-30): the marker was drawn
     /// this frame (between billboards and post).
     pub look_cursor: bool,
+    /// FP held-item view (fp-review fix 4): the wielded
+    /// sprite quad was drawn this frame.
+    pub held_item: bool,
     /// First-person centre crosshair (Phase 4): drawn this
     /// frame (FP seated, no menu owning the screen).
     pub crosshair: bool,
@@ -2811,7 +2819,14 @@ fn render_frame_inner(
     // capture — scene preparation is shared with the windowed
     // remesh (`scene_prep`), and with a lighting scene it is the
     // lit preparation (visibility mask + per-vertex bake, 2h.3).
-    let visible = CutawayMode::HideAbove(0).visible_levels(args.cutaway_z);
+    // Scene policy (fp-review fix 3): FP raster takes the RT
+    // build's rules — `All` levels (no cutaway top), both cuts
+    // disabled inside the preparation, ceiling exemption,
+    // unseen black fill, own-tile omission, build radius.
+    // Orbit policy's visible levels are the legacy
+    // `HideAbove(0)` selection verbatim.
+    let policy = args.scene_policy();
+    let visible = policy.visible_levels(args.cutaway_z);
     let mut renderer = Renderer::new(device, args.scene_format);
     // Slice 3 (plan D1=A, mesh-time culling): the camera is
     // built BEFORE the `prepare_raster_*` dispatch (it was
@@ -2833,6 +2848,10 @@ fn render_frame_inner(
     // `prepare_raster_wire` stamps it. With no wire scene
     // seated, the preparation is exactly the pre-Lane-A
     // dispatch and the tail below is shared.
+    // fp-review fix 5: raster scene preparation is the
+    // per-step rebuild on this renderer (chunk cache
+    // aside); time it when the timing env is set.
+    let fp_step_t0 = std::time::Instant::now();
     let wire_prepared = match &args.wire {
         Some(w) => Some(
             crate::scene_prep::prepare_raster_wire_eye(
@@ -2854,6 +2873,7 @@ fn render_frame_inner(
                 scratch
                     .as_deref_mut()
                     .map(|s| &mut s.chunk_mesh_cache),
+                policy,
             )
             .map_err(CaptureError::Device)?,
         ),
@@ -2888,76 +2908,18 @@ fn render_frame_inner(
             wall_lod_fine_set = lod_stats.fine_set;
             (meshes, mstats, spec)
         }
-        None => match (&args.lighting, sample, effective_props) {
-        (Some(lit), false, Some(p)) => crate::scene_prep::prepare_raster_house_lit_vpe(
+        None => crate::scene_prep::prepare_raster_fixture(
             &visible,
+            sample,
+            args.lighting.as_ref(),
+            effective_props,
             args.textures.as_deref(),
-            lit,
             args.vehicles.as_ref(),
-            Some(p),
             Some(&frustum),
             &source_emitters,
+            policy,
         )
         .map_err(CaptureError::Device)?,
-        (Some(lit), true, Some(p)) => crate::scene_prep::prepare_raster_sample_lit_vpe(
-            &visible,
-            args.textures.as_deref(),
-            lit,
-            args.vehicles.as_ref(),
-            Some(p),
-            Some(&frustum),
-            &source_emitters,
-        )
-        .map_err(CaptureError::Device)?,
-        (None, false, Some(p)) => crate::scene_prep::prepare_raster_house_vpe(
-            &visible,
-            args.textures.as_deref(),
-            args.vehicles.as_ref(),
-            Some(p),
-            Some(&frustum),
-            &source_emitters,
-        )
-        .map_err(CaptureError::Device)?,
-        (None, true, Some(p)) => crate::scene_prep::prepare_raster_sample_vpe(
-            &visible,
-            args.textures.as_deref(),
-            args.vehicles.as_ref(),
-            Some(p),
-            Some(&frustum),
-            &source_emitters,
-        )
-        .map_err(CaptureError::Device)?,
-        (Some(lit), false, None) => crate::scene_prep::prepare_raster_house_lit_v(
-            &visible,
-            args.textures.as_deref(),
-            lit,
-            args.vehicles.as_ref(),
-            Some(&frustum),
-        )
-        .map_err(CaptureError::Device)?,
-        (Some(lit), true, None) => crate::scene_prep::prepare_raster_sample_lit_v(
-            &visible,
-            args.textures.as_deref(),
-            lit,
-            args.vehicles.as_ref(),
-            Some(&frustum),
-        )
-        .map_err(CaptureError::Device)?,
-        (None, false, None) => crate::scene_prep::prepare_raster_house_v(
-            &visible,
-            args.textures.as_deref(),
-            args.vehicles.as_ref(),
-            Some(&frustum),
-        )
-        .map_err(CaptureError::Device)?,
-        (None, true, None) => crate::scene_prep::prepare_raster_sample_v(
-            &visible,
-            args.textures.as_deref(),
-            args.vehicles.as_ref(),
-            Some(&frustum),
-        )
-        .map_err(CaptureError::Device)?,
-        },
     };
     // Lane V: the effective vehicle scene — a wire world's
     // own vehicles when seated, else the caller's fixture.
@@ -2980,6 +2942,18 @@ fn render_frame_inner(
     }
     if let Some(spec) = &spec {
         renderer.set_textures(device, queue, spec);
+    }
+    if crate::scene_policy::fp_step_timing_enabled() {
+        if let crate::scene_policy::ScenePolicy::FirstPerson { player_tile } = policy {
+            eprintln!(
+                "[fp-step] renderer=raster prepare_ms={:.1} quads={} chunks={} \
+                 player_tile={player_tile:?} radius={}",
+                fp_step_t0.elapsed().as_secs_f64() * 1000.0,
+                mstats.quads,
+                mstats.chunks,
+                crate::scene_policy::FP_BUILD_RADIUS_TILES,
+            );
+        }
     }
     let gpu_meshes = renderer.upload(device, &meshes);
     let quads = mstats.quads;
@@ -3610,6 +3584,34 @@ fn composite_post_ui(
         stats.passes.push(FramePass::Taa);
     }
 
+    // -- Held-item viewmodel (bottom-right icon look,
+    // Joey 2026-12-30): after post + TAA, before HDR
+    // output and UI — no TAA
+    // ghosting, sharp under FSR (this composition runs at
+    // display size), and menus/sidebar/HUD draw over it
+    // (the UI stage below). FP only, "Show held item" row
+    // on, hidden in look mode (look cursor seated). Empty
+    // hands / orbit / no billboard scene = nothing drawn,
+    // byte-identical frame.
+    if camera.is_first_person()
+        && args.show_held_item
+        && args.look_cursor.is_none()
+        && !args.hdr_test_pattern
+    {
+        if let Some(scene) = &args.billboards {
+            let color_view = current.create_view(&Default::default());
+            stats.held_item = draw_held_item(
+                device,
+                queue,
+                scene,
+                args.lighting.as_ref(),
+                &color_view,
+                size,
+                args.scene_format,
+            );
+        }
+    }
+
     // -- HDR output (phase 3): roll off after post,
     // before UI. SDR never runs it.
     if args.hdr() && args.hdr_headroom >= 1.0 {
@@ -4085,6 +4087,345 @@ fn draw_billboards(
         }
     }
     Ok(count)
+}
+
+
+/// FP held-item viewmodel: draw the wielded overlay
+/// sprite (lookup order in `crate::viewmodel`) as a
+/// static screen-space quad, whole canvas, seated
+/// bottom-right UI-icon style (Joey 2026-12-30; the
+/// centred plan-v1 seating was rejected pending redrawn
+/// FP sprites meant to sit mid-screen).
+/// Called from `composite_post_ui` after post+TAA, before
+/// HDR/UI. No depth test: the item is in the player's
+/// hands, in front of the world by construction; menus
+/// cover it because the UI stage draws after. Tint
+/// follows the player tile's lit factor when a lighting
+/// scene is seated (Phase 2 item 2's rule, applied to the
+/// hands); no lighting = white. A lit held item's
+/// `held_glow` (flashlight lens) floors the tint channels
+/// so the lens reads bright in the dark [AD]. Returns
+/// whether anything drew: empty hands, a missing sprite
+/// (logged once per id), or a fully transparent canvas
+/// draw nothing and report `false`.
+#[allow(clippy::too_many_arguments)]
+fn draw_held_item(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    scene: &BillboardScene,
+    lighting: Option<&LightingScene>,
+    color_view: &wgpu::TextureView,
+    size: (u32, u32),
+    scene_format: wgpu::TextureFormat,
+) -> bool {
+    // Read the player from the seated scene, not the
+    // FP retain-filtered draw list (plan).
+    let Some(overlay_id) = crate::viewmodel::wielded_overlay_id(&scene.entities) else {
+        return false;
+    };
+    let Some(item_id) = crate::viewmodel::wielded_item_id(overlay_id) else {
+        return false;
+    };
+    let Some((uv, _source)) = crate::viewmodel::resolve_viewmodel(&scene.atlas, overlay_id)
+    else {
+        crate::viewmodel::log_missing_once(item_id);
+        return false;
+    };
+    // Crop the canvas out of the packed atlas (the pack is
+    // taller than texture limits; the canvas is not).
+    let (x0, y0, w, h) = (uv.x, uv.y, uv.width, uv.height);
+    let img = &scene.atlas.image;
+    if x0 + w > img.width() || y0 + h > img.height() || w == 0 || h == 0 {
+        return false;
+    }
+    let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+    // Opaque bbox in canvas pixels: the seating anchor
+    // (the canvas itself is mostly transparent).
+    let mut opaque: Option<[u32; 4]> = None;
+    for y in y0..y0 + h {
+        for x in x0..x0 + w {
+            let px = img.get_pixel(x, y).0;
+            if px[3] > 0 {
+                let (cx, cy) = (x - x0, y - y0);
+                opaque = Some(match opaque {
+                    None => [cx, cy, cx + 1, cy + 1],
+                    Some([a, b, c, d]) => [a.min(cx), b.min(cy), c.max(cx + 1), d.max(cy + 1)],
+                });
+            }
+            rgba.extend_from_slice(&px);
+        }
+    }
+    let Some(opaque) = opaque else {
+        return false;
+    };
+    let player = scene
+        .entities
+        .iter()
+        .find(|e| crate::fp_effects::is_own_entity(e));
+    let mut tint = match (lighting, player) {
+        (Some(lit), Some(player))
+            if lit.grid.in_bounds(player.pos[0], player.pos[1], player.pos[2]) =>
+        {
+            crate::fp_effects::creature_tint(
+                lit.grid.get(player.pos[0], player.pos[1], player.pos[2]),
+            )
+        }
+        _ => [1.0, 1.0, 1.0],
+    };
+    // Held glow (flashlight lens): floor the tint so a lit
+    // item reads bright even on a dark tile [AD].
+    if let Some(glow) = player.and_then(|p| p.held_glow) {
+        for i in 0..3 {
+            tint[i] = tint[i].max(glow[i]);
+        }
+    }
+    let over = crate::viewmodel::override_for(item_id);
+    let rect = crate::viewmodel::held_item_rect(
+        size,
+        (w, h),
+        opaque,
+        crate::viewmodel::HeldItemVariant::from_env(),
+        &over,
+    );
+    // NDC rect + tint ride a uniform; the shader is a
+    // textured quad with alpha blend (premultiplied by the
+    // blend state, matching the billboard pass).
+    #[repr(C)]
+    #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+    struct HeldUniform {
+        // x, y (top-left px), w, h (px); frame w, h; pad.
+        rect: [f32; 4],
+        frame: [f32; 4],
+        tint: [f32; 4],
+        // flip (0/1), rotation cos, rotation sin, pad;
+        // rotation anchor px (opaque centre-x, bottom).
+        misc: [f32; 4],
+        anchor: [f32; 4],
+    }
+    let rot = over.rotation_deg.to_radians();
+    let uniform = HeldUniform {
+        rect,
+        frame: [size.0 as f32, size.1 as f32, 0.0, 0.0],
+        tint: [tint[0], tint[1], tint[2], 1.0],
+        misc: [if over.flip { 1.0 } else { 0.0 }, rot.cos(), rot.sin(), 0.0],
+        anchor: [
+            size.0 as f32 * (0.5 + over.offset[0]),
+            size.1 as f32 * (1.0 + over.offset[1]),
+            0.0,
+            0.0,
+        ],
+    };
+    const HELD_WGSL: &str = r#"
+struct U { rect: vec4<f32>, frame: vec4<f32>, tint: vec4<f32>, misc: vec4<f32>, anchor: vec4<f32> }
+@group(0) @binding(0) var<uniform> u: U;
+@group(0) @binding(1) var tex: texture_2d<f32>;
+@group(0) @binding(2) var samp: sampler;
+struct VsOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+};
+@vertex
+fn vs_main(@builtin(vertex_index) vi: u32) -> VsOut {
+    var corners = array<vec2<f32>, 6>(
+        vec2<f32>(0.0, 0.0), vec2<f32>(1.0, 0.0), vec2<f32>(0.0, 1.0),
+        vec2<f32>(1.0, 0.0), vec2<f32>(1.0, 1.0), vec2<f32>(0.0, 1.0),
+    );
+    let c = corners[vi];
+    var px = u.rect.xy + c * u.rect.zw;
+    // Rotation about the anchor (override; 0 by default).
+    let d = px - u.anchor.xy;
+    px = u.anchor.xy + vec2<f32>(d.x * u.misc.y - d.y * u.misc.z, d.x * u.misc.z + d.y * u.misc.y);
+    var out: VsOut;
+    out.clip = vec4<f32>(px.x / u.frame.x * 2.0 - 1.0, 1.0 - px.y / u.frame.y * 2.0, 0.0, 1.0);
+    // Optional per-item mirror (override; off by
+    // default — the icon look is unmirrored).
+    out.uv = vec2<f32>(select(c.x, 1.0 - c.x, u.misc.x > 0.5), c.y);
+    return out;
+}
+struct FsOut {
+    @location(0) color: vec4<f32>,
+};
+@fragment
+fn fs_main(input: VsOut) -> FsOut {
+    let c = textureSample(tex, samp, input.uv);
+    var out: FsOut;
+    out.color = vec4<f32>(c.rgb * u.tint.rgb, c.a);
+    return out;
+}
+"#;
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
+        label: Some("fp-held-item"),
+        size: wgpu::Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    queue.write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture: &texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        &rgba,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(w * 4),
+            rows_per_image: Some(h),
+        },
+        wgpu::Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        },
+    );
+    let tex_view = texture.create_view(&Default::default());
+    // Nearest: pixel art stays readable at 1x, no blur.
+    let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+        mag_filter: wgpu::FilterMode::Nearest,
+        min_filter: wgpu::FilterMode::Nearest,
+        ..Default::default()
+    });
+    let uniform_buf = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("fp-held-item-uniform"),
+        size: std::mem::size_of::<HeldUniform>() as u64,
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    queue.write_buffer(&uniform_buf, 0, bytemuck::bytes_of(&uniform));
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("fp-held-item-shader"),
+        source: wgpu::ShaderSource::Wgsl(HELD_WGSL.into()),
+    });
+    let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("fp-held-item-layout"),
+        entries: &[
+            wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 2,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            },
+        ],
+    });
+    let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("fp-held-item-bind"),
+        layout: &layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: uniform_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(&tex_view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::Sampler(&sampler),
+            },
+        ],
+    });
+    let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("fp-held-item-pipeline-layout"),
+        bind_group_layouts: &[Some(&layout)],
+        immediate_size: 0,
+    });
+    let blend = wgpu::BlendState {
+        color: wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::SrcAlpha,
+            dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+            operation: wgpu::BlendOperation::Add,
+        },
+        alpha: wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::One,
+            dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+            operation: wgpu::BlendOperation::Add,
+        },
+    };
+    // Single target: the post-UI draw feeds no FSR
+    // reactive mask (sharp by construction instead).
+    let targets = vec![Some(wgpu::ColorTargetState {
+        format: scene_format,
+        blend: Some(blend),
+        write_mask: wgpu::ColorWrites::ALL,
+    })];
+    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("fp-held-item-pipeline"),
+        layout: Some(&pipeline_layout),
+        vertex: wgpu::VertexState {
+            module: &module,
+            entry_point: Some("vs_main"),
+            compilation_options: Default::default(),
+            buffers: &[],
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: &module,
+            entry_point: Some("fs_main"),
+            compilation_options: Default::default(),
+            targets: &targets,
+        }),
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        multiview_mask: None,
+        cache: None,
+    });
+    let attachments = vec![Some(wgpu::RenderPassColorAttachment {
+        view: color_view,
+        resolve_target: None,
+        ops: wgpu::Operations {
+            load: wgpu::LoadOp::Load,
+            store: wgpu::StoreOp::Store,
+        },
+        depth_slice: None,
+    })];
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("fp-held-item-encoder"),
+    });
+    {
+        let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("fp-held-item-pass"),
+            color_attachments: &attachments,
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        rpass.set_pipeline(&pipeline);
+        rpass.set_bind_group(0, &bind_group, &[]);
+        rpass.draw(0..6, 0..1);
+    }
+    queue.submit([encoder.finish()]);
+    true
 }
 
 /// One billboard draw inside its own render pass (color + depth

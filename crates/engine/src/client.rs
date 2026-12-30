@@ -435,6 +435,30 @@ pub type SharedWireScene = Arc<Mutex<Option<WireScene>>>;
 /// window (symptom 4 of the 2026-11-25 Launch-Sim report).
 pub type SharedUiScene = Arc<Mutex<Option<crate::frame::UiPrepared>>>;
 
+/// The published menu/map mode (fp-review fix 1): the
+/// latest `UiFrame.mode` the session ingested, extracted
+/// on the world thread BEFORE pairing and the UI lane —
+/// so it lands even when the shm store cannot open or
+/// `prepare_ui` rejects the grid, and from the fork's
+/// mode-only UiFrames (zero geometry) that are all a
+/// default-config fork ever sends. `None` = no peer has
+/// signalled a mode yet (the windowed app keeps its
+/// MapInput default). One source of truth for key
+/// routing / pointer lock; the prepared grid's mode is
+/// the fallback for peers that predate the slot.
+pub type SharedUiMode = Arc<Mutex<Option<proto::UiMode>>>;
+
+/// Is this `UiFrame` the fork's mode-only signal
+/// (fp-review fix 1)? Zero width or height is the
+/// sentinel: a real grid frame never has zero
+/// geometry. Mode-only frames pair with nothing (they
+/// must not clear seated MenuView/HudView slots) and
+/// never reach the UI lane (there is no shm frame to
+/// prepare); only their `mode` is ingested.
+pub fn ui_frame_is_mode_only(note: &proto::UiFrameT) -> bool {
+    note.width == 0 || note.height == 0
+}
+
 /// The published live Blitz menu (menu redesign slice 1B
 /// follow-up): the latest `MenuView` the sim paired with a
 /// `UiFrame`, polled per frame by the windowed app, which
@@ -811,6 +835,10 @@ pub struct ConnectConfig {
     /// Publish the prepared UI frame after every validated
     /// `UiFrame` ingest (the windowed app's menu source).
     pub ui_share: Option<SharedUiScene>,
+    /// Publish the menu/map mode after every `UiFrame`
+    /// ingest, mode-only frames included (fp-review
+    /// fix 1 — the windowed app's key-routing truth).
+    pub ui_mode_share: Option<SharedUiMode>,
     /// Publish the paired `MenuView` after every `UiFrame`
     /// ingest (the windowed app's Blitz menu source).
     pub menu_share: Option<SharedMenuView>,
@@ -883,6 +911,7 @@ impl Default for ConnectConfig {
             input: ConnectInput::Stdin,
             share: None,
             ui_share: None,
+            ui_mode_share: None,
             menu_share: None,
             hud_share: None,
             transient_share: None,
@@ -953,6 +982,9 @@ struct Session {
     /// UI thread — the world thread never touches the shm
     /// store (see the module's thread topology).
     ui_tx: Option<mpsc::Sender<proto::UiFrameT>>,
+    /// Where ingested `UiFrame.mode` publishes
+    /// (fp-review fix 1; see [`SharedUiMode`]).
+    ui_mode_share: Option<SharedUiMode>,
     /// MenuView/UiFrame pairing for the Blitz menu share:
     /// fed in stream order from `ingest`, so the pair can
     /// never split across the UI lane's async publish.
@@ -1348,6 +1380,20 @@ impl Session {
             }
             MessageT::UiFrame(note) => {
                 self.stats.ui_frames += 1;
+                // Mode first, on this thread (fp-review
+                // fix 1): the UI lane may drop the grid
+                // (shm unopenable, prepare failure) and a
+                // mode-only frame has no grid at all —
+                // neither may lose the menu/map fact key
+                // routing depends on.
+                if let Some(share) = &self.ui_mode_share {
+                    *share.lock().expect("ui mode share lock") = Some(note.mode);
+                }
+                if ui_frame_is_mode_only(note) {
+                    // Pairs with nothing: seated MenuView /
+                    // HudView slots stand, no shm prepare.
+                    return Ok(());
+                }
                 self.menu_pairing.ingest_frame();
                 // Hand off to the UI lane: validation +
                 // prepare + publish happen on the UI thread,
@@ -1564,23 +1610,28 @@ fn spawn_input_lane(
 /// the sample ack — whose capabilities already carry
 /// the pre-existing "ui-shm-v1" (the engine opens the
 /// shm store for the sim today, publish toggle or
-/// not) — plus "ui-publish-v1" ONLY while ui-publish
-/// is effectively on. Gating the new tag on the toggle
-/// [AD] keeps a toggle-off handshake byte-identical to
-/// before F0; the cost is that turning publish on
-/// mid-session cannot add the capability until the
-/// next session (reconnect re-advertises), while
-/// turning it off mid-session works at once via
+/// not) — plus "ui-mode-v1" ALWAYS (fp-review fix 1:
+/// the fork signals menu/map mode on change even with
+/// grid publish off, so FP/WASD keys route raw in
+/// real-game menus by default) and "ui-publish-v1"
+/// ONLY while ui-publish is effectively on. Gating the
+/// publish tag on the toggle [AD] means turning
+/// publish on mid-session cannot add the capability
+/// until the next session (reconnect re-advertises),
+/// while turning it off mid-session works at once via
 /// `UiStyleRequest.ui_publish`. The fork must gate
-/// publish on BOTH the capability and the live
+/// grid publish on BOTH the capability and the live
 /// `ui_publish` value, and must reset both on a new
-/// handshake that lacks the tag.
+/// handshake that lacks the tag. The mode tag is not
+/// toggle-gated: mode is input-routing truth, not a
+/// publish feature, and its default-on flip question
+/// (F14) is about the grid, not this.
 pub fn hello_ack(ui_publish: bool) -> proto::HelloAckT {
     let mut ack = sample_hello_ack();
+    let caps = ack.capabilities.get_or_insert_with(Vec::new);
+    caps.push("ui-mode-v1".to_string());
     if ui_publish {
-        ack.capabilities
-            .get_or_insert_with(Vec::new)
-            .push("ui-publish-v1".to_string());
+        caps.push("ui-publish-v1".to_string());
     }
     ack
 }
@@ -1596,6 +1647,7 @@ struct ClearUiSharesOnDrop {
     menu_share: Option<SharedMenuView>,
     hud_share: Option<SharedHudView>,
     ui_share: Option<SharedUiScene>,
+    ui_mode_share: Option<SharedUiMode>,
 }
 
 impl Drop for ClearUiSharesOnDrop {
@@ -1608,6 +1660,9 @@ impl Drop for ClearUiSharesOnDrop {
         }
         if let Some(share) = &self.ui_share {
             *share.lock().expect("ui share lock") = None;
+        }
+        if let Some(share) = &self.ui_mode_share {
+            *share.lock().expect("ui mode share lock") = None;
         }
     }
 }
@@ -1638,6 +1693,7 @@ pub fn run_connect_with(
         menu_share: config.menu_share.clone(),
         hud_share: config.hud_share.clone(),
         ui_share: config.ui_share.clone(),
+        ui_mode_share: config.ui_mode_share.clone(),
     };
     // Poll-connect: the server may still be starting.
     let stream = {
@@ -1675,6 +1731,7 @@ pub fn run_connect_with(
         share: config.share,
         transient_share: config.transient_share,
         ui_tx: Some(ui_tx),
+        ui_mode_share: config.ui_mode_share.clone(),
         menu_pairing: MenuViewPairing::new(config.menu_share.clone(), config.hud_share.clone()),
         send_lock: send_lock.clone(),
         captures: config.captures,
@@ -1774,6 +1831,10 @@ pub fn run_connect_with(
     // / stdin Q) breaks to the drain+shutdown below. A sim
     // peer sends TileDefs+Snapshot immediately, so its path is
     // the same messages in the same order.
+    // fp-review fix 1: mode-only UiFrame sentinels (publish
+    // off) arrive in this same phase and ingest like any
+    // other message -- the mode slot seats before pairing,
+    // so pre-world menu mode is known from the first frame.
     let source_rx = match config.input {
         ConnectInput::Channel(rx) => rx,
         ConnectInput::Stdin => {
@@ -1860,8 +1921,9 @@ pub fn run_connect_with(
         // pending, the UiFrame publishes them); a bare UiFrame
         // is the Classic/fork shape.
         // The UiFrame is optional: the sim pairs one with the
-        // handshake Snapshot, the real fork never sends one (its
-        // UI is the curses screen). Wait a short grace for the
+        // handshake Snapshot, the real fork sends mode-only
+        // frames on change (fp-review fix 1) and a grid frame
+        // only with publish on. Wait a short grace for the
         // sim's pairing sequence, ingest anything else that
         // arrives meanwhile (a Delta from a turn taken during
         // the grace), and proceed either way — requiring the
@@ -1981,6 +2043,9 @@ pub fn run_connect_with(
     if let Some(share) = &config.ui_share {
         *share.lock().expect("ui share lock") = None;
     }
+    if let Some(share) = &config.ui_mode_share {
+        *share.lock().expect("ui mode share lock") = None;
+    }
     println!(
         "connect: session ended — {} snapshots, {} deltas, {} light updates, {} env updates, \
          {} effects, {} ui frames, {} hud views, {} menu views, {} video requests, {} ui style requests, {} pongs, {} inputs sent; player at {:?}",
@@ -2025,15 +2090,139 @@ mod tests {
 
     #[test]
     fn hello_ack_capabilities_gate_on_ui_publish() {
-        // Toggle off: byte-identical to the pre-F0 ack
-        // (the sample, "ui-shm-v1" only).
-        assert_eq!(hello_ack(false), sample_hello_ack());
-        // Toggle on: the publish capability is added,
-        // the pre-existing shm tag stays.
-        let ack = hello_ack(true);
-        let caps = ack.capabilities.expect("capabilities");
+        // Toggle off (the default): no grid-publish
+        // capability — publish stays off until F14 —
+        // but mode signalling is always advertised
+        // (fp-review fix 1), over the sample's shm tag.
+        let caps = hello_ack(false).capabilities.expect("capabilities");
         assert!(caps.iter().any(|c| c == "ui-shm-v1"), "{caps:?}");
+        assert!(caps.iter().any(|c| c == "ui-mode-v1"), "{caps:?}");
+        assert!(!caps.iter().any(|c| c == "ui-publish-v1"), "{caps:?}");
+        // Toggle on: the publish capability is added.
+        let caps = hello_ack(true).capabilities.expect("capabilities");
+        assert!(caps.iter().any(|c| c == "ui-shm-v1"), "{caps:?}");
+        assert!(caps.iter().any(|c| c == "ui-mode-v1"), "{caps:?}");
         assert!(caps.iter().any(|c| c == "ui-publish-v1"), "{caps:?}");
+    }
+
+    fn test_session(
+        menu_share: SharedMenuView,
+        hud_share: SharedHudView,
+        ui_mode_share: SharedUiMode,
+    ) -> Session {
+        let (stream, _peer) = UnixStream::pair().expect("socket pair");
+        // Leak the peer end: the session under test only
+        // ingests, and a dropped peer would make any
+        // incidental send fail.
+        std::mem::forget(_peer);
+        Session {
+            stream,
+            dec: FrameDecoder::new(),
+            seqs: SeqTracker::new(),
+            heartbeat: HeartbeatTracker::new(0),
+            start: Instant::now(),
+            defs: None,
+            player_pos: None,
+            stats: Stats::default(),
+            live: LiveWorld::new(),
+            share: None,
+            transient_share: None,
+            ui_tx: None,
+            ui_mode_share: Some(ui_mode_share),
+            menu_pairing: MenuViewPairing::new(Some(menu_share), Some(hud_share)),
+            send_lock: Arc::new(Mutex::new(())),
+            captures: None,
+            capture_outcomes: Vec::new(),
+            first_capture_done: false,
+            resync_pending: false,
+            video_requests: None,
+            ui_style_requests: None,
+        }
+    }
+
+    fn mode_only_frame(mode: proto::UiMode) -> MessageT {
+        // The fork's exact mode-only shape
+        // (frame_ui_mode_only): zero geometry/seq.
+        let mut note = proto::UiFrameT::default();
+        note.width = 0;
+        note.height = 0;
+        note.stride = 0;
+        note.seq = 0;
+        note.mode = mode;
+        MessageT::UiFrame(Box::new(note))
+    }
+
+    #[test]
+    fn mode_only_frame_signals_mode_without_clearing_pairing() {
+        // fp-review fix 1: a fork mode-only frame (grid
+        // publish off) must publish the mode AND leave
+        // seated MenuView/HudView slots standing — it
+        // pairs with nothing.
+        let menu_share: SharedMenuView = Arc::new(Mutex::new(None));
+        let hud_share: SharedHudView = Arc::new(Mutex::new(None));
+        let mode_share: SharedUiMode = Arc::new(Mutex::new(None));
+        let mut session = test_session(
+            menu_share.clone(),
+            hud_share.clone(),
+            mode_share.clone(),
+        );
+        // Seat a paired menu+HUD first (grid frame).
+        session
+            .ingest(&MessageT::MenuView(Box::default()))
+            .expect("menu ingest");
+        session
+            .ingest(&MessageT::HudView(Box::default()))
+            .expect("hud ingest");
+        let mut grid = proto::UiFrameT::default();
+        grid.width = 640;
+        grid.height = 360;
+        grid.mode = proto::UiMode::UiInput;
+        session
+            .ingest(&MessageT::UiFrame(Box::new(grid)))
+            .expect("grid ingest");
+        assert!(menu_share.lock().unwrap().is_some());
+        assert!(hud_share.lock().unwrap().is_some());
+        assert_eq!(*mode_share.lock().unwrap(), Some(proto::UiMode::UiInput));
+        // Mode-only MapInput: mode flips, seats stand.
+        session
+            .ingest(&mode_only_frame(proto::UiMode::MapInput))
+            .expect("mode-only ingest");
+        assert_eq!(*mode_share.lock().unwrap(), Some(proto::UiMode::MapInput));
+        assert!(
+            menu_share.lock().unwrap().is_some(),
+            "mode-only frame cleared the seated menu"
+        );
+        assert!(
+            hud_share.lock().unwrap().is_some(),
+            "mode-only frame cleared the seated HUD"
+        );
+        // And back to UiInput the same way.
+        session
+            .ingest(&mode_only_frame(proto::UiMode::UiInput))
+            .expect("mode-only ingest");
+        assert_eq!(*mode_share.lock().unwrap(), Some(proto::UiMode::UiInput));
+    }
+
+    #[test]
+    fn grid_frame_mode_lands_even_with_no_ui_lane() {
+        // The shm-drop hole: with no UI lane (store
+        // unopenable / prepare failing downstream), a
+        // grid frame's mode still publishes — extraction
+        // is on the world thread, before the lane.
+        let menu_share: SharedMenuView = Arc::new(Mutex::new(None));
+        let hud_share: SharedHudView = Arc::new(Mutex::new(None));
+        let mode_share: SharedUiMode = Arc::new(Mutex::new(None));
+        let mut session = test_session(menu_share, hud_share, mode_share.clone());
+        assert!(session.ui_tx.is_none());
+        let mut grid = proto::UiFrameT::default();
+        grid.width = 800;
+        grid.height = 600;
+        grid.mode = proto::UiMode::UiInput;
+        assert!(!ui_frame_is_mode_only(&grid));
+        session
+            .ingest(&MessageT::UiFrame(Box::new(grid)))
+            .expect("grid ingest");
+        assert_eq!(*mode_share.lock().unwrap(), Some(proto::UiMode::UiInput));
     }
 
     #[test]

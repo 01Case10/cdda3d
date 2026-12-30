@@ -131,13 +131,13 @@ fn assert_options_rows(doc: &HtmlDocument, global: MenuStyle) {
         doc.query_selector("#overrides").unwrap().is_some(),
         "overrides section"
     );
-    // Three override rows; the eight video rows and the
+    // Three override rows; the nine video rows and the
     // Modern UI (real game) row (F0) carry their own
     // class since slice 3 templated the Video section.
     let rows = doc.query_selector_all(".override-row").unwrap();
     assert_eq!(rows.len(), 3, "three override rows");
     let video_rows = doc.query_selector_all(".video-row").unwrap();
-    assert_eq!(video_rows.len(), 9, "eight video rows + Modern UI row");
+    assert_eq!(video_rows.len(), 10, "nine video rows + Modern UI row");
     assert!(
         doc.query_selector("#ui-publish").unwrap().is_some(),
         "Modern UI (real game) row"
@@ -169,6 +169,10 @@ fn assert_options_rows(doc: &HtmlDocument, global: MenuStyle) {
     assert!(
         doc.query_selector("#video-first-person").unwrap().is_some(),
         "video first person row"
+    );
+    assert!(
+        doc.query_selector("#video-show-held-item").unwrap().is_some(),
+        "video show held item row"
     );
     assert!(
         doc.query_selector("#video-control-scheme").unwrap().is_some(),
@@ -787,6 +791,7 @@ fn video_echo(mode: WindowMode) -> VideoStateT {
     state.live_emitters = proto::LiveEmittersMode::On;
     state.wall_panels = proto::WallPanelsMode::Off;
     state.first_person = proto::FirstPersonMode::Off;
+    state.show_held_item = proto::HeldItemMode::On;
     state.control_scheme = proto::ControlSchemeMode::Classic;
     state
 }
@@ -1043,6 +1048,35 @@ fn blitz_options_video_rows_from_echo_and_clicks() {
         "first-person row present before the echo: {html}"
     );
 
+    // Show held item row (held-item plan Version 1
+    // item 6): first click moves the cursor, second
+    // toggles On -> Off and queues the pick carrying
+    // the current mode/first-person; the row holds On
+    // until the echo.
+    let mut harness = Harness::from_html(&blitz_menu::options_html(&world.ui));
+    let (row, request) = click_video_row(&mut world, &reg, &mut harness, "#video-show-held-item");
+    assert_eq!(row, Some(12), "click hits the Show held item row");
+    assert!(request.is_none(), "first click queues no request");
+    let (row, request) = click_video_row(&mut world, &reg, &mut harness, "#video-show-held-item");
+    assert_eq!(row, Some(12), "second click still hits the Show held item row");
+    let request = request.expect("show-held-item click queues a VideoSettingsRequest");
+    assert_eq!(
+        request.show_held_item,
+        proto::HeldItemMode::Off,
+        "click toggles On -> Off"
+    );
+    assert_eq!(request.mode, WindowMode::Windowed);
+    assert_eq!(
+        request.first_person,
+        proto::FirstPersonMode::Off,
+        "show-held-item pick carries the confirmed first-person setting"
+    );
+    let html = options_html_of(&world);
+    assert!(
+        html.contains("Show held item"),
+        "show-held-item row present before the echo: {html}"
+    );
+
     // Control scheme row (first-person plan Phase 3b):
     // first click moves the cursor, second toggles
     // Classic -> WASD and queues the pick carrying the
@@ -1050,10 +1084,10 @@ fn blitz_options_video_rows_from_echo_and_clicks() {
     // until the echo.
     let mut harness = Harness::from_html(&blitz_menu::options_html(&world.ui));
     let (row, request) = click_video_row(&mut world, &reg, &mut harness, "#video-control-scheme");
-    assert_eq!(row, Some(12), "click hits the Control scheme row");
+    assert_eq!(row, Some(13), "click hits the Control scheme row");
     assert!(request.is_none(), "first click queues no request");
     let (row, request) = click_video_row(&mut world, &reg, &mut harness, "#video-control-scheme");
-    assert_eq!(row, Some(12), "second click still hits the Control scheme row");
+    assert_eq!(row, Some(13), "second click still hits the Control scheme row");
     let request = request.expect("control-scheme click queues a VideoSettingsRequest");
     assert_eq!(
         request.control_scheme,
@@ -1065,6 +1099,11 @@ fn blitz_options_video_rows_from_echo_and_clicks() {
         request.first_person,
         proto::FirstPersonMode::Off,
         "control-scheme pick carries the confirmed first-person setting"
+    );
+    assert_eq!(
+        request.show_held_item,
+        proto::HeldItemMode::On,
+        "control-scheme pick carries the confirmed show-held-item setting"
     );
     let html = options_html_of(&world);
     assert!(
@@ -1078,13 +1117,13 @@ fn blitz_options_video_rows_from_echo_and_clicks() {
     // engine echo.
     let mut harness = Harness::from_html(&blitz_menu::options_html(&world.ui));
     let (row, msgs) = click_row_msgs(&mut world, &reg, &mut harness, "#ui-publish");
-    assert_eq!(row, Some(13), "click hits the Modern UI row");
+    assert_eq!(row, Some(14), "click hits the Modern UI row");
     assert!(
         !msgs.iter().any(|m| matches!(m, MessageT::UiStyleRequest(_))),
         "first click queues no pick"
     );
     let (row, msgs) = click_row_msgs(&mut world, &reg, &mut harness, "#ui-publish");
-    assert_eq!(row, Some(13), "second click still hits the Modern UI row");
+    assert_eq!(row, Some(14), "second click still hits the Modern UI row");
     let pick = msgs
         .into_iter()
         .find_map(|m| match m {
@@ -1110,12 +1149,12 @@ fn blitz_options_video_rows_disabled_before_echo() {
     let html = options_html_of(&world);
     assert_eq!(
         html.matches("not available in this session").count(),
-        9,
+        10,
         "all video rows + Modern UI row say not available: {html}"
     );
     assert_eq!(
         html.matches("disabled").count(),
-        9,
+        10,
         "all video rows + Modern UI row carry the disabled class: {html}"
     );
     let mut harness = Harness::from_html(&blitz_menu::options_html(&world.ui));
@@ -1157,23 +1196,23 @@ fn blitz_options_video_confirm_rows_and_clicks() {
     ] {
         assert!(html.contains(token), "confirm section shows {token:?}: {html}");
     }
-    assert_eq!(world.ui.cursor(), 14, "echo transition focuses Keep");
+    assert_eq!(world.ui.cursor(), 15, "echo transition focuses Keep");
 
     // Cursor already on Keep: one click answers Keep.
     let mut harness = Harness::from_html(&blitz_menu::options_html(&world.ui));
     let (row, request) = click_video_row(&mut world, &reg, &mut harness, "#video-keep");
-    assert_eq!(row, Some(14), "click hits the Keep row");
+    assert_eq!(row, Some(15), "click hits the Keep row");
     let request = request.expect("Keep click queues a request");
     assert_eq!(request.kind, VideoRequestKind::Keep);
 
     // Revert: first click moves the cursor, second answers.
     let mut harness = Harness::from_html(&blitz_menu::options_html(&world.ui));
     let (row, request) = click_video_row(&mut world, &reg, &mut harness, "#video-revert");
-    assert_eq!(row, Some(15), "click hits the Revert row");
-    assert_eq!(world.ui.cursor(), 15, "first click moves the cursor");
+    assert_eq!(row, Some(16), "click hits the Revert row");
+    assert_eq!(world.ui.cursor(), 16, "first click moves the cursor");
     assert!(request.is_none(), "first click queues no request");
     let (row, request) = click_video_row(&mut world, &reg, &mut harness, "#video-revert");
-    assert_eq!(row, Some(15), "second click still hits the Revert row");
+    assert_eq!(row, Some(16), "second click still hits the Revert row");
     let request = request.expect("Revert click queues a request");
     assert_eq!(request.kind, VideoRequestKind::Revert);
 

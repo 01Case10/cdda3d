@@ -299,6 +299,16 @@ pub struct VideoSettings {
     /// the F6 toggle key flips this same setting. Env
     /// `CDDA_VOXEL_FIRST_PERSON` above it wins both ways.
     pub first_person: bool,
+    /// Show held item toggle (held-item plan Version 1
+    /// item 6, 2026-12-30): the wielded item's sprite
+    /// at the bottom of the first-person view (orbit
+    /// never draws it). DEFAULT ON [AD: plan intent —
+    /// shown in FP unless turned off; the viewmodel
+    /// only exists inside FP, which is itself default
+    /// off, so no separate default-off exception is
+    /// needed]. Env `CDDA_VOXEL_SHOW_HELD_ITEM` above
+    /// it wins both ways.
+    pub show_held_item: bool,
     /// Control scheme (first-person plan Phase 3b, Joey
     /// 2026-12-29): Classic keys (default — adding the
     /// row changes nothing) or the WASD scheme
@@ -363,6 +373,7 @@ impl Default for VideoSettings {
             live_emitters: true,
             wall_panels: false,
             first_person: false,
+            show_held_item: true,
             control_scheme: ControlScheme::Classic,
             wasd_remaps: WasdRemaps::default(),
             wasd_chord_window_ms: WASD_CHORD_WINDOW_DEFAULT_MS,
@@ -451,6 +462,12 @@ impl VideoSettings {
                 .and_then(|v| v.as_bool())
                 .unwrap_or(default.first_person),
             // Absent (a settings file predating the row)
+            // or wrong-typed: the default-ON toggle.
+            show_held_item: obj
+                .get("show_held_item")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(default.show_held_item),
+            // Absent (a settings file predating the row)
             // or invalid: the Classic default.
             control_scheme: obj
                 .get("control_scheme")
@@ -494,6 +511,7 @@ impl VideoSettings {
             live_emitters: bool,
             wall_panels: bool,
             first_person: bool,
+            show_held_item: bool,
             control_scheme: ControlScheme,
             wasd_remaps: RemapsFile,
             wasd_chord_window_ms: u64,
@@ -525,6 +543,7 @@ impl VideoSettings {
             live_emitters: self.live_emitters,
             wall_panels: self.wall_panels,
             first_person: self.first_person,
+            show_held_item: self.show_held_item,
             control_scheme: self.control_scheme,
             wasd_remaps: RemapsFile {
                 wield: self.wasd_remaps.wield.to_string(),
@@ -900,6 +919,7 @@ pub fn validate_request(
     live_emitters: Option<bool>,
     wall_panels: Option<bool>,
     first_person: Option<bool>,
+    show_held_item: Option<bool>,
     control_scheme: Option<ControlScheme>,
     modes: &[ModeSpec],
 ) -> VideoSettings {
@@ -946,6 +966,11 @@ pub fn validate_request(
         // current setting, any explicit pick is always
         // applicable (no keep/revert).
         first_person: first_person.unwrap_or(current.first_person),
+        // Show-held-item pick (held-item plan): same
+        // contract as first person — `None` keeps the
+        // current setting, any explicit pick is always
+        // applicable (no keep/revert).
+        show_held_item: show_held_item.unwrap_or(current.show_held_item),
         // Control-scheme pick (Phase 3b): same contract
         // as first person — `None` keeps the current
         // setting. The remaps and chord window have no
@@ -1171,6 +1196,29 @@ pub fn first_person_from_wire(mode: proto::FirstPersonMode) -> Option<bool> {
     }
 }
 
+/// The wire form of the show-held-item setting
+/// (held-item plan Version 1 item 6).
+pub fn held_item_to_wire(on: bool) -> proto::HeldItemMode {
+    if on {
+        proto::HeldItemMode::On
+    } else {
+        proto::HeldItemMode::Off
+    }
+}
+
+/// A wire show-held-item pick: `Some` for an explicit
+/// On/Off, `None` for Unspecified (a sender predating
+/// the field) or an unknown future value — the engine
+/// then keeps its current setting. Never a panic
+/// (open enum).
+pub fn held_item_from_wire(mode: proto::HeldItemMode) -> Option<bool> {
+    match mode {
+        proto::HeldItemMode::On => Some(true),
+        proto::HeldItemMode::Off => Some(false),
+        _ => None,
+    }
+}
+
 /// The wire form of the control-scheme setting
 /// (first-person plan Phase 3b).
 pub fn control_scheme_to_wire(scheme: ControlScheme) -> proto::ControlSchemeMode {
@@ -1343,6 +1391,40 @@ pub fn first_person_effective_from(setting: bool, env: Option<bool>) -> bool {
 /// environment.
 pub fn first_person_effective(setting: bool) -> bool {
     first_person_effective_from(setting, first_person_env_override())
+}
+
+/// Show-held-item env override:
+/// `CDDA_VOXEL_SHOW_HELD_ITEM=1|on|true` enables,
+/// `0|off|false` disables, above the persisted menu
+/// setting both ways (the first-person env shape; an
+/// invalid value is ignored and falls through to the
+/// setting).
+pub fn show_held_item_env_override() -> Option<bool> {
+    show_held_item_env_override_from(
+        std::env::var("CDDA_VOXEL_SHOW_HELD_ITEM").ok().as_deref(),
+    )
+}
+
+/// [`show_held_item_env_override`] over an explicit
+/// value (pure, testable).
+pub fn show_held_item_env_override_from(v: Option<&str>) -> Option<bool> {
+    wall_cutaway_env_override_from(v)
+}
+
+/// The show-held-item value actually seated: explicit
+/// env > menu setting > default ON (the setting's own
+/// default). The row still shows and persists the
+/// setting; the env is an A/B switch, like
+/// `CDDA_VOXEL_AO`. Pure over the override so the
+/// precedence is unit-testable.
+pub fn show_held_item_effective_from(setting: bool, env: Option<bool>) -> bool {
+    env.unwrap_or(setting)
+}
+
+/// [`show_held_item_effective_from`] over the real
+/// environment.
+pub fn show_held_item_effective(setting: bool) -> bool {
+    show_held_item_effective_from(setting, show_held_item_env_override())
 }
 
 /// Control-scheme env override:
@@ -1530,6 +1612,7 @@ pub fn video_state(
     state.live_emitters = live_emitters_to_wire(settings.live_emitters);
     state.wall_panels = wall_panels_to_wire(settings.wall_panels);
     state.first_person = first_person_to_wire(settings.first_person);
+    state.show_held_item = held_item_to_wire(settings.show_held_item);
     state.control_scheme = control_scheme_to_wire(settings.control_scheme);
     state
 }
@@ -1646,6 +1729,7 @@ mod tests {
             live_emitters: true,
             wall_panels: true,
             first_person: true,
+            show_held_item: false,
             control_scheme: ControlScheme::Wasd,
             wasd_remaps: WasdRemaps {
                 wield: 'u',
@@ -1909,15 +1993,15 @@ mod tests {
         // A size the monitor cannot do exclusively clamps
         // to the nearest real mode (the echo then corrects
         // the row — slice 2's visible correction).
-        let got = validate_request(current, WindowMode::Fullscreen, (1680, 1050), None, None, None, None, None, None, &modes);
+        let got = validate_request(current, WindowMode::Fullscreen, (1680, 1050), None, None, None, None, None, None, None, &modes);
         assert_eq!(got.mode, WindowMode::Fullscreen);
         assert_eq!(got.resolution, (1920, 1080));
         // An exact size passes through.
-        let got = validate_request(current, WindowMode::Fullscreen, (2560, 1440), None, None, None, None, None, None, &modes);
+        let got = validate_request(current, WindowMode::Fullscreen, (2560, 1440), None, None, None, None, None, None, None, &modes);
         assert_eq!(got.resolution, (2560, 1440));
         // No modes known: the pick stands (apply falls
         // back to borderless/windowed and corrects mode).
-        let got = validate_request(current, WindowMode::Fullscreen, (1680, 1050), None, None, None, None, None, None, &[]);
+        let got = validate_request(current, WindowMode::Fullscreen, (1680, 1050), None, None, None, None, None, None, None, &[]);
         assert_eq!(got.resolution, (1680, 1050));
     }
 
@@ -1929,7 +2013,7 @@ mod tests {
             windowed_size: Some((1600, 900)),
             ..VideoSettings::default()
         };
-        let got = validate_request(current, WindowMode::Borderless, (800, 600), None, None, None, None, None, None, &[]);
+        let got = validate_request(current, WindowMode::Borderless, (800, 600), None, None, None, None, None, None, None, &[]);
         assert_eq!(got.mode, WindowMode::Borderless);
         assert_eq!(got.resolution, (1920, 1080));
         assert_eq!(got.windowed_size, Some((1600, 900)));
@@ -1939,11 +2023,11 @@ mod tests {
     fn validate_request_rejects_insane_sizes() {
         let current = VideoSettings::default();
         for bad in [(0, 720), (1280, 0), (99999, 720), (1280, 99999)] {
-            let got = validate_request(current, WindowMode::Windowed, bad, None, None, None, None, None, None, &[]);
+            let got = validate_request(current, WindowMode::Windowed, bad, None, None, None, None, None, None, None, &[]);
             assert_eq!(got.resolution, (1280, 720), "input: {bad:?}");
         }
         // A sane windowed pick passes through as-is.
-        let got = validate_request(current, WindowMode::Windowed, (1680, 1050), None, None, None, None, None, None, &[]);
+        let got = validate_request(current, WindowMode::Windowed, (1680, 1050), None, None, None, None, None, None, None, &[]);
         assert_eq!(got.resolution, (1680, 1050));
     }
 
@@ -2118,7 +2202,7 @@ mod tests {
             ..VideoSettings::default()
         };
         // Unspecified (old sender): AO kept.
-        let got = validate_request(current, WindowMode::Windowed, (1280, 720), None, None, None, None, None, None, &[]);
+        let got = validate_request(current, WindowMode::Windowed, (1280, 720), None, None, None, None, None, None, None, &[]);
         assert_eq!(got.ao, AoMode::Gtao);
         // Explicit pick applies.
         let got = validate_request(
@@ -2126,6 +2210,7 @@ mod tests {
             WindowMode::Windowed,
             (1280, 720),
             Some(AoMode::Base),
+            None,
             None,
             None,
             None,
@@ -2226,6 +2311,7 @@ mod tests {
             None,
             None,
             None,
+            None,
             &[],
         );
         assert_eq!(got.aa, AaMode::Taa);
@@ -2236,6 +2322,7 @@ mod tests {
             (1280, 720),
             None,
             Some(AaMode::Off),
+            None,
             None,
             None,
             None,
@@ -2289,6 +2376,7 @@ mod tests {
             None,
             None,
             None,
+            None,
             &[],
         );
         assert!(!got.live_emitters);
@@ -2300,6 +2388,7 @@ mod tests {
             None,
             None,
             Some(true),
+            None,
             None,
             None,
             None,
@@ -2447,6 +2536,7 @@ mod tests {
             None,
             None,
             None,
+            None,
             &[],
         );
         assert_eq!(kept.control_scheme, ControlScheme::Wasd);
@@ -2456,6 +2546,7 @@ mod tests {
             current,
             WindowMode::Windowed,
             (1280, 720),
+            None,
             None,
             None,
             None,
@@ -2505,6 +2596,98 @@ mod tests {
             ),
             ControlScheme::Wasd
         );
+    }
+
+    #[test]
+    fn show_held_item_validate_echo_wire_and_env_precedence() {
+        // Default ON [AD: plan intent]; a settings file
+        // predating the row and a wrong-typed value read
+        // On, an explicit false reads Off.
+        assert!(VideoSettings::default().show_held_item);
+        assert!(
+            VideoSettings::from_json(r#"{"window_mode":"borderless"}"#).show_held_item
+        );
+        assert!(!VideoSettings::from_json(r#"{"show_held_item":false}"#).show_held_item);
+        assert!(VideoSettings::from_json(r#"{"show_held_item":true}"#).show_held_item);
+        assert!(VideoSettings::from_json(r#"{"show_held_item":"off"}"#).show_held_item);
+        let current = VideoSettings {
+            show_held_item: false,
+            ..VideoSettings::default()
+        };
+        // Unspecified (old sender): setting kept — an
+        // old sim's mode/resolution pick cannot reset
+        // the toggle either way.
+        let got = validate_request(
+            current,
+            WindowMode::Windowed,
+            (1280, 720),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            &[],
+        );
+        assert!(!got.show_held_item);
+        // Explicit pick applies.
+        let got = validate_request(
+            current,
+            WindowMode::Windowed,
+            (1280, 720),
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(true),
+            None,
+            &[],
+        );
+        assert!(got.show_held_item);
+        // Echo carries the confirmed setting.
+        assert_eq!(
+            video_state(&got, &[], None, None).show_held_item,
+            proto::HeldItemMode::On
+        );
+        assert_eq!(
+            video_state(&current, &[], None, None).show_held_item,
+            proto::HeldItemMode::Off
+        );
+        assert_eq!(
+            video_state(&VideoSettings::default(), &[], None, None).show_held_item,
+            proto::HeldItemMode::On
+        );
+        // Wire conversion: explicit values round-trip,
+        // Unspecified is None (keep current).
+        for on in [true, false] {
+            assert_eq!(held_item_from_wire(held_item_to_wire(on)), Some(on));
+        }
+        assert_eq!(
+            held_item_from_wire(proto::HeldItemMode::Unspecified),
+            None
+        );
+        // A held-item-only change never needs the
+        // keep/revert confirm (fullscreen-only, D7).
+        assert!(!needs_confirm(&current, &got));
+        // Env precedence for seating: env wins over the
+        // setting both ways; invalid falls through.
+        assert!(!show_held_item_effective_from(
+            true,
+            show_held_item_env_override_from(Some("0"))
+        ));
+        assert!(show_held_item_effective_from(
+            false,
+            show_held_item_env_override_from(Some("1"))
+        ));
+        assert!(show_held_item_effective_from(true, None));
+        assert!(!show_held_item_effective_from(false, None));
+        assert_eq!(show_held_item_env_override_from(Some("banana")), None);
+        assert!(show_held_item_effective_from(
+            true,
+            show_held_item_env_override_from(Some("banana"))
+        ));
     }
 
     #[test]
@@ -2594,6 +2777,7 @@ mod tests {
             applied,
             WindowMode::Windowed,
             (1280, 720),
+            None,
             None,
             None,
             None,

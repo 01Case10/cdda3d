@@ -74,6 +74,7 @@ fn live_melee_scratch_publishes_to_transient_share() {
             models_dir: None,
             billboards_dir: None,
             video_requests: None,
+            ..Default::default()
         },
     );
 

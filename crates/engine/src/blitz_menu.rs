@@ -6149,6 +6149,9 @@ fn open_options_video_world_staged(
     // First-person Phase 3: the staging echo confirms
     // the Off default, as a live engine would.
     state.first_person = proto::FirstPersonMode::Off;
+    // Held-item Options row: the staging echo confirms
+    // the On default, as a live engine would.
+    state.show_held_item = proto::HeldItemMode::On;
     // First-person Phase 3b: the staging echo confirms
     // the Classic default, as a live engine would.
     state.control_scheme = proto::ControlSchemeMode::Classic;
@@ -6705,12 +6708,13 @@ pub fn render_menu_frame(
 
 /// Document selectors for the selectable Options rows, in cursor
 /// order (0 = Modern radio, 1 = Classic radio, 2..4 = overrides,
-/// 5..12 = video rows, slice 2 + AO-modes + TAA + live-emitters
-/// + wall-panels + first-person + control-scheme Options-row
-/// lanes; 13 = Modern UI (real game), F0; 14..15 =
-/// Keep/Revert, slice 4 — present in the document only
-/// while a confirm is pending).
-pub const OPTIONS_ROW_SELECTORS: [&str; 16] = [
+/// 5..13 = video rows, slice 2 + AO-modes + TAA + live-emitters
+/// + wall-panels + first-person + show-held-item +
+/// control-scheme Options-row lanes; 14 = Modern UI
+/// (real game), F0; 15..16 = Keep/Revert, slice 4 —
+/// present in the document only while a confirm is
+/// pending).
+pub const OPTIONS_ROW_SELECTORS: [&str; 17] = [
     "#modern-radio",
     "#classic-radio",
     "#ov-inventory",
@@ -6723,6 +6727,7 @@ pub const OPTIONS_ROW_SELECTORS: [&str; 16] = [
     "#video-live-emitters",
     "#video-wall-panels",
     "#video-first-person",
+    "#video-show-held-item",
     "#video-control-scheme",
     "#ui-publish",
     "#video-keep",
@@ -6731,11 +6736,11 @@ pub const OPTIONS_ROW_SELECTORS: [&str; 16] = [
 
 /// The grid rows those rows live on — must match
 /// `Ui::OPTIONS_SELECT_ROWS`
-/// ([5, 8, 14, 15, 16, 18, 19, 20, 21, 22, 23, 24, 25, 26, 28, 29]).
+/// ([5, 8, 14, 15, 16, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 29, 30]).
 /// The forwarding layer translates a document hit into the grid
 /// click for that row.
-pub const OPTIONS_GRID_ROWS: [usize; 16] =
-    [5, 8, 14, 15, 16, 18, 19, 20, 21, 22, 23, 24, 25, 26, 28, 29];
+pub const OPTIONS_GRID_ROWS: [usize; 17] =
+    [5, 8, 14, 15, 16, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 29, 30];
 
 fn mouse_input(x: i32, y: i32) -> InputT {
     let mut input = InputT::default();
