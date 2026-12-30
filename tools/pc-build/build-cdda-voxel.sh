@@ -306,9 +306,30 @@ check_exe_format() {
     size="$(wc -c < "$1" | tr -d ' ')"
     magic="$(head -c 2 "$1" 2>/dev/null)"
     info "exe check: $1 ($size bytes, header '$magic')"
+    if [ "$size" -gt 2147483647 ]; then
+        die "cataclysm.exe is $size bytes -- over the 2GB Windows loader limit, which Windows reports as 'not a valid application for this OS platform'. This is unstripped RelWithDebInfo debug info (Joey PC run 2026-12-29: 2,991,631,060 bytes). The strip step below should have removed it; if you see this, strip failed or was skipped." 4
+    fi
     if [ "$size" -lt 1048576 ] || [ "$magic" != "MZ" ]; then
         die "cataclysm.exe is not a valid Windows executable: $1 is $size bytes with header '$magic' (expected MZ, tens of MB). Likely a truncated link or an antivirus-quarantined/replaced file. Delete the exe (or the whole build dir) and rerun; check the AV quarantine for cataclysm.exe." 4
     fi
+}
+
+# strip_exe <path>: RelWithDebInfo + GCC 16 debug info makes a ~3GB
+# cataclysm.exe that the Windows loader rejects outright (bad exe
+# format). Strip debug symbols post-link: seconds, no recompile,
+# and BUILD_TYPE stays RelWithDebInfo. No .debug sidecar: copying
+# 3GB of debug info costs more disk/time than it is worth here;
+# rebuild unstripped by hand if a debugger session ever needs it.
+strip_exe() {
+    local before after
+    before="$(wc -c < "$1" | tr -d ' ')"
+    if command -v strip >/dev/null 2>&1; then
+        strip -g "$1" || die "strip -g failed on $1 -- the exe may still be over the 2GB loader limit" 4
+    else
+        die "strip not found on PATH -- cannot remove debug info from $1 (expected the MSYS2 UCRT64 binutils strip)" 4
+    fi
+    after="$(wc -c < "$1" | tr -d ' ')"
+    info "stripped debug info: $1 $before -> $after bytes"
 }
 
 # run_suite <build-dir> <label> [catch2 args...]
@@ -359,6 +380,8 @@ if [ "$STAGE" = "all" ] || [ "$STAGE" = "baseline" ]; then
     build_targets "$BUILD_BASE"
     GAMEBIN="$(find_bin "$BUILD_BASE" cataclysm.exe)"
     info "cataclysm: $GAMEBIN"
+    strip_exe "$GAMEBIN"
+    check_exe_format "$GAMEBIN"
 
     say "gate 0.1: the curses binary runs"
     if ( cd "$SRC" && TERM=xterm timeout 60 "$GAMEBIN" --help ) > "$RESULTS/gate-0.1.log" 2>&1; then
@@ -454,7 +477,8 @@ if [ "$STAGE" = "real" ]; then
     info "cataclysm: $GAMEBIN"
     # Smoke gate, mirroring baseline gate 0.1: the real stage used to
     # record the path without ever executing the binary, so a
-    # bad-format exe only failed at launch. Format first, then run.
+    # bad-format exe only failed at launch. Strip, format, then run.
+    strip_exe "$GAMEBIN"
     check_exe_format "$GAMEBIN"
     say "gate: the real binary runs"
     if ( cd "$SRC" && TERM=xterm timeout 60 "$GAMEBIN" --help ) > "$RESULTS/real-gate.log" 2>&1; then

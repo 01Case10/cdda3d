@@ -160,6 +160,9 @@ try {
 } finally {
     $exeStream.Dispose()
 }
+if ($gameExeInfo.Length -gt 2147483647) {
+    throw "cataclysm.exe is $($gameExeInfo.Length) bytes -- over the 2GB Windows loader limit, which Windows reports as 'not a valid application for this OS platform'. This is unstripped RelWithDebInfo debug info, not corruption. Rerun without -SkipForkBuild: the build now strips debug info post-link and relinks automatically."
+}
 if ($gameExeInfo.Length -lt 1048576 -or $headerText -ne "MZ") {
     throw "cataclysm.exe is not a valid Windows executable: $gameExe is $($gameExeInfo.Length) bytes with header '$headerText' (expected MZ, tens of MB). Likely a truncated link or an antivirus-quarantined/replaced file. Delete the exe (or $WorkDir\build-real) and rerun without -SkipForkBuild; check the Bitdefender quarantine for cataclysm.exe."
 }
