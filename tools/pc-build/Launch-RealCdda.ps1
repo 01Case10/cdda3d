@@ -240,6 +240,22 @@ foreach ($cand in $msysCandidates) {
 Remove-Item $SocketPath -Force -ErrorAction SilentlyContinue
 Remove-Item "$SocketPath.ui-shm" -Force -ErrorAction SilentlyContinue
 
+# The curses build wants a UTF-8 locale; without one it prints a
+# "no valid Unicode locale" warning and waits invisibly (Joey PC
+# 2026-12-29). Set it in THIS process environment: the game is
+# started via ShellExecute below, which inherits it (environment
+# variables cannot be set on a UseShellExecute ProcessStartInfo).
+if ([string]::IsNullOrEmpty($env:LANG)) { $env:LANG = "en_US.UTF-8" }
+if ([string]::IsNullOrEmpty($env:LC_ALL)) { $env:LC_ALL = "en_US.UTF-8" }
+Write-Host "   locale: LANG=$env:LANG LC_ALL=$env:LC_ALL"
+
+$staleGame = Get-Process -Name "cataclysm" -ErrorAction SilentlyContinue
+if ($staleGame) {
+    foreach ($stale in $staleGame) {
+        Write-Host "   WARNING: cataclysm.exe already running (pid $($stale.Id)); if it is a leftover invisible instance, kill it first: taskkill /IM cataclysm.exe /F"
+    }
+}
+
 Write-Host "== starting real CDDA: $gameExe --frontend=ipc --ipc-path=$SocketPath =="
 Write-Host "   (its own console window; navigate to a game -- the socket appears at the first send boundary)"
 # Both spellings, deliberately: CDDA's process_args matches handler
@@ -248,9 +264,34 @@ Write-Host "   (its own console window; navigate to a game -- the socket appears
 # documented user-facing form is --frontend=ipc. Unhandled tokens are
 # skipped by the parser, so passing both works whichever form the
 # applied hooks register; the path is identical either way.
-$game = Start-Process -FilePath $gameExe `
-    -ArgumentList @("--frontend=ipc", "--frontend", "ipc", "--ipc-path=$SocketPath", "--ipc-path", $SocketPath) `
-    -WorkingDirectory $checkoutDir -PassThru
+#
+# Start via ShellExecute, NOT Start-Process: Start-Process inherits
+# this console, so the curses game ran with MainWindowHandle=0, no
+# visible window, blocked on input nobody could give it (Joey PC
+# 2026-12-29, PowerShell launched from cmd). UseShellExecute=$true
+# makes Windows create a real new console window for the game; the
+# returned Process still carries Id/HasExited/ExitCode for the
+# socket-wait loop below.
+$psi = New-Object System.Diagnostics.ProcessStartInfo
+$psi.FileName = $gameExe
+$psi.Arguments = "--frontend=ipc --frontend ipc --ipc-path=`"$SocketPath`" --ipc-path `"$SocketPath`""
+$psi.WorkingDirectory = $checkoutDir
+$psi.UseShellExecute = $true
+$psi.CreateNoWindow = $false
+$psi.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Normal
+$game = [System.Diagnostics.Process]::Start($psi)
+Write-Host "   game pid $($game.Id); waiting for its console window..."
+$windowDeadline = (Get-Date).AddSeconds(10)
+while ((Get-Date) -lt $windowDeadline) {
+    if ($game.HasExited) { break }
+    $game.Refresh()
+    if ($game.MainWindowHandle -ne 0) { break }
+    Start-Sleep -Milliseconds 250
+}
+$game.Refresh()
+if (-not $game.HasExited -and $game.MainWindowHandle -eq 0) {
+    Write-Host "   WARNING: game is running (pid $($game.Id)) but has no visible window after 10 s. Check Alt+Tab / taskbar; if truly invisible, kill it (taskkill /IM cataclysm.exe /F) and report the launcher output."
+}
 try {
     $ready = $false
     $deadline = (Get-Date).AddSeconds($SocketWaitSeconds)
