@@ -335,7 +335,7 @@ fn decorations_are_not_pickable() {
     let scene = BillboardScene {
         atlas: billboard::atlas::fixture_atlas(),
         entities: Vec::new(),
-        items: None,
+        items: Vec::new(),
         time_s: 0.0,
         decorations: vec![decor],
         decor_atlas: Some(atlas),

@@ -5109,6 +5109,7 @@ mod fence_composition_gate {
             lighting: None,
             fields: Vec::new(),
             emitters: Vec::new(),
+            items: Vec::new(),
             material_ids: Some(
                 [(1000u32, "t_grass".to_string()), (1001, "t_chainfence".to_string())]
                     .into_iter()
@@ -5220,6 +5221,7 @@ mod tree_top_gate {
             lighting: None,
             fields: Vec::new(),
             emitters: Vec::new(),
+            items: Vec::new(),
             material_ids: Some(
                 [(1000u32, "t_grass".to_string())].into_iter().collect(),
             ),
@@ -5421,6 +5423,7 @@ mod terrain_fine_gate {
             lighting: None,
             fields: Vec::new(),
             emitters: Vec::new(),
+            items: Vec::new(),
             material_ids: Some(
                 names
                     .iter()
@@ -5642,6 +5645,7 @@ mod panel_orientation_gate {
             lighting: None,
             fields: Vec::new(),
             emitters: Vec::new(),
+            items: Vec::new(),
             material_ids: Some(
                 names
                     .iter()
@@ -5947,6 +5951,7 @@ mod flat_quality_seating_gate {
             lighting: None,
             fields: Vec::new(),
             emitters: Vec::new(),
+            items: Vec::new(),
             material_ids: Some(
                 names.iter().enumerate()
                     .map(|(i, n)| (1000 + i as u32, n.to_string()))
@@ -6133,6 +6138,7 @@ mod ground_fill_slab_gate {
             lighting: None,
             fields: Vec::new(),
             emitters: Vec::new(),
+            items: Vec::new(),
             material_ids: Some(
                 names.iter().enumerate()
                     .map(|(i, n)| (1000 + i as u32, n.to_string()))
@@ -6577,6 +6583,7 @@ mod ground_stamping_gate {
             lighting: None,
             fields: Vec::new(),
             emitters: Vec::new(),
+            items: Vec::new(),
             material_ids: Some(
                 [(1000, "t_floor"), (1001, "t_grass"), (1002, "t_lava")]
                     .iter()
@@ -6958,6 +6965,7 @@ mod w1_wall_line_gate {
             lighting: None,
             fields: Vec::new(),
             emitters: Vec::new(),
+            items: Vec::new(),
             material_ids: Some(
                 names
                     .iter()
@@ -7264,6 +7272,7 @@ mod wall_lod_gate {
             lighting: None,
             fields: Vec::new(),
             emitters: Vec::new(),
+            items: Vec::new(),
             material_ids: Some(
                 names
                     .iter()

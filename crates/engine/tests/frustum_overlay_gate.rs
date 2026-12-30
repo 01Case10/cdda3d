@@ -221,7 +221,7 @@ fn billboard_entity_behind_camera_never_reaches_build_frame() {
     let scene = BillboardScene {
         atlas: atlas.clone(),
         entities: vec![behind.clone(), visible.clone()],
-        items: None,
+        items: Vec::new(),
         time_s: 0.0,
         decorations: Vec::new(),
         decor_atlas: None,
@@ -306,7 +306,7 @@ fn billboard_tall_entity_feet_off_head_on_is_kept() {
     let scene = BillboardScene {
         atlas,
         entities: vec![e.clone()],
-        items: None,
+        items: Vec::new(),
         time_s: 0.0,
         decorations: Vec::new(),
         decor_atlas: None,
@@ -408,7 +408,7 @@ fn billboard_wide_sprite_at_screen_edge_is_kept() {
     let scene = BillboardScene {
         atlas,
         entities: vec![e.clone()],
-        items: None,
+        items: Vec::new(),
         time_s: 0.0,
         decorations: Vec::new(),
         decor_atlas: None,
@@ -660,8 +660,12 @@ fn draw_billboards_copy(
         &built.shadows,
     );
     draw_billboard_pass_copy(device, queue, &pass, color_view, depth_view);
-    if let Some(items) = &scene.items {
-        let mut inst = item_instances(items, &scene.atlas, eye);
+    if !scene.items.is_empty() {
+        let mut inst: Vec<_> = scene
+            .items
+            .iter()
+            .flat_map(|items| item_instances(items, &scene.atlas, eye))
+            .collect();
         for i in &mut inst {
             i.anchor.y += lift;
         }
@@ -830,7 +834,7 @@ fn overlay_args() -> CaptureArgs {
     // scope for this slice) so `stats.billboards` counts
     // entities only and the test can assert the filtered count.
     let mut scene = BillboardScene::fixture_crowd();
-    scene.items = None;
+    scene.items.clear();
     scene
         .entities
         .push(FakeEntity::creature(101, "mon_zombie", [6, -20, 0]));
@@ -875,7 +879,7 @@ fn check_pixel_identity(
     assert_eq!(
         outcome.stats.billboards as usize,
         kept.len(),
-        "{label}: production must draw exactly the filtered entity count (items: None)"
+        "{label}: production must draw exactly the filtered entity count (items empty)"
     );
 
     // Reference, unfiltered: the same world pass, then the same

@@ -352,6 +352,23 @@ pub fn item_instances(
     atlas: &crate::atlas::SpriteAtlas,
     eye: Vec3,
 ) -> Vec<BillboardInstance> {
+    item_instances_named(tiles, atlas, eye)
+        .into_iter()
+        .map(|(_name, inst)| inst)
+        .collect()
+}
+
+/// [`item_instances`] with each pile's sprite id kept, for
+/// callers that re-pack the sprites into a small atlas (the
+/// real pack's `sprites.png` is 512x46080 — taller than any
+/// GPU texture limit, so item piles cannot sample it
+/// directly; Phase 4 ground-item seating packs the distinct
+/// pile sprites per frame, as entity composites already do).
+pub fn item_instances_named(
+    tiles: &FakeItemTiles,
+    atlas: &crate::atlas::SpriteAtlas,
+    eye: Vec3,
+) -> Vec<(String, BillboardInstance)> {
     let mut out = Vec::new();
     for ly in 0..12 {
         for lx in 0..12 {
@@ -359,16 +376,20 @@ pub fn item_instances(
             let (Some(name), Some(uv)) = (&tiles.top_item_sprite[i], tiles.top_item_sprite[i].as_ref().and_then(|n| atlas.get_resolved(n))) else {
                 continue;
             };
-            let _ = name;
             let pos = [tiles.origin[0] + lx as i32, tiles.origin[1] + ly as i32, tiles.origin[2]];
             let anchor = tile_feet(pos);
             let tps = TILE_PIXEL_SIZE;
             let w = uv.width as f32 / tps;
             let h = uv.height as f32 / tps;
             let center_offset = ((uv.offset_x as f32 + uv.width as f32 / 2.0) - tps / 2.0) / tps;
-            let bottom = (tps - (uv.offset_y as f32 + uv.height as f32)) / tps;
+            // Ground seating (Phase 4): the sprite's bottom
+            // sits ON the floor. The 2D offset_y placement
+            // (small sprites are top-aligned in their tile,
+            // e.g. rock 20px at offset_y 0) would float the
+            // pile 0.375 tiles above the ground in 3D.
+            let bottom = 0.0;
             let pile_boost = if tiles.item_count[i] > 4 { 0.08 } else { 0.0 };
-            out.push(BillboardInstance {
+            out.push((name.clone(), BillboardInstance {
                 entity_id: 1_000_000 + i as u64,
                 anchor,
                 center_offset,
@@ -378,7 +399,7 @@ pub fn item_instances(
                 tint: [1.0, 1.0, 1.0, 0.0],
                 mirrored: false,
                 depth: anchor.distance(eye),
-            });
+            }));
         }
     }
     out

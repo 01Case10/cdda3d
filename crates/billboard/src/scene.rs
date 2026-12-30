@@ -169,6 +169,75 @@ pub fn build_frame_cached(
     built
 }
 
+/// Pack the distinct ground-item pile sprites of every block
+/// into one small atlas image and return it with the pile
+/// instances' UVs remapped into it (Phase 4). The raw pack
+/// atlas cannot be uploaded whole (512x46080 exceeds texture
+/// limits — the first seated capture's bind group was
+/// invalid and no pile drew), so piles take the entity
+/// composites' route: crop the sprites actually present,
+/// shelf-pack them, sample the packed image. Sprite order
+/// is sorted by id, so the packed image is deterministic
+/// for a given pile set. Empty piles return a 1x1 image and
+/// no instances.
+pub fn pack_item_instances(
+    blocks: &[FakeItemTiles],
+    atlas: &SpriteAtlas,
+    eye: Vec3,
+) -> (image::RgbaImage, Vec<crate::instance::BillboardInstance>) {
+    let named: Vec<(String, crate::instance::BillboardInstance)> = blocks
+        .iter()
+        .flat_map(|tiles| crate::instance::item_instances_named(tiles, atlas, eye))
+        .collect();
+    if named.is_empty() {
+        return (image::RgbaImage::new(1, 1), Vec::new());
+    }
+    let mut names: Vec<String> = named.iter().map(|(n, _)| n.clone()).collect();
+    names.sort_unstable();
+    names.dedup();
+    // Shelf-pack the distinct sprites (1024 wide, as
+    // pack_composites), remembering each sprite's rect.
+    let atlas_w: u32 = 1024;
+    let (mut x, mut y, mut shelf_h) = (0u32, 0u32, 0u32);
+    let mut placements: std::collections::HashMap<String, (u32, u32)> =
+        std::collections::HashMap::new();
+    for name in &names {
+        let uv = atlas.get_resolved(name).expect("named instance resolved");
+        if x + uv.width > atlas_w {
+            x = 0;
+            y += shelf_h;
+            shelf_h = 0;
+        }
+        placements.insert(name.clone(), (x, y));
+        x += uv.width;
+        shelf_h = shelf_h.max(uv.height);
+    }
+    let atlas_h = (y + shelf_h).max(1);
+    let mut img = image::RgbaImage::new(atlas_w, atlas_h);
+    for name in &names {
+        let uv = atlas.get_resolved(name).expect("named instance resolved");
+        let (px, py) = placements[name.as_str()];
+        let crop = image::imageops::crop_imm(&atlas.image, uv.x, uv.y, uv.width, uv.height)
+            .to_image();
+        image::imageops::replace(&mut img, &crop, px as i64, py as i64);
+    }
+    let instances = named
+        .into_iter()
+        .map(|(name, mut inst)| {
+            let uv = atlas.get_resolved(&name).expect("named instance resolved");
+            let (px, py) = placements[name.as_str()];
+            inst.uv_rect = [
+                px as f32 / atlas_w as f32,
+                py as f32 / atlas_h as f32,
+                (px + uv.width) as f32 / atlas_w as f32,
+                (py + uv.height) as f32 / atlas_h as f32,
+            ];
+            inst
+        })
+        .collect();
+    (img, instances)
+}
+
 /// The gate 6.11 zombie crowd: zombies (some with equipment
 /// overlays, one facing LEFT) in front of the wall, one behind the
 /// wall visible only through the window, a hulk beside the wall,

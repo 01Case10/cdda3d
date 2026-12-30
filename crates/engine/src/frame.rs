@@ -825,7 +825,11 @@ pub fn frame_emitters(args: &CaptureArgs) -> Vec<lighting::Emitter> {
 pub struct BillboardScene {
     pub atlas: billboard::atlas::SpriteAtlas,
     pub entities: Vec<billboard::instance::FakeEntity>,
-    pub items: Option<billboard::instance::FakeItemTiles>,
+    /// Ground-item piles, one entry per submap block (Phase
+    /// 4: the wire derivation seats every block's visible
+    /// piles; the fixture crowd seats its one block). Empty
+    /// = no item pass content.
+    pub items: Vec<billboard::instance::FakeItemTiles>,
     pub time_s: f32,
     /// Stage F part 2 (§10.2): decoration scatter placements for
     /// this scene, derived client-side by `billboard::decor::scatter`
@@ -870,7 +874,7 @@ impl BillboardScene {
         Self {
             atlas,
             entities: Vec::new(),
-            items: None,
+            items: Vec::new(),
             time_s: 0.0,
             decorations: Vec::new(),
             decor_atlas: None,
@@ -897,7 +901,7 @@ impl BillboardScene {
                 FakeEntity::creature(4, "mon_ghost", [4, 7, 0]),
                 FakeEntity::creature(5, "mon_hulk", [9, 4, 0]),
             ],
-            items: Some(billboard::scene::crowd_items()),
+            items: vec![billboard::scene::crowd_items()],
             time_s: 0.0,
             decorations: Vec::new(),
             decor_atlas: None,
@@ -929,7 +933,7 @@ impl BillboardScene {
                 FakeEntity::creature(6, "mon_zombie_1", [12, 16, 0]),
                 FakeEntity::creature(7, "mon_skeleton", [21, 4, 0]),
             ],
-            items: None,
+            items: Vec::new(),
             time_s: 0.0,
             decorations: Vec::new(),
             decor_atlas: None,
@@ -962,7 +966,7 @@ impl BillboardScene {
                 FakeEntity::creature(8, "mon_zombie_hulk", [9, 4, 0]),
                 FakeEntity::creature(10, "mon_dog", [10, 6, 0]),
             ],
-            items: None,
+            items: Vec::new(),
             time_s: 0.0,
             decorations: Vec::new(),
             decor_atlas: None,
@@ -1613,6 +1617,14 @@ pub struct FrameStats {
     /// Look-cursor overlay (2026-11-30): the marker was drawn
     /// this frame (between billboards and post).
     pub look_cursor: bool,
+    /// First-person centre crosshair (Phase 4): drawn this
+    /// frame (FP seated, no menu owning the screen).
+    pub crosshair: bool,
+    /// The centre pick's game tile when the crosshair drew
+    /// and the ray hit a block within range (`None` = sky /
+    /// out of range / no wire scene to pick against).
+    /// Engine-side only — never sent as a `PickResult`.
+    pub crosshair_pick: Option<[i32; 3]>,
     /// FSR frame info when the upscale branch ran (dispatch
     /// plan slice 1); `None` on native/render_scale frames.
     pub fsr: Option<FsrFrameInfo>,
@@ -3593,6 +3605,37 @@ fn composite_post_ui(
         stats.passes.push(FramePass::Ui);
     }
 
+    // -- First-person centre crosshair (Phase 4 item 1) ----
+    // Engine-side display only, after UI so it sits over the
+    // world + HUD; suppressed while a menu owns the screen
+    // (a Blitz menu seated, or the Classic grid in UiInput —
+    // the same states that release the pointer lock, Phase
+    // 3). The centre pick runs against the wire scene's
+    // block occupancy and is recorded in stats; it is never
+    // sent as a PickResult (sim-only; the fork drops it).
+    // Orbit frames never enter here: `args.fp` is None.
+    if let Some(fp) = args.fp {
+        let menu_owns_screen = args.blitz_ui.is_some()
+            || args
+                .ui
+                .as_ref()
+                .is_some_and(|ui| ui.mode == proto::UiMode::UiInput);
+        if !menu_owns_screen && !args.hdr_test_pattern {
+            let view = current.create_view(&Default::default());
+            crate::crosshair::CrosshairPass::new(device, args.scene_format)
+                .draw(device, queue, &view, size);
+            stats.crosshair = true;
+            stats.crosshair_pick = args.wire.as_ref().and_then(|wire| {
+                crate::crosshair::centre_pick(&fp, |x, y, row| {
+                    wire.block_occupied(x, y, row)
+                })
+                .map(|(cell, _dist)| {
+                    crate::crosshair::picked_tile(cell, wire.min_game_z)
+                })
+            });
+        }
+    }
+
     Ok(current)
 }
 
@@ -3915,8 +3958,12 @@ fn draw_billboards(
     draw_billboard_pass(device, queue, &pass, color_view, depth_view, reactive);
     count += built.instances.len();
 
-    if let Some(items) = &scene.items {
-        let mut inst = billboard::instance::item_instances(items, &scene.atlas, eye);
+    if !scene.items.is_empty() {
+        // Packed pile atlas (Phase 4): the raw pack atlas is
+        // taller than any texture limit, so piles sample a
+        // per-frame pack of the distinct pile sprites.
+        let (packed_items, mut inst) =
+            billboard::scene::pack_item_instances(&scene.items, &scene.atlas, eye);
         for i in &mut inst {
             i.anchor.y += lift;
         }
@@ -3927,7 +3974,7 @@ fn draw_billboards(
                 view_proj,
                 eye,
                 scene.time_s,
-                &scene.atlas.image,
+                &packed_items,
                 &inst,
                 &[],
             );

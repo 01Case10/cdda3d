@@ -605,6 +605,82 @@ pub fn wire_fields(defs: &proto::TileDefsT, snapshot: &proto::SnapshotT) -> Vec<
     out
 }
 
+/// Derive the snapshot's ground-item piles (first-person plan
+/// Phase 4 item 4): one [`billboard::instance::FakeItemTiles`]
+/// per submap block that carries a visible uppermost item,
+/// sprite id = the item def's string id (the atlas resolves it
+/// through `tile_sprites`, exactly as creature ids resolve;
+/// `flashlight_on` resolves via the atlas `_on` fallback).
+/// Only currently-visible tiles derive (the `seen_tiles` rule:
+/// BLANK/MEMORIZED tiles carry no pile, exactly as they carry
+/// no entity or field volume — unseen loot must not leak);
+/// a snapshot with no seen data at all fails open, as entities
+/// do. Item def ids are PER-KIND indices, filtered to Item
+/// kind like `wire_fields` filters to Field. A tile whose top
+/// item has no def, or whose count is 0, is dropped; the pile
+/// still draws the uppermost item only (the wire's
+/// top_item/item_count pair is lossy by design, plan \u00a76).
+pub fn ground_item_tiles(
+    defs: &proto::TileDefsT,
+    snapshot: &proto::SnapshotT,
+) -> Vec<billboard::instance::FakeItemTiles> {
+    let Some(blocks) = &snapshot.blocks else {
+        return Vec::new();
+    };
+    let id_of: std::collections::HashMap<u32, &str> = defs
+        .defs
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .filter(|d| d.kind == proto::TileKind::Item)
+        .filter_map(|d| d.string_id.as_deref().map(|sid| (d.id, sid)))
+        .collect();
+    if id_of.is_empty() {
+        return Vec::new();
+    }
+    let seen = seen_tiles(snapshot);
+    let mut out = Vec::new();
+    for b in blocks {
+        let Some(top) = &b.top_item else { continue };
+        let o = b
+            .origin
+            .as_ref()
+            .map(|v| [v.x, v.y, v.z])
+            .unwrap_or([0, 0, 0]);
+        let mut tiles = billboard::instance::FakeItemTiles::empty(o);
+        let mut any = false;
+        for (i, &def_id) in top.iter().enumerate().take(144) {
+            if def_id == 0 {
+                continue;
+            }
+            let count = b
+                .item_count
+                .as_ref()
+                .and_then(|c| c.get(i))
+                .copied()
+                .unwrap_or(1);
+            if count == 0 {
+                continue;
+            }
+            let tile = [o[0] + (i % 12) as i32, o[1] + (i / 12) as i32, o[2]];
+            if let Some(seen) = &seen {
+                if !seen.contains(&tile) {
+                    continue;
+                }
+            }
+            let Some(sid) = id_of.get(&def_id) else {
+                continue;
+            };
+            tiles.set(i % 12, i / 12, sid, count);
+            any = true;
+        }
+        if any {
+            out.push(tiles);
+        }
+    }
+    out
+}
+
 #[derive(Debug, Clone)]
 pub struct WireScene {
     pub map: Arc<ChunkMap>,
@@ -779,6 +855,14 @@ pub struct WireScene {
     /// Consumers seat it into `CaptureArgs::live_emitters`
     /// every publish; the toggle decides transport.
     pub emitters: Vec<lighting::Emitter>,
+    /// Ground-item piles derived from the snapshot (see
+    /// [`ground_item_tiles`], Phase 4): one entry per submap
+    /// block with a visible uppermost item. Derived in
+    /// [`WireScene::from_wire`] (needs the def table);
+    /// `from_map` scenes carry none. Consumers seat it into
+    /// the billboard scene (`billboard_scene` / the live
+    /// sync) so loot renders in orbit and first person alike.
+    pub items: Vec<billboard::instance::FakeItemTiles>,
 }
 
 impl WireScene {
@@ -847,6 +931,7 @@ impl WireScene {
         scene.tree_roof_ids = tree_roof_ids_for(defs);
         scene.vehicles = vehicle_scene_for_wire(defs, snapshot);
         scene.fields = wire_fields(defs, snapshot);
+        scene.items = ground_item_tiles(defs, snapshot);
         // Seated-player lift (Lane V, Joey's call 2026-11-30):
         // while the player entity's tile is one of a vehicle's
         // part tiles — boarded, by the same test the roof rule
@@ -963,6 +1048,7 @@ impl WireScene {
             outside_present,
             fields: Vec::new(),
             emitters: emitters_from_snapshot(snapshot),
+            items: Vec::new(),
         }
     }
 
@@ -1082,6 +1168,32 @@ impl WireScene {
         }
     }
 
+    /// Block-granular occupancy for the first-person centre
+    /// pick (Phase 4): is the single world block at tile
+    /// `(x, y)` and block row `block_row` (0 = the base block
+    /// of game level `min_game_z`, 3 rows per level) non-air
+    /// in the wire map? The LookAround pick's tile-granular
+    /// predicate (any block of the level) would stop an
+    /// eye-level ray on the first floor slab it crosses; the
+    /// centre ray needs the block it actually passes through.
+    pub fn block_occupied(&self, x: i32, y: i32, block_row: i32) -> bool {
+        if block_row < 0 {
+            return false;
+        }
+        let coord = [
+            x.div_euclid(mesher::chunk::CHUNK_W as i32),
+            y.div_euclid(mesher::chunk::CHUNK_H as i32),
+        ];
+        let Some(chunk) = self.map.chunks.get(&coord) else {
+            return false;
+        };
+        let (lx, ly) = (
+            x.rem_euclid(mesher::chunk::CHUNK_W as i32),
+            y.rem_euclid(mesher::chunk::CHUNK_H as i32),
+        );
+        !chunk.grid.get(lx, ly, block_row).is_air()
+    }
+
     /// The billboard anchor lift for this wire world: the
     /// surface a character stands on is the TOP of their
     /// tile's floor slab — since the fill rule (2026-11-30)
@@ -1117,13 +1229,13 @@ impl WireScene {
         &self,
         atlas: billboard::atlas::SpriteAtlas,
     ) -> Option<crate::frame::BillboardScene> {
-        if self.entities.is_empty() {
+        if self.entities.is_empty() && self.items.is_empty() {
             return None;
         }
         Some(crate::frame::BillboardScene {
             atlas,
             entities: self.entities.clone(),
-            items: None,
+            items: self.items.clone(),
             time_s: 0.0,
             decorations: Vec::new(),
             decor_atlas: None,
@@ -2063,10 +2175,9 @@ pub fn palette_resolver(defs: &proto::TileDefsT) -> impl Fn(u32) -> Block + '_ {
 /// block, so the stored snapshot stays in the exact shape
 /// `columns_from_snapshot` / `grid_from_snapshot` consume.
 ///
-/// Light changes are NOT folded: `LightUpdate` carries no
-/// structural state, and the world build reads terrain only —
-/// a caller seating lighting re-derives its grid from the
-/// snapshot at snapshot boundaries (the client's posture).
+/// Light-only changes fold separately, through
+/// [`apply_light_update_to_snapshot`] (Phase 4); a Delta's own
+/// per-tile lit/seen/frac/tint fold here with the tile.
 /// Changes addressed outside every stored block (a submap the
 /// snapshot window does not cover) are dropped, matching the
 /// mirror's coverage rule.
@@ -2205,6 +2316,53 @@ pub fn apply_delta_to_snapshot(snapshot: &mut proto::SnapshotT, delta: &proto::D
     } else if let Some(emitters) = &delta.emitters {
         snapshot.emitters = Some(emitters.clone());
     }
+}
+
+/// Fold one `LightUpdate` into a stored `Snapshot`
+/// (first-person plan Phase 4 item 2). Before this, the
+/// client observed only the carrier's seq and threw the
+/// contents away, so a light-only turn (a lamp toggled, time
+/// passing in a lit room) never relit the live frame until
+/// the next structural Delta/Snapshot. The update covers one
+/// 12x12 submap block at `origin` (the sim's and the fork's
+/// shape); its lit/seen/light_frac/light_tint arrays replace
+/// the stored block's wholesale, so the next
+/// [`WireScene::from_wire`] build and its `LightingScene`
+/// derivation read the new light. An update addressed
+/// outside every stored block is dropped, matching
+/// [`apply_delta_to_snapshot`]'s coverage rule; absent arrays
+/// leave the stored ones (old peers). Returns whether a
+/// stored block matched (the caller republishes only then).
+pub fn apply_light_update_to_snapshot(
+    snapshot: &mut proto::SnapshotT,
+    update: &proto::LightUpdateT,
+) -> bool {
+    let Some(origin) = &update.origin else {
+        return false;
+    };
+    let Some(blocks) = snapshot.blocks.as_mut() else {
+        return false;
+    };
+    let Some(block) = blocks.iter_mut().find(|b| {
+        b.origin
+            .as_ref()
+            .is_some_and(|o| o.x == origin.x && o.y == origin.y && o.z == origin.z)
+    }) else {
+        return false;
+    };
+    if update.lit.is_some() {
+        block.lit = update.lit.clone();
+    }
+    if update.seen.is_some() {
+        block.seen = update.seen.clone();
+    }
+    if update.light_frac.is_some() {
+        block.light_frac = update.light_frac.clone();
+    }
+    if update.light_tint.is_some() {
+        block.light_tint = update.light_tint.clone();
+    }
+    true
 }
 
 /// Convert the snapshot's declared emitters to lighting game

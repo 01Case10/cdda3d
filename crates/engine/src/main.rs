@@ -2558,6 +2558,10 @@ impl App {
                     // the same pass as every enemy.
                     if let Some(scene) = &mut self.frame_args.billboards {
                         scene.entities = w.entities.clone();
+                        // Ground-item piles (Phase 4): the
+                        // wire world's visible piles, reseated
+                        // with the entities per publish.
+                        scene.items = w.items.clone();
                         scene.base_lift = w.billboard_base_lift();
                     }
                     if let Some(lit) = &w.lighting {

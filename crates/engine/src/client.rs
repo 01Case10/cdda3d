@@ -70,7 +70,7 @@ use proto::{
 };
 
 use crate::capture::{CaptureArgs, CaptureError, RendererKind};
-use crate::wire::{apply_delta_to_snapshot, WireScene};
+use crate::wire::{apply_delta_to_snapshot, apply_light_update_to_snapshot, WireScene};
 
 fn now_ms(start: Instant) -> u64 {
     start.elapsed().as_millis() as u64
@@ -173,6 +173,18 @@ impl LiveWorld {
         }
         if let Some(entities) = &delta.entity_updates {
             self.note_entities(entities);
+        }
+    }
+
+    /// Fold one accepted `LightUpdate` into the held
+    /// snapshot (Phase 4): the next `wire_scene` build reads
+    /// the new lit/seen/frac/tint, so a light-only turn
+    /// relights the frame. Returns whether a stored block
+    /// matched (no match = nothing to republish).
+    fn note_light_update(&mut self, update: &proto::LightUpdateT) -> bool {
+        match &mut self.snapshot {
+            Some(snap) => apply_light_update_to_snapshot(snap, update),
+            None => false,
         }
     }
 
@@ -952,8 +964,14 @@ impl Session {
     /// (the 2026-11-25 smash stall). A gap observed HERE
     /// means a Delta (or carrier) was genuinely lost: ask
     /// for a resync the same way a gapped Delta does.
-    fn observe_carrier(&mut self, kind: &str, seq: u64, epoch: Option<u64>) {
-        match self.seqs.observe_carrier(seq, epoch) {
+    fn observe_carrier(
+        &mut self,
+        kind: &str,
+        seq: u64,
+        epoch: Option<u64>,
+    ) -> DeltaDecision {
+        let decision = self.seqs.observe_carrier(seq, epoch);
+        match decision {
             DeltaDecision::Apply => {}
             DeltaDecision::Discard => {
                 println!("connect: {kind} seq={seq} discarded (duplicate/stale)");
@@ -963,6 +981,7 @@ impl Session {
                 self.request_resync(kind);
             }
         }
+        decision
     }
 
     /// Read one message if a complete frame is buffered or
@@ -1207,10 +1226,20 @@ impl Session {
             }
             MessageT::LightUpdate(lu) => {
                 self.stats.light_updates += 1;
-                // Content is not applied (the live world's
-                // light rides snapshots/deltas), but the seq
-                // MUST be observed: it consumed a stream seq.
-                self.observe_carrier("light update", lu.seq, Some(lu.epoch));
+                // The seq MUST be observed (it consumed a
+                // stream seq), and — Phase 4 — the CONTENT
+                // folds into the held snapshot when the seq
+                // applies, then republishes: a light-only
+                // turn relights the live frame instead of
+                // waiting for the next structural flush.
+                // A discarded (stale) or gapped update never
+                // applies: its base state is not ours.
+                if self.observe_carrier("light update", lu.seq, Some(lu.epoch))
+                    == DeltaDecision::Apply
+                    && self.live.note_light_update(lu)
+                {
+                    self.publish();
+                }
             }
             MessageT::EnvironmentUpdate(e) => {
                 self.stats.env_updates += 1;

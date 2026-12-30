@@ -445,7 +445,7 @@ fn fog_billboard_fogged_by_own_depth_not_background() {
         } else {
             Vec::new()
         };
-        scene.items = None;
+        scene.items.clear();
         scene.decorations = Vec::new();
         scene
     };

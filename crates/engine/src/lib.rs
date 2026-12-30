@@ -11,6 +11,7 @@ pub mod blitz_menu;
 pub mod camera;
 pub mod capture;
 pub mod client;
+pub mod crosshair;
 pub mod cursor;
 pub mod cutaway;
 pub mod fog;
