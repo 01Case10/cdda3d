@@ -4,7 +4,7 @@
 //! cross-language golden checks so all sides assert against the same data.
 
 use crate::{
-    AaMode, AoMode, LiveEmittersMode, FirstPersonMode, WallPanelsMode, CraftRequirementKind, CraftRequirementMissingT, CraftRequirementsViewT, DeltaT, EffectEventT,
+    AaMode, AoMode, ControlSchemeMode, LiveEmittersMode, FirstPersonMode, WallPanelsMode, CraftRequirementKind, CraftRequirementMissingT, CraftRequirementsViewT, DeltaT, EffectEventT,
     EffectKind, EffectsT, EntityT, EnvironmentUpdateT, Facing, FieldOnTileT, HelloAckT, HelloT,
     InputKind, InputT, LightUpdateT, LitLevel, MenuGridCellT, MenuGridT, MenuRowKind, MenuRowT,
     MenuViewT, MessageT,
@@ -917,6 +917,10 @@ pub fn sample_video_state() -> VideoStateT {
         // the sample so the goldens cover the field.
         wall_panels: WallPanelsMode::On,
         first_person: FirstPersonMode::On,
+        // First-person Phase 3b: a non-default (Wasd; the
+        // setting defaults Classic) control scheme rides
+        // the sample so the goldens cover the field.
+        control_scheme: ControlSchemeMode::Wasd,
     }
 }
 
@@ -938,6 +942,7 @@ pub fn sample_video_settings_request() -> VideoSettingsRequestT {
         live_emitters: LiveEmittersMode::Off,
         wall_panels: WallPanelsMode::On,
         first_person: FirstPersonMode::On,
+        control_scheme: ControlSchemeMode::Wasd,
     }
 }
 

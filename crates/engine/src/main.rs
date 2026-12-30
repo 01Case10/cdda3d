@@ -1207,6 +1207,23 @@ struct App {
     /// `fp_live::pointer_lock_desired`; this is what was
     /// actually applied to the window.
     pointer_locked: bool,
+    /// WASD chord state machine (plan Phase 3b): held
+    /// WASD keys, the chord window, and the reply-gated
+    /// repeat. Fed press/release events by the keyboard
+    /// handler, ticked in `about_to_wait`, answered by
+    /// `wasd_poll_reply` on any sim publish, cleared on
+    /// focus loss / menu open / scheme switch. Inert in
+    /// the Classic scheme (routing never feeds it).
+    wasd: engine::wasd::ChordMachine,
+    /// Last UI-frame seq / wire-scene identity the WASD
+    /// reply poll consumed: a NEW publish (either one
+    /// advancing) is the "any reply" that releases a
+    /// held chord's repeat. Edge-tracked here because
+    /// `poll_live`'s changed flag stays true until the
+    /// frame seats — feeding that level would repeat
+    /// once per poll, queueing moves.
+    wasd_last_ui_seq: u64,
+    wasd_last_wire_ptr: usize,
     started: Instant,
 }
 
@@ -1369,6 +1386,10 @@ impl App {
         if live_share.is_some() {
             pacer.set_continuous(true);
         }
+        // WASD chord window from the persisted settings
+        // (Phase 3b), read before `cfg.video_launch`
+        // moves into the App below.
+        let wasd_chord_window_ms = cfg.video_launch.settings.wasd_chord_window_ms;
         Self {
             gpu: None,
             hdr_mode: cfg.hdr_mode,
@@ -1419,6 +1440,9 @@ impl App {
             fp_live: engine::fp_live::FpLive::new(),
             fp_focused: true,
             pointer_locked: false,
+            wasd: engine::wasd::ChordMachine::new(wasd_chord_window_ms),
+            wasd_last_ui_seq: 0,
+            wasd_last_wire_ptr: 0,
             started: Instant::now(),
         }
     }
@@ -1436,6 +1460,131 @@ impl App {
     /// shape); the row still shows the setting.
     fn fp_on(&self) -> bool {
         engine::video::first_person_effective(self.video.settings.first_person)
+    }
+
+    /// The control scheme key routing actually uses
+    /// (plan Phase 3b): the env override wins over the
+    /// persisted Control scheme row setting, both ways
+    /// (the first-person shape); the row still shows
+    /// the setting.
+    fn control_scheme(&self) -> engine::wasd::ControlScheme {
+        engine::video::control_scheme_effective(self.video.settings.control_scheme)
+    }
+
+    /// The heading WASD movement is relative to right
+    /// now (plan Phase 3b): the FP heading in first
+    /// person, else the orbit camera's heading
+    /// (`wasd::orbit_heading_deg`: orbit yaw + 180, the
+    /// sign-checked conversion — yaw 90 eyes east,
+    /// looks west, W steps west). Read at send time by
+    /// every chord path, so turning mid-hold steers
+    /// the next step.
+    fn wasd_heading_deg(&self) -> f32 {
+        if self.fp_on() {
+            self.fp_live.heading_deg
+        } else {
+            engine::wasd::orbit_heading_deg(self.camera.yaw_deg)
+        }
+    }
+
+    /// Forward one key code to the sim as a press (the
+    /// WASD chord machine's output shape: absolute
+    /// numpad direction codes, modifiers zero — the
+    /// press that armed the chord was unshifted and
+    /// unmodified by routing construction).
+    fn send_live_key_code(&self, code: i32) {
+        let Some(tx) = &self.live_input else {
+            return;
+        };
+        let mut input = proto::InputT::default();
+        input.kind = proto::InputKind::Key;
+        input.key_code = code;
+        input.pressed = true;
+        input.modifiers = 0;
+        if tx.send(engine::client::LiveInput::Input(input)).is_err()
+            && key_debug_enabled()
+        {
+            eprintln!("key-debug: forward of {code} failed: channel closed");
+        }
+    }
+
+    /// Forward every code a chord-machine call emitted.
+    fn send_wasd_codes(&self, codes: Vec<i32>) {
+        for code in codes {
+            if key_debug_enabled() {
+                eprintln!("key-debug: wasd chord -> forward {code}");
+            }
+            self.send_live_key_code(code);
+        }
+    }
+
+    /// Release a held WASD repeat on any sim reply
+    /// (plan Phase 3b): a newly published UI frame or
+    /// wire scene since the last poll is the answer to
+    /// the previous move. Edge-tracked on the publish
+    /// identities (see the field docs) so one publish
+    /// releases at most one repeat — moves never queue.
+    /// Called from `about_to_wait` and before key
+    /// routing, so a reply that landed since the last
+    /// frame is consumed before the next key is read.
+    fn wasd_poll_reply(&mut self) {
+        if !self.wasd.is_active() {
+            // Still track the edges, so arming a chord
+            // later does not read a stale publish as its
+            // reply.
+            self.wasd_track_publish_edges();
+            return;
+        }
+        if self.wasd_track_publish_edges() {
+            let codes = self.wasd.reply(self.video_now_ms(), self.wasd_heading_deg());
+            self.send_wasd_codes(codes);
+        }
+    }
+
+    /// Advance the publish-edge trackers; true when a
+    /// new UI frame or wire scene has published since
+    /// the last call.
+    fn wasd_track_publish_edges(&mut self) -> bool {
+        let mut fresh = false;
+        if let Some(share) = &self.live_ui_share {
+            let seq = {
+                let guard = share.lock().expect("ui share lock");
+                guard.as_ref().map(|p| p.seq)
+            };
+            if let Some(seq) = seq {
+                if seq != self.wasd_last_ui_seq {
+                    self.wasd_last_ui_seq = seq;
+                    fresh = true;
+                }
+            }
+        }
+        if let Some(share) = &self.live_share {
+            let ptr = {
+                let guard = share.lock().expect("wire share lock");
+                guard
+                    .as_ref()
+                    .map(|w| Arc::as_ptr(&w.map) as usize)
+                    .unwrap_or(0)
+            };
+            if ptr != 0 && ptr != self.wasd_last_wire_ptr {
+                self.wasd_last_wire_ptr = ptr;
+                fresh = true;
+            }
+        }
+        fresh
+    }
+
+    /// Tick the WASD chord machine (chord-window expiry
+    /// sends the pending step; reply-timeout expiry
+    /// releases a held repeat). Runs every
+    /// `about_to_wait` while a live session polls —
+    /// the live loop's Poll control flow makes that
+    /// per-frame, well inside the 60 ms window.
+    fn tick_wasd(&mut self) {
+        if self.wasd.is_active() {
+            let codes = self.wasd.tick(self.video_now_ms(), self.wasd_heading_deg());
+            self.send_wasd_codes(codes);
+        }
     }
 
     /// Apply the pointer-lock desired state to the
@@ -1652,6 +1801,15 @@ impl App {
         // (released while Options itself is open — the
         // sim is in UiInput there).
         self.sync_pointer_lock();
+        // Control scheme applies live (Phase 3b): the
+        // chord window follows the settings, and
+        // switching away from WASD drops any held chord
+        // state so no key can stick under Classic.
+        self.wasd
+            .set_window_ms(self.video.settings.wasd_chord_window_ms);
+        if self.control_scheme() != engine::wasd::ControlScheme::Wasd {
+            self.wasd.clear();
+        }
         settings
     }
 
@@ -1781,6 +1939,8 @@ impl App {
                     engine::video::wall_panels_from_wire(pick.wall_panels);
                 let first_person =
                     engine::video::first_person_from_wire(pick.first_person);
+                let control_scheme =
+                    engine::video::control_scheme_from_wire(pick.control_scheme);
                 if self.video_pending.is_some() {
                     // Re-picking the pending mode itself:
                     // no flicker, no countdown restart. An
@@ -1802,6 +1962,7 @@ impl App {
                         live_emitters,
                         wall_panels,
                         first_person,
+                        control_scheme,
                         &modes,
                     );
                     if wanted.mode == self.video.settings.mode
@@ -1818,18 +1979,21 @@ impl App {
                             || wanted.live_emitters != self.video.settings.live_emitters
                             || wanted.wall_panels != self.video.settings.wall_panels
                             || wanted.first_person != self.video.settings.first_person
+                            || wanted.control_scheme != self.video.settings.control_scheme
                         {
                             self.video.settings.ao = wanted.ao;
                             self.video.settings.aa = wanted.aa;
                             self.video.settings.live_emitters = wanted.live_emitters;
                             self.video.settings.wall_panels = wanted.wall_panels;
                             self.video.settings.first_person = wanted.first_person;
+                            self.video.settings.control_scheme = wanted.control_scheme;
                             if let Some(pending) = &mut self.video_pending {
                                 pending.previous.ao = wanted.ao;
                                 pending.previous.aa = wanted.aa;
                                 pending.previous.live_emitters = wanted.live_emitters;
                                 pending.previous.wall_panels = wanted.wall_panels;
                                 pending.previous.first_person = wanted.first_person;
+                                pending.previous.control_scheme = wanted.control_scheme;
                             }
                             self.frame_args.ao_mode = self.effective_ao();
                             self.frame_args.ao_env_override =
@@ -1867,6 +2031,7 @@ impl App {
                     live_emitters,
                     wall_panels,
                     first_person,
+                    control_scheme,
                     &modes,
                 );
                 // An explicit resolution pick clears the
@@ -1986,6 +2151,14 @@ impl App {
                         );
                     }
                     self.live_mode = mode;
+                    if mode == proto::UiMode::UiInput {
+                        // Menu open (Phase 3b): held WASD
+                        // state clears — menus get raw
+                        // keys, and a chord armed on the
+                        // map must not fire under a menu
+                        // or stick past it.
+                        self.wasd.clear();
+                    }
                 }
                 if seq != self.live_ui_seq {
                     changed = true;
@@ -2284,6 +2457,13 @@ impl App {
                 if prepared.seq != self.live_ui_seq {
                     self.live_ui_seq = prepared.seq;
                     self.live_mode = prepared.mode;
+                    if prepared.mode == proto::UiMode::UiInput {
+                        // Menu open (Phase 3b): clear held
+                        // WASD state (the poll_live
+                        // transition normally beats this
+                        // seat; clearing twice is inert).
+                        self.wasd.clear();
+                    }
                     // Look cursor (2026-11-30): seat the
                     // marker tile from the same prepared
                     // frame — Some while the sim is in
@@ -3330,6 +3510,13 @@ impl ApplicationHandler for App {
         if self.poll_live() {
             self.pacer.mark_world_dirty();
         }
+        // WASD (Phase 3b): a sim publish releases a held
+        // chord's repeat; the tick sends a pending chord
+        // step at window expiry / a held repeat at the
+        // reply timeout. Both no-op when nothing is held
+        // (and always in the Classic scheme).
+        self.wasd_poll_reply();
+        self.tick_wasd();
         // First-person pointer lock (plan Phase 3): the
         // mode may have flipped with that publish (menu
         // opened/closed) — lock/release to match, and
@@ -3420,6 +3607,12 @@ impl ApplicationHandler for App {
                 // FP pointer lock releases on focus loss
                 // and re-engages on return (plan Phase 3).
                 self.fp_focused = focused;
+                if !focused {
+                    // Focus lost mid-chord (Phase 3b):
+                    // nothing sends, no key sticks — the
+                    // releases may never arrive.
+                    self.wasd.clear();
+                }
                 self.sync_pointer_lock();
             }
             WindowEvent::CursorMoved { position, .. } => {
@@ -3725,49 +3918,91 @@ impl ApplicationHandler for App {
                 self.live_modifiers = modifiers;
             }
             WindowEvent::KeyboardInput { event, .. } => {
-                if event.state != ElementState::Pressed {
-                    return;
-                }
                 // Live session key routing: ONE decision
-                // function (`live_key_action`) decides, gated
-                // on the sim's current UI mode — in MapInput
-                // the game's keys go to the sim and only Q
-                // (camera yaw) and PgUp/PgDn (cutaway) stay
-                // local; in UiInput (a menu is open) EVERY key
-                // is the sim's, Q and PgUp/PgDn included, so
-                // `q` backs out of the menu instead of yawing
-                // the camera behind it. The character comes
-                // from the event's LOGICAL key (`key_char`),
-                // not `event.text` alone: winit only
-                // guarantees text for character-producing keys
-                // and it can be absent where the logical key
-                // still names the character. The session ends
-                // by closing the window (the app drop closes
-                // the channel — the client's input-close rule).
+                // function (`live_key_action_ctx`) decides,
+                // gated on the sim's current UI mode — in
+                // MapInput the game's keys go to the sim
+                // and only Q (camera yaw) and PgUp/PgDn
+                // (cutaway) stay local; in UiInput (a menu
+                // is open) EVERY key is the sim's, Q and
+                // PgUp/PgDn included, so `q` backs out of
+                // the menu instead of yawing the camera
+                // behind it. The character comes from the
+                // event's LOGICAL key (`key_char`), not
+                // `event.text` alone: winit only
+                // guarantees text for character-producing
+                // keys and it can be absent where the
+                // logical key still names the character.
+                // The session ends by closing the window
+                // (the app drop closes the channel — the
+                // client's input-close rule).
+                //
+                // Releases (plan Phase 3b): routing was
+                // press-only; the WASD chord machine needs
+                // releases, and ONLY those route — a
+                // WASD-scheme MapInput release of an
+                // unshifted w/a/s/d feeds the machine
+                // (tap step / staggered-release rules).
+                // Every other release, and every release
+                // in the Classic scheme, sends exactly
+                // what it sent before 3b: nothing.
                 if let Some(tx) = &self.live_input {
                     let tx = tx.clone();
                     // Fresh mode first: a menu may have opened
                     // since the last rendered frame (publishes
                     // do not wait for renders — `poll_live`).
+                    // A reply that landed with it releases a
+                    // held WASD repeat before this key is
+                    // read (Phase 3b).
                     self.poll_live();
+                    self.wasd_poll_reply();
                     let physical = match event.physical_key {
                         PhysicalKey::Code(c) => Some(c),
                         _ => None,
                     };
                     let ch = key_char(&event.logical_key, event.text.as_deref());
-                    let fp_heading = if self.fp_on() {
-                        Some(self.fp_live.heading_deg)
-                    } else {
-                        None
+                    let modifiers = self.live_modifiers.state();
+                    let ctx = LiveKeyContext {
+                        fp_heading: if self.fp_on() {
+                            Some(self.fp_live.heading_deg)
+                        } else {
+                            None
+                        },
+                        scheme: self.control_scheme(),
+                        remaps: self.video.settings.wasd_remaps,
+                        orbit_heading_deg: engine::wasd::orbit_heading_deg(
+                            self.camera.yaw_deg,
+                        ),
+                        modified: modifiers.control_key()
+                            || modifiers.alt_key()
+                            || modifiers.super_key(),
                     };
+                    if event.state == ElementState::Released {
+                        if let Some(key) =
+                            live_key_release_action(self.live_mode, physical, ch, &ctx)
+                        {
+                            let codes = self.wasd.release(
+                                key,
+                                self.video_now_ms(),
+                                self.wasd_heading_deg(),
+                            );
+                            if key_debug_enabled() {
+                                eprintln!(
+                                    "key-debug: wasd release {key:?} -> {codes:?}"
+                                );
+                            }
+                            self.send_wasd_codes(codes);
+                        }
+                        return;
+                    }
                     let action = physical.map_or(LiveKeyAction::Ignore, |c| {
-                        live_key_action_fp(self.live_mode, c, ch, fp_heading)
+                        live_key_action_ctx(self.live_mode, c, ch, &ctx)
                     });
                     if key_debug_enabled() {
                         eprintln!(
                             "key-debug: physical={physical:?} logical={:?} text={:?} \
-                             mode={:?} -> {action:?}",
-                            event.logical_key, event.text, self.live_mode
+                             mode={:?} repeat={} -> {action:?}",
+                            event.logical_key, event.text, self.live_mode, event.repeat
                         );
                     }
                     match action {
@@ -3790,6 +4025,22 @@ impl ApplicationHandler for App {
                                 eprintln!("key-debug: forward of {code} failed: channel closed");
                             }
                         }
+                        LiveKeyAction::WasdPress(key) => {
+                            // The chord machine decides what
+                            // (if anything) sends now: a
+                            // diagonal at once, or nothing
+                            // until the window / tap release
+                            // / reply. OS repeat is passed
+                            // through for the machine to
+                            // ignore.
+                            let codes = self.wasd.press(
+                                key,
+                                event.repeat,
+                                self.video_now_ms(),
+                                self.wasd_heading_deg(),
+                            );
+                            self.send_wasd_codes(codes);
+                        }
                         LiveKeyAction::CameraYaw(d) => {
                             apply_camera_yaw(&mut self.camera, d);
                             self.pacer.mark_camera_dirty();
@@ -3807,6 +4058,11 @@ impl ApplicationHandler for App {
                         }
                         LiveKeyAction::Ignore => {}
                     }
+                    return;
+                }
+                // Fixture app: press-only, exactly as
+                // before Phase 3b.
+                if event.state != ElementState::Pressed {
                     return;
                 }
                 let mut camera_moved = true;
@@ -3933,6 +4189,11 @@ fn key_char(logical: &Key, text: Option<&str>) -> Option<char> {
 enum LiveKeyAction {
     /// Send this `ui_share::input` key code to the sim.
     Forward(i32),
+    /// A WASD movement press (plan Phase 3b, WASD
+    /// scheme + MapInput only): feed the chord machine,
+    /// which decides what sends and when. Never
+    /// produced in the Classic scheme or in UiInput.
+    WasdPress(engine::wasd::WasdKey),
     /// Yaw the camera by this many degrees (Q / Shift+Q,
     /// MapInput only).
     CameraYaw(f32),
@@ -3945,6 +4206,51 @@ enum LiveKeyAction {
     ToggleFirstPerson,
     /// Neither the sim's nor the window's: drop it.
     Ignore,
+}
+
+/// The seated context one live key press routes under:
+/// everything about the session that can change what a
+/// key means, gathered by the handler so the decision
+/// stays pure and gate-testable.
+#[derive(Debug, Clone, Copy)]
+struct LiveKeyContext {
+    /// FP heading while first person is on (Phase 3).
+    fp_heading: Option<f32>,
+    /// The effective control scheme (Phase 3b).
+    scheme: engine::wasd::ControlScheme,
+    /// The WASD scheme's rebindable keys (Phase 3b).
+    remaps: engine::wasd::WasdRemaps,
+    /// The orbit camera's heading (yaw + 180,
+    /// `wasd::orbit_heading_deg`): WASD movement and
+    /// WASD-scheme arrows/numpad are relative to it in
+    /// orbit.
+    orbit_heading_deg: f32,
+    /// Ctrl/Alt/Super held: WASD translation stands
+    /// down and the key forwards raw with its modifier
+    /// bitmask, exactly as Classic (Ctrl+W is not a
+    /// movement press). Shift is not here: it rides in
+    /// the character's case, and shifted keys pass
+    /// through raw by the plan's rule.
+    modified: bool,
+}
+
+impl LiveKeyContext {
+    /// Classic scheme, orbit, unmodified — the pre-3b
+    /// routing context the older tests pin.
+    #[cfg(test)]
+    fn classic(fp_heading: Option<f32>) -> LiveKeyContext {
+        LiveKeyContext {
+            fp_heading,
+            scheme: engine::wasd::ControlScheme::Classic,
+            remaps: engine::wasd::WasdRemaps::default(),
+            orbit_heading_deg: 180.0,
+            modified: false,
+        }
+    }
+
+    fn wasd_active(&self) -> bool {
+        self.scheme == engine::wasd::ControlScheme::Wasd && !self.modified
+    }
 }
 
 /// The live window's key routing, gated on the sim's UI
@@ -3965,7 +4271,7 @@ enum LiveKeyAction {
 ///   returns to MapInput.
 #[cfg(test)]
 fn live_key_action(mode: proto::UiMode, physical: KeyCode, ch: Option<char>) -> LiveKeyAction {
-    live_key_action_fp(mode, physical, ch, None)
+    live_key_action_ctx(mode, physical, ch, &LiveKeyContext::classic(None))
 }
 
 /// [`live_key_action`] with the first-person heading
@@ -3980,8 +4286,7 @@ fn live_key_action(mode: proto::UiMode, physical: KeyCode, ch: Option<char>) -> 
 ///   that set for movement AND direction prompts, which
 ///   stay in Gameplay/MapInput — "forward" opens the
 ///   door in front of you). Numpad 5 (wait) is never
-///   translated. Letter keys are unchanged (WASD is
-///   Phase 3b).
+///   translated.
 /// - UiInput (menus, LookAround, Targeting — the sim
 ///   reports UiInput for all of them) is untouched:
 ///   cursor keys stay raw, so look/targeting behave
@@ -3989,11 +4294,42 @@ fn live_key_action(mode: proto::UiMode, physical: KeyCode, ch: Option<char>) -> 
 /// - Q yaw and PgUp/PgDn cutaway are suspended in FP
 ///   MapInput (mouse-look turns; FP has no cutaway) so
 ///   orbit state cannot drift unseen behind FP.
+#[cfg(test)]
 fn live_key_action_fp(
     mode: proto::UiMode,
     physical: KeyCode,
     ch: Option<char>,
     fp_heading: Option<f32>,
+) -> LiveKeyAction {
+    live_key_action_ctx(mode, physical, ch, &LiveKeyContext::classic(fp_heading))
+}
+
+/// [`live_key_action_fp`] with the full seated context
+/// (plan Phase 3b). The WASD scheme adds, in MapInput
+/// only — menus and text entry (UiInput) always get raw
+/// keys, so menu `w`/`a`/`s`/`d`/`h`/`j`/`k`/`l` are
+/// the menu's own:
+/// - Unshifted `w`/`a`/`s`/`d` are movement presses for
+///   the chord machine (camera-relative: FP heading in
+///   first person, orbit heading in orbit), forwarded
+///   by the machine as absolute numpad direction codes
+///   like the Phase 3 arrows — so direction prompts,
+///   which stay in MapInput, answer chords too.
+/// - The rebindable keys (default `h`/`j`/`k`/`l`) send
+///   wield/apply/smash/drop (`w`/`a`/`s`/`d`).
+/// - Shifted keys pass through raw (`W` is still the
+///   game's `W`), as do Ctrl/Alt/Super combinations.
+/// - Arrows + numpad are camera-relative in orbit too
+///   under WASD (relative to the orbit heading), the
+///   same movement language as the letters; in Classic
+///   orbit they stay raw, byte-identical to pre-3b.
+/// Every other key routes exactly as the Classic/FP
+/// rules above.
+fn live_key_action_ctx(
+    mode: proto::UiMode,
+    physical: KeyCode,
+    ch: Option<char>,
+    ctx: &LiveKeyContext,
 ) -> LiveKeyAction {
     use ui_share::input::{
         KEY_BACKSPACE, KEY_DELETE, KEY_DOWN, KEY_END, KEY_ENTER, KEY_ESCAPE, KEY_F1, KEY_HOME,
@@ -4002,17 +4338,45 @@ fn live_key_action_fp(
         KEY_TAB, KEY_UP,
     };
     let in_menu = mode == proto::UiMode::UiInput;
-    // Camera-relative translation (Phase 3): only FP +
-    // MapInput; every other state forwards the raw code.
+    let fp_heading = ctx.fp_heading;
+    // WASD letter translation (Phase 3b): MapInput only,
+    // unmodified, exact lowercase character. Before the
+    // physical match so a remap onto `e` (a legal
+    // rebind) wins over the examine arm; `q` can never
+    // be a remap (rejected in `WasdRemaps::validate`),
+    // so camera yaw is unreachable here by construction.
+    if !in_menu && ctx.wasd_active() {
+        if let Some(c) = ch {
+            if let Some(key) = engine::wasd::WasdKey::from_char(c) {
+                return LiveKeyAction::WasdPress(key);
+            }
+            if let Some(command) = ctx.remaps.translate(c) {
+                return LiveKeyAction::Forward(command as i32);
+            }
+        }
+    }
+    // Camera-relative translation: FP MapInput (Phase 3,
+    // either scheme), or WASD-scheme orbit MapInput
+    // (Phase 3b, relative to the orbit heading). Every
+    // other state forwards the raw code.
+    let relative_heading = if in_menu {
+        None
+    } else if fp_heading.is_some() {
+        fp_heading
+    } else if ctx.scheme == engine::wasd::ControlScheme::Wasd {
+        Some(ctx.orbit_heading_deg)
+    } else {
+        None
+    };
     let relative = |forward: i32, right: i32, raw: i32| -> LiveKeyAction {
-        match fp_heading {
-            Some(heading) if !in_menu => LiveKeyAction::Forward(
+        match relative_heading {
+            Some(heading) => LiveKeyAction::Forward(
                 engine::fp_live::direction_key_code(engine::fp_live::camera_relative_delta(
                     heading,
                     engine::fp_live::RelativeDir { forward, right },
                 )),
             ),
-            _ => LiveKeyAction::Forward(raw),
+            None => LiveKeyAction::Forward(raw),
         }
     };
     match physical {
@@ -4116,6 +4480,40 @@ fn live_key_action_fp(
         // handles them in both modes.)
         Some(c) if (' '..='~').contains(&c) => LiveKeyAction::Forward(c as i32),
         _ => LiveKeyAction::Ignore,
+    }
+}
+
+/// What one live-window key RELEASE should do (plan
+/// Phase 3b): `Some(key)` feeds the WASD chord machine
+/// — WASD scheme, MapInput, unmodified, an unshifted
+/// w/a/s/d character. The physical WASD position also
+/// matches, so releasing W with Shift now held (the
+/// character reads `W`) still releases the held
+/// movement key instead of sticking it; a release for
+/// a key the machine does not hold is ignored there,
+/// so a shifted-W press (raw-forwarded, never held)
+/// releasing over the position sends nothing. Every
+/// other release — and every release in the Classic
+/// scheme or a menu — is `None`: nothing sends,
+/// exactly as before 3b (routing was press-only).
+fn live_key_release_action(
+    mode: proto::UiMode,
+    physical: Option<KeyCode>,
+    ch: Option<char>,
+    ctx: &LiveKeyContext,
+) -> Option<engine::wasd::WasdKey> {
+    if mode == proto::UiMode::UiInput || !ctx.wasd_active() {
+        return None;
+    }
+    if let Some(key) = ch.and_then(engine::wasd::WasdKey::from_char) {
+        return Some(key);
+    }
+    match physical {
+        Some(KeyCode::KeyW) => Some(engine::wasd::WasdKey::Forward),
+        Some(KeyCode::KeyA) => Some(engine::wasd::WasdKey::Left),
+        Some(KeyCode::KeyS) => Some(engine::wasd::WasdKey::Back),
+        Some(KeyCode::KeyD) => Some(engine::wasd::WasdKey::Right),
+        _ => None,
     }
 }
 
@@ -4697,19 +5095,20 @@ mod app_wiring_tests {
             LiveKeyAction::Forward(KEY_F1 + 5)
         );
         // Facing east (90): Up = east (KEYPAD_6), Left =
-        // north (KEYPAD_8), numpad 7 (fwd-left) = NE
-        // (KEYPAD_9), numpad 2 (back) = west (KEYPAD_4).
+        // south (KEYPAD_2; screen-left is map-clockwise in
+        // this world mapping), numpad 7 (fwd-left) = SE
+        // (KEYPAD_3), numpad 2 (back) = west (KEYPAD_4).
         assert_eq!(
             live_key_action_fp(map, KeyCode::ArrowUp, None, Some(90.0)),
             LiveKeyAction::Forward(KEY_KEYPAD_0 + 6)
         );
         assert_eq!(
             live_key_action_fp(map, KeyCode::ArrowLeft, None, Some(90.0)),
-            LiveKeyAction::Forward(KEY_KEYPAD_0 + 8)
+            LiveKeyAction::Forward(KEY_KEYPAD_0 + 2)
         );
         assert_eq!(
             live_key_action_fp(map, KeyCode::Numpad7, None, Some(90.0)),
-            LiveKeyAction::Forward(KEY_KEYPAD_0 + 9)
+            LiveKeyAction::Forward(KEY_KEYPAD_0 + 3)
         );
         assert_eq!(
             live_key_action_fp(map, KeyCode::Numpad2, None, Some(90.0)),
@@ -4756,6 +5155,236 @@ mod app_wiring_tests {
         assert_eq!(
             live_key_action_fp(map, KeyCode::PageUp, None, Some(90.0)),
             LiveKeyAction::Ignore
+        );
+    }
+
+    /// WASD scheme routing (plan Phase 3b): MapInput
+    /// letters translate, menus get raw letters, shifted
+    /// and modified keys pass through, arrows/numpad are
+    /// camera-relative in orbit too, and Classic press +
+    /// release behaviour is exactly pre-3b.
+    #[test]
+    fn live_key_routing_wasd_scheme() {
+        use engine::wasd::{ControlScheme, WasdKey, WasdRemaps};
+        use ui_share::input::{KEY_KEYPAD_0, KEY_LEFT, KEY_UP};
+        let map = proto::UiMode::MapInput;
+        let ui = proto::UiMode::UiInput;
+        // Orbit yaw 90 (eye east, looking west): orbit
+        // heading 270. FP off.
+        let wasd = LiveKeyContext {
+            fp_heading: None,
+            scheme: ControlScheme::Wasd,
+            remaps: WasdRemaps::default(),
+            orbit_heading_deg: engine::wasd::orbit_heading_deg(90.0),
+            modified: false,
+        };
+        // Movement letters are chord presses.
+        for (physical, ch, key) in [
+            (KeyCode::KeyW, 'w', WasdKey::Forward),
+            (KeyCode::KeyA, 'a', WasdKey::Left),
+            (KeyCode::KeyS, 's', WasdKey::Back),
+            (KeyCode::KeyD, 'd', WasdKey::Right),
+        ] {
+            assert_eq!(
+                live_key_action_ctx(map, physical, Some(ch), &wasd),
+                LiveKeyAction::WasdPress(key),
+                "{ch} is a movement press"
+            );
+            assert_eq!(
+                live_key_release_action(map, Some(physical), Some(ch), &wasd),
+                Some(key),
+                "{ch} release feeds the chord machine"
+            );
+        }
+        // Remap keys send the displaced commands.
+        for (physical, ch, command) in [
+            (KeyCode::KeyH, 'h', 'w'),
+            (KeyCode::KeyJ, 'j', 'a'),
+            (KeyCode::KeyK, 'k', 's'),
+            (KeyCode::KeyL, 'l', 'd'),
+        ] {
+            assert_eq!(
+                live_key_action_ctx(map, physical, Some(ch), &wasd),
+                LiveKeyAction::Forward(command as i32),
+                "{ch} sends {command}"
+            );
+        }
+        // Shifted keys pass through raw, movement and
+        // remap letters alike.
+        for (physical, ch) in [
+            (KeyCode::KeyW, 'W'),
+            (KeyCode::KeyA, 'A'),
+            (KeyCode::KeyS, 'S'),
+            (KeyCode::KeyD, 'D'),
+            (KeyCode::KeyH, 'H'),
+            (KeyCode::KeyJ, 'J'),
+            (KeyCode::KeyK, 'K'),
+            (KeyCode::KeyL, 'L'),
+        ] {
+            assert_eq!(
+                live_key_action_ctx(map, physical, Some(ch), &wasd),
+                LiveKeyAction::Forward(ch as i32),
+                "shifted {ch} raw"
+            );
+        }
+        // Menus receive raw letters (UiInput): no
+        // translation, no chord presses, no releases.
+        for (physical, ch) in [
+            (KeyCode::KeyW, 'w'),
+            (KeyCode::KeyA, 'a'),
+            (KeyCode::KeyS, 's'),
+            (KeyCode::KeyD, 'd'),
+            (KeyCode::KeyH, 'h'),
+            (KeyCode::KeyJ, 'j'),
+            (KeyCode::KeyK, 'k'),
+            (KeyCode::KeyL, 'l'),
+        ] {
+            assert_eq!(
+                live_key_action_ctx(ui, physical, Some(ch), &wasd),
+                LiveKeyAction::Forward(ch as i32),
+                "menu {ch} raw"
+            );
+            assert_eq!(
+                live_key_release_action(ui, Some(physical), Some(ch), &wasd),
+                None,
+                "menu {ch} release sends nothing"
+            );
+        }
+        // Ctrl/Alt/Super combinations stand down: raw
+        // forward, no chord press, no release routing.
+        let modified = LiveKeyContext {
+            modified: true,
+            ..wasd
+        };
+        assert_eq!(
+            live_key_action_ctx(map, KeyCode::KeyW, Some('w'), &modified),
+            LiveKeyAction::Forward('w' as i32)
+        );
+        assert_eq!(
+            live_key_release_action(map, Some(KeyCode::KeyW), Some('w'), &modified),
+            None
+        );
+        // Arrows/numpad camera-relative in WASD orbit:
+        // heading 270 (looking west), Up = west
+        // (KEYPAD_4), Left = north (KEYPAD_8), numpad 7
+        // (fwd-left) = NW (KEYPAD_7). Numpad 5 raw.
+        assert_eq!(
+            live_key_action_ctx(map, KeyCode::ArrowUp, None, &wasd),
+            LiveKeyAction::Forward(KEY_KEYPAD_0 + 4)
+        );
+        assert_eq!(
+            live_key_action_ctx(map, KeyCode::ArrowLeft, None, &wasd),
+            LiveKeyAction::Forward(KEY_KEYPAD_0 + 8)
+        );
+        assert_eq!(
+            live_key_action_ctx(map, KeyCode::Numpad7, None, &wasd),
+            LiveKeyAction::Forward(KEY_KEYPAD_0 + 7)
+        );
+        assert_eq!(
+            live_key_action_ctx(map, KeyCode::Numpad5, None, &wasd),
+            LiveKeyAction::Forward(KEY_KEYPAD_0 + 5)
+        );
+        // UiInput arrows raw even in WASD.
+        assert_eq!(
+            live_key_action_ctx(ui, KeyCode::ArrowUp, None, &wasd),
+            LiveKeyAction::Forward(KEY_UP)
+        );
+        // Other letters unchanged in WASD MapInput; Q
+        // still yaws the orbit camera.
+        assert_eq!(
+            live_key_action_ctx(map, KeyCode::KeyE, Some('e'), &wasd),
+            LiveKeyAction::Forward('e' as i32)
+        );
+        assert_eq!(
+            live_key_action_ctx(map, KeyCode::KeyI, Some('i'), &wasd),
+            LiveKeyAction::Forward('i' as i32)
+        );
+        assert_eq!(
+            live_key_action_ctx(map, KeyCode::KeyQ, Some('q'), &wasd),
+            LiveKeyAction::CameraYaw(-2.0)
+        );
+        // A rebound key wins over its letter's old
+        // meaning: wield on `e` sends `w`, and `h` is a
+        // plain letter again.
+        let rebound = LiveKeyContext {
+            remaps: WasdRemaps {
+                wield: 'e',
+                ..WasdRemaps::default()
+            },
+            ..wasd
+        };
+        assert_eq!(
+            live_key_action_ctx(map, KeyCode::KeyE, Some('e'), &rebound),
+            LiveKeyAction::Forward('w' as i32)
+        );
+        assert_eq!(
+            live_key_action_ctx(map, KeyCode::KeyH, Some('h'), &rebound),
+            LiveKeyAction::Forward('h' as i32)
+        );
+        // Release over the physical position with Shift
+        // now held still releases the movement key (no
+        // stuck key); other releases send nothing.
+        assert_eq!(
+            live_key_release_action(map, Some(KeyCode::KeyW), Some('W'), &wasd),
+            Some(WasdKey::Forward)
+        );
+        assert_eq!(
+            live_key_release_action(map, Some(KeyCode::KeyH), Some('h'), &wasd),
+            None
+        );
+        assert_eq!(
+            live_key_release_action(map, Some(KeyCode::ArrowUp), None, &wasd),
+            None
+        );
+
+        // Classic unchanged: press sends exactly the
+        // pre-3b codes (letters raw, orbit arrows raw),
+        // and release sends nothing for any key.
+        let classic = LiveKeyContext::classic(None);
+        for (physical, ch) in [
+            (KeyCode::KeyW, 'w'),
+            (KeyCode::KeyA, 'a'),
+            (KeyCode::KeyS, 's'),
+            (KeyCode::KeyD, 'd'),
+            (KeyCode::KeyH, 'h'),
+            (KeyCode::KeyJ, 'j'),
+            (KeyCode::KeyK, 'k'),
+            (KeyCode::KeyL, 'l'),
+        ] {
+            assert_eq!(
+                live_key_action_ctx(map, physical, Some(ch), &classic),
+                LiveKeyAction::Forward(ch as i32),
+                "classic {ch} raw"
+            );
+            assert_eq!(
+                live_key_release_action(map, Some(physical), Some(ch), &classic),
+                None,
+                "classic {ch} release sends nothing"
+            );
+        }
+        assert_eq!(
+            live_key_action_ctx(map, KeyCode::ArrowUp, None, &classic),
+            LiveKeyAction::Forward(KEY_UP),
+            "classic orbit arrow raw"
+        );
+        assert_eq!(
+            live_key_action_ctx(map, KeyCode::ArrowLeft, None, &classic),
+            LiveKeyAction::Forward(KEY_LEFT)
+        );
+        assert_eq!(
+            live_key_release_action(map, Some(KeyCode::ArrowUp), None, &classic),
+            None
+        );
+        // Classic in FP: letters still raw (Phase 3),
+        // releases still nothing.
+        let classic_fp = LiveKeyContext::classic(Some(90.0));
+        assert_eq!(
+            live_key_action_ctx(map, KeyCode::KeyW, Some('w'), &classic_fp),
+            LiveKeyAction::Forward('w' as i32)
+        );
+        assert_eq!(
+            live_key_release_action(map, Some(KeyCode::KeyW), Some('w'), &classic_fp),
+            None
         );
     }
 
@@ -6106,6 +6735,9 @@ mod app_wiring_tests {
             live_emitters: false,
             wall_panels: false,
             first_person: false,
+            control_scheme: engine::wasd::ControlScheme::Classic,
+            wasd_remaps: engine::wasd::WasdRemaps::default(),
+            wasd_chord_window_ms: engine::wasd::WASD_CHORD_WINDOW_DEFAULT_MS,
         };
         engine::video::save(&path, &confirmed).expect("seed settings file");
         let (tx, rx) = std::sync::mpsc::channel::<engine::client::LiveInput>();

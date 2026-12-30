@@ -81,17 +81,23 @@ pub struct RelativeDir {
 
 impl RelativeDir {
     /// The octant offset from facing: forward = 0,
-    /// forward-right = 1, right = 2, ... (clockwise).
+    /// forward-right = 7, right = 6, ... Screen-right is
+    /// map-counterclockwise in this world mapping (grid
+    /// east = +x, grid north = +z, y up is left-handed:
+    /// facing north, screen-right is west), so rightward
+    /// keys step DOWN the clockwise octant table. The
+    /// clockwise form strafed screen-left (Joey PC
+    /// acceptance 2026-12-29, same root as inverted look).
     fn octant_offset(self) -> usize {
         match (self.forward, self.right) {
             (1, 0) => 0,
-            (1, 1) => 1,
-            (0, 1) => 2,
-            (-1, 1) => 3,
+            (1, 1) => 7,
+            (0, 1) => 6,
+            (-1, 1) => 5,
             (-1, 0) => 4,
-            (-1, -1) => 5,
-            (0, -1) => 6,
-            (1, -1) => 7,
+            (-1, -1) => 3,
+            (0, -1) => 2,
+            (1, -1) => 1,
             _ => 0,
         }
     }
@@ -160,7 +166,13 @@ pub fn mouse_look(heading_deg: f32, pitch_deg: f32, dx_px: f64, dy_px: f64) -> (
     if !dx_px.is_finite() || !dy_px.is_finite() {
         return (heading_deg, pitch_deg);
     }
-    let heading = (heading_deg + dx_px as f32 * FP_MOUSE_SENSITIVITY_DEG_PER_PX).rem_euclid(360.0);
+    // Mouse right turns screen-right. Heading is map-clockwise
+    // (0 north, 90 east) but the world mapping is left-handed
+    // (grid east = +x, grid north = +z, y up), so facing north
+    // (+z) screen-right is -x (west): turning right DECREASES
+    // heading. Adding dx turned the view screen-left — Joey's
+    // PC acceptance 2026-12-29 "look is inverted".
+    let heading = (heading_deg - dx_px as f32 * FP_MOUSE_SENSITIVITY_DEG_PER_PX).rem_euclid(360.0);
     // Mouse up (dy negative) looks up.
     let pitch = (pitch_deg - dy_px as f32 * FP_MOUSE_SENSITIVITY_DEG_PER_PX)
         .clamp(-FP_PITCH_LIMIT_DEG, FP_PITCH_LIMIT_DEG);
@@ -326,25 +338,27 @@ mod tests {
                 FP_DIRECTIONS[(i + 4) % 8],
                 "back {heading}"
             );
+            // Screen-right is map-counterclockwise in this
+            // world mapping (facing north, right is west).
             assert_eq!(
                 camera_relative_delta(heading, RIGHT),
-                FP_DIRECTIONS[(i + 2) % 8],
+                FP_DIRECTIONS[(i + 6) % 8],
                 "right {heading}"
             );
             assert_eq!(
                 camera_relative_delta(heading, LEFT),
-                FP_DIRECTIONS[(i + 6) % 8],
+                FP_DIRECTIONS[(i + 2) % 8],
                 "left {heading}"
             );
             // Numpad diagonals relative to facing.
             assert_eq!(
                 camera_relative_delta(heading, RelativeDir { forward: 1, right: 1 }),
-                FP_DIRECTIONS[(i + 1) % 8],
+                FP_DIRECTIONS[(i + 7) % 8],
                 "fwd-right {heading}"
             );
             assert_eq!(
                 camera_relative_delta(heading, RelativeDir { forward: -1, right: -1 }),
-                FP_DIRECTIONS[(i + 5) % 8],
+                FP_DIRECTIONS[(i + 3) % 8],
                 "back-left {heading}"
             );
         }
@@ -395,8 +409,11 @@ mod tests {
 
     #[test]
     fn mouse_look_turns_and_clamps() {
+        // Mouse right turns screen-right: heading is
+        // map-clockwise in a left-handed world mapping, so
+        // screen-right decreases heading (Joey PC 2026-12-29).
         let (h, p) = mouse_look(0.0, 0.0, 100.0, 0.0);
-        assert!((h - 15.0).abs() < 1e-4, "100px right = +15deg: {h}");
+        assert!((h - 345.0).abs() < 1e-4, "100px right = -15deg: {h}");
         assert_eq!(p, 0.0);
         // Mouse up looks up; pitch clamps at the camera limit.
         let (_, p) = mouse_look(0.0, 0.0, 0.0, -100.0);
@@ -407,9 +424,9 @@ mod tests {
         assert_eq!(p, -FP_PITCH_LIMIT_DEG);
         // Heading wraps both ways.
         let (h, _) = mouse_look(350.0, 0.0, 100.0, 0.0);
-        assert!((h - 5.0).abs() < 1e-4);
+        assert!((h - 335.0).abs() < 1e-4);
         let (h, _) = mouse_look(5.0, 0.0, -100.0, 0.0);
-        assert!((h - 350.0).abs() < 1e-4);
+        assert!((h - 20.0).abs() < 1e-4);
         // Non-finite motion is ignored.
         assert_eq!(mouse_look(10.0, 5.0, f64::NAN, 0.0), (10.0, 5.0));
     }

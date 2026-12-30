@@ -5553,6 +5553,9 @@ fn open_options_video_world_staged(
     // First-person Phase 3: the staging echo confirms
     // the Off default, as a live engine would.
     state.first_person = proto::FirstPersonMode::Off;
+    // First-person Phase 3b: the staging echo confirms
+    // the Classic default, as a live engine would.
+    state.control_scheme = proto::ControlSchemeMode::Classic;
     world.ui.apply_video_state(&state);
     if !pending_confirm {
         // Cursor to the Window mode row (row 5) by real
@@ -6072,11 +6075,11 @@ pub fn render_menu_frame(
 
 /// Document selectors for the selectable Options rows, in cursor
 /// order (0 = Modern radio, 1 = Classic radio, 2..4 = overrides,
-/// 5..11 = video rows, slice 2 + AO-modes + TAA + live-emitters
-/// + wall-panels + first-person Options-row lanes; 12..13 = Keep/Revert,
-/// slice 4 — present in the document only while a confirm
-/// is pending).
-pub const OPTIONS_ROW_SELECTORS: [&str; 14] = [
+/// 5..12 = video rows, slice 2 + AO-modes + TAA + live-emitters
+/// + wall-panels + first-person + control-scheme Options-row
+/// lanes; 13..14 = Keep/Revert, slice 4 — present in the
+/// document only while a confirm is pending).
+pub const OPTIONS_ROW_SELECTORS: [&str; 15] = [
     "#modern-radio",
     "#classic-radio",
     "#ov-inventory",
@@ -6089,16 +6092,17 @@ pub const OPTIONS_ROW_SELECTORS: [&str; 14] = [
     "#video-live-emitters",
     "#video-wall-panels",
     "#video-first-person",
+    "#video-control-scheme",
     "#video-keep",
     "#video-revert",
 ];
 
 /// The grid rows those rows live on — must match
 /// `Ui::OPTIONS_SELECT_ROWS`
-/// ([5, 8, 14, 15, 16, 18, 19, 20, 21, 22, 23, 24, 26, 27]).
+/// ([5, 8, 14, 15, 16, 18, 19, 20, 21, 22, 23, 24, 25, 27, 28]).
 /// The forwarding layer translates a document hit into the grid
 /// click for that row.
-pub const OPTIONS_GRID_ROWS: [usize; 14] = [5, 8, 14, 15, 16, 18, 19, 20, 21, 22, 23, 24, 26, 27];
+pub const OPTIONS_GRID_ROWS: [usize; 15] = [5, 8, 14, 15, 16, 18, 19, 20, 21, 22, 23, 24, 25, 27, 28];
 
 fn mouse_input(x: i32, y: i32) -> InputT {
     let mut input = InputT::default();

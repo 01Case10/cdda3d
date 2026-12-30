@@ -77,6 +77,7 @@ fn first_person_wire_pick_echo_and_old_sender() {
         None,
         None,
         None,
+        None,
         &[],
     );
     assert!(kept.first_person, "old sender cannot reset first person");
@@ -89,6 +90,7 @@ fn first_person_wire_pick_echo_and_old_sender() {
         None,
         None,
         Some(false),
+        None,
         &[],
     );
     assert!(!picked.first_person);
@@ -174,9 +176,9 @@ fn fp_exit_gate_walk_door_stairs_menu() {
     // glides.
     assert_eq!(step(&mut world, FWD), AnchorFollow::Glide);
     assert_eq!(world.player_pos(), Some([7, 8, 0]));
-    assert_eq!(step(&mut world, RIGHT), AnchorFollow::Glide);
+    assert_eq!(step(&mut world, LEFT), AnchorFollow::Glide);
     assert_eq!(world.player_pos(), Some([6, 8, 0]));
-    assert_eq!(step(&mut world, RIGHT), AnchorFollow::Glide);
+    assert_eq!(step(&mut world, LEFT), AnchorFollow::Glide);
     assert_eq!(world.player_pos(), Some([5, 8, 0]));
 
     // Open the door: 'o' raw, then the camera-relative
@@ -190,9 +192,9 @@ fn fp_exit_gate_walk_door_stairs_menu() {
     // building to (5,10).
     assert_eq!(step(&mut world, FWD), AnchorFollow::Glide);
     assert_eq!(world.player_pos(), Some([5, 9, 0]), "through the open door");
-    // Blocked: strafe left (east) into the south wall —
+    // Blocked: strafe right (east) into the south wall —
     // no move, camera stays.
-    assert_eq!(step(&mut world, LEFT), AnchorFollow::Stay);
+    assert_eq!(step(&mut world, RIGHT), AnchorFollow::Stay);
     assert_eq!(world.player_pos(), Some([5, 9, 0]), "wall blocks");
     assert_eq!(step(&mut world, FWD), AnchorFollow::Glide);
     assert_eq!(world.player_pos(), Some([5, 10, 0]), "outside");
@@ -201,8 +203,8 @@ fn fp_exit_gate_walk_door_stairs_menu() {
     assert_eq!(step(&mut world, BACK), AnchorFollow::Glide);
     assert_eq!(step(&mut world, BACK), AnchorFollow::Glide);
     assert_eq!(world.player_pos(), Some([5, 8, 0]));
-    assert_eq!(step(&mut world, LEFT), AnchorFollow::Glide);
-    assert_eq!(step(&mut world, LEFT), AnchorFollow::Glide);
+    assert_eq!(step(&mut world, RIGHT), AnchorFollow::Glide);
+    assert_eq!(step(&mut world, RIGHT), AnchorFollow::Glide);
     assert_eq!(world.player_pos(), Some([7, 8, 0]));
     assert_eq!(step(&mut world, BACK), AnchorFollow::Glide);
     assert_eq!(world.player_pos(), Some([7, 7, 0]));
@@ -230,4 +232,241 @@ fn fp_exit_gate_walk_door_stairs_menu() {
     assert_eq!(world.player_pos(), Some([7, 7, 1]));
     assert_eq!(live.heading_deg, heading);
     assert_eq!(live.tile, Some([7, 7, 1]));
+}
+
+// ---------------------------------------------------------------------
+// Phase 3b: WASD control scheme (plan Phase 3b exit gate:
+// every chord costs exactly one turn, Classic behaves as
+// before — the Classic half is pinned by the bin routing
+// tests + goldens; here: setting persistence/wire/env, and
+// a scripted sim session driven by the chord machine
+// exactly as the live window drives it).
+// ---------------------------------------------------------------------
+
+use engine::video::{
+    control_scheme_effective_from, control_scheme_env_override_from, control_scheme_from_wire,
+    control_scheme_to_wire,
+};
+use engine::wasd::{ChordMachine, ControlScheme, WasdKey, WasdRemaps};
+use proto::ControlSchemeMode;
+
+#[test]
+fn control_scheme_default_classic_and_persistence_round_trip() {
+    // Default Classic: adding the row must not change
+    // today's keys.
+    assert_eq!(
+        VideoSettings::default().control_scheme,
+        ControlScheme::Classic
+    );
+    assert_eq!(VideoSettings::default().wasd_remaps, WasdRemaps::default());
+    // Absent (settings file predating the row) = Classic.
+    assert_eq!(
+        VideoSettings::from_json(r#"{"window_mode":"borderless"}"#).control_scheme,
+        ControlScheme::Classic
+    );
+    // Setting survives restart: save -> load round-trip
+    // with WASD + rebound keys + a tuned chord window.
+    let dir = std::env::temp_dir().join(format!(
+        "cdda-voxel-wasd-gate-{}",
+        std::process::id()
+    ));
+    let path = dir.join("settings.json");
+    let settings = VideoSettings {
+        control_scheme: ControlScheme::Wasd,
+        wasd_remaps: WasdRemaps {
+            wield: 'u',
+            apply: 'i',
+            smash: 'o',
+            drop: 'p',
+        },
+        wasd_chord_window_ms: 90,
+        ..VideoSettings::default()
+    };
+    engine::video::save(&path, &settings).expect("save settings");
+    assert_eq!(engine::video::load(Some(&path)), settings);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn control_scheme_env_override_and_wire() {
+    assert_eq!(
+        control_scheme_effective_from(
+            ControlScheme::Wasd,
+            control_scheme_env_override_from(Some("classic"))
+        ),
+        ControlScheme::Classic
+    );
+    assert_eq!(
+        control_scheme_effective_from(
+            ControlScheme::Classic,
+            control_scheme_env_override_from(Some("wasd"))
+        ),
+        ControlScheme::Wasd
+    );
+    assert_eq!(control_scheme_env_override_from(Some("banana")), None);
+    for scheme in [ControlScheme::Classic, ControlScheme::Wasd] {
+        assert_eq!(
+            control_scheme_from_wire(control_scheme_to_wire(scheme)),
+            Some(scheme)
+        );
+    }
+    assert_eq!(
+        control_scheme_from_wire(ControlSchemeMode::Unspecified),
+        None
+    );
+    // Old sender (Unspecified pick) cannot reset the
+    // scheme or the hand-set remaps; the echo carries
+    // the confirmed scheme.
+    let current = VideoSettings {
+        control_scheme: ControlScheme::Wasd,
+        wasd_remaps: WasdRemaps {
+            wield: 'u',
+            ..WasdRemaps::default()
+        },
+        ..VideoSettings::default()
+    };
+    let kept = validate_request(
+        current,
+        WindowMode::Windowed,
+        (1280, 720),
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        &[],
+    );
+    assert_eq!(kept.control_scheme, ControlScheme::Wasd);
+    assert_eq!(kept.wasd_remaps.wield, 'u');
+    assert_eq!(
+        video_state(&current, &[], None, None).control_scheme,
+        ControlSchemeMode::Wasd
+    );
+    assert_eq!(
+        video_state(&VideoSettings::default(), &[], None, None).control_scheme,
+        ControlSchemeMode::Classic
+    );
+}
+
+/// The exit-gate session: chord machine + sim, heading
+/// north unless stated. Every code the machine emits is
+/// applied to the sim exactly as the live window would
+/// forward it, and each application is the publish that
+/// answers the machine (`reply`).
+#[test]
+fn wasd_chord_costs_exactly_one_turn_and_answers_prompts() {
+    let reg = DefRegistry::load(&defs_path()).expect("registry loads");
+    let scene = Scene::load_file(&scene_path("multistorey")).expect("scene loads");
+    let mut world = World::from_scene(&reg, &scene).expect("world builds");
+    world.snapshot(&reg);
+    assert_eq!(world.player_pos(), Some([7, 7, 0]));
+    assert_eq!(world.ui.mode(), UiMode::MapInput);
+
+    let mut machine = ChordMachine::new(60);
+    let mut now_ms = 0u64;
+    // Apply every emitted code to the sim; returns how
+    // many codes were sent.
+    let mut apply = |world: &mut World, codes: Vec<i32>| -> usize {
+        let n = codes.len();
+        for code in codes {
+            world.apply_input(&reg, &key_code_input(code));
+        }
+        n
+    };
+
+    // W then D inside the window at north heading: ONE
+    // diagonal code, ONE tile NW (screen-right is west),
+    // turn count +1 exactly.
+    let turn_before = world.game_turn;
+    assert!(machine.press(WasdKey::Forward, false, now_ms, 0.0).is_empty());
+    now_ms += 30;
+    let codes = machine.press(WasdKey::Right, false, now_ms, 0.0);
+    assert_eq!(codes.len(), 1, "one diagonal code for the chord");
+    assert_eq!(apply(&mut world, codes), 1);
+    assert_eq!(world.player_pos(), Some([6, 6, 0]), "moved NW one tile");
+    assert_eq!(
+        world.game_turn,
+        turn_before + 1,
+        "chord costs exactly one turn"
+    );
+    // Staggered release before the reply: no extra step.
+    now_ms += 20;
+    assert!(machine.release(WasdKey::Right, now_ms, 0.0).is_empty());
+    now_ms += 20;
+    assert!(machine.release(WasdKey::Forward, now_ms, 0.0).is_empty());
+    now_ms += 20;
+    assert!(machine.reply(now_ms, 0.0).is_empty(), "no extra step");
+    assert_eq!(world.player_pos(), Some([6, 6, 0]));
+    assert_eq!(world.game_turn, turn_before + 1);
+
+    // Held key repeats only after the sim answers: tap
+    // S (back = south at north heading) and hold it.
+    // The window expiry sends one step; no repeat until
+    // the reply, then exactly one more.
+    now_ms += 100;
+    assert!(machine.press(WasdKey::Back, false, now_ms, 0.0).is_empty());
+    now_ms += 60;
+    let codes = machine.tick(now_ms, 0.0);
+    assert_eq!(apply(&mut world, codes), 1);
+    assert_eq!(world.player_pos(), Some([6, 7, 0]));
+    let turn_before = world.game_turn;
+    now_ms += 100;
+    assert!(machine.tick(now_ms, 0.0).is_empty(), "no repeat before reply");
+    let codes = machine.reply(now_ms, 0.0);
+    assert_eq!(apply(&mut world, codes), 1, "one repeat on reply");
+    assert_eq!(world.player_pos(), Some([6, 8, 0]));
+    assert_eq!(world.game_turn, turn_before + 1);
+    assert!(machine.release(WasdKey::Back, now_ms, 0.0).is_empty());
+    assert!(machine.reply(now_ms, 0.0).is_empty());
+
+    // Direction prompt answered by a chord: at (6,8),
+    // `o` + W+A chord facing south (heading 180:
+    // forward = south, screen-left = west, chord = SW)
+    // opens the closed door at (5,9) diagonally.
+    world.apply_input(&reg, &key_code_input('o' as i32));
+    assert_eq!(world.ui.mode(), UiMode::MapInput, "prompt stays MapInput");
+    now_ms += 100;
+    assert!(machine.press(WasdKey::Forward, false, now_ms, 180.0).is_empty());
+    now_ms += 30;
+    let codes = machine.press(WasdKey::Left, false, now_ms, 180.0);
+    assert_eq!(codes.len(), 1, "chord answers the prompt with one code");
+    assert_eq!(apply(&mut world, codes), 1);
+    assert_eq!(world.player_pos(), Some([6, 8, 0]), "opening is not a move");
+    assert!(machine.release(WasdKey::Left, now_ms, 180.0).is_empty());
+    assert!(machine.release(WasdKey::Forward, now_ms, 180.0).is_empty());
+    assert!(machine.reply(now_ms, 180.0).is_empty());
+    // The door is open: the same chord steps through
+    // the doorway to (5,9).
+    now_ms += 100;
+    assert!(machine.press(WasdKey::Forward, false, now_ms, 180.0).is_empty());
+    now_ms += 30;
+    let codes = machine.press(WasdKey::Left, false, now_ms, 180.0);
+    assert_eq!(apply(&mut world, codes), 1);
+    assert_eq!(world.player_pos(), Some([5, 9, 0]), "through the open door");
+    assert!(machine.release(WasdKey::Left, now_ms, 180.0).is_empty());
+    assert!(machine.release(WasdKey::Forward, now_ms, 180.0).is_empty());
+    assert!(machine.reply(now_ms, 180.0).is_empty());
+
+    // Menus receive raw letters: inventory opens
+    // (UiInput); the WASD + remap letters arrive raw
+    // (the engine does not translate in UiInput — bin
+    // routing test) and the menu does not interpret
+    // them as movement or game actions: position and
+    // turn are untouched, still in the menu. (This
+    // scene's inventory is empty, so `j` has no cursor
+    // to move; Options-cursor movement on raw `j` is
+    // pinned by menu_view_gate.) Esc returns.
+    world.apply_input(&reg, &key_code_input('i' as i32));
+    assert_eq!(world.ui.mode(), UiMode::UiInput);
+    let pos_before = world.player_pos();
+    let turn_before = world.game_turn;
+    for c in ['w', 'a', 's', 'd', 'h', 'j', 'k', 'l'] {
+        world.apply_input(&reg, &key_code_input(c as i32));
+        assert_eq!(world.ui.mode(), UiMode::UiInput, "raw {c} stays in menu");
+    }
+    assert_eq!(world.player_pos(), pos_before, "raw letters did not move");
+    assert_eq!(world.game_turn, turn_before, "raw letters cost no turn");
+    world.apply_input(&reg, &key_code_input(ui_share::input::KEY_ESCAPE));
+    assert_eq!(world.ui.mode(), UiMode::MapInput);
 }

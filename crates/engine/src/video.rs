@@ -20,6 +20,8 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
+use crate::wasd::{ControlScheme, WasdRemaps, WASD_CHORD_WINDOW_DEFAULT_MS, WASD_CHORD_WINDOW_MAX_MS};
+
 /// Smallest resolution the Options list offers (D4): below this
 /// the grid menus stop fitting.
 pub const MIN_RESOLUTION: (u32, u32) = (800, 600);
@@ -237,6 +239,29 @@ pub struct VideoSettings {
     /// the F6 toggle key flips this same setting. Env
     /// `CDDA_VOXEL_FIRST_PERSON` above it wins both ways.
     pub first_person: bool,
+    /// Control scheme (first-person plan Phase 3b, Joey
+    /// 2026-12-29): Classic keys (default — adding the
+    /// row changes nothing) or the WASD scheme
+    /// (camera-relative WASD + diagonal chords,
+    /// wield/apply/smash/drop on the rebindable keys
+    /// below; MapInput only, menus raw). Env
+    /// `CDDA_VOXEL_CONTROL_SCHEME` above it wins both
+    /// ways. This settings file is also the fork's
+    /// config entry (the fork has no engine menu).
+    pub control_scheme: ControlScheme,
+    /// The WASD scheme's four rebindable keys (Phase
+    /// 3b): defaults h/j/k/l. Settings-file only until
+    /// a rebind UI is mockup-approved; a conflicting or
+    /// invalid set in the file falls back to the
+    /// defaults wholesale (field fallback, like every
+    /// other field here).
+    pub wasd_remaps: WasdRemaps,
+    /// The WASD chord window in milliseconds (Phase
+    /// 3b, plan: 60 ms tunable): how long the first
+    /// WASD press waits for a perpendicular key.
+    /// Settings-file only; clamped to
+    /// `WASD_CHORD_WINDOW_MAX_MS` on load.
+    pub wasd_chord_window_ms: u64,
 }
 
 impl Default for VideoSettings {
@@ -256,6 +281,9 @@ impl Default for VideoSettings {
             live_emitters: true,
             wall_panels: false,
             first_person: false,
+            control_scheme: ControlScheme::Classic,
+            wasd_remaps: WasdRemaps::default(),
+            wasd_chord_window_ms: WASD_CHORD_WINDOW_DEFAULT_MS,
         }
     }
 }
@@ -337,6 +365,20 @@ impl VideoSettings {
                 .get("first_person")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(default.first_person),
+            // Absent (a settings file predating the row)
+            // or invalid: the Classic default.
+            control_scheme: obj
+                .get("control_scheme")
+                .and_then(|v| v.as_str())
+                .and_then(ControlScheme::parse)
+                .unwrap_or(default.control_scheme),
+            wasd_remaps: parse_wasd_remaps(obj.get("wasd_remaps"))
+                .unwrap_or(default.wasd_remaps),
+            wasd_chord_window_ms: obj
+                .get("wasd_chord_window_ms")
+                .and_then(|v| v.as_u64())
+                .map(|ms| ms.min(WASD_CHORD_WINDOW_MAX_MS))
+                .unwrap_or(default.wasd_chord_window_ms),
         }
     }
 
@@ -353,6 +395,16 @@ impl VideoSettings {
             live_emitters: bool,
             wall_panels: bool,
             first_person: bool,
+            control_scheme: ControlScheme,
+            wasd_remaps: RemapsFile,
+            wasd_chord_window_ms: u64,
+        }
+        #[derive(Serialize)]
+        struct RemapsFile {
+            wield: String,
+            apply: String,
+            smash: String,
+            drop: String,
         }
         let file = SettingsFile {
             version: SETTINGS_VERSION,
@@ -365,6 +417,14 @@ impl VideoSettings {
             live_emitters: self.live_emitters,
             wall_panels: self.wall_panels,
             first_person: self.first_person,
+            control_scheme: self.control_scheme,
+            wasd_remaps: RemapsFile {
+                wield: self.wasd_remaps.wield.to_string(),
+                apply: self.wasd_remaps.apply.to_string(),
+                smash: self.wasd_remaps.smash.to_string(),
+                drop: self.wasd_remaps.drop.to_string(),
+            },
+            wasd_chord_window_ms: self.wasd_chord_window_ms,
         };
         // Serializing this fixed shape cannot fail; the fallback
         // is unreachable and only avoids an unwrap in a save path.
@@ -386,6 +446,29 @@ fn parse_size_value(value: &serde_json::Value) -> Option<(u32, u32)> {
         Some(n as u32)
     };
     Some((dim(&pair[0])?, dim(&pair[1])?))
+}
+
+/// The `wasd_remaps` settings object: all four keys
+/// present as single-character strings and the set
+/// conflict-free (`WasdRemaps::validate`), else `None`
+/// and the caller falls back to the h/j/k/l defaults —
+/// a hand-edited conflict must not seat a binding set
+/// where a command is unreachable.
+fn parse_wasd_remaps(value: Option<&serde_json::Value>) -> Option<WasdRemaps> {
+    let obj = value?.as_object()?;
+    let key = |name: &str| -> Option<char> {
+        let text = obj.get(name)?.as_str()?;
+        let mut chars = text.chars();
+        let ch = chars.next()?;
+        chars.next().is_none().then_some(ch)
+    };
+    let remaps = WasdRemaps {
+        wield: key("wield")?,
+        apply: key("apply")?,
+        smash: key("smash")?,
+        drop: key("drop")?,
+    };
+    remaps.validate().ok().map(|()| remaps)
 }
 
 /// Where the settings file lives (D5), as a pure function of an
@@ -683,6 +766,7 @@ pub fn validate_request(
     live_emitters: Option<bool>,
     wall_panels: Option<bool>,
     first_person: Option<bool>,
+    control_scheme: Option<ControlScheme>,
     modes: &[ModeSpec],
 ) -> VideoSettings {
     let sane = resolution.0 > 0
@@ -728,6 +812,15 @@ pub fn validate_request(
         // current setting, any explicit pick is always
         // applicable (no keep/revert).
         first_person: first_person.unwrap_or(current.first_person),
+        // Control-scheme pick (Phase 3b): same contract
+        // as first person — `None` keeps the current
+        // setting. The remaps and chord window have no
+        // wire pick (settings-file only): keep current,
+        // so an Options pick can never reset a hand-set
+        // binding.
+        control_scheme: control_scheme.unwrap_or(current.control_scheme),
+        wasd_remaps: current.wasd_remaps,
+        wasd_chord_window_ms: current.wasd_chord_window_ms,
     }
 }
 
@@ -937,6 +1030,28 @@ pub fn first_person_from_wire(mode: proto::FirstPersonMode) -> Option<bool> {
     }
 }
 
+/// The wire form of the control-scheme setting
+/// (first-person plan Phase 3b).
+pub fn control_scheme_to_wire(scheme: ControlScheme) -> proto::ControlSchemeMode {
+    match scheme {
+        ControlScheme::Classic => proto::ControlSchemeMode::Classic,
+        ControlScheme::Wasd => proto::ControlSchemeMode::Wasd,
+    }
+}
+
+/// A wire control-scheme pick: `Some` for an explicit
+/// Classic/Wasd, `None` for Unspecified (a sender
+/// predating the field) or an unknown future value —
+/// the engine then keeps its current setting. Never a
+/// panic (open enum).
+pub fn control_scheme_from_wire(mode: proto::ControlSchemeMode) -> Option<ControlScheme> {
+    match mode {
+        proto::ControlSchemeMode::Classic => Some(ControlScheme::Classic),
+        proto::ControlSchemeMode::Wasd => Some(ControlScheme::Wasd),
+        _ => None,
+    }
+}
+
 /// AO environment override (AO-modes lane, assistant
 /// defaults): `CDDA_VOXEL_AO=base|gtao|rt` sits ABOVE
 /// the persisted setting for rendering (the row still
@@ -1089,6 +1204,44 @@ pub fn first_person_effective(setting: bool) -> bool {
     first_person_effective_from(setting, first_person_env_override())
 }
 
+/// Control-scheme env override:
+/// `CDDA_VOXEL_CONTROL_SCHEME=classic|wasd` above the
+/// persisted menu setting both ways (the AO env shape;
+/// an invalid value is ignored and falls through to
+/// the setting). Also the fork session's switch: the
+/// fork has no engine menu, so the settings file /
+/// this env entry is its config (plan Phase 3b).
+pub fn control_scheme_env_override() -> Option<ControlScheme> {
+    control_scheme_env_override_from(
+        std::env::var("CDDA_VOXEL_CONTROL_SCHEME").ok().as_deref(),
+    )
+}
+
+/// [`control_scheme_env_override`] over an explicit
+/// value (pure, testable).
+pub fn control_scheme_env_override_from(v: Option<&str>) -> Option<ControlScheme> {
+    v.and_then(ControlScheme::parse)
+}
+
+/// The control scheme actually routed by: explicit env
+/// > menu setting > default Classic (the setting's own
+/// default). The row still shows and persists the
+/// setting; the env is an A/B switch, like
+/// `CDDA_VOXEL_AO`. Pure over the override so the
+/// precedence is unit-testable.
+pub fn control_scheme_effective_from(
+    setting: ControlScheme,
+    env: Option<ControlScheme>,
+) -> ControlScheme {
+    env.unwrap_or(setting)
+}
+
+/// [`control_scheme_effective_from`] over the real
+/// environment.
+pub fn control_scheme_effective(setting: ControlScheme) -> ControlScheme {
+    control_scheme_effective_from(setting, control_scheme_env_override())
+}
+
 /// Build the authoritative `VideoState` echo (slice 2) from
 /// the applied settings, the current monitor's modes and
 /// its native size (`None` = no monitor to ask; the native
@@ -1134,6 +1287,7 @@ pub fn video_state(
     state.live_emitters = live_emitters_to_wire(settings.live_emitters);
     state.wall_panels = wall_panels_to_wire(settings.wall_panels);
     state.first_person = first_person_to_wire(settings.first_person);
+    state.control_scheme = control_scheme_to_wire(settings.control_scheme);
     state
 }
 
@@ -1249,6 +1403,14 @@ mod tests {
             live_emitters: true,
             wall_panels: true,
             first_person: true,
+            control_scheme: ControlScheme::Wasd,
+            wasd_remaps: WasdRemaps {
+                wield: 'u',
+                apply: 'i',
+                smash: 'o',
+                drop: 'p',
+            },
+            wasd_chord_window_ms: 90,
         };
         save(&path, &settings).expect("save");
         assert_eq!(load(Some(&path)), settings);
@@ -1497,15 +1659,15 @@ mod tests {
         // A size the monitor cannot do exclusively clamps
         // to the nearest real mode (the echo then corrects
         // the row — slice 2's visible correction).
-        let got = validate_request(current, WindowMode::Fullscreen, (1680, 1050), None, None, None, None, None, &modes);
+        let got = validate_request(current, WindowMode::Fullscreen, (1680, 1050), None, None, None, None, None, None, &modes);
         assert_eq!(got.mode, WindowMode::Fullscreen);
         assert_eq!(got.resolution, (1920, 1080));
         // An exact size passes through.
-        let got = validate_request(current, WindowMode::Fullscreen, (2560, 1440), None, None, None, None, None, &modes);
+        let got = validate_request(current, WindowMode::Fullscreen, (2560, 1440), None, None, None, None, None, None, &modes);
         assert_eq!(got.resolution, (2560, 1440));
         // No modes known: the pick stands (apply falls
         // back to borderless/windowed and corrects mode).
-        let got = validate_request(current, WindowMode::Fullscreen, (1680, 1050), None, None, None, None, None, &[]);
+        let got = validate_request(current, WindowMode::Fullscreen, (1680, 1050), None, None, None, None, None, None, &[]);
         assert_eq!(got.resolution, (1680, 1050));
     }
 
@@ -1517,7 +1679,7 @@ mod tests {
             windowed_size: Some((1600, 900)),
             ..VideoSettings::default()
         };
-        let got = validate_request(current, WindowMode::Borderless, (800, 600), None, None, None, None, None, &[]);
+        let got = validate_request(current, WindowMode::Borderless, (800, 600), None, None, None, None, None, None, &[]);
         assert_eq!(got.mode, WindowMode::Borderless);
         assert_eq!(got.resolution, (1920, 1080));
         assert_eq!(got.windowed_size, Some((1600, 900)));
@@ -1527,11 +1689,11 @@ mod tests {
     fn validate_request_rejects_insane_sizes() {
         let current = VideoSettings::default();
         for bad in [(0, 720), (1280, 0), (99999, 720), (1280, 99999)] {
-            let got = validate_request(current, WindowMode::Windowed, bad, None, None, None, None, None, &[]);
+            let got = validate_request(current, WindowMode::Windowed, bad, None, None, None, None, None, None, &[]);
             assert_eq!(got.resolution, (1280, 720), "input: {bad:?}");
         }
         // A sane windowed pick passes through as-is.
-        let got = validate_request(current, WindowMode::Windowed, (1680, 1050), None, None, None, None, None, &[]);
+        let got = validate_request(current, WindowMode::Windowed, (1680, 1050), None, None, None, None, None, None, &[]);
         assert_eq!(got.resolution, (1680, 1050));
     }
 
@@ -1706,7 +1868,7 @@ mod tests {
             ..VideoSettings::default()
         };
         // Unspecified (old sender): AO kept.
-        let got = validate_request(current, WindowMode::Windowed, (1280, 720), None, None, None, None, None, &[]);
+        let got = validate_request(current, WindowMode::Windowed, (1280, 720), None, None, None, None, None, None, &[]);
         assert_eq!(got.ao, AoMode::Gtao);
         // Explicit pick applies.
         let got = validate_request(
@@ -1714,6 +1876,7 @@ mod tests {
             WindowMode::Windowed,
             (1280, 720),
             Some(AoMode::Base),
+            None,
             None,
             None,
             None,
@@ -1812,6 +1975,7 @@ mod tests {
             None,
             None,
             None,
+            None,
             &[],
         );
         assert_eq!(got.aa, AaMode::Taa);
@@ -1822,6 +1986,7 @@ mod tests {
             (1280, 720),
             None,
             Some(AaMode::Off),
+            None,
             None,
             None,
             None,
@@ -1873,6 +2038,7 @@ mod tests {
             None,
             None,
             None,
+            None,
             &[],
         );
         assert!(!got.live_emitters);
@@ -1884,6 +2050,7 @@ mod tests {
             None,
             None,
             Some(true),
+            None,
             None,
             None,
             &[],
@@ -1942,5 +2109,151 @@ mod tests {
         assert!(!taa_effective(AaMode::Taa, 2, false));
         // FSR dispatch live: FSR accumulation wins.
         assert!(!taa_effective(AaMode::Taa, 1, true));
+    }
+
+    #[test]
+    fn control_scheme_validate_echo_wire_env_and_remaps() {
+        // Default Classic: adding the row changes
+        // nothing. A settings file predating the row, an
+        // invalid value, and a wrong-typed value all
+        // read Classic; remaps default h/j/k/l and the
+        // chord window the plan's 60 ms.
+        let default = VideoSettings::default();
+        assert_eq!(default.control_scheme, ControlScheme::Classic);
+        assert_eq!(default.wasd_remaps, WasdRemaps::default());
+        assert_eq!(default.wasd_chord_window_ms, 60);
+        assert_eq!(
+            VideoSettings::from_json(r#"{"window_mode":"borderless"}"#).control_scheme,
+            ControlScheme::Classic
+        );
+        assert_eq!(
+            VideoSettings::from_json(r#"{"control_scheme":"wasd"}"#).control_scheme,
+            ControlScheme::Wasd
+        );
+        assert_eq!(
+            VideoSettings::from_json(r#"{"control_scheme":"sideways"}"#).control_scheme,
+            ControlScheme::Classic
+        );
+        assert_eq!(
+            VideoSettings::from_json(r#"{"control_scheme":1}"#).control_scheme,
+            ControlScheme::Classic
+        );
+        // Remaps: a valid hand-edited set seats; a
+        // conflicting set, a movement key, a missing
+        // command, and a multi-char value all fall back
+        // to the defaults wholesale.
+        let s = VideoSettings::from_json(
+            r#"{"wasd_remaps":{"wield":"u","apply":"i","smash":"o","drop":"p"}}"#,
+        );
+        assert_eq!(s.wasd_remaps.wield, 'u');
+        assert_eq!(s.wasd_remaps.drop, 'p');
+        for bad in [
+            r#"{"wasd_remaps":{"wield":"j","apply":"j","smash":"k","drop":"l"}}"#,
+            r#"{"wasd_remaps":{"wield":"w","apply":"j","smash":"k","drop":"l"}}"#,
+            r#"{"wasd_remaps":{"wield":"u","apply":"i","smash":"o"}}"#,
+            r#"{"wasd_remaps":{"wield":"uu","apply":"i","smash":"o","drop":"p"}}"#,
+            r#"{"wasd_remaps":"hjkl"}"#,
+        ] {
+            assert_eq!(
+                VideoSettings::from_json(bad).wasd_remaps,
+                WasdRemaps::default(),
+                "input: {bad}"
+            );
+        }
+        // Chord window: tunable, clamped, wrong-typed
+        // falls back.
+        assert_eq!(
+            VideoSettings::from_json(r#"{"wasd_chord_window_ms":90}"#).wasd_chord_window_ms,
+            90
+        );
+        assert_eq!(
+            VideoSettings::from_json(r#"{"wasd_chord_window_ms":100000}"#)
+                .wasd_chord_window_ms,
+            WASD_CHORD_WINDOW_MAX_MS
+        );
+        assert_eq!(
+            VideoSettings::from_json(r#"{"wasd_chord_window_ms":"60"}"#).wasd_chord_window_ms,
+            60
+        );
+        // Validate: Unspecified (old sender) keeps the
+        // scheme AND the hand-set remaps/window; an
+        // explicit pick applies and still keeps them.
+        let current = VideoSettings {
+            control_scheme: ControlScheme::Wasd,
+            wasd_remaps: WasdRemaps {
+                wield: 'u',
+                ..WasdRemaps::default()
+            },
+            wasd_chord_window_ms: 90,
+            ..VideoSettings::default()
+        };
+        let kept = validate_request(
+            current,
+            WindowMode::Windowed,
+            (1280, 720),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            &[],
+        );
+        assert_eq!(kept.control_scheme, ControlScheme::Wasd);
+        assert_eq!(kept.wasd_remaps.wield, 'u');
+        assert_eq!(kept.wasd_chord_window_ms, 90);
+        let picked = validate_request(
+            current,
+            WindowMode::Windowed,
+            (1280, 720),
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(ControlScheme::Classic),
+            &[],
+        );
+        assert_eq!(picked.control_scheme, ControlScheme::Classic);
+        assert_eq!(picked.wasd_remaps.wield, 'u');
+        // Echo + wire round-trip; Unspecified is None.
+        assert_eq!(
+            video_state(&current, &[], None, None).control_scheme,
+            proto::ControlSchemeMode::Wasd
+        );
+        for scheme in [ControlScheme::Classic, ControlScheme::Wasd] {
+            assert_eq!(
+                control_scheme_from_wire(control_scheme_to_wire(scheme)),
+                Some(scheme)
+            );
+        }
+        assert_eq!(
+            control_scheme_from_wire(proto::ControlSchemeMode::Unspecified),
+            None
+        );
+        assert!(!needs_confirm(&current, &picked));
+        // Env precedence: env wins both ways; invalid
+        // falls through to the setting.
+        assert_eq!(
+            control_scheme_effective_from(
+                ControlScheme::Wasd,
+                control_scheme_env_override_from(Some("classic"))
+            ),
+            ControlScheme::Classic
+        );
+        assert_eq!(
+            control_scheme_effective_from(
+                ControlScheme::Classic,
+                control_scheme_env_override_from(Some("wasd"))
+            ),
+            ControlScheme::Wasd
+        );
+        assert_eq!(
+            control_scheme_effective_from(
+                ControlScheme::Wasd,
+                control_scheme_env_override_from(Some("banana"))
+            ),
+            ControlScheme::Wasd
+        );
     }
 }

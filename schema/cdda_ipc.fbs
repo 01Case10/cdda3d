@@ -1162,6 +1162,28 @@ enum FirstPersonMode : ubyte {
   On = 2,
 }
 
+/// Control scheme (first-person plan Phase 3b,
+/// 2026-12-29): the two-way Options row for the WASD
+/// scheme (camera-relative WASD movement with diagonal
+/// chords, wield/apply/smash/drop on rebindable keys;
+/// translation is engine-side, game bindings unchanged,
+/// MapInput only). `Classic` is the default (today's
+/// keys, byte-identical); `Wasd` seats the scheme in
+/// orbit and first person. `Unspecified` is the additive
+/// default, exactly as `FirstPersonMode`: a sender
+/// predating the field reads as unspecified — in a
+/// request the engine keeps its current setting, in a
+/// state the sim displays Classic (the pre-lane
+/// behaviour). The four rebindable keys and the chord
+/// window are engine settings-file entries only (no
+/// wire field, no fork menu). Additive only: never
+/// renumber.
+enum ControlSchemeMode : ubyte {
+  Unspecified = 0,
+  Classic = 1,
+  Wasd = 2,
+}
+
 /// One selectable resolution, physical pixels (plan §2.3: what
 /// the surface renders, not logical/scaled pixels).
 /// `refresh_millihertz` is the highest refresh the monitor
@@ -1244,6 +1266,14 @@ table VideoState {
   /// (additive); default Unspecified = a sender
   /// predating the field.
   first_person: FirstPersonMode = Unspecified;
+  /// Control scheme (first-person plan Phase 3b,
+  /// 2026-12-29): the engine-confirmed setting the
+  /// Control scheme row shows. The env override
+  /// (`CDDA_VOXEL_CONTROL_SCHEME`) still wins for key
+  /// routing; the row shows/persists the setting.
+  /// Appended last (additive); default Unspecified = a
+  /// sender predating the field.
+  control_scheme: ControlSchemeMode = Unspecified;
 }
 
 /// What a `VideoSettingsRequest` asks for (slice 4, D7=A).
@@ -1319,6 +1349,15 @@ table VideoSettingsRequest {
   /// keep/revert (that is exclusive-fullscreen only).
   /// Appended last (additive).
   first_person: FirstPersonMode = Unspecified;
+  /// Control-scheme pick (first-person plan Phase 3b,
+  /// 2026-12-29): carried on every Pick like the fields
+  /// above. Default Unspecified = a sender predating
+  /// the field; the engine then keeps its current
+  /// setting. Applies live (next key press) and
+  /// persists at once — no keep/revert (that is
+  /// exclusive-fullscreen only). Appended last
+  /// (additive).
+  control_scheme: ControlSchemeMode = Unspecified;
 }
 
 // ---------------------------------------------------------------------------
