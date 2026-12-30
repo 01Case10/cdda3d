@@ -296,6 +296,21 @@ find_bin() { # $1 = build dir, $2 = exe name; echoes path
     printf '%s' "$hit"
 }
 
+# check_exe_format <path>: a linked cataclysm.exe is tens of MB with
+# an MZ header. Anything else (truncated link output, an AV-quarantine
+# placeholder, a stale partial file) fails here with the evidence,
+# instead of surfacing later as Start-Process "not a valid
+# application for this OS platform" (Joey PC run 2026-12-29 19:06).
+check_exe_format() {
+    local size magic
+    size="$(wc -c < "$1" | tr -d ' ')"
+    magic="$(head -c 2 "$1" 2>/dev/null)"
+    info "exe check: $1 ($size bytes, header '$magic')"
+    if [ "$size" -lt 1048576 ] || [ "$magic" != "MZ" ]; then
+        die "cataclysm.exe is not a valid Windows executable: $1 is $size bytes with header '$magic' (expected MZ, tens of MB). Likely a truncated link or an antivirus-quarantined/replaced file. Delete the exe (or the whole build dir) and rerun; check the AV quarantine for cataclysm.exe." 4
+    fi
+}
+
 # run_suite <build-dir> <label> [catch2 args...]
 # Writes results/<label>.xml (JUnit), <label>.log, <label>-summary.txt,
 # <label>-failed.txt. Returns the cata_test exit code (nonzero = failures,
@@ -430,9 +445,25 @@ if [ "$STAGE" = "real" ]; then
     [ "$CLEAN" = "1" ] && rm -rf "$BUILD_REAL"
     configure "$BUILD_REAL"
     say "REAL: build cataclysm (Winsock AF_UNIX server in voxel_ipc; ws2_32 via patch_cmake.py)"
+    # Force a relink every run: a stale truncated exe from a failed
+    # or interrupted link must never survive and be recorded below
+    # as a successful build (ninja recreates the deleted output).
+    rm -f "$BUILD_REAL/src/cataclysm.exe"
     build_targets "$BUILD_REAL" cataclysm
     GAMEBIN="$(find_bin "$BUILD_REAL" cataclysm.exe)"
     info "cataclysm: $GAMEBIN"
+    # Smoke gate, mirroring baseline gate 0.1: the real stage used to
+    # record the path without ever executing the binary, so a
+    # bad-format exe only failed at launch. Format first, then run.
+    check_exe_format "$GAMEBIN"
+    say "gate: the real binary runs"
+    if ( cd "$SRC" && TERM=xterm timeout 60 "$GAMEBIN" --help ) > "$RESULTS/real-gate.log" 2>&1; then
+        info "real gate PASS (--help exited 0; log: results/real-gate.log)"
+    elif ( cd "$SRC" && TERM=xterm timeout 300 "$GAMEBIN" --jsonverify ) >> "$RESULTS/real-gate.log" 2>&1; then
+        info "real gate PASS via --jsonverify (--help did not exit 0; log: results/real-gate.log)"
+    else
+        die "real cataclysm.exe built but neither --help nor --jsonverify exited 0; see results/real-gate.log. If the log shows a bad-exe-format error, delete the exe/build dir and rerun, and check the AV quarantine." 4
+    fi
     if command -v cygpath >/dev/null 2>&1; then
         cygpath -w "$GAMEBIN" > "$RESULTS/real-binary.txt"
     else

@@ -144,6 +144,27 @@ if (-not (Test-Path $checkoutDir)) {
     throw "CDDA checkout not found: $checkoutDir (the game runs from there so data\ resolves)"
 }
 
+# Preflight the exe format before building/launching anything: a
+# truncated link output or an AV-quarantined/replaced file otherwise
+# surfaces as a raw Start-Process "not a valid application for this
+# OS platform" (2026-12-29). A real cataclysm.exe is tens of MB and
+# starts with the MZ header.
+$gameExeInfo = Get-Item $gameExe
+$headerText = ""
+$exeStream = [System.IO.File]::OpenRead($gameExe)
+try {
+    $headerBytes = New-Object byte[] 2
+    if ($exeStream.Read($headerBytes, 0, 2) -eq 2) {
+        $headerText = [System.Text.Encoding]::ASCII.GetString($headerBytes)
+    }
+} finally {
+    $exeStream.Dispose()
+}
+if ($gameExeInfo.Length -lt 1048576 -or $headerText -ne "MZ") {
+    throw "cataclysm.exe is not a valid Windows executable: $gameExe is $($gameExeInfo.Length) bytes with header '$headerText' (expected MZ, tens of MB). Likely a truncated link or an antivirus-quarantined/replaced file. Delete the exe (or $WorkDir\build-real) and rerun without -SkipForkBuild; check the Bitdefender quarantine for cataclysm.exe."
+}
+Write-Host "   cataclysm.exe: $($gameExeInfo.Length) bytes, MZ header OK"
+
 # --- 2. engine build -------------------------------------------------------
 # The proto crate's build.rs needs flatc exactly 24.3.25 (located via
 # $FLATC first, then PATH); provision it like Launch-Sim.ps1 does.
