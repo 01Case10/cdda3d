@@ -11,9 +11,10 @@
   `src/voxel_ipc/flatbuffers/` (upstream vendors 1.12.0; the
   generated IPC header static_asserts 24.3.25 and its quoted
   `"flatbuffers/flatbuffers.h"` include resolves next to itself);
-- applies hooks **H1–H8** (`fork/hooks/hook_patches.md`) and
+- applies hooks **H1–H10** (`fork/hooks/hook_patches.md`) and
   backports **B1–B4** (`fork/hooks/backport_patches.md`) as
-  exact-string anchored edits — 46 edits across 20 upstream files,
+  exact-string anchored edits — 48 edits across 22 upstream files
+  (recounted F1 2026-12-30; H9 F0, H10 F1),
   every anchor verified against the actual 0.I-1 tree;
 - adds the CMake build lines to `src/CMakeLists.txt` (module
   sources + per-source include dir; supplement block with

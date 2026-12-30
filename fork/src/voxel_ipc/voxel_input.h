@@ -177,6 +177,10 @@ class InputInjector
     public:
         // Translate one wire Input into queued game events.
         void enqueue( const cdda::ipc::InputT &in );
+        // Queue one already-formed event (F1 menu-action dispatch
+        // key translation enqueues synthetic KeyCode events here;
+        // they drain through H6 exactly like engine keys).
+        void push( QueuedInput q ) { queue_.push_back( std::move( q ) ); }
         bool empty() const { return queue_.empty(); }
         size_t size() const { return queue_.size(); }
         // Pop the next event (the real get_input_event hook calls this).

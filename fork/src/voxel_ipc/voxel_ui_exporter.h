@@ -23,6 +23,8 @@ namespace voxel_ipc
 // Payload conversions (also useful to the harness directly).
 cdda::ipc::MenuRowT ui_row_to_wire( const UiMenuRowData &row );
 cdda::ipc::MenuLineT ui_line_to_wire( const UiLineData &line );
+cdda::ipc::MenuGroupT ui_group_to_wire( const UiGroupData &group );
+cdda::ipc::MenuDetailT ui_detail_to_wire( const UiDetailData &detail );
 cdda::ipc::MenuViewT ui_menu_to_wire( const UiMenuData &menu );
 cdda::ipc::HudViewT ui_hud_to_wire( const UiHudData &hud );
 

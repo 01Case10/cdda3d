@@ -38,6 +38,24 @@ screen dumps), `userdir/` (isolated saves/config). Runtime on
 this VM: ~25-36 s end to end (Debug build data load + worldgen
 dominates; TileDefs at ~23-35 s).
 
+## Main-menu smoke (F1)
+
+`smoke_main_menu.py` + `smoke_client --main-menu`: no PTY keys.
+Client advertises ui-publish, requests Modern, asserts
+MenuView(main-menu) + UiFrame(UiInput) before TileDefs, MOTD
+detail republish via tab hotkey, then a menu-action Play Now
+click drives upstream into TileDefs/Snapshot/movement. Fresh
+userdir required.
+
+```sh
+cargo build -p proto --bin smoke_client
+python3 tools/real-cdda-smoke/smoke_main_menu.py \
+  --tree ~/workspace/cdda-f1-applied \
+  --binary ~/workspace/cdda-f1-applied/build-f1/cataclysm \
+  --client target/debug/smoke_client \
+  --workdir ~/workspace/real-cdda-smoke/f1-run
+```
+
 ## History
 
 First run (2026-12-21) reached in-world on screen but TileDefs
@@ -46,3 +64,48 @@ frame on would-block, truncating the ~1.4 MB TileDefs frame.
 Fixed with a pending-remainder buffer in `voxel_server`;
 regression gate FLUSH1 in `tools/fork-harness` (4 MiB frame,
 slow reader, byte-identical; fails on the old code).
+
+## Worldgen/prompt smoke (F2)
+
+`smoke_worldgen.py` + `smoke_client --worldgen`: no PTY keys.
+Fresh userdir. Asserts the F2 publish sequence: 0-world
+auto-create worldgen (no pick-world), text-input name entry
+(Ctrl-U clear, per-keystroke buffer republish), slider
+stepper click, finish `query_yn` prompt (cursor No) clicked
+Yes into chargen (grid-only UiFrame), Esc quit prompt, the
+1-world silent path (chargen grid with no pick-world/worldgen
+publish between), World-tab Create World for a second world,
+then pick-world with exactly the two worlds and no create
+entry, Beta click into chargen. Driver also asserts the
+upstream `save/F2Alpha` and `save/F2Beta` world folders.
+
+```sh
+cargo build -p proto --bin smoke_client
+python3 tools/real-cdda-smoke/smoke_worldgen.py \
+  --tree ~/workspace/cdda-f1-applied \
+  --binary ~/workspace/cdda-f1-applied/build-f1/cataclysm \
+  --client target/debug/smoke_client \
+  --workdir ~/workspace/real-cdda-smoke/f2-run
+```
+
+## Chargen smoke (F3)
+
+`smoke_chargen_modern.py` + `smoke_client --chargen`: no PTY
+keys. Fresh userdir. Reuses the F2 main-menu/worldgen path
+(world `F3Alpha`), then drives chargen Points/Scenario
+(filter text entry + row choose)/Profession/Background/Stats
+stepper/Traits toggle (variant picker/popup if upstream opens
+one)/Skills stepper/Review (name `F3Hero` entry, gender
+picker), Begin confirmation prompt (never skipped), optional
+MA-style picker, then TileDefs/Snapshot/movement in-world.
+Driver also asserts `save/F3Alpha` with an `F3Hero` save and
+reports the "Last Character" template files.
+
+```sh
+cargo build -p proto --bin smoke_client
+python3 tools/real-cdda-smoke/smoke_chargen_modern.py \
+  --tree ~/workspace/cdda-f1-applied \
+  --binary ~/workspace/cdda-f1-applied/build-f1/cataclysm \
+  --client target/debug/smoke_client \
+  --workdir ~/workspace/real-cdda-smoke/f3-run
+```

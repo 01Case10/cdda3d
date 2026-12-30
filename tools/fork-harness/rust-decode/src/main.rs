@@ -42,6 +42,15 @@ fn decode_ui(dir: &Path) {
                 || rows[0].action_keys.as_deref() != Some(&[0x1002][..])
                 || rows[1].enabled
                 || m.tabs.as_deref().map_or(0, |v| v.len()) != 1
+                || m.detail.as_deref().map_or(true, |d| {
+                    d.title.as_deref() != Some("MOTD")
+                        || d.description.as_deref() != Some("line one\nline two")
+                        || d.stats.as_deref().map_or(0, |v| v.len()) != 1
+                        || d.groups.as_deref().map_or(0, |v| v.len()) != 1
+                        || d.buttons.as_deref().map_or(0, |v| v.len()) != 1
+                        || d.notes.as_deref().map_or(0, |v| v.len()) != 1
+                })
+                || m.panels.as_deref().map_or(0, |v| v.len()) != 1
             {
                 fail(format!("MenuView mismatch: menu_id={:?} rows={rows:?}", m.menu_id));
             }

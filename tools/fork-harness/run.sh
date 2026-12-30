@@ -20,6 +20,9 @@ $CXX $CXXFLAGS \
   $ROOT/fork/src/voxel_ipc/voxel_server.cpp \
   $ROOT/fork/src/voxel_ipc/voxel_input.cpp \
   $ROOT/fork/src/voxel_ipc/voxel_frontend.cpp \
+  $ROOT/fork/src/voxel_ipc/voxel_ui_main_menu.cpp \
+  $ROOT/fork/src/voxel_ipc/voxel_ui_world.cpp \
+  $ROOT/fork/src/voxel_ipc/voxel_ui_chargen.cpp \
   $UI_SRCS \
   -o out/fork-harness
 ./out/fork-harness out/snapshot.bin

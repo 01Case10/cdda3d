@@ -251,9 +251,193 @@ voxel_ipc::hook_ui_redraw( static_cast<int>( ui_stack.size() ) ); // cdda-voxel 
 ```
 
 `ui_stack` is file-static in ui_manager.cpp, so its depth rides along
-(menu_active heuristic input; F1's surface registry replaces it).
+(menu_active input; F1's surface registry + phase replaced the F0
+depth>1 heuristic for the pre-world phase, in-world keeps it until F5).
 No-op unless UI publish is enabled (HelloAck capabilities
 `ui-publish-v1` + `ui-shm-v1` and `UiStyleRequest.ui_publish`, or
 `CDDA_VOXEL_UI_PUBLISH=1`): capture never runs while the toggle is
 off (default OFF). Applied by `tools/fork-apply/apply_fork.py` as the
 H9 include + H9 redraw tail anchored edits.
+
+## H10 — `src/main_menu.h` + `src/main_menu.cpp`: main-menu snapshot (declaration + 1 line)
+
+F1 fork Modern-UI publish (plan 2026-12-29 §5 F1). The plan budgeted
+F1 **zero** new hooks; this is the justified overrun, named in the F1
+report: `sel1`/`sel2`/`sel_line`, the tab/sub-item vectors, MOTD/
+credits and the tip are private members of a `main_menu` object local
+to `main.cpp`, and upstream exposes no accessor — the builder state is
+unreachable from our TUs without a hook (shadowing input events to
+reconstruct it would duplicate upstream's transition logic and drift
+silently). The smallest legitimate seam is a member function defined
+in our TU:
+
+```cpp
+// src/main_menu.h, after opening_screen() declaration:
+// cdda-voxel H10: register the Modern main-menu snapshot
+// (defined in voxel_ipc/voxel_ui_main_menu_game.cpp).
+void voxel_publish_snapshot( int sel_line ) const;
+
+// src/main_menu.cpp, first line of print_menu():
+voxel_publish_snapshot( sel_line ); // cdda-voxel H10
+```
+
+`print_menu` runs on every main-menu redraw (including beneath a
+sub-flow, where the registry's depth gate keeps it unpublished), so
+the registered snapshot is always current when H9 publishes at the
+redraw tail. The member early-outs unless `--frontend ipc` was
+requested; with UI publish toggled off it registers an internal
+snapshot only (no wire traffic, no shm), so idle-connect and
+toggle-on seat the Modern menu without a keypress redraw. Applied by
+`tools/fork-apply/apply_fork.py` as the H10 declaration + H10
+print_menu call anchored edits.
+
+## H11 — `src/worldfactory.h` + `src/worldfactory.cpp`: world snapshots (declarations + 2 lines)
+
+F2 fork Modern-UI publish (plan 2026-12-29 §5 F2). The plan
+assumed `pick_world` was uilist-shaped and budgeted F2's
+hooks for prompts only; on 0.I-1 both `pick_world` and
+`show_worldgen_basic` are bespoke curses loops with state in
+function locals (`sel`/`selpage`/`world_names`;
+`sel_opt`/`worldname`/`wg_sliders`/`wg_slevels`/
+`custom_opts`) and no accessor — the H10 shape again, and
+the justified F2 hook-budget overrun named in the F2 report.
+F4 still owns the generic uilist choke point; it would not
+have covered either surface.
+
+```cpp
+// src/worldfactory.h, private section after show_worldgen_basic:
+// cdda-voxel H11: register the Modern pick-world /
+// worldgen snapshots (defined in
+// voxel_ipc/voxel_ui_world_game.cpp).
+void voxel_publish_pick_world( int sel, int selpage,
+                               const std::vector<std::string> &world_names,
+                               int page_size ) const;
+void voxel_publish_worldgen_basic( const WORLD *world, int sel_opt,
+                                   const std::string &worldname,
+                                   const std::vector<option_slider_id> &wg_sliders,
+                                   const std::vector<int> &wg_slevels,
+                                   bool custom_opts, bool noname ) const;
+
+// src/worldfactory.cpp, end of pick_world's on_redraw lambda:
+voxel_publish_pick_world( sel, static_cast<int>( selpage ),
+                          world_names, iContentHeight ); // cdda-voxel H11
+// end of show_worldgen_basic's on_redraw lambda:
+voxel_publish_worldgen_basic( world, sel_opt, worldname, wg_sliders,
+                              wg_slevels, custom_opts, noname ); // cdda-voxel H11
+```
+
+Registration inside `on_redraw` lands before the H9 redraw
+tail publishes the same frame. Members early-out unless
+`--frontend ipc` was requested; toggle-off registration is
+internal only. Applied by `tools/fork-apply/apply_fork.py`
+as the H11 declarations + two call anchored edits.
+
+## H12 — `src/popup.h` + `src/popup.cpp`: query_popup snapshot (declaration + 1 line)
+
+F2 generic prompt publish. **Renumbering:** the plan called
+this H10 and the string popup H11; F1 took H10 for the
+main-menu snapshot and H11 above is the world surfaces, so
+plan H10 → H12, plan H11 → H13, and downstream plan hooks
+shift by the same +2 (F3 point-pool accessor plan H12 →
+H14; F4 uilist plan H13 → H15). `query_yn`/`query_ynq`/
+`popup` all funnel through `query_popup::query_once`, so
+one seam publishes every generic prompt:
+
+```cpp
+// src/popup.h, after query() declaration:
+// cdda-voxel H12: register the Modern prompt snapshot
+// (defined in voxel_ipc/voxel_ui_prompt_game.cpp).
+void voxel_publish_snapshot( int keyboard_cursor ) const;
+
+// src/popup.cpp, first line of query_once's loop:
+voxel_publish_snapshot( impl->keyboard_selected_option ); // cdda-voxel H12
+```
+
+The impl keyboard cursor rides along because
+`query_popup_impl` is popup.cpp-local and `cur` goes stale
+after Left/Right. `static_popup` never calls `query_once`
+(loading/wait popups stay grid fallback, named remainder).
+
+## H13 — string/number popup snapshots (2 declarations + 3 lines)
+
+F2 text-entry publish (plan H11, renumbered per H12).
+Both string impls plus the number popup, which shares the
+`input_popup` base member; `query_int` rides the curses
+string popup with `only_digits`. One call in each query
+loop before redraw, so the buffer republishes per
+keystroke at the H9 tail:
+
+```cpp
+// src/string_input_popup.h, after query_string declaration:
+void voxel_publish_snapshot( const std::string &buffer, bool modal ) const;
+// src/string_input_popup.cpp, query_string loop before redraw:
+voxel_publish_snapshot( ret.str(), ui != nullptr ); // cdda-voxel H13
+// src/input_popup.h, after cancelled() declaration:
+void voxel_publish_snapshot( const std::string &text, bool numeric ) const;
+// src/input_popup.cpp, string_input_popup_imgui::query loop:
+voxel_publish_snapshot( text, false ); // cdda-voxel H13
+// src/input_popup.cpp, number_input_popup<T>::query loop:
+voxel_publish_snapshot( std::to_string( value ), true ); // cdda-voxel H13
+```
+
+Only modal curses popups publish (`ui != nullptr`);
+embedded custom-window editors stay grid fallback (named
+remainder). Totals after F2: H1–H13 + B1–B4, 58 anchored
+edits / 30 upstream files (recounted in the F2 report).
+
+### H6 amendment (F2, module TU only — no new anchored edit)
+
+Injected engine input must also feed ImGui: platform input
+does so inside `input_manager::get_input_event`
+(`ncurses_def.cpp`: `imclient->process_input`; SDL:
+`process_cata_input` + SDL text events), which the H6
+wrapper bypasses. Without it, ImGui text fields
+(`string_input_popup_imgui`, e.g. world-name entry) never
+see typed characters — `handle_input` consumes them as
+unregistered keys and the buffer never changes. The H6
+wrapper in `voxel_input.cpp` now feeds each injected event
+to `imclient` exactly as the platform path does
+(`process_input` on TUI; `process_cata_input` +
+`AddInputCharactersUTF8` otherwise).
+
+## H14 — chargen snapshots + point-pool accessor (13 edits)
+
+F3 chargen publish (plan §5 F3; plan H12, renumbered per
+H10–H13). Chargen state is `set_*` function locals
+(cursor, filtered/sorted display lists, filter string)
+over the live avatar + scenario global, and the point
+pools are file-static free functions in
+`newcharacter.cpp` — neither is reachable without a hook.
+Edits, all anchored exact-string via `tools/fork-apply`:
+
+- `src/avatar.h`: `avatar::voxel_publish_chargen(...)`
+  member declaration (definition in
+  `voxel_ui_chargen_game.cpp`, which is what grants
+  legitimate access to avatar/scenario/defs) plus free
+  `voxel_chargen_pool_facts` / `voxel_chargen_skill_cost`
+  accessor declarations.
+- `src/newcharacter.cpp`: accessor definitions over the
+  file-static pool functions (`pools_to_string`,
+  `multi_pool`, `point_pool_total`, `points_used_total`,
+  `has_unspent_points`, `skill_increment_cost`) — fork
+  code never recomputes pool arithmetic (plan AD:
+  recomputation drifts silently, accessor fails loudly);
+  plus one snapshot call at the head of each tab's
+  `on_redraw` lambda (POINTS/SCENARIO/PROFESSION/
+  BACKGROUND/STATS/TRAITS/SKILLS/DESCRIPTION), passing
+  the tab's display-list ids verbatim so ordering/filter/
+  sort cannot drift from the curses list. Registration
+  lands before the H9 redraw tail publishes.
+- `src/uilist.h` + `src/uilist.cpp`: scoped sub-picker
+  snapshot in the `uilist::query` loop. The definition
+  registers the `chargen-picker` surface ONLY while a
+  chargen surface is registered (trait variants, gender/
+  outfit/blood/start-location/city pickers, and MA style
+  in `avatar::initialize`); every other uilist stays
+  Classic grid fallback until F4 generic uilist.
+
+Members early-out unless `--frontend ipc` was requested;
+with publish toggled off snapshots only register
+internally (no wire traffic, no shm). Totals after F3:
+H1–H14 + B1–B4, 71 anchored edits / 34 upstream files
+(recounted in the F3 report).

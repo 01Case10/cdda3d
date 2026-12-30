@@ -58,7 +58,11 @@ main.rem-side {
 }
 .rem-row:hover { background: #24344a; }
 .rem-row.selected { background: #2f4f7f; color: #ffffff; }
-.rem-row .grow { flex-grow: 1; }
+/* min-width:0 lets long row detail wrap instead of
+   squeezing the stepper/value cell into overlap (F2 fork
+   worldgen slider descriptions are full sentences). */
+.rem-row .grow { flex: 1 1 auto; min-width: 0; }
+.rem-row .m8-stepper, .rem-row .m8-value, .rem-row .m1-col { flex-shrink: 0; }
 .rem-btns { display: flex; flex-direction: row; margin-top: 14px; }
 .rem-btn {
   background: #1c2432;

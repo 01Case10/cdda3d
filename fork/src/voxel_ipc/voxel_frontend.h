@@ -30,6 +30,7 @@
 #include "voxel_server.h"
 #include "voxel_ui_shm.h"
 #include "voxel_ui_types.h"
+#include "voxel_ui_world.h" // F2 dispatch state
 
 namespace voxel_ipc
 {
@@ -91,6 +92,39 @@ class Frontend
                          const UiMenuData *menu = nullptr,
                          const UiHudData *hud = nullptr );
         uint64_t ui_publish_count() const { return ui_publish_count_; }
+        // Surface registry (F1 main menu, generalized F2): the
+        // game side registers a surface payload on every redraw
+        // of that surface; publish_ui seats the TOP registered
+        // surface while the adaptor depth matches the depth it
+        // bound at first publish. Deeper = an unregistered
+        // sub-flow is open (grid fallback, D3=B); shallower =
+        // the surface exited (popped). Re-registering an
+        // existing key updates its payload in place WITHOUT
+        // moving it to the top -- underlying surfaces redraw
+        // (and re-register) beneath prompts, and must not
+        // steal the seat. Only a new key pushes on top.
+        // pre_world_only surfaces (main menu) additionally
+        // require the pre-world phase.
+        void register_surface( const std::string &key,
+                               const UiMenuData &menu,
+                               const UiDispatchState &dispatch,
+                               bool pre_world_only = false );
+        void register_main_menu( const UiMenuData &menu, int tab,
+                                 int sub_cursor, int sub_count );
+        bool main_menu_registered() const;
+        // F3: is a surface with this key registered? The
+        // scoped chargen-picker snapshot (uilist choke
+        // point) registers only while "chargen" is present,
+        // so non-chargen uilists stay grid fallback (F4).
+        bool surface_registered( const std::string &key ) const;
+        // Registered surface keys, bottom-to-top (harness).
+        std::vector<std::string> surface_keys() const;
+        // menu-action dispatch accounting (F1): translated clicks
+        // vs dropped (unknown id / surface not top / bad index).
+        uint64_t ui_dispatch_count() const { return ui_dispatch_count_; }
+        uint64_t ui_dispatch_dropped() const { return ui_dispatch_dropped_; }
+        // Outbox delta evictions (plan §6.10 publish-storm meter).
+        uint64_t outbox_dropped_deltas() const { return outbox_.dropped_deltas(); }
         bool ack_received() const { return ack_received_; }
         bool handshaken() const { return handshaken_; }
         // HelloAck facts (F0: stored, previously discarded).
@@ -108,7 +142,12 @@ class Frontend
     private:
         Frontend() = default;
         bool handshake_done();
+        bool drain_peer(); // poll_input + flush; false = peer gone
         void handle_peer_message( const cdda::ipc::MessageUnion &m );
+        // F1: menu-action:<id> Text interception (plan §3). Never
+        // reaches InputInjector: a literal "menu-action:..." in a
+        // text-entry surface would be typed into the game.
+        void dispatch_menu_action( const std::string &id );
         void reset_session_state();
         void send_snapshot( const ViewSpec &view );
         void send_delta();
@@ -144,6 +183,32 @@ class Frontend
         uint64_t ui_last_hash_ = 0;
         uint64_t ui_publish_count_ = 0;
         UiGridFrame ui_last_grid_; // for the dirty-rect bbox
+        // Surface registry + phase (see register_surface).
+        // Phase starts in-world (no surface); registering the
+        // main menu flips it pre-world; the first send boundary
+        // (in-world) flips it back. The registry survives
+        // session reset (it is game state, not session state)
+        // so a reconnect at an idle menu republishes Modern
+        // without a keypress.
+        struct SurfaceEntry {
+            std::string key;
+            UiMenuData menu;
+            UiDispatchState dispatch;
+            int bound_depth = -1; // adaptor depth at first publish
+            bool pre_world_only = false;
+        };
+        std::vector<SurfaceEntry> surfaces_;
+        std::string seated_key_; // surface seated at last publish
+        bool ui_in_world_ = true;
+        int ui_last_depth_ = 0; // adaptor depth at last publish
+        // F1 burst suppression (plan §3/§6.4): while a translated
+        // click's synthetic keys are still queued, publish is
+        // deferred so intermediate cursor positions do not each
+        // republish; 250 ms fallback publishes regardless [AD].
+        bool burst_active_ = false;
+        uint64_t burst_start_ms_ = 0;
+        uint64_t ui_dispatch_count_ = 0;
+        uint64_t ui_dispatch_dropped_ = 0;
 };
 
 // frontend_requested()/set_frontend_requested()/frontend_ipc_path()

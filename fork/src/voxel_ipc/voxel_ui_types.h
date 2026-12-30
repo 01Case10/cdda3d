@@ -86,11 +86,12 @@ struct UiGridFrame {
 // --- Menu payload (wire MenuView / MenuRow mirror) ------------------
 //
 // Faithful subset of schema MenuRow/MenuView: every scalar/string/
-// row-list field a generic F1-F4 builder needs. OMITTED as F1+
+// row-list field a generic F1-F4 builder needs. F1 added detail
+// (MenuDetail) + panels ([MenuGroup]) -- the main-menu builder's
+// MOTD/credits pane rides detail.description. OMITTED as F2+
 // remainder (serializer leaves them absent/default; adding them is
 // additive here + one mapping block in voxel_ui_exporter.cpp):
-//   MenuView: detail (MenuDetail), panels ([MenuGroup]),
-//             requirements (CraftRequirementsView), equip_slots
+//   MenuView: requirements (CraftRequirementsView), equip_slots
 //             ([MenuEquipSlot]), grid (MenuGrid), doll_sprite_ids.
 //   MenuRow:  (none omitted -- all fields mirrored below)
 //   MenuLine/MenuGroup are mirrored (UiLineData/UiGroupData) because
@@ -138,6 +139,18 @@ struct UiMenuRowData { // schema MenuRow, all fields
     std::string damage_label;
 };
 
+struct UiDetailData { // schema MenuDetail, all fields
+    std::string title;
+    std::string description;
+    std::string verdict;
+    bool verdict_ok = false;
+    bool has_verdict = false;
+    std::vector<UiLineData> stats;
+    std::vector<UiGroupData> groups;
+    std::vector<UiMenuRowData> buttons;
+    std::vector<std::string> notes;
+};
+
 struct UiMenuData { // schema MenuView subset (omissions above)
     std::string menu_id;
     std::string title;
@@ -160,8 +173,20 @@ struct UiMenuData { // schema MenuView subset (omissions above)
     int32_t cursor_b = -1;
     std::string source_a;
     std::string source_b;
+    // F2: has_edit distinguishes an absent edit field (wire
+    // null -- sim builders set edit_text/edit_prompt only
+    // while editing, and the engine template keys the edit
+    // line off presence) from a present-but-empty buffer.
+    bool has_edit = false;
     std::string edit_text;
     std::string edit_prompt;
+    // F1: detail pane + side panels. has_detail distinguishes an
+    // absent detail (wire null) from a present-but-empty one --
+    // sim builders always set detail (possibly empty), and the
+    // engine template keys off presence for some surfaces.
+    bool has_detail = false;
+    UiDetailData detail;
+    std::vector<UiGroupData> panels;
 };
 
 // --- HUD payload (wire HudView mirror) ------------------------------
@@ -268,6 +293,31 @@ inline void ui_hash_rows( UiHasher &hs, const std::vector<UiMenuRowData> &rows )
     for( const UiMenuRowData &r : rows ) { ui_hash_row( hs, r ); }
 }
 
+inline void ui_hash_group( UiHasher &hs, const UiGroupData &g )
+{
+    hs.str( g.title );
+    hs.u32( static_cast<uint32_t>( g.lines.size() ) );
+    for( const UiLineData &l : g.lines ) { ui_hash_line( hs, l ); }
+}
+
+inline void ui_hash_groups( UiHasher &hs, const std::vector<UiGroupData> &groups )
+{
+    hs.u32( static_cast<uint32_t>( groups.size() ) );
+    for( const UiGroupData &g : groups ) { ui_hash_group( hs, g ); }
+}
+
+inline void ui_hash_detail( UiHasher &hs, const UiDetailData &d )
+{
+    hs.str( d.title ); hs.str( d.description ); hs.str( d.verdict );
+    hs.boolean( d.verdict_ok ); hs.boolean( d.has_verdict );
+    hs.u32( static_cast<uint32_t>( d.stats.size() ) );
+    for( const UiLineData &l : d.stats ) { ui_hash_line( hs, l ); }
+    ui_hash_groups( hs, d.groups );
+    ui_hash_rows( hs, d.buttons );
+    hs.u32( static_cast<uint32_t>( d.notes.size() ) );
+    for( const std::string &n : d.notes ) { hs.str( n ); }
+}
+
 inline void ui_hash_menu( UiHasher &hs, const UiMenuData &m )
 {
     hs.str( m.menu_id ); hs.str( m.title ); ui_hash_rows( hs, m.rows );
@@ -279,7 +329,11 @@ inline void ui_hash_menu( UiHasher &hs, const UiMenuData &m )
     hs.str( m.header_line ); hs.str( m.list_note );
     ui_hash_rows( hs, m.rows_b ); hs.i32( m.cursor_b );
     hs.str( m.source_a ); hs.str( m.source_b );
+    hs.boolean( m.has_edit );
     hs.str( m.edit_text ); hs.str( m.edit_prompt );
+    hs.boolean( m.has_detail );
+    if( m.has_detail ) { ui_hash_detail( hs, m.detail ); }
+    ui_hash_groups( hs, m.panels );
 }
 
 inline void ui_hash_hud( UiHasher &hs, const UiHudData &d )

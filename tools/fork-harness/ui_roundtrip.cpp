@@ -86,6 +86,26 @@ int main( int argc, char **argv )
     tab.label = "Main";
     tab.kind = UiRowKind::Button;
     menu.tabs.push_back( tab );
+    // F1: detail pane (MOTD/credits shape) + side panel.
+    menu.has_detail = true;
+    menu.detail.title = "MOTD";
+    menu.detail.description = "line one\nline two";
+    UiLineData stat;
+    stat.label = "Worlds";
+    stat.value = "2";
+    menu.detail.stats.push_back( stat );
+    UiGroupData group;
+    group.title = "Group";
+    group.lines.push_back( stat );
+    menu.detail.groups.push_back( group );
+    UiMenuRowData btn;
+    btn.id = "detail-ok";
+    btn.label = "OK";
+    btn.kind = UiRowKind::Button;
+    btn.action_keys = { 0x1002 };
+    menu.detail.buttons.push_back( btn );
+    menu.detail.notes = { "a note" };
+    menu.panels.push_back( group );
 
     UiHudData hud;
     UiLineData line;
@@ -173,8 +193,18 @@ int main( int argc, char **argv )
          env_menu.message.AsMenuView()->rows[0]->action_keys.size() == 1 &&
          env_menu.message.AsMenuView()->rows[0]->action_keys[0] == 0x1002 &&
          env_menu.message.AsMenuView()->rows[1]->enabled == false &&
-         env_menu.message.AsMenuView()->tabs.size() == 1;
-    report( "UI-MENU", ok, "MenuView serializes + C++ verify/unpack, rows/tabs/action_keys survive" );
+         env_menu.message.AsMenuView()->tabs.size() == 1 &&
+        env_menu.message.AsMenuView()->detail != nullptr &&
+        env_menu.message.AsMenuView()->detail->title == "MOTD" &&
+        env_menu.message.AsMenuView()->detail->description == "line one\nline two" &&
+        env_menu.message.AsMenuView()->detail->stats.size() == 1 &&
+        env_menu.message.AsMenuView()->detail->groups.size() == 1 &&
+        env_menu.message.AsMenuView()->detail->buttons.size() == 1 &&
+        env_menu.message.AsMenuView()->detail->buttons[0]->id == "detail-ok" &&
+        env_menu.message.AsMenuView()->detail->notes.size() == 1 &&
+        env_menu.message.AsMenuView()->panels.size() == 1 &&
+        env_menu.message.AsMenuView()->panels[0]->title == "Group";
+    report( "UI-MENU", ok, "MenuView serializes + C++ verify/unpack, rows/tabs/action_keys/detail/panels survive" );
 
     ok = decode_framed( frame_frame, env_frame ) &&
          env_frame.message.type == ipc::Message_UiFrame &&

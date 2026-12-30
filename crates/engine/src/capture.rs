@@ -341,6 +341,13 @@ pub struct CaptureArgs {
     /// Phase 4 debug pattern replaces the world frame
     /// (still through output roll-off + UI + present).
     pub hdr_test_pattern: bool,
+    /// F1 E3 pre-world void: a live session with no wire world
+    /// yet (fork main menu / chargen before TileDefs+Snapshot)
+    /// renders the menu/grid over black instead of the default
+    /// stub-house fixture. Seated by the live loop while
+    /// `wire` is None; ignored once a wire world exists.
+    /// Default false = fixture frame byte-identical.
+    pub pre_world_void: bool,
 }
 
 impl CaptureArgs {
@@ -429,6 +436,7 @@ impl Default for CaptureArgs {
             scene_format: wgpu::TextureFormat::Rgba8UnormSrgb,
             hdr_headroom: 0.0,
             hdr_test_pattern: false,
+            pre_world_void: false,
         }
     }
 }

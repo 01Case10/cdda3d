@@ -89,6 +89,29 @@ ipc::MenuRowT ui_row_to_wire( const UiMenuRowData &row )
     return out;
 }
 
+ipc::MenuGroupT ui_group_to_wire( const UiGroupData &group )
+{
+    ipc::MenuGroupT out;
+    out.title = group.title;
+    out.lines = wire_lines( group.lines );
+    return out;
+}
+
+ipc::MenuDetailT ui_detail_to_wire( const UiDetailData &detail )
+{
+    ipc::MenuDetailT out;
+    out.title = detail.title;
+    out.description = detail.description;
+    out.verdict = detail.verdict;
+    out.verdict_ok = detail.verdict_ok;
+    out.has_verdict = detail.has_verdict;
+    out.stats = wire_lines( detail.stats );
+    out.groups = wire_vec<ipc::MenuGroupT>( detail.groups, &ui_group_to_wire );
+    out.buttons = wire_rows( detail.buttons );
+    out.notes = detail.notes;
+    return out;
+}
+
 ipc::MenuViewT ui_menu_to_wire( const UiMenuData &menu )
 {
     ipc::MenuViewT out;
@@ -103,8 +126,8 @@ ipc::MenuViewT ui_menu_to_wire( const UiMenuData &menu )
     out.subtabs = wire_rows( menu.subtabs );
     out.search_text = menu.search_text;
     out.match_count = menu.match_count;
-    // detail / panels / requirements / equip_slots / grid /
-    // doll_sprite_ids: F1+ remainder, left absent (voxel_ui_types.h).
+    // requirements / equip_slots / grid / doll_sprite_ids:
+    // F2+ remainder, left absent (voxel_ui_types.h).
     out.flags = menu.flags;
     out.header_line = menu.header_line;
     out.list_note = menu.list_note;
@@ -112,8 +135,15 @@ ipc::MenuViewT ui_menu_to_wire( const UiMenuData &menu )
     out.cursor_b = menu.cursor_b;
     out.source_a = menu.source_a;
     out.source_b = menu.source_b;
-    out.edit_text = menu.edit_text;
-    out.edit_prompt = menu.edit_prompt;
+    if( menu.has_edit ) {
+        out.edit_text = menu.edit_text;
+        out.edit_prompt = menu.edit_prompt;
+    }
+    if( menu.has_detail ) {
+        out.detail = std::make_unique<ipc::MenuDetailT>(
+                         ui_detail_to_wire( menu.detail ) );
+    }
+    out.panels = wire_vec<ipc::MenuGroupT>( menu.panels, &ui_group_to_wire );
     return out;
 }
 

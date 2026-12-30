@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Apply the CDDA Voxel fork (hooks H1-H9 + backports B1-B4) to a CDDA
+"""Apply the CDDA Voxel fork (hooks H1-H14 + backports B1-B4) to a CDDA
 0.I-1 checkout, in place.
 
 Usage:
@@ -23,7 +23,7 @@ nonzero exit, leaving the checkout untouched):
      src/voxel_ipc/flatbuffers/ (upstream vendors 1.12.0; the
      generated IPC header static_asserts 24.3.25, and its quoted
      "flatbuffers/flatbuffers.h" include resolves next to itself).
-  4. Applies hooks H1-H9 (fork/hooks/hook_patches.md) and backports
+  4. Applies hooks H1-H14 (fork/hooks/hook_patches.md) and backports
      B1-B4 (fork/hooks/backport_patches.md) as exact-string anchored
      edits. Adaptations from the documents are listed in README.md.
   5. Adds the CMake build lines to src/CMakeLists.txt (module
@@ -287,6 +287,368 @@ EDITS = [
      "    imclient->end_frame();\n"
      "    imgui_frame_started = false;\n"
      "    voxel_ipc::hook_ui_redraw( static_cast<int>( ui_stack.size() ) ); // cdda-voxel H9\n"),
+
+    # ---- H10: main-menu snapshot (src/main_menu.h + src/main_menu.cpp)
+    # F1 fork Modern-UI publish (plan 2026-12-29 §5 F1, hook budget
+    # 0 -- justified overrun): sel1/sel2/sel_line and the item
+    # vectors are private members of a main_menu object local to
+    # main.cpp; upstream exposes no accessor, so the builder state
+    # is unreachable without a hook. Two anchored edits: a public
+    # member declaration (definition in our TU,
+    # voxel_ui_main_menu_game.cpp, which is what grants legitimate
+    # private access) and one call at print_menu entry. The member
+    # early-outs unless --frontend ipc was requested; with publish
+    # toggled off it only registers an internal snapshot (no wire
+    # traffic), so idle-connect/toggle-on seats Modern with no
+    # keypress redraw.
+    ("H10 declaration", "src/main_menu.h",
+     "        bool opening_screen();\n",
+     "        bool opening_screen();\n"
+     "        // cdda-voxel H10: register the Modern main-menu snapshot\n"
+     "        // (defined in voxel_ipc/voxel_ui_main_menu_game.cpp).\n"
+     "        void voxel_publish_snapshot( int sel_line ) const;\n"),
+    ("H10 print_menu call", "src/main_menu.cpp",
+     "                            int sel_line )\n"
+     "{\n"
+     "    main_menu_button_map.clear();\n",
+     "                            int sel_line )\n"
+     "{\n"
+     "    voxel_publish_snapshot( sel_line ); // cdda-voxel H10\n"
+     "    main_menu_button_map.clear();\n"),
+
+
+    # ---- H11: world surfaces snapshot (src/worldfactory.h/.cpp)
+    # F2 fork Modern-UI publish (plan 2026-12-29 §5 F2). The plan
+    # assumed pick_world was uilist-shaped; on 0.I-1 both
+    # pick_world and show_worldgen_basic are bespoke curses
+    # loops with state in function locals and no accessor, so
+    # -- as with H10 -- member declarations defined in our TU
+    # (voxel_ui_world_game.cpp) plus one call at the end of
+    # each on_redraw lambda (registration lands before the H9
+    # redraw tail publishes). Members early-out unless
+    # --frontend ipc was requested.
+    ("H11 declarations", "src/worldfactory.h",
+     "        int show_worldgen_basic( WORLD *world );\n",
+     "        int show_worldgen_basic( WORLD *world );\n"
+     "        // cdda-voxel H11: register the Modern pick-world /\n"
+     "        // worldgen snapshots (defined in\n"
+     "        // voxel_ipc/voxel_ui_world_game.cpp).\n"
+     "        void voxel_publish_pick_world( int sel, int selpage,\n"
+     "                                       const std::vector<std::string> &world_names,\n"
+     "                                       int page_size ) const;\n"
+     "        void voxel_publish_worldgen_basic( const WORLD *world, int sel_opt,\n"
+     "                                           const std::string &worldname,\n"
+     "                                           const std::vector<option_slider_id> &wg_sliders,\n"
+     "                                           const std::vector<int> &wg_slevels,\n"
+     "                                           bool custom_opts, bool noname ) const;\n"),
+    ("H11 pick_world redraw call", "src/worldfactory.cpp",
+     "        wnoutrefresh( w_worlds );\n"
+     "    } );\n",
+     "        wnoutrefresh( w_worlds );\n"
+     "        voxel_publish_pick_world( sel, static_cast<int>( selpage ),\n"
+     "                                  world_names, iContentHeight ); // cdda-voxel H11\n"
+     "    } );\n"),
+    ("H11 worldgen redraw call", "src/worldfactory.cpp",
+     "        wnoutrefresh( w_confirmation );\n"
+     "    } );\n",
+     "        wnoutrefresh( w_confirmation );\n"
+     "        voxel_publish_worldgen_basic( world, sel_opt, worldname, wg_sliders,\n"
+     "                                      wg_slevels, custom_opts, noname ); // cdda-voxel H11\n"
+     "    } );\n"),
+
+    # ---- H12: query_popup snapshot (src/popup.h/.cpp)
+    # F2 generic prompt publish (plan H10, renumbered: F1 took
+    # H10 for the main menu and H11 above is the world
+    # surfaces). query_yn/query_ynq/popup all funnel through
+    # query_popup::query_once, so one member declaration +
+    # one call in its loop publishes every generic prompt.
+    # The impl keyboard cursor rides along (query_popup_impl
+    # is popup.cpp-local; `cur` goes stale after Left/Right).
+    ("H12 declaration", "src/popup.h",
+     "        result query();\n",
+     "        result query();\n"
+     "        // cdda-voxel H12: register the Modern prompt snapshot\n"
+     "        // (defined in voxel_ipc/voxel_ui_prompt_game.cpp).\n"
+     "        void voxel_publish_snapshot( int keyboard_cursor ) const;\n"),
+    ("H12 query_once call", "src/popup.cpp",
+     "    do {\n"
+     "        ui_manager::redraw();\n"
+     "        res.action = ctxt.handle_input( 50 );\n",
+     "    do {\n"
+     "        voxel_publish_snapshot( impl->keyboard_selected_option ); // cdda-voxel H12\n"
+     "        ui_manager::redraw();\n"
+     "        res.action = ctxt.handle_input( 50 );\n"),
+
+    # ---- H13: string/number popup snapshots
+    # F2 text-entry publish (plan H11, renumbered as H12
+    # above). Both string impls plus the number popup:
+    # curses string_input_popup (query_int rides it with
+    # only_digits), imgui string_input_popup_imgui, and
+    # number_input_popup<T> share the input_popup base
+    # member. One call in each query loop, before redraw, so
+    # the buffer republishes per keystroke at the H9 tail.
+    ("H13 string declaration", "src/string_input_popup.h",
+     "        const std::string &query_string( bool loop = true, bool draw_only = false );\n",
+     "        const std::string &query_string( bool loop = true, bool draw_only = false );\n"
+     "        // cdda-voxel H13: register the Modern text-input snapshot\n"
+     "        // (defined in voxel_ipc/voxel_ui_prompt_game.cpp).\n"
+     "        void voxel_publish_snapshot( const std::string &buffer, bool modal ) const;\n"),
+    ("H13 string query call", "src/string_input_popup.cpp",
+     "        if( ui ) {\n"
+     "            ui_manager::redraw();\n",
+     "        voxel_publish_snapshot( ret.str(), ui != nullptr ); // cdda-voxel H13\n"
+     "        if( ui ) {\n"
+     "            ui_manager::redraw();\n"),
+    ("H13 imgui declaration", "src/input_popup.h",
+     "        bool cancelled() const;\n",
+     "        bool cancelled() const;\n"
+     "        // cdda-voxel H13: register the Modern text-input snapshot\n"
+     "        // (defined in voxel_ipc/voxel_ui_prompt_game.cpp).\n"
+     "        void voxel_publish_snapshot( const std::string &text, bool numeric ) const;\n"),
+    ("H13 imgui string query call", "src/input_popup.cpp",
+     "    while( true ) {\n"
+     "        ui_manager::redraw_invalidated();\n"
+     "\n"
+     "        std::string action = ctxt.handle_input();\n"
+     "        if( handle_custom_callbacks( action ) ) {\n"
+     "            continue;\n"
+     "        }\n"
+     "\n"
+     "        if( action == \"TEXT.CONFIRM\" ) {\n"
+     "            add_to_history( text );\n",
+     "    while( true ) {\n"
+     "        voxel_publish_snapshot( text, false ); // cdda-voxel H13\n"
+     "        ui_manager::redraw_invalidated();\n"
+     "\n"
+     "        std::string action = ctxt.handle_input();\n"
+     "        if( handle_custom_callbacks( action ) ) {\n"
+     "            continue;\n"
+     "        }\n"
+     "\n"
+     "        if( action == \"TEXT.CONFIRM\" ) {\n"
+     "            add_to_history( text );\n"),
+    ("H13 number query call", "src/input_popup.cpp",
+     "    while( true ) {\n"
+     "        ui_manager::redraw_invalidated();\n"
+     "        std::string action = ctxt.handle_input();\n",
+     "    while( true ) {\n"
+     "        voxel_publish_snapshot( std::to_string( value ), true ); // cdda-voxel H13\n"
+     "        ui_manager::redraw_invalidated();\n"
+     "        std::string action = ctxt.handle_input();\n"),
+
+    # ---- H14: chargen snapshots + point-pool accessor
+    # F3 fork Modern-UI publish (plan §5 F3, plan H12
+    # renumbered: F1/F2 took H10-H13). Chargen state is
+    # set_* function locals over the live avatar/scenario;
+    # point pools are file-static free functions. Edits:
+    # avatar member + pool-accessor declarations (avatar.h),
+    # accessor definitions over the file-statics plus one
+    # snapshot call at the head of each tab's on_redraw
+    # lambda (newcharacter.cpp; registration lands before
+    # the H9 redraw tail publishes), and the scoped
+    # sub-picker snapshot (uilist.h/.cpp query loop; the
+    # definition registers only while a chargen surface is
+    # registered -- F4 owns generic uilist). Members
+    # early-out unless --frontend ipc was requested.
+    ("H14 declarations", "src/avatar.h",
+     "        bool create( character_type type, const std::string &tempname = \"\" );\n",
+     "        bool create( character_type type, const std::string &tempname = \"\" );\n"
+     "        // cdda-voxel H14: register the Modern chargen snapshot\n"
+     "        // (defined in voxel_ipc/voxel_ui_chargen_game.cpp;\n"
+     "        // argument shapes documented there).\n"
+     "        void voxel_publish_chargen( int tab, pool_type pool, int cursor,\n"
+     "                                    const std::vector<std::string> &ids,\n"
+     "                                    const std::vector<int> &ints,\n"
+     "                                    const std::vector<std::string> &texts,\n"
+     "                                    const std::string &filter );\n"),
+    ("H14 pool accessor declarations", "src/avatar.h",
+     "class avatar : public Character\n{\n",
+     "// cdda-voxel H14: point-pool accessor over the\n"
+     "// file-static pool functions in newcharacter.cpp\n"
+     "// (defined there; fork code never recomputes pools).\n"
+     "void voxel_chargen_pool_facts( const avatar &u, pool_type pool,\n"
+     "                               std::string &points_line,\n"
+     "                               int &pure_stat, int &pure_trait,\n"
+     "                               int &pure_skill, int &left_stat,\n"
+     "                               int &left_trait, int &left_skill,\n"
+     "                               int &total_left, bool &unspent,\n"
+     "                               std::string &overspend );\n"
+     "int voxel_chargen_skill_cost( const avatar &u,\n"
+     "                              const skill_id &skill );\n"
+     "\n"
+     "class avatar : public Character\n{\n"),
+    ("H14 pool accessor definitions", "src/newcharacter.cpp",
+     "static void set_points( tab_manager &tabs, avatar &u, pool_type & );\n",
+     "// cdda-voxel H14: point-pool accessor (declared in\n"
+     "// avatar.h). Wraps the file-static pool functions\n"
+     "// above so the fork chargen builder reads real pool\n"
+     "// arithmetic instead of recomputing it. Overspend\n"
+     "// text mirrors set_description's NEXT_TAB validation\n"
+     "// order and strings.\n"
+     "void voxel_chargen_pool_facts( const avatar &u, pool_type pool,\n"
+     "                               std::string &points_line,\n"
+     "                               int &pure_stat, int &pure_trait,\n"
+     "                               int &pure_skill, int &left_stat,\n"
+     "                               int &left_trait, int &left_skill,\n"
+     "                               int &total_left, bool &unspent,\n"
+     "                               std::string &overspend )\n"
+     "{\n"
+     "    points_line = pools_to_string( u, pool );\n"
+     "    multi_pool p( u );\n"
+     "    pure_stat = p.pure_stat_points;\n"
+     "    pure_trait = p.pure_trait_points;\n"
+     "    pure_skill = p.pure_skill_points;\n"
+     "    left_stat = p.stat_points_left;\n"
+     "    left_trait = p.trait_points_left;\n"
+     "    left_skill = p.skill_points_left;\n"
+     "    total_left = point_pool_total() - points_used_total( u );\n"
+     "    unspent = has_unspent_points( u ) != 0;\n"
+     "    overspend.clear();\n"
+     "    if( pool == pool_type::ONE_POOL && total_left < 0 ) {\n"
+     "        overspend = _( \"Too many points allocated, change some features and try again.\" );\n"
+     "    } else if( pool == pool_type::MULTI_POOL ) {\n"
+     "        if( p.skill_points_left < 0 ) {\n"
+     "            overspend = _( \"Too many points allocated, change some features and try again.\" );\n"
+     "        } else if( p.trait_points_left < 0 ) {\n"
+     "            overspend = _( \"Too many trait points allocated, change some traits or lower some stats and try again.\" );\n"
+     "        } else if( p.stat_points_left < 0 ) {\n"
+     "            overspend = _( \"Too many stat points allocated, lower some stats and try again.\" );\n"
+     "        }\n"
+     "    }\n"
+     "}\n"
+     "\n"
+     "int voxel_chargen_skill_cost( const avatar &u,\n"
+     "                              const skill_id &skill )\n"
+     "{\n"
+     "    return skill_increment_cost( u, skill );\n"
+     "}\n"
+     "\n"
+     "static void set_points( tab_manager &tabs, avatar &u, pool_type & );\n"),
+    ("H14 points snapshot call", "src/newcharacter.cpp",
+     "        werase( w );\n"
+     "        tabs.draw( w );\n"
+     "\n"
+     "        std::string title = std::get<1>( opts[highlighted] );\n",
+     "        werase( w );\n"
+     "        tabs.draw( w );\n"
+     "        { // cdda-voxel H14\n"
+     "            std::vector<std::string> voxel_ids, voxel_texts;\n"
+     "            std::vector<int> voxel_ints;\n"
+     "            for( const auto &voxel_opt : opts ) {\n"
+     "                voxel_ids.push_back( std::get<1>( voxel_opt ) );\n"
+     "                voxel_texts.push_back( std::get<2>( voxel_opt ) );\n"
+     "                voxel_ints.push_back( static_cast<int>( std::get<0>( voxel_opt ) ) );\n"
+     "            }\n"
+     "            u.voxel_publish_chargen( 0, pool, highlighted, voxel_ids,\n"
+     "                                     voxel_ints, voxel_texts, \"\" );\n"
+     "        }\n"
+     "\n"
+     "        std::string title = std::get<1>( opts[highlighted] );\n"),
+    ("H14 scenario snapshot call", "src/newcharacter.cpp",
+     "        draw_filter_and_sorting_indicators( w, ctxt, filterstring, scenario_sorter );\n",
+     "        { // cdda-voxel H14\n"
+     "            std::vector<std::string> voxel_ids;\n"
+     "            for( const scenario *voxel_scen : sorted_scens ) {\n"
+     "                voxel_ids.push_back( voxel_scen->ident().str() );\n"
+     "            }\n"
+     "            u.voxel_publish_chargen( 1, pool, cur_id, voxel_ids, {}, {},\n"
+     "                                     filterstring );\n"
+     "        }\n"
+     "        draw_filter_and_sorting_indicators( w, ctxt, filterstring, scenario_sorter );\n"),
+    ("H14 profession snapshot call", "src/newcharacter.cpp",
+     "        const bool cur_id_is_valid = cur_id >= 0 && static_cast<size_t>( cur_id ) < sorted_profs.size();\n",
+     "        { // cdda-voxel H14\n"
+     "            std::vector<std::string> voxel_ids;\n"
+     "            for( const auto &voxel_prof : sorted_profs ) {\n"
+     "                voxel_ids.push_back( voxel_prof.str() );\n"
+     "            }\n"
+     "            u.voxel_publish_chargen( 2, pool, cur_id, voxel_ids, {}, {},\n"
+     "                                     filterstring );\n"
+     "        }\n"
+     "        const bool cur_id_is_valid = cur_id >= 0 && static_cast<size_t>( cur_id ) < sorted_profs.size();\n"),
+    ("H14 background snapshot call", "src/newcharacter.cpp",
+     "        const bool cur_id_is_valid = cur_id >= 0 && static_cast<size_t>( cur_id ) < sorted_hobbies.size();\n",
+     "        { // cdda-voxel H14\n"
+     "            std::vector<std::string> voxel_ids;\n"
+     "            for( const auto &voxel_hobby : sorted_hobbies ) {\n"
+     "                voxel_ids.push_back( voxel_hobby.str() );\n"
+     "            }\n"
+     "            u.voxel_publish_chargen( 3, pool, cur_id, voxel_ids, {}, {},\n"
+     "                                     filterstring );\n"
+     "        }\n"
+     "        const bool cur_id_is_valid = cur_id >= 0 && static_cast<size_t>( cur_id ) < sorted_hobbies.size();\n"),
+    ("H14 stats snapshot call", "src/newcharacter.cpp",
+     "        const std::string help_text = assemble_stat_help( ctxt );\n",
+     "        u.voxel_publish_chargen( 4, pool, sel, {}, {}, {}, \"\" ); // cdda-voxel H14\n"
+     "        const std::string help_text = assemble_stat_help( ctxt );\n"),
+    ("H14 traits snapshot call", "src/newcharacter.cpp",
+     "        draw_filter_and_sorting_indicators( w, ctxt, filterstring, traits_sorter );\n",
+     "        { // cdda-voxel H14\n"
+     "            std::vector<std::string> voxel_ids;\n"
+     "            for( int voxel_page = 0; voxel_page < 3; ++voxel_page ) {\n"
+     "                for( const trait_id *voxel_trait : sorted_traits[voxel_page] ) {\n"
+     "                    voxel_ids.push_back( voxel_trait->str() );\n"
+     "                }\n"
+     "            }\n"
+     "            const int voxel_offset = iCurWorkingPage == 0 ? 0\n"
+     "                                     : iCurWorkingPage == 1\n"
+     "                                     ? static_cast<int>( sorted_traits[0].size() )\n"
+     "                                     : static_cast<int>( sorted_traits[0].size() +\n"
+     "                                             sorted_traits[1].size() );\n"
+     "            u.voxel_publish_chargen( 5, pool,\n"
+     "                                     voxel_offset + iCurrentLine[iCurWorkingPage],\n"
+     "                                     voxel_ids,\n"
+     "                                     { iCurWorkingPage,\n"
+     "                                       static_cast<int>( sorted_traits[0].size() ),\n"
+     "                                       static_cast<int>( sorted_traits[1].size() ),\n"
+     "                                       static_cast<int>( sorted_traits[2].size() ),\n"
+     "                                       iCurrentLine[0], iCurrentLine[1],\n"
+     "                                       iCurrentLine[2] },\n"
+     "                                     {}, filterstring );\n"
+     "        }\n"
+     "        draw_filter_and_sorting_indicators( w, ctxt, filterstring, traits_sorter );\n"),
+    ("H14 skills snapshot call", "src/newcharacter.cpp",
+     "        std::string cur_skill_text;\n"
+     "        const std::string help_text = assemble_skill_help( ctxt );\n",
+     "        { // cdda-voxel H14\n"
+     "            std::vector<std::string> voxel_ids;\n"
+     "            for( const HeaderSkill &voxel_entry : skill_list ) {\n"
+     "                voxel_ids.push_back( voxel_entry.is_header ? \"\"\n"
+     "                                     : voxel_entry.skill->ident().str() );\n"
+     "            }\n"
+     "            u.voxel_publish_chargen( 6, pool, cur_pos, voxel_ids, {}, {},\n"
+     "                                     \"\" );\n"
+     "        }\n"
+     "        std::string cur_skill_text;\n"
+     "        const std::string help_text = assemble_skill_help( ctxt );\n"),
+    ("H14 description snapshot call", "src/newcharacter.cpp",
+     "        char_creation::draw_name( ui, w_name, you, current_selector == char_creation::NAME,\n",
+     "        you.voxel_publish_chargen( 7, pool,\n"
+     "                                   static_cast<int>( current_selector ), {},\n"
+     "                                   { allow_reroll ? 1 : 0 },\n"
+     "                                   { outfit ? _( \"Male\" ) : _( \"Female\" ) },\n"
+     "                                   \"\" ); // cdda-voxel H14\n"
+     "        char_creation::draw_name( ui, w_name, you, current_selector == char_creation::NAME,\n"),
+    ("H14 picker declaration", "src/uilist.h",
+     "        void set_selected( int index );\n"
+     "};\n",
+     "        void set_selected( int index );\n"
+     "        // cdda-voxel H14: register the Modern chargen\n"
+     "        // sub-picker snapshot (defined in\n"
+     "        // voxel_ipc/voxel_ui_chargen_game.cpp; registers\n"
+     "        // only while a chargen surface is registered).\n"
+     "        void voxel_publish_snapshot() const;\n"
+     "};\n"),
+    ("H14 picker query call", "src/uilist.cpp",
+     "    do {\n"
+     "        ui_manager::redraw();\n"
+     "\n"
+     "        ret_act = ctxt.handle_input( timeout );\n",
+     "    do {\n"
+     "        voxel_publish_snapshot(); // cdda-voxel H14\n"
+     "        ui_manager::redraw();\n"
+     "\n"
+     "        ret_act = ctxt.handle_input( timeout );\n"),
 
     # ---- B1: def factories public (src/mapdata.h + src/mapdata.cpp)
     ("B1 mapdata.h externs", "src/mapdata.h",
@@ -790,7 +1152,7 @@ def do_check(repo, checkout):
         for p in problems:
             print(f"  {p}")
         return 1
-    print("check: fully applied (H1-H9, B1-B4, module copy, "
+    print("check: fully applied (H1-H14, B1-B4, module copy, "
           "flatbuffers staging, CMake)")
     return 0
 

@@ -22,6 +22,10 @@
 #include "voxel_input.h"
 #include "voxel_refs.h"
 #include "voxel_server.h"
+#include "voxel_ui_main_menu.h" // F1 builder + dispatch translation
+#include "voxel_ui_world.h" // F2 builders + dispatch translation
+#include "voxel_ui_chargen.h" // F3 builder + dispatch translation
+#include <cstdlib>
 
 using namespace voxel_ipc;
 using namespace mock;
@@ -820,6 +824,11 @@ int main( int argc, char **argv )
         using CT = ConvertedInput::Type;
         bool conv = true;
         conv &= key( 'i' ).type == CT::KeyboardChar && key( 'i' ).code == 'i';
+        // Printable keys carry text (upstream main-menu hotkeys
+        // match sInput.text); control forms do not.
+        conv &= key( 'm' ).text == "m" && key( 'E', kModShift ).text == "E";
+        conv &= key( 'u', kModCtrl ).text.empty() &&
+                key( kWireKeyEnter ).text.empty();
         conv &= key( 'E', kModShift ).code == 'E' && key( 'E', kModShift ).modifiers == 0;
         conv &= key( '{', kModShift ).code == '{';
         conv &= key( 'u', kModCtrl ).code == 21; // CTRL+U control code
@@ -1031,6 +1040,1178 @@ int main( int argc, char **argv )
         fe.disable();
         if( client >= 0 ) { ::close( client ); }
         ::unlink( path.c_str() );
+    }
+#endif
+
+
+    // ---------- MM1 main-menu builder (fork UI publish F1) ----------
+    // Pure builder vs sim main_menu_menu_view conventions: tab ids/
+    // hotkey action_keys, sub-item rows, MOTD detail window + text
+    // flag, empty list_note shape, tip footer, version header.
+    {
+        MainMenuState st;
+        st.tabs = { { "MOTD", 'm' }, { "New Game", 'n' }, { "Load", 'a' },
+                    { "World", 'w' }, { "Tutorial Game", 'u' },
+                    { "Settings", 't' }, { "Help", 'e' },
+                    { "Credits", 'c' }, { "Quit", 'q' } };
+        st.version = "Version: 0.I-1 (Ito-1) Stable Release";
+        st.tip = "stay hydrated";
+        st.tab = MmTabNewGame;
+        st.sub_cursor = 1;
+        st.sub_items = { "Custom Character", "Preset Character",
+                         "Random Character", "Play Now!  (Default Scenario)",
+                         "Play Now!" };
+        UiMenuData m = main_menu_menu_data( st );
+        bool ok = m.menu_id == "main-menu" &&
+                  m.title == "Cataclysm: Dark Days Ahead" &&
+                  m.cursor == 1 && m.header_line == st.version &&
+                  m.footer == "Tip of the day: stay hydrated" &&
+                  m.tabs.size() == 9 && m.tabs[1].id == "rem-menu-tab-1" &&
+                  m.tabs[1].selected && !m.tabs[0].selected &&
+                  m.tabs[1].kind == UiRowKind::Button &&
+                  m.tabs[1].action_keys == std::vector<int32_t>{ 'n' } &&
+                  m.tabs[2].action_keys == std::vector<int32_t>{ 'a' } &&
+                  m.rows.size() == 5 && m.rows[1].id == "rem-menu-item-1" &&
+                  m.rows[1].selected && m.rows[1].kind == UiRowKind::Row &&
+                  m.rows[1].action_keys.empty() && m.list_note.empty() &&
+                  m.has_detail && m.flags.empty();
+        // MOTD text window: 30 lines, scroll 10 -> lines 10..29
+        // (page 24, clamped), flag text, no rows.
+        st.tab = MmTabMotd;
+        st.sub_items.clear();
+        st.text_scroll = 10;
+        for( int i = 0; i < 30; ++i ) {
+            st.motd_lines.push_back( "line " + std::to_string( i ) );
+        }
+        m = main_menu_menu_data( st );
+        ok &= m.rows.empty() && m.flags == std::vector<std::string>{ "text" } &&
+              m.detail.description.rfind( "line 10\n", 0 ) == 0 &&
+              m.detail.description.size() >= 7 &&
+              m.detail.description.substr( m.detail.description.size() - 7 ) == "line 29" &&
+              m.list_note.empty();
+        // Empty shapes: Load with no worlds, Quit tab.
+        st.tab = MmTabLoad;
+        st.motd_lines.clear();
+        m = main_menu_menu_data( st );
+        ok &= m.rows.empty() && m.list_note == "(nothing here yet)";
+        st.tab = MmTabQuit;
+        m = main_menu_menu_data( st );
+        ok &= m.rows.empty() && m.list_note == "(nothing here yet)" &&
+              m.tabs[8].selected;
+        // No tip -> empty footer (sim shape).
+        st.tip.clear();
+        m = main_menu_menu_data( st );
+        ok &= m.footer.empty();
+        // Dispatch translation: wrap-shortest + Enter, bad target.
+        ok &= main_menu_item_click_keys( 0, 2, 5 ) ==
+              std::vector<int32_t>( { kWireKeyDown, kWireKeyDown, kWireKeyEnter } );
+        ok &= main_menu_item_click_keys( 0, 4, 5 ) ==
+              std::vector<int32_t>( { kWireKeyUp, kWireKeyEnter } );
+        ok &= main_menu_item_click_keys( 2, 2, 5 ) ==
+              std::vector<int32_t>( { kWireKeyEnter } );
+        ok &= main_menu_item_click_keys( 0, 5, 5 ).empty();
+        ok &= main_menu_item_click_keys( 0, 0, 0 ).empty();
+        report( "MM1", ok,
+                "main-menu builder mirrors sim payload (tabs/hotkeys/rows/MOTD window/list_note/tip/version) + click key translation" );
+    }
+
+    // ---------- MM2 surface registry + dispatch + burst (F1) ----------
+    // Socket-level: pre-defs ack (defs_ready false) still drains
+    // input; registered main menu publishes MenuView->UiFrame at
+    // depth 2, grid-only at depth 3 (sub-flow fallback), menu-
+    // action click translates to queued keys with burst publish
+    // suppression until drain; unknown menu-action dropped, never
+    // injected as text; toggle off publishes nothing, no shm.
+#if !defined( _WIN32 )
+    {
+        struct NoDefsAdapter : MockAdapter {
+            explicit NoDefsAdapter( World &w ) : MockAdapter( w ) {}
+            bool defs_ready() const override { return false; }
+        };
+        const std::string path = "out/mm-test.sock";
+        ::unlink( path.c_str() );
+        ::unlink( ( path + ".ui-shm" ).c_str() );
+        World w = make_house();
+        NoDefsAdapter ad( w );
+        Frontend &fe = Frontend::instance();
+        ::setenv( "CDDA_VOXEL_UI_PUBLISH", "1", 1 );
+        fe.enable( ad, path );
+        bool ok = fe.poll_peer();
+        int client = ::socket( AF_UNIX, SOCK_STREAM, 0 );
+        sockaddr_un addr{};
+        addr.sun_family = AF_UNIX;
+        std::strncpy( addr.sun_path, path.c_str(), sizeof( addr.sun_path ) - 1 );
+        ok = ok && client >= 0 &&
+             ::connect( client, reinterpret_cast<sockaddr *>( &addr ),
+                        sizeof( addr ) ) == 0;
+        auto read_frame = [&]( ipc::EnvelopeT &env, int timeout_ms ) -> bool {
+            auto read_exact = [&]( uint8_t *dst, size_t n ) -> bool {
+                size_t got = 0;
+                while( got < n ) {
+                    pollfd pfd{ client, POLLIN, 0 };
+                    if( ::poll( &pfd, 1, timeout_ms ) <= 0 ) { return false; }
+                    const ssize_t r = ::recv( client, dst + got, n - got, 0 );
+                    if( r <= 0 ) { return false; }
+                    got += static_cast<size_t>( r );
+                }
+                return true;
+            };
+            uint8_t hdr[4];
+            if( !read_exact( hdr, 4 ) ) { return false; }
+            const uint32_t len = static_cast<uint32_t>( hdr[0] ) |
+                                 ( static_cast<uint32_t>( hdr[1] ) << 8 ) |
+                                 ( static_cast<uint32_t>( hdr[2] ) << 16 ) |
+                                 ( static_cast<uint32_t>( hdr[3] ) << 24 );
+            if( len == 0 || len > kMaxFrame ) { return false; }
+            std::vector<uint8_t> payload( len );
+            return read_exact( payload.data(), len ) &&
+                   decode_payload( payload.data(), len, env );
+        };
+        auto send_msg = [&]( ipc::MessageUnion &msg ) -> bool {
+            const std::vector<uint8_t> frame = frame_message( msg );
+            return ::send( client, frame.data(), frame.size(), 0 ) ==
+                   static_cast<ssize_t>( frame.size() );
+        };
+        ipc::EnvelopeT env;
+        ok &= fe.poll_peer(); // accept + Hello
+        ok = ok && read_frame( env, 2000 ) &&
+             env.message.type == ipc::Message_Hello;
+        // Ack + Modern style, pre-defs: no TileDefs may follow.
+        ipc::MessageUnion ack_msg;
+        ipc::HelloAckT ack;
+        ack.protocol_version = kProtocolVersion;
+        ack.capabilities = { "ui-publish-v1", "ui-shm-v1" };
+        ack_msg.Set( ack );
+        ok &= send_msg( ack_msg );
+        ipc::MessageUnion style_msg;
+        ipc::UiStyleRequestT style;
+        style.ui_publish = true;
+        style.global_style = ipc::MenuStyle_Modern;
+        style_msg.Set( style );
+        ok &= send_msg( style_msg );
+        ok &= fe.poll_peer();
+        ok &= fe.ack_received() && !fe.handshaken() && fe.ui_publish_active();
+        {
+            pollfd pfd{ client, POLLIN, 0 };
+            ok &= ::poll( &pfd, 1, 100 ) == 0; // no TileDefs pre-defs
+        }
+        // Register + publish at depth 2: MenuView then UiFrame.
+        MainMenuState st;
+        st.tabs = { { "MOTD", 'm' }, { "New Game", 'n' } };
+        st.tab = MmTabNewGame;
+        st.sub_cursor = 0;
+        st.sub_items = { "Custom Character", "Preset Character",
+                         "Random Character", "Play Now!  (Default Scenario)",
+                         "Play Now!" };
+        st.version = "Version: 0.I-1 (Ito-1) Stable Release";
+        fe.register_main_menu( main_menu_menu_data( st ), st.tab,
+                               st.sub_cursor, 5 );
+        UiGridFrame grid;
+        grid.cols = 8;
+        grid.rows = 3;
+        grid.adaptor_stack_depth = 2;
+        grid.cells.assign( 24, UiGridCell{} );
+        ok &= fe.publish_ui( grid );
+        ok = ok && read_frame( env, 2000 ) &&
+             env.message.type == ipc::Message_MenuView &&
+             env.message.AsMenuView()->menu_id == "main-menu" &&
+             env.message.AsMenuView()->rows.size() == 5;
+        ok = ok && read_frame( env, 2000 ) &&
+             env.message.type == ipc::Message_UiFrame &&
+             env.message.AsUiFrame()->mode == ipc::UiMode_UiInput;
+        // Depth 3 (sub-flow): grid-only UiFrame clears the menu.
+        grid.adaptor_stack_depth = 3;
+        grid.cells[0].codepoint = 'X';
+        ok &= fe.publish_ui( grid );
+        ok = ok && read_frame( env, 2000 ) &&
+             env.message.type == ipc::Message_UiFrame &&
+             env.message.AsUiFrame()->mode == ipc::UiMode_UiInput;
+        // Back to depth 2: menu seats again.
+        grid.adaptor_stack_depth = 2;
+        grid.cells[0].codepoint = 'Y';
+        ok &= fe.publish_ui( grid );
+        ok = ok && read_frame( env, 2000 ) &&
+             env.message.type == ipc::Message_MenuView;
+        ok = ok && read_frame( env, 2000 ) &&
+             env.message.type == ipc::Message_UiFrame;
+        // Click item 2: menu-action Text intercepted pre-defs,
+        // translated to Down Down Enter in the input queue.
+        ipc::MessageUnion click_msg;
+        ipc::InputT click;
+        click.kind = ipc::InputKind_Text;
+        click.text = "menu-action:rem-menu-item-2";
+        click_msg.Set( click );
+        ok &= send_msg( click_msg );
+        ok &= fe.poll_peer(); // pre-defs drain (F1 fix)
+        ok &= fe.ui_dispatch_count() == 1 && fe.input().size() == 3;
+        // Burst suppression: publish deferred while keys queued.
+        const uint64_t pubs = fe.ui_publish_count();
+        grid.cells[0].codepoint = 'Z';
+        ok &= fe.publish_ui( grid ) && fe.ui_publish_count() == pubs;
+        {
+            pollfd pfd{ client, POLLIN, 0 };
+            ok &= ::poll( &pfd, 1, 100 ) == 0; // nothing sent
+        }
+        QueuedInput q;
+        ok &= fe.input().next( q ) && q.code == kWireKeyDown;
+        ok &= fe.input().next( q ) && q.code == kWireKeyDown;
+        ok &= fe.input().next( q ) && q.code == kWireKeyEnter;
+        // Drained: publish goes out (MenuView + UiFrame).
+        ok &= fe.publish_ui( grid ) && fe.ui_publish_count() == pubs + 1;
+        ok = ok && read_frame( env, 2000 ) &&
+             env.message.type == ipc::Message_MenuView;
+        ok = ok && read_frame( env, 2000 ) &&
+             env.message.type == ipc::Message_UiFrame;
+        // Unknown menu-action: dropped, never queued as text.
+        ipc::MessageUnion bogus_msg;
+        ipc::InputT bogus;
+        bogus.kind = ipc::InputKind_Text;
+        bogus.text = "menu-action:nope-1";
+        bogus_msg.Set( bogus );
+        ok &= send_msg( bogus_msg );
+        ok &= fe.poll_peer();
+        ok &= fe.ui_dispatch_dropped() == 1 && fe.input().empty();
+        // Plain text still queues verbatim (name entry shape).
+        ipc::MessageUnion text_msg;
+        ipc::InputT text;
+        text.kind = ipc::InputKind_Text;
+        text.text = "Ada";
+        text_msg.Set( text );
+        ok &= send_msg( text_msg );
+        ok &= fe.poll_peer();
+        ok &= fe.input().next( q ) && q.kind == QueuedInput::Kind::Text &&
+              q.text == "Ada";
+        fe.disable();
+        if( client >= 0 ) { ::close( client ); }
+        // Toggle OFF: no publish, no shm file created.
+        ::unlink( path.c_str() );
+        ::unlink( ( path + ".ui-shm" ).c_str() );
+        ::unsetenv( "CDDA_VOXEL_UI_PUBLISH" );
+        fe.enable( ad, path );
+        ok &= fe.poll_peer();
+        client = ::socket( AF_UNIX, SOCK_STREAM, 0 );
+        ok = ok && client >= 0 &&
+             ::connect( client, reinterpret_cast<sockaddr *>( &addr ),
+                        sizeof( addr ) ) == 0;
+        ok &= fe.poll_peer();
+        ok = ok && read_frame( env, 2000 ) &&
+             env.message.type == ipc::Message_Hello;
+        ok &= send_msg( ack_msg ); // caps present, no style request
+        ok &= fe.poll_peer();
+        ok &= !fe.ui_publish_active() && !fe.publish_ui( grid );
+        {
+            pollfd pfd{ client, POLLIN, 0 };
+            ok &= ::poll( &pfd, 1, 100 ) == 0;
+            ok &= ::access( ( path + ".ui-shm" ).c_str(), F_OK ) != 0;
+        }
+        report( "MM2", ok,
+                "registry seats main-menu at depth2, grid fallback depth3, pre-defs drain, menu-action dispatch+burst suppression, toggle-off inert/no-shm" );
+        fe.disable();
+        if( client >= 0 ) { ::close( client ); }
+        ::unlink( path.c_str() );
+        ::unlink( ( path + ".ui-shm" ).c_str() );
+    }
+#endif
+
+    // ---------- WG1 world/prompt builders (fork UI publish F2) ----------
+    // Pure builders vs sim worldgen conventions + upstream
+    // cursor semantics: worldgen rows/tabs/detail/buttons, no
+    // seed row, pick-world page window with no create entry,
+    // prompt options, text-input edit fields; click
+    // translations simulated against the upstream key rules
+    // for every (cursor, target) pair.
+    {
+        WorldgenState ws;
+        ws.world_name = "Alpha";
+        ws.cursor = 1;
+        ws.option_count = 17;
+        ws.sliders = {
+            { "Cities", "Suburbia", "default size", { "Suburbia", "Cityscape", "Megacity" }, 0, 3 },
+            { "Difficulty", "Classic", "classic desc", { "Cakewalk?", "Classic" }, 1, 2 },
+            { "Items", "Normal", "normal desc", { "Scarce", "Normal", "Plenty" }, 1, 3 },
+        };
+        UiMenuData m = worldgen_menu_data( ws );
+        bool ok = m.menu_id == "worldgen" && m.title == "World options" &&
+                  m.cursor == 1 && m.tabs.size() == 5 &&
+                  m.tabs[0].id == "wg-tab-world" && m.tabs[0].selected &&
+                  m.tabs[4].id == "wg-tab-mods" &&
+                  m.rows.size() == 7 && m.rows[0].id == "wg-name" &&
+                  m.rows[0].checked_text == "Alpha" &&
+                  m.rows[1].id == "wg-slider-0" && m.rows[1].selected &&
+                  m.rows[1].ordinal == 1 &&
+                  m.rows[1].columns.size() == 3 &&
+                  m.rows[4].id == "wg-action-finish" &&
+                  m.rows[4].label == "Create world (f)" &&
+                  m.rows[5].id == "wg-action-reset" &&
+                  m.rows[6].id == "wg-action-randomize" &&
+                  m.header_line == "World: Alpha" && m.match_count == 17 &&
+                  m.flags == std::vector<std::string>( { "state:basic", "tab:world" } ) &&
+                  !m.has_edit && m.has_detail &&
+                  m.detail.title == "Cities: Suburbia";
+        bool has_create = false, has_seed = false;
+        for( const auto &b : m.detail.buttons ) {
+            has_create |= b.id == "wg-create" && b.selected;
+        }
+        for( const auto &r : m.rows ) { has_seed |= r.id == "wg-seed"; }
+        ok &= has_create && !has_seed;
+        // Custom-opts detail + noname checked text.
+        ws.custom_opts = true;
+        ws.noname = true;
+        ws.world_name.clear();
+        m = worldgen_menu_data( ws );
+        ok &= m.rows[0].checked_text == "(no name entered)" &&
+              m.rows[1].detail.rfind( "Custom", 0 ) == 0 &&
+              m.header_line.find( "Custom options" ) != std::string::npos;
+        // Worldgen click translation vs upstream semantics:
+        // Up/Down wrap [0, sliders+2), Left/Right move within
+        // the action row [finish, sliders+3] (and Left from a
+        // slider would adjust it -- translation must never
+        // emit Left/Right except between action rows).
+        for( int cur = 0; cur < 7 && ok; ++cur ) {
+            for( int target = 0; target < 7 && ok; ++target ) {
+                UiDispatchState st;
+                st.cursor = cur;
+                st.sliders = 3;
+                st.count = 7;
+                const auto keys = worldgen_row_click_keys( st, target, true );
+                int at = cur;
+                for( size_t i = 0; i + 1 < keys.size(); ++i ) {
+                    if( keys[i] == kWireKeyDown ) {
+                        at = at >= 4 ? 0 : at + 1;
+                    } else if( keys[i] == kWireKeyUp ) {
+                        at = at <= 0 ? 4 : at - 1;
+                    } else if( keys[i] == kWireKeyRight ) {
+                        ok &= at >= 4 && at < 6;
+                        at = std::min( 6, at + 1 );
+                    } else if( keys[i] == kWireKeyLeft ) {
+                        ok &= at > 4;
+                        at = std::max( 4, at - 1 );
+                    } else {
+                        ok = false;
+                    }
+                }
+                ok &= at == target && !keys.empty() &&
+                      keys.back() == kWireKeyEnter;
+            }
+        }
+        // Slider stepper from the action row: Left back to
+        // Finish, wrap to slider, then Right.
+        {
+            UiDispatchState st;
+            st.cursor = 6;
+            st.sliders = 3;
+            ok &= worldgen_slider_stepper_keys( st, 0, 1 ) ==
+                  std::vector<int32_t>( { kWireKeyLeft, kWireKeyLeft,
+                                          kWireKeyDown, kWireKeyDown,
+                                          kWireKeyRight } );
+            ok &= worldgen_slider_stepper_keys( st, 3, 1 ).empty();
+            ok &= worldgen_row_click_keys( st, 7, true ).empty();
+        }
+        // pick-world: page window, no create entry, page tabs.
+        PickWorldState ps;
+        for( int i = 0; i < 25; ++i ) {
+            ps.worlds.push_back( { "W" + std::to_string( i ), i % 3 } );
+        }
+        ps.cursor = 22;
+        ps.page = 1;
+        ps.page_size = 20;
+        m = pick_world_menu_data( ps );
+        ok &= m.menu_id == "pick-world" && m.rows.size() == 5 &&
+              m.rows[0].id == "wg-pick-row-20" && m.rows[2].selected &&
+              m.rows[2].ordinal == 22 && m.tabs.size() == 2 &&
+              m.tabs[1].selected && m.match_count == 25;
+        for( const auto &r : m.rows ) {
+            ok &= r.label.find( "Create" ) == std::string::npos;
+        }
+        {
+            UiDispatchState st;
+            st.cursor = 22;
+            st.count = 25;
+            st.page = 1;
+            st.pages = 2;
+            st.page_size = 20;
+            // Same page wrap-shortest: 22 -> 20 is Up Up.
+            ok &= pick_world_click_keys( st, 20 ) ==
+                  std::vector<int32_t>( { kWireKeyUp, kWireKeyUp, kWireKeyEnter } );
+            // Other page: Tab (wraps to page 0, sel=0), Down x3.
+            ok &= pick_world_click_keys( st, 3 ) ==
+                  std::vector<int32_t>( { kWireKeyTab, kWireKeyDown, kWireKeyDown,
+                                          kWireKeyDown, kWireKeyEnter } );
+            ok &= pick_world_page_keys( st, 0 ) ==
+                  std::vector<int32_t>( { kWireKeyTab } );
+            ok &= pick_world_page_keys( st, 1 ).empty();
+            ok &= pick_world_click_keys( st, 25 ).empty();
+        }
+        // Prompt: query_yn shape, cursor on No, cancel button
+        // only when allow_cancel, anykey continue.
+        PromptState pr;
+        pr.category = "YESNO";
+        pr.message = "Are you SURE you're finished?";
+        pr.options = { "(Y)es", "(N)o" };
+        pr.cursor = 1;
+        m = prompt_menu_data( pr );
+        ok &= m.menu_id == "prompt" && m.rows.size() == 2 &&
+              m.rows[1].selected && m.rows[0].action_keys.empty() &&
+              m.detail.title == pr.message && m.detail.buttons.empty();
+        pr.allow_cancel = true;
+        m = prompt_menu_data( pr );
+        ok &= m.detail.buttons.size() == 1 &&
+              m.detail.buttons[0].id == "prompt-cancel";
+        {
+            UiDispatchState st;
+            st.cursor = 1;
+            st.count = 2;
+            ok &= prompt_option_click_keys( st, 0 ) ==
+                  std::vector<int32_t>( { kWireKeyRight, kWireKeyEnter } );
+            ok &= prompt_option_click_keys( st, 2 ).empty();
+        }
+        pr.options.clear();
+        pr.allow_cancel = false;
+        pr.allow_anykey = true;
+        m = prompt_menu_data( pr );
+        ok &= m.rows.empty() && m.list_note == pr.message &&
+              m.detail.buttons.size() == 1 &&
+              m.detail.buttons[0].id == "prompt-continue";
+        // Text input: edit fields present, numeric flag.
+        TextInputState ti;
+        ti.title = "World name:";
+        ti.text = "Alp";
+        ti.description = "Press [*] to randomize.";
+        m = text_input_menu_data( ti );
+        ok &= m.menu_id == "text-input" && m.has_edit &&
+              m.edit_prompt == "World name:" && m.edit_text == "Alp" &&
+              m.detail.description == ti.description &&
+              m.detail.buttons.size() == 2;
+        ti.numeric = true;
+        m = text_input_menu_data( ti );
+        ok &= m.flags.back() == "numeric";
+        report( "WG1", ok,
+                "worldgen/pick-world/prompt/text builders mirror sim+upstream shapes; click translations exact vs upstream cursor rules (all pairs)" );
+    }
+
+    // ---------- WG2 surface stack + dispatch (F2) ----------
+    // Socket-level: main-menu (depth 2) -> worldgen (3) ->
+    // prompt (4) seats in stack order; prompt exit pops back
+    // to worldgen; unregistered deeper surface (advanced)
+    // grid-falls-back; underlying re-register does not steal
+    // the seat; menu-action dispatch per seated surface;
+    // click for a non-seated surface drops.
+#if !defined( _WIN32 )
+    {
+        struct NoDefsAdapter2 : MockAdapter {
+            explicit NoDefsAdapter2( World &w ) : MockAdapter( w ) {}
+            bool defs_ready() const override { return false; }
+        };
+        const std::string path = "out/wg-test.sock";
+        ::unlink( path.c_str() );
+        ::unlink( ( path + ".ui-shm" ).c_str() );
+        World w = make_house();
+        NoDefsAdapter2 ad( w );
+        Frontend &fe = Frontend::instance();
+        ::setenv( "CDDA_VOXEL_UI_PUBLISH", "1", 1 );
+        fe.enable( ad, path );
+        bool ok = fe.poll_peer();
+        int client = ::socket( AF_UNIX, SOCK_STREAM, 0 );
+        sockaddr_un addr{};
+        addr.sun_family = AF_UNIX;
+        std::strncpy( addr.sun_path, path.c_str(), sizeof( addr.sun_path ) - 1 );
+        ok = ok && client >= 0 &&
+             ::connect( client, reinterpret_cast<sockaddr *>( &addr ),
+                        sizeof( addr ) ) == 0;
+        auto read_frame = [&]( ipc::EnvelopeT &env, int timeout_ms ) -> bool {
+            auto read_exact = [&]( uint8_t *dst, size_t n ) -> bool {
+                size_t got = 0;
+                while( got < n ) {
+                    pollfd pfd{ client, POLLIN, 0 };
+                    if( ::poll( &pfd, 1, timeout_ms ) <= 0 ) { return false; }
+                    const ssize_t r = ::recv( client, dst + got, n - got, 0 );
+                    if( r <= 0 ) { return false; }
+                    got += static_cast<size_t>( r );
+                }
+                return true;
+            };
+            uint8_t hdr[4];
+            if( !read_exact( hdr, 4 ) ) { return false; }
+            const uint32_t len = static_cast<uint32_t>( hdr[0] ) |
+                                 ( static_cast<uint32_t>( hdr[1] ) << 8 ) |
+                                 ( static_cast<uint32_t>( hdr[2] ) << 16 ) |
+                                 ( static_cast<uint32_t>( hdr[3] ) << 24 );
+            if( len == 0 || len > kMaxFrame ) { return false; }
+            std::vector<uint8_t> payload( len );
+            return read_exact( payload.data(), len ) &&
+                   decode_payload( payload.data(), len, env );
+        };
+        auto send_msg = [&]( ipc::MessageUnion &msg ) -> bool {
+            const std::vector<uint8_t> frame = frame_message( msg );
+            return ::send( client, frame.data(), frame.size(), 0 ) ==
+                   static_cast<ssize_t>( frame.size() );
+        };
+        auto send_action = [&]( const std::string &id ) -> bool {
+            ipc::MessageUnion msg;
+            ipc::InputT in;
+            in.kind = ipc::InputKind_Text;
+            in.text = "menu-action:" + id;
+            msg.Set( in );
+            return send_msg( msg ) && fe.poll_peer();
+        };
+        ipc::EnvelopeT env;
+        ok &= fe.poll_peer();
+        ok = ok && read_frame( env, 2000 ) &&
+             env.message.type == ipc::Message_Hello;
+        ipc::MessageUnion ack_msg;
+        ipc::HelloAckT ack;
+        ack.protocol_version = kProtocolVersion;
+        ack.capabilities = { "ui-publish-v1", "ui-shm-v1" };
+        ack_msg.Set( ack );
+        ok &= send_msg( ack_msg );
+        ipc::MessageUnion style_msg;
+        ipc::UiStyleRequestT style;
+        style.ui_publish = true;
+        style.global_style = ipc::MenuStyle_Modern;
+        style_msg.Set( style );
+        ok &= send_msg( style_msg );
+        ok &= fe.poll_peer() && fe.ui_publish_active();
+
+        UiGridFrame grid;
+        grid.cols = 8;
+        grid.rows = 3;
+        grid.cells.assign( 24, UiGridCell{} );
+        auto publish_at = [&]( int depth, char mark ) {
+            grid.adaptor_stack_depth = depth;
+            grid.cells[0].codepoint = static_cast<uint32_t>( mark );
+            return fe.publish_ui( grid );
+        };
+        auto expect_menu = [&]( const char *menu_id ) {
+            bool good = read_frame( env, 2000 ) &&
+                        env.message.type == ipc::Message_MenuView &&
+                        env.message.AsMenuView()->menu_id == menu_id;
+            good = good && read_frame( env, 2000 ) &&
+                   env.message.type == ipc::Message_UiFrame &&
+                   env.message.AsUiFrame()->mode == ipc::UiMode_UiInput;
+            return good;
+        };
+        auto expect_grid_only = [&]() {
+            return read_frame( env, 2000 ) &&
+                   env.message.type == ipc::Message_UiFrame &&
+                   env.message.AsUiFrame()->mode == ipc::UiMode_UiInput;
+        };
+
+        // Main menu at depth 2.
+        MainMenuState mm;
+        mm.tabs = { { "MOTD", 'm' }, { "New Game", 'n' } };
+        mm.tab = MmTabNewGame;
+        mm.sub_items = { "Custom Character" };
+        fe.register_main_menu( main_menu_menu_data( mm ), mm.tab, 0, 1 );
+        ok &= publish_at( 2, 'a' ) && expect_menu( "main-menu" );
+        // Worldgen registers (new key pushes top), seats at 3.
+        WorldgenState ws;
+        ws.world_name = "Alpha";
+        ws.sliders = { { "Cities", "Suburbia", "d", { "Suburbia" }, 0, 1 } };
+        UiDispatchState wg_st;
+        wg_st.cursor = 0;
+        wg_st.sliders = 1;
+        wg_st.count = 5;
+        fe.register_surface( "worldgen", worldgen_menu_data( ws ), wg_st );
+        ok &= publish_at( 3, 'b' ) && expect_menu( "worldgen" );
+        // Main menu re-registers beneath: seat stays worldgen.
+        fe.register_main_menu( main_menu_menu_data( mm ), mm.tab, 0, 1 );
+        ok &= fe.surface_keys() ==
+              std::vector<std::string>( { "main-menu", "worldgen" } );
+        ok &= publish_at( 3, 'c' ) && expect_menu( "worldgen" );
+        // Prompt over worldgen at depth 4.
+        PromptState pr;
+        pr.category = "YESNO";
+        pr.message = "Are you SURE you're finished?";
+        pr.options = { "(Y)es", "(N)o" };
+        pr.cursor = 1;
+        UiDispatchState pr_st;
+        pr_st.cursor = 1;
+        pr_st.count = 2;
+        fe.register_surface( "prompt", prompt_menu_data( pr ), pr_st );
+        ok &= publish_at( 4, 'd' ) && expect_menu( "prompt" );
+        // Click Yes: Right (wrap 1->0) + Enter queued.
+        const uint64_t dispatched = fe.ui_dispatch_count();
+        ok &= send_action( "prompt-opt-0" );
+        ok &= fe.ui_dispatch_count() == dispatched + 1 &&
+              fe.input().size() == 2;
+        QueuedInput q;
+        ok &= fe.input().next( q ) && q.code == kWireKeyRight;
+        ok &= fe.input().next( q ) && q.code == kWireKeyEnter;
+        // Prompt exits: depth 3 publish pops it, worldgen seats.
+        ok &= publish_at( 3, 'e' ) && expect_menu( "worldgen" );
+        ok &= fe.surface_keys() ==
+              std::vector<std::string>( { "main-menu", "worldgen" } );
+        // Click for the popped prompt drops, never queues.
+        const uint64_t dropped = fe.ui_dispatch_dropped();
+        ok &= send_action( "prompt-opt-0" );
+        ok &= fe.ui_dispatch_dropped() == dropped + 1 && fe.input().empty();
+        // Advanced options (unregistered, depth 4): grid only.
+        ok &= publish_at( 4, 'f' ) && expect_grid_only();
+        // Back to worldgen depth: seats again. wg-create -> 'f'.
+        ok &= publish_at( 3, 'g' ) && expect_menu( "worldgen" );
+        ok &= send_action( "wg-create" );
+        ok &= fe.input().next( q ) && q.code == 'f';
+        // Text input over worldgen: buffer republish shape.
+        TextInputState ti;
+        ti.title = "World name:";
+        ti.text = "Alp";
+        fe.register_surface( "text-input", text_input_menu_data( ti ),
+                             UiDispatchState{} );
+        ok &= publish_at( 4, 'h' );
+        ok = ok && read_frame( env, 2000 ) &&
+             env.message.type == ipc::Message_MenuView &&
+             env.message.AsMenuView()->menu_id == "text-input" &&
+             env.message.AsMenuView()->edit_text == "Alp" &&
+             env.message.AsMenuView()->edit_prompt == "World name:";
+        ok = ok && read_frame( env, 2000 ) &&
+             env.message.type == ipc::Message_UiFrame;
+        // Exit text + worldgen: main menu seats at depth 2.
+        ok &= publish_at( 2, 'i' ) && expect_menu( "main-menu" );
+        ok &= fe.surface_keys() == std::vector<std::string>( { "main-menu" } );
+        report( "WG2", ok,
+                "surface stack seats/pops by bound depth, prompt/worldgen/text dispatch, advanced grid fallback, stale click drops" );
+        fe.disable();
+        if( client >= 0 ) { ::close( client ); }
+        ::unlink( path.c_str() );
+        ::unlink( ( path + ".ui-shm" ).c_str() );
+        ::unsetenv( "CDDA_VOXEL_UI_PUBLISH" );
+    }
+#endif
+
+    // ---------- CG1 chargen builder (fork UI publish F3) ----------
+    // Pure builder vs sim chargen conventions for all 8
+    // classic tabs (steps/subtabs/header/rows/headings/
+    // buttons/flags/footer), pool header shapes for
+    // FREEFORM/ONE_POOL/MULTI_POOL/TRANSFER facts, Review
+    // verdicts, and click translations simulated against
+    // upstream cursor rules for every (cursor, target)
+    // pair (list wrap, traits pages, skills header skip,
+    // picker disabled skip, tab jumps never completing).
+    {
+        auto cg_state = []( int tab ) {
+            ChargenState cs;
+            cs.tab = tab;
+            cs.pool = CgPoolFreeform;
+            cs.points_line = "Survivor";
+            cs.name = "Test";
+            cs.prof_name = "Unemployed";
+            return cs;
+        };
+        auto has_button = []( const UiMenuData & m, const char *id,
+                              bool enabled ) {
+            for( const auto &b : m.detail.buttons ) {
+                if( b.id == id ) { return b.enabled == enabled; }
+            }
+            return false;
+        };
+        bool ok = true;
+        // Points tab: step scenario + subtabs, pool rows.
+        {
+            ChargenState cs = cg_state( 0 );
+            cs.entries = { { "Survivor", "no limits", "selected" },
+                           { "Legacy: Multiple pools", "separate", "" },
+                           { "Legacy: Single pool", "shared", "" }
+                         };
+            cs.cursor = 0;
+            cs.detail_title = "Survivor";
+            UiMenuData m = chargen_menu_data( cs );
+            ok &= m.menu_id == "chargen" && m.title == "New character" &&
+                  m.tabs.size() == 6 && m.tabs[0].id == "cg-step-scenario" &&
+                  m.tabs[0].selected && m.subtabs.size() == 2 &&
+                  m.subtabs[0].id == "cg-sub-scenario" && !m.subtabs[0].selected &&
+                  m.subtabs[1].id == "cg-sub-points" && m.subtabs[1].selected &&
+                  m.header_line == "Survivor · Test / Unemployed" &&
+                  m.flags == std::vector<std::string>(
+                      { "step:scenario", "classic-tab:0" } ) &&
+                  m.match_count == 3 && m.rows.size() == 3 &&
+                  m.rows[0].id == "cg-row-0" && m.rows[0].selected &&
+                  has_button( m, "cg-choose", true ) &&
+                  has_button( m, "cg-randomize", true ) &&
+                  has_button( m, "cg-reset", false ) &&
+                  has_button( m, "cg-next", true ) &&
+                  has_button( m, "cg-quit", true );
+        }
+        // Scenario tab: search/match, calendar buttons,
+        // randomize disabled (upstream never registers it).
+        {
+            ChargenState cs = cg_state( 1 );
+            for( int i = 0; i < 25; ++i ) {
+                ChargenEntry e;
+                e.label = "Scen " + std::to_string( i );
+                e.checked = "0 pts";
+                cs.entries.push_back( e );
+            }
+            cs.cursor = 20;
+            cs.filter = "scen";
+            UiMenuData m = chargen_menu_data( cs );
+            ok &= m.subtabs[0].selected && m.search_text == "scen" &&
+                  m.match_count == 25 && m.rows.size() == 18 &&
+                  m.rows[0].ordinal == 3 && m.rows[17].ordinal == 20 &&
+                  m.rows[17].selected &&
+                  has_button( m, "cg-sort", true ) &&
+                  has_button( m, "cg-filter-reset", true ) &&
+                  has_button( m, "cg-gender", true ) &&
+                  has_button( m, "cg-date-cataclysm", true ) &&
+                  has_button( m, "cg-randomize", false );
+            cs.entries.clear();
+            m = chargen_menu_data( cs );
+            ok &= m.list_note == "No matches for this search." &&
+                  has_button( m, "cg-choose", false );
+        }
+        // Traits: headings as runs, counts, never collapsed.
+        {
+            ChargenState cs = cg_state( 5 );
+            for( int i = 0; i < 4; ++i ) {
+                ChargenEntry e;
+                e.label = "Pos " + std::to_string( i );
+                e.section = 0;
+                cs.entries.push_back( e );
+            }
+            for( int i = 0; i < 3; ++i ) {
+                ChargenEntry e;
+                e.label = "Neg " + std::to_string( i );
+                e.section = 1;
+                cs.entries.push_back( e );
+            }
+            cs.cursor = 5;
+            UiMenuData m = chargen_menu_data( cs );
+            ok &= m.tabs[3].selected && m.rows.size() == 9 &&
+                  m.rows[0].kind == UiRowKind::Heading &&
+                  m.rows[0].id == "cg-heading-positive" &&
+                  m.rows[0].count == 4 && !m.rows[0].collapsed &&
+                  m.rows[5].id == "cg-heading-negative" &&
+                  m.rows[5].count == 3 && m.rows[7].selected &&
+                  m.rows[7].ordinal == 5 &&
+                  has_button( m, "cg-randomize", true );
+        }
+        // Stats/Skills: steppers, randomize disabled.
+        {
+            ChargenState cs = cg_state( 4 );
+            cs.stat_value = 8;
+            cs.stat_max = 20;
+            for( int i = 0; i < 4; ++i ) {
+                ChargenEntry e;
+                e.label = "Stat";
+                e.columns = { "8", "25", "average human" };
+                e.count = 8;
+                cs.entries.push_back( e );
+            }
+            UiMenuData m = chargen_menu_data( cs );
+            ok &= m.match_count == -1 &&
+                  has_button( m, "cg-stat-minus", true ) &&
+                  has_button( m, "cg-stat-plus", true ) &&
+                  has_button( m, "cg-randomize", false );
+            cs = cg_state( 6 );
+            cs.skill_allocated = 0;
+            cs.entries = { { "Melee", "melee", "0" } };
+            m = chargen_menu_data( cs );
+            ok &= has_button( m, "cg-skill-minus", false ) &&
+                  has_button( m, "cg-skill-plus", true ) &&
+                  has_button( m, "cg-randomize", false );
+        }
+        // Review verdicts per pool facts + begin/no-next.
+        {
+            ChargenState cs = cg_state( 7 );
+            cs.entries.assign( 7, ChargenEntry{} );
+            UiMenuData m = chargen_menu_data( cs );
+            ok &= m.detail.has_verdict && m.detail.verdict_ok &&
+                  m.detail.verdict == "Valid build." &&
+                  has_button( m, "cg-begin", true ) &&
+                  has_button( m, "cg-reroll", false ) &&
+                  !has_button( m, "cg-next", true ) &&
+                  !has_button( m, "cg-next", false );
+            cs.pool = CgPoolMulti;
+            cs.points_line = "Points left: 4+0-2=2";
+            cs.unspent = true;
+            m = chargen_menu_data( cs );
+            ok &= m.detail.verdict_ok &&
+                  m.detail.verdict.find( "discarded" ) != std::string::npos &&
+                  m.header_line.rfind( "Points left: 4+0-2=2", 0 ) == 0;
+            cs.overspend = "Too many trait points allocated";
+            m = chargen_menu_data( cs );
+            ok &= !m.detail.verdict_ok &&
+                  m.detail.verdict.rfind( "Invalid build: ", 0 ) == 0;
+            cs.tab = 5;
+            m = chargen_menu_data( cs );
+            ok &= !m.detail.notes.empty() &&
+                  m.detail.notes.back().rfind( "Invalid build: ", 0 ) == 0;
+        }
+        // Tab jumps: all pairs land on target, NEXT_TAB
+        // never emitted from tab 7 (completion), PREV_TAB
+        // carries Shift.
+        for( int from = 0; from < 8 && ok; ++from ) {
+            for( int to = 0; to < 8 && ok; ++to ) {
+                const auto keys = chargen_tab_jump_keys( from, to );
+                int at = from;
+                for( const ChargenKey &k : keys ) {
+                    ok &= k.code == kWireKeyTab;
+                    if( k.modifiers == 0 ) {
+                        ok &= at != 7; // would complete chargen
+                        at = ( at + 1 ) % 8;
+                    } else {
+                        ok &= k.modifiers == kModShift;
+                        at = ( at + 7 ) % 8;
+                    }
+                }
+                ok &= at == to;
+            }
+        }
+        // List row clicks: wrap-shortest + Enter, all pairs.
+        for( int cur = 0; cur < 12 && ok; ++cur ) {
+            for( int target = 0; target < 12 && ok; ++target ) {
+                UiDispatchState st;
+                st.tab = 2;
+                st.cursor = cur;
+                st.count = 12;
+                const auto keys = chargen_row_click_keys( st, target );
+                int at = cur;
+                for( size_t i = 0; i + 1 < keys.size(); ++i ) {
+                    if( keys[i].code == kWireKeyDown ) {
+                        at = ( at + 1 ) % 12;
+                    } else if( keys[i].code == kWireKeyUp ) {
+                        at = ( at + 11 ) % 12;
+                    } else { ok = false; }
+                }
+                ok &= at == target && !keys.empty() &&
+                      keys.back().code == kWireKeyEnter;
+            }
+        }
+        // Traits row clicks vs upstream page/line rules:
+        // Left/Right cycle non-empty pages, Up/Down wrap
+        // within page. Page sizes incl. an empty page.
+        for( const auto &sizes : { std::vector<int>{ 5, 4, 3 },
+                                   std::vector<int>{ 5, 4, 0 },
+                                   std::vector<int>{ 1, 1, 1 } } ) {
+            const int total = sizes[0] + sizes[1] + sizes[2];
+            for( int cur_page = 0; cur_page < 3 && ok; ++cur_page ) {
+                if( sizes[cur_page] == 0 ) { continue; }
+                for( int cur_line = 0; cur_line < sizes[cur_page] && ok;
+                     ++cur_line ) {
+                    for( int target = 0; target < total && ok; ++target ) {
+                        UiDispatchState st;
+                        st.tab = 5;
+                        st.count = total;
+                        st.aux = { cur_page, sizes[0], sizes[1], sizes[2],
+                                   1 % std::max( 1, sizes[0] ),
+                                   2 % std::max( 1, sizes[1] ),
+                                   0 };
+                        st.cursor = ( cur_page == 0 ? 0
+                                      : cur_page == 1 ? sizes[0]
+                                      : sizes[0] + sizes[1] ) + cur_line;
+                        const auto keys =
+                            chargen_row_click_keys( st, target );
+                        int page = cur_page;
+                        int lines[3] = { 1 % std::max( 1, sizes[0] ),
+                                         2 % std::max( 1, sizes[1] ), 0
+                                       };
+                        lines[cur_page] = cur_line;
+                        auto cycle = [&]( int dir ) {
+                            for( int i = 0; i < 3; ++i ) {
+                                page = ( page + dir + 3 ) % 3;
+                                if( sizes[page] > 0 ) { return; }
+                            }
+                        };
+                        for( size_t i = 0; i + 1 < keys.size(); ++i ) {
+                            if( keys[i].code == kWireKeyRight ) {
+                                cycle( 1 );
+                            } else if( keys[i].code == kWireKeyLeft ) {
+                                cycle( -1 );
+                            } else if( keys[i].code == kWireKeyDown ) {
+                                lines[page] = ( lines[page] + 1 ) % sizes[page];
+                            } else if( keys[i].code == kWireKeyUp ) {
+                                lines[page] = ( lines[page] + sizes[page] - 1 ) %
+                                              sizes[page];
+                            } else { ok = false; }
+                        }
+                        const int at = ( page == 0 ? 0
+                                         : page == 1 ? sizes[0]
+                                         : sizes[0] + sizes[1] ) + lines[page];
+                        ok &= at == target && !keys.empty() &&
+                              keys.back().code == kWireKeyEnter;
+                    }
+                }
+            }
+        }
+        // Skills row clicks vs navigate+header-skip, and
+        // stepper = move + Left/Right (no Enter).
+        {
+            // cur_pos layout: H s s H s s s H s (total 9)
+            const std::vector<int> pos = { 1, 2, 4, 5, 6, 8 };
+            for( int cur = 0; cur < 6 && ok; ++cur ) {
+                for( int target = 0; target < 6 && ok; ++target ) {
+                    UiDispatchState st;
+                    st.tab = 6;
+                    st.cursor = cur;
+                    st.count = 6;
+                    st.aux = pos;
+                    st.aux_cursor = pos[cur];
+                    st.total = 9;
+                    const auto keys = chargen_row_click_keys( st, target );
+                    int at = pos[cur];
+                    auto is_skill = [&]( int p ) {
+                        return std::find( pos.begin(), pos.end(), p ) !=
+                               pos.end();
+                    };
+                    for( const ChargenKey &k : keys ) {
+                        const int dir = k.code == kWireKeyDown ? 1 : -1;
+                        ok &= k.code == kWireKeyDown || k.code == kWireKeyUp;
+                        do {
+                            at = ( at + dir + 9 ) % 9;
+                        } while( !is_skill( at ) );
+                    }
+                    ok &= at == pos[target];
+                }
+            }
+            UiDispatchState st;
+            st.tab = 4;
+            st.cursor = 0;
+            st.count = 4;
+            const auto keys = chargen_stepper_keys( st, 2, 1 );
+            ok &= keys.size() == 3 && keys[0].code == kWireKeyDown &&
+                  keys[2].code == kWireKeyRight;
+            ok &= chargen_stepper_keys( st, 4, 1 ).empty();
+        }
+        // Action ids: search, name-edit, pool cycle,
+        // randomize gating, heading/reset drop.
+        {
+            UiDispatchState st;
+            st.tab = 1;
+            st.count = 5;
+            ok &= chargen_action_keys( st, "cg-search" ).size() == 1 &&
+                  chargen_action_keys( st, "cg-search" )[0].code == 'f';
+            ok &= chargen_action_keys( st, "cg-randomize" ).empty();
+            st.tab = 2;
+            ok &= chargen_action_keys( st, "cg-randomize" )[0].code == '*';
+            st.tab = 7;
+            st.cursor = 3;
+            st.count = 7;
+            const auto keys = chargen_action_keys( st, "cg-name-edit" );
+            ok &= keys.size() == 4 && keys.back().code == kWireKeyEnter;
+            ok &= chargen_action_keys( st, "cg-heading-positive" ).empty();
+            ok &= chargen_action_keys( st, "cg-reset" ).empty();
+            st.tab = 0;
+            st.cursor = 0;
+            st.count = 3;
+            st.aux = { 0 };
+            const auto cycle = chargen_action_keys( st, "cg-randomize" );
+            ok &= cycle.size() == 2 && cycle[0].code == kWireKeyDown &&
+                  cycle[1].code == kWireKeyEnter;
+        }
+        // Picker builder + disabled-skip clicks, all pairs.
+        {
+            PickerState ps;
+            ps.title = "Select gender";
+            ps.entries = { { "Female", "", "", true },
+                           { "Male", "", "", true },
+                           { "Other", "", "", false },
+                           { "Random", "", "", true }
+                         };
+            ps.cursor = 1;
+            UiMenuData m = chargen_picker_menu_data( ps );
+            ok &= m.menu_id == "chargen-picker" && m.rows.size() == 4 &&
+                  m.rows[1].selected && !m.rows[2].enabled &&
+                  m.detail.title == "Male";
+            for( int cur = 0; cur < 4 && ok; ++cur ) {
+                if( cur == 2 ) { continue; }
+                for( int target = 0; target < 4 && ok; ++target ) {
+                    UiDispatchState st;
+                    st.cursor = cur;
+                    st.count = 4;
+                    st.enabled = { 1, 1, 0, 1 };
+                    const auto keys =
+                        chargen_picker_row_click_keys( st, target );
+                    if( target == 2 ) {
+                        ok &= keys.empty();
+                        continue;
+                    }
+                    int at = cur;
+                    for( size_t i = 0; i + 1 < keys.size(); ++i ) {
+                        const int dir = keys[i].code == kWireKeyDown ? 1 : -1;
+                        do {
+                            at = ( at + dir + 4 ) % 4;
+                        } while( at == 2 );
+                    }
+                    ok &= at == target && !keys.empty() &&
+                          keys.back().code == kWireKeyEnter;
+                }
+            }
+        }
+        report( "CG1", ok,
+                "chargen builder mirrors sim steps/subtabs/header/headings/buttons/verdicts all 8 tabs + pool shapes; click translations exact vs upstream cursor/page/header/disabled rules (all pairs); tab jumps never complete" );
+    }
+
+    // ---------- CG2 chargen surface stack + dispatch (F3) ----------
+    // Socket-level: main-menu -> chargen (tab jump dispatch
+    // incl. Shift+Tab modifiers) -> picker over chargen ->
+    // prompt over chargen -> pop back -> main-menu
+    // re-register clears chargen (picker gate).
+#if !defined( _WIN32 )
+    {
+        struct NoDefsAdapter3 : MockAdapter {
+            explicit NoDefsAdapter3( World &w ) : MockAdapter( w ) {}
+            bool defs_ready() const override { return false; }
+        };
+        const std::string path = "out/cg-test.sock";
+        ::unlink( path.c_str() );
+        ::unlink( ( path + ".ui-shm" ).c_str() );
+        World w = make_house();
+        NoDefsAdapter3 ad( w );
+        Frontend &fe = Frontend::instance();
+        ::setenv( "CDDA_VOXEL_UI_PUBLISH", "1", 1 );
+        fe.enable( ad, path );
+        bool ok = fe.poll_peer();
+        int client = ::socket( AF_UNIX, SOCK_STREAM, 0 );
+        sockaddr_un addr{};
+        addr.sun_family = AF_UNIX;
+        std::strncpy( addr.sun_path, path.c_str(), sizeof( addr.sun_path ) - 1 );
+        ok = ok && client >= 0 &&
+             ::connect( client, reinterpret_cast<sockaddr *>( &addr ),
+                        sizeof( addr ) ) == 0;
+        auto read_frame = [&]( ipc::EnvelopeT &env, int timeout_ms ) -> bool {
+            auto read_exact = [&]( uint8_t *dst, size_t n ) -> bool {
+                size_t got = 0;
+                while( got < n ) {
+                    pollfd pfd{ client, POLLIN, 0 };
+                    if( ::poll( &pfd, 1, timeout_ms ) <= 0 ) { return false; }
+                    const ssize_t r = ::recv( client, dst + got, n - got, 0 );
+                    if( r <= 0 ) { return false; }
+                    got += static_cast<size_t>( r );
+                }
+                return true;
+            };
+            uint8_t hdr[4];
+            if( !read_exact( hdr, 4 ) ) { return false; }
+            const uint32_t len = static_cast<uint32_t>( hdr[0] ) |
+                                 ( static_cast<uint32_t>( hdr[1] ) << 8 ) |
+                                 ( static_cast<uint32_t>( hdr[2] ) << 16 ) |
+                                 ( static_cast<uint32_t>( hdr[3] ) << 24 );
+            if( len == 0 || len > kMaxFrame ) { return false; }
+            std::vector<uint8_t> payload( len );
+            return read_exact( payload.data(), len ) &&
+                   decode_payload( payload.data(), len, env );
+        };
+        auto send_msg = [&]( ipc::MessageUnion &msg ) -> bool {
+            const std::vector<uint8_t> frame = frame_message( msg );
+            return ::send( client, frame.data(), frame.size(), 0 ) ==
+                   static_cast<ssize_t>( frame.size() );
+        };
+        auto send_action = [&]( const std::string &id ) -> bool {
+            ipc::MessageUnion msg;
+            ipc::InputT in;
+            in.kind = ipc::InputKind_Text;
+            in.text = "menu-action:" + id;
+            msg.Set( in );
+            return send_msg( msg ) && fe.poll_peer();
+        };
+        ipc::EnvelopeT env;
+        ok &= fe.poll_peer();
+        ok = ok && read_frame( env, 2000 ) &&
+             env.message.type == ipc::Message_Hello;
+        ipc::MessageUnion ack_msg;
+        ipc::HelloAckT ack;
+        ack.protocol_version = kProtocolVersion;
+        ack.capabilities = { "ui-publish-v1", "ui-shm-v1" };
+        ack_msg.Set( ack );
+        ok &= send_msg( ack_msg );
+        ipc::MessageUnion style_msg;
+        ipc::UiStyleRequestT style;
+        style.ui_publish = true;
+        style.global_style = ipc::MenuStyle_Modern;
+        style_msg.Set( style );
+        ok &= send_msg( style_msg );
+        ok &= fe.poll_peer() && fe.ui_publish_active();
+
+        UiGridFrame grid;
+        grid.cols = 8;
+        grid.rows = 3;
+        grid.cells.assign( 24, UiGridCell{} );
+        auto publish_at = [&]( int depth, char mark ) {
+            grid.adaptor_stack_depth = depth;
+            grid.cells[0].codepoint = static_cast<uint32_t>( mark );
+            return fe.publish_ui( grid );
+        };
+        auto expect_menu = [&]( const char *menu_id ) {
+            bool good = read_frame( env, 2000 ) &&
+                        env.message.type == ipc::Message_MenuView &&
+                        env.message.AsMenuView()->menu_id == menu_id;
+            good = good && read_frame( env, 2000 ) &&
+                   env.message.type == ipc::Message_UiFrame &&
+                   env.message.AsUiFrame()->mode == ipc::UiMode_UiInput;
+            return good;
+        };
+
+        MainMenuState mm;
+        mm.tabs = { { "MOTD", 'm' }, { "New Game", 'n' } };
+        mm.tab = MmTabNewGame;
+        mm.sub_items = { "Custom Character" };
+        fe.register_main_menu( main_menu_menu_data( mm ), mm.tab, 0, 1 );
+        ok &= publish_at( 2, 'a' ) && expect_menu( "main-menu" );
+        // Chargen (Review tab) seats at depth 3.
+        ChargenState cs;
+        cs.tab = 7;
+        cs.points_line = "Survivor";
+        cs.name = "Test";
+        cs.prof_name = "Unemployed";
+        cs.entries.assign( 7, ChargenEntry{} );
+        cs.cursor = 0;
+        UiDispatchState cg_st;
+        cg_st.tab = 7;
+        cg_st.cursor = 0;
+        cg_st.count = 7;
+        fe.register_surface( "chargen", chargen_menu_data( cs ), cg_st );
+        ok &= publish_at( 3, 'b' ) && expect_menu( "chargen" );
+        ok &= fe.surface_registered( "chargen" );
+        // Step click Review -> Stats: PREV_TAB x3 with Shift,
+        // never NEXT_TAB (completion).
+        ok &= send_action( "cg-step-stats" );
+        QueuedInput q;
+        for( int i = 0; i < 3; ++i ) {
+            ok &= fe.input().next( q ) && q.code == kWireKeyTab &&
+                  q.modifiers == kModShift;
+        }
+        ok &= fe.input().empty();
+        // Picker over chargen at depth 4; row click dispatch.
+        PickerState ps;
+        ps.title = "Select gender";
+        ps.entries = { { "Female", "", "", true },
+                       { "Male", "", "", true }
+                     };
+        ps.cursor = 0;
+        UiDispatchState pk_st;
+        pk_st.cursor = 0;
+        pk_st.count = 2;
+        pk_st.enabled = { 1, 1 };
+        fe.register_surface( "chargen-picker",
+                             chargen_picker_menu_data( ps ), pk_st );
+        ok &= publish_at( 4, 'c' ) && expect_menu( "chargen-picker" );
+        ok &= send_action( "cg-pick-row-1" );
+        ok &= fe.input().next( q ) && q.code == kWireKeyDown;
+        ok &= fe.input().next( q ) && q.code == kWireKeyEnter;
+        // Picker exits, chargen re-seats; prompt over it.
+        ok &= publish_at( 3, 'd' ) && expect_menu( "chargen" );
+        PromptState pr;
+        pr.category = "YESNO";
+        pr.message = "Are you SURE you're finished?";
+        pr.options = { "(Y)es", "(N)o" };
+        pr.cursor = 1;
+        UiDispatchState pr_st;
+        pr_st.cursor = 1;
+        pr_st.count = 2;
+        fe.register_surface( "prompt", prompt_menu_data( pr ), pr_st );
+        ok &= publish_at( 4, 'e' ) && expect_menu( "prompt" );
+        ok &= publish_at( 3, 'f' ) && expect_menu( "chargen" );
+        // Quit to main menu: re-register clears chargen.
+        fe.register_main_menu( main_menu_menu_data( mm ), mm.tab, 0, 1 );
+        ok &= !fe.surface_registered( "chargen" ) &&
+              !fe.surface_registered( "chargen-picker" );
+        ok &= publish_at( 2, 'g' ) && expect_menu( "main-menu" );
+        report( "CG2", ok,
+                "chargen/picker/prompt stack seats+pops, Review step jump is Shift+Tab (never completion), picker dispatch, main-menu clears chargen" );
+        fe.disable();
+        if( client >= 0 ) { ::close( client ); }
+        ::unlink( path.c_str() );
+        ::unlink( ( path + ".ui-shm" ).c_str() );
+        ::unsetenv( "CDDA_VOXEL_UI_PUBLISH" );
     }
 #endif
 

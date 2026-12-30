@@ -1757,65 +1757,23 @@ pub fn run_connect_with(
     if let Some(req) = &config.ui_style {
         session.send(&MessageT::UiStyleRequest(Box::new(req.clone())))?;
     }
-    match session.expect("TileDefs")? {
-        MessageT::TileDefs(td) => {
-            println!(
-                "connect: tiledefs ({} defs)",
-                td.defs.as_ref().map_or(0, |d| d.len())
-            );
-            session.live.note_defs(&td);
-            session.defs = Some((*td).clone());
-        }
-        other => return Err(format!("expected TileDefs, got {other:?}")),
-    }
-    let snap = session.expect("Snapshot")?;
-    session.ingest(&snap)?;
-    // Pre-UiFrame pairing messages may precede the handshake
-    // UiFrame, in slice-8 order: a HudView when the global
-    // style is Modern, a MenuView when the opening menu is
-    // Modern, a CraftRequirementsView when the scene starts
-    // in Crafting. Accept the sequence (ingest holds each
-    // pending, the UiFrame publishes them); a bare UiFrame
-    // is the Classic/fork shape.
-    // The UiFrame is optional: the sim pairs one with the
-    // handshake Snapshot, the real fork never sends one (its
-    // UI is the curses screen). Wait a short grace for the
-    // sim's pairing sequence, ingest anything else that
-    // arrives meanwhile (a Delta from a turn taken during
-    // the grace), and proceed either way — requiring the
-    // UiFrame wedged every fork session at this point for
-    // the full 30 s expect deadline, then errored it.
-    let ui_deadline = Instant::now() + Duration::from_millis(2500);
-    loop {
-        let remaining = ui_deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
-            println!("connect: no handshake UiFrame (fork peer) — proceeding");
-            break;
-        }
-        match session.expect_within("UiFrame", remaining) {
-            Ok(MessageT::UiFrame(note)) => {
-                // Hand off to the UI lane (it opens the shm
-                // store and publishes) — the world thread
-                // never prepares UI frames, handshake included.
-                session.ingest(&MessageT::UiFrame(note))?;
-                break;
-            }
-            Ok(other) => {
-                session.ingest(&other)?;
-            }
-            Err(_) => {
-                println!("connect: no handshake UiFrame (fork peer) — proceeding");
-                break;
-            }
-        }
-    }
-
-    // Input drive: stdin bytes on a thread (stdin reads
-    // block), or the embedder's channel directly — both feed
-    // the input lane, which forwards each code to the socket
-    // on its own thread (never queued behind world ingest
-    // here) and flags the end of the session the same way
-    // for both sources.
+    // F1 E3 pre-world phase: the input lane starts NOW, before
+    // TileDefs -- a fork peer sits at its main menu (then
+    // chargen) publishing MenuView/UiFrame pairs and consuming
+    // clicks for as long as the player takes, and TileDefs only
+    // exist after g->setup() loads mods. The old handshake
+    // blocked on expect("TileDefs") (30 s deadline, any other
+    // message an error), so a pre-world MenuView killed the
+    // session and no click could ever drive the menu that
+    // produces TileDefs. Now: ingest everything (UI pairs seat
+    // through the pairing + UI lane as usual) until TileDefs
+    // then Snapshot land, pinging once a second; silence is
+    // NOT fatal in this phase (worldgen/setup loading blocks
+    // the fork's poll for stretches) [AD] -- socket close
+    // still errors, and the input source ending (window close
+    // / stdin Q) breaks to the drain+shutdown below. A sim
+    // peer sends TileDefs+Snapshot immediately, so its path is
+    // the same messages in the same order.
     let source_rx = match config.input {
         ConnectInput::Channel(rx) => rx,
         ConnectInput::Stdin => {
@@ -1856,6 +1814,84 @@ pub fn run_connect_with(
         end_flag.clone(),
         stop_flag.clone(),
     );
+    let mut have_snapshot = false;
+    {
+        let mut last_ping = Instant::now();
+        while !have_snapshot {
+            if end_flag.load(std::sync::atomic::Ordering::Relaxed) {
+                println!("connect: input ended before TileDefs/Snapshot (pre-world)");
+                break;
+            }
+            match session.poll_message(Duration::from_millis(100))? {
+                Some(MessageT::TileDefs(td)) => {
+                    println!(
+                        "connect: tiledefs ({} defs)",
+                        td.defs.as_ref().map_or(0, |d| d.len())
+                    );
+                    session.live.note_defs(&td);
+                    session.defs = Some((*td).clone());
+                }
+                Some(MessageT::Snapshot(snap)) => {
+                    if session.defs.is_none() {
+                        return Err("expected TileDefs before Snapshot".to_string());
+                    }
+                    session.ingest(&MessageT::Snapshot(snap))?;
+                    have_snapshot = true;
+                }
+                Some(other) => {
+                    session.ingest(&other)?;
+                }
+                None => {}
+            }
+            if last_ping.elapsed() > Duration::from_secs(1) {
+                last_ping = Instant::now();
+                let mut ping = PingT::default();
+                ping.sent_ms = now_ms(session.start);
+                let _ = session.send(&MessageT::Ping(Box::new(ping)));
+            }
+        }
+    }
+    if have_snapshot {
+        // Pre-UiFrame pairing messages may precede the handshake
+        // UiFrame, in slice-8 order: a HudView when the global
+        // style is Modern, a MenuView when the opening menu is
+        // Modern, a CraftRequirementsView when the scene starts
+        // in Crafting. Accept the sequence (ingest holds each
+        // pending, the UiFrame publishes them); a bare UiFrame
+        // is the Classic/fork shape.
+        // The UiFrame is optional: the sim pairs one with the
+        // handshake Snapshot, the real fork never sends one (its
+        // UI is the curses screen). Wait a short grace for the
+        // sim's pairing sequence, ingest anything else that
+        // arrives meanwhile (a Delta from a turn taken during
+        // the grace), and proceed either way — requiring the
+        // UiFrame wedged every fork session at this point for
+        // the full 30 s expect deadline, then errored it.
+        let ui_deadline = Instant::now() + Duration::from_millis(2500);
+        loop {
+            let remaining = ui_deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                println!("connect: no handshake UiFrame (fork peer) — proceeding");
+                break;
+            }
+            match session.expect_within("UiFrame", remaining) {
+                Ok(MessageT::UiFrame(note)) => {
+                    // Hand off to the UI lane (it opens the shm
+                    // store and publishes) — the world thread
+                    // never prepares UI frames, handshake included.
+                    session.ingest(&MessageT::UiFrame(note))?;
+                    break;
+                }
+                Ok(other) => {
+                    session.ingest(&other)?;
+                }
+                Err(_) => {
+                    println!("connect: no handshake UiFrame (fork peer) — proceeding");
+                    break;
+                }
+            }
+        }
+    }
 
     let mut ping_nonce: u64 = 0;
     // When the user ends the session (Q / input close), the
@@ -1913,7 +1949,9 @@ pub fn run_connect_with(
     // Shutdown, from the same live state the windowed app
     // would be showing.
     if let Some(caps) = &session.captures {
-        if let Some(end) = caps.end.clone() {
+        // F1: a session that ended pre-world has no world to
+        // capture; skip rather than record a fixture outcome.
+        if let Some(end) = caps.end.clone().filter(|_| session.stats.snapshots > 0) {
             let caps = caps.clone();
             session.capture_live(&end, &caps);
         }
@@ -2020,5 +2058,24 @@ mod tests {
         // cannot re-seat the dead peer's menu.
         pairing.ingest_frame();
         assert!(menu_share.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn pairing_replaces_or_clears_launch_shell() {
+        // F1 E3: the launch shell sits in the share before any
+        // peer publish. A paired real MenuView replaces it; a
+        // bare UiFrame (Classic grid fallback) clears it.
+        let shell = crate::blitz_menu::main_menu_shell_view();
+        let menu_share: SharedMenuView = Arc::new(Mutex::new(Some(shell)));
+        let mut pairing = MenuViewPairing::new(Some(menu_share.clone()), None);
+        let mut real = proto::MenuViewT::default();
+        real.menu_id = Some("main-menu".to_string());
+        real.list_note = Some("real".to_string());
+        pairing.ingest_menu(real);
+        pairing.ingest_frame();
+        let seated = menu_share.lock().unwrap().clone().expect("seated");
+        assert_eq!(seated.list_note.as_deref(), Some("real"));
+        pairing.ingest_frame();
+        assert!(menu_share.lock().unwrap().is_none(), "bare frame clears");
     }
 }

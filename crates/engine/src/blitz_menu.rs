@@ -182,6 +182,14 @@ pub fn menu_view_html(view: &MenuViewT) -> String {
         Some("templates") | Some("world-manage") => {
             return m8_list_view_html(view)
         }
+        // F2 fork-only surfaces (real-game publish): pick-world
+        // list, generic query_popup prompt, string/number
+        // text entry. Templates reuse the M8 list/detail/edit
+        // components; payloads are fork-built (voxel_ui_world).
+        Some("pick-world") => return pick_world_view_html(view),
+        Some("chargen-picker") => return pick_world_view_html(view),
+        Some("prompt") => return prompt_view_html(view),
+        Some("text-input") => return text_input_view_html(view),
         // M9 Debug/editmap/wish + minigames + ActionMenu
         // (mockups 23-26); editmap sprites via atlas path.
         Some("action-menu") => return action_menu_view_html(view),
@@ -1094,6 +1102,539 @@ fn main_menu_view_html(view: &MenuViewT) -> String {
     ))
 }
 
+/// F1 E3 immediate shell [AD]: the Modern main menu the engine
+/// seats on launch before any peer publish, populated/replaced
+/// by the fork's (or sim's) real main-menu MenuView on pairing.
+/// Same menu_id/template/ids as the real payload so the swap is
+/// a content change, not a layout change; tabs carry no
+/// action_keys and flag "shell" makes clicks inert-consumed
+/// (menu_click_inputs), rows are the waiting note. Only seated
+/// when UI publish is effectively on and style is Modern --
+/// toggle-off/Classic launch is byte-identical to before.
+pub fn main_menu_shell_view() -> MenuViewT {
+    const TABS: [&str; 9] = [
+        "MOTD",
+        "New Game",
+        "Load",
+        "World",
+        "Tutorial Game",
+        "Settings",
+        "Help",
+        "Credits",
+        "Quit",
+    ];
+    let mut view = MenuViewT::default();
+    view.menu_id = Some("main-menu".to_string());
+    view.title = Some("Cataclysm: Dark Days Ahead".to_string());
+    view.header_line = Some("Version: 0.I-1 (Ito-1) Stable Release".to_string());
+    view.tabs = Some(
+        TABS.iter()
+            .enumerate()
+            .map(|(i, label)| {
+                let mut r = MenuRowT::default();
+                r.id = Some(format!("rem-menu-tab-{i}"));
+                r.label = Some(label.to_string());
+                r.kind = MenuRowKind::Button;
+                r.selected = i == 1;
+                r.ordinal = i as i32;
+                r.enabled = false;
+                r
+            })
+            .collect(),
+    );
+    view.cursor = 1;
+    view.list_note = Some("Waiting for the game\u{2026}".to_string());
+    view.flags = Some(vec!["shell".to_string()]);
+    view.detail = Some(Box::new(proto::MenuDetailT::default()));
+    view
+}
+
+/// Capture fixture: the fork F1 builder's New Game payload
+/// shape (real upstream labels/hotkeys, sel2=1 on a fresh
+/// userdir), for --blitz-menu main-menu-fork sign-off captures.
+/// Not a live payload -- the smoke client proves the wire one.
+pub fn main_menu_fork_fixture_view() -> MenuViewT {
+    const TABS: [(&str, &str); 9] = [
+        ("MOTD", "m"),
+        ("New Game", "n"),
+        ("Load", "a"),
+        ("World", "w"),
+        ("Tutorial Game", "u"),
+        ("Settings", "t"),
+        ("Help", "e"),
+        ("Credits", "c"),
+        ("Quit", "q"),
+    ];
+    const ROWS: [&str; 5] = [
+        "Custom Character",
+        "Preset Character",
+        "Random Character",
+        "Play Now! (Default Scenario)",
+        "Play Now!",
+    ];
+    let mut view = main_menu_shell_view();
+    view.tabs = Some(
+        TABS.iter()
+            .enumerate()
+            .map(|(i, (label, key))| {
+                let mut r = MenuRowT::default();
+                r.id = Some(format!("rem-menu-tab-{i}"));
+                r.label = Some(label.to_string());
+                r.kind = MenuRowKind::Button;
+                r.selected = i == 1;
+                r.ordinal = i as i32;
+                r.enabled = true;
+                r.action_keys = Some(vec![key.chars().next().unwrap() as i32]);
+                r
+            })
+            .collect(),
+    );
+    view.rows = Some(
+        ROWS.iter()
+            .enumerate()
+            .map(|(i, label)| {
+                let mut r = MenuRowT::default();
+                r.id = Some(format!("rem-menu-item-{i}"));
+                r.label = Some(label.to_string());
+                r.kind = MenuRowKind::Row;
+                r.selected = i == 1;
+                r.ordinal = i as i32;
+                r.enabled = true;
+                r
+            })
+            .collect(),
+    );
+    view.list_note = None;
+    view.footer = Some(
+        "Tip of the day: Press ? for help.".to_string(),
+    );
+    view.flags = Some(Vec::new());
+    view
+}
+
+
+/// Capture fixtures: the fork F2 builders' payload shapes
+/// (worldgen basic / pick-world / query_yn prompt / world
+/// name text entry, real upstream labels), for
+/// --blitz-menu worldgen-fork|pick-world|prompt|text-input
+/// sign-off captures. Not live payloads -- the smoke client
+/// proves the wire ones.
+pub fn fork_f2_fixture_view(name: &str) -> Option<MenuViewT> {
+    fn row(id: &str, label: &str, ordinal: i32, selected: bool) -> MenuRowT {
+        let mut r = MenuRowT::default();
+        r.id = Some(id.to_string());
+        r.label = Some(label.to_string());
+        r.kind = MenuRowKind::Row;
+        r.ordinal = ordinal;
+        r.selected = selected;
+        r.enabled = true;
+        r
+    }
+    fn btn(id: &str, label: &str, keys: &[i32], selected: bool) -> MenuRowT {
+        let mut r = row(id, label, -1, selected);
+        r.kind = MenuRowKind::Button;
+        if !keys.is_empty() {
+            r.action_keys = Some(keys.to_vec());
+        }
+        r
+    }
+    fn line(label: &str, value: &str) -> proto::MenuLineT {
+        let mut l = proto::MenuLineT::default();
+        l.label = Some(label.to_string());
+        l.value = Some(value.to_string());
+        l
+    }
+    let mut view = MenuViewT::default();
+    view.cell_w = 10;
+    view.cell_h = 19;
+    match name {
+        "worldgen-fork" => {
+            view.menu_id = Some("worldgen".to_string());
+            view.title = Some("World options".to_string());
+            view.header_line = Some("World: Alpha".to_string());
+            view.footer = Some(
+                "Up/Down select   Left/Right slider   Enter edit/activate   f finish   r reset   a randomize   Esc abort"
+                    .to_string(),
+            );
+            view.tabs = Some(
+                ["World", "Cities", "Monsters", "Items", "Mods"]
+                    .iter()
+                    .enumerate()
+                    .map(|(i, label)| {
+                        let mut t = btn(
+                            &format!("wg-tab-{}", label.to_ascii_lowercase()),
+                            label,
+                            &[],
+                            i == 0,
+                        );
+                        t.ordinal = i as i32;
+                        t
+                    })
+                    .collect(),
+            );
+            let mut name_row = row("wg-name", "World name", 0, false);
+            name_row.checked_text = Some("Alpha".to_string());
+            name_row.columns = Some(vec!["Alpha".to_string()]);
+            let slider = |i: i32, label: &str, level: &str, desc: &str| {
+                let mut r = row(&format!("wg-slider-{i}"), label, i + 1, i == 0);
+                r.detail = Some(desc.to_string());
+                r.checked_text = Some(level.to_string());
+                r.columns = Some(vec![level.to_string(), "0".to_string(), "3".to_string()]);
+                r
+            };
+            view.rows = Some(vec![
+                name_row,
+                // Live 0.I-1 sliders (world_option_sliders.json,
+                // smoke-verified): Cities/Difficulty/Random NPCs.
+                slider(0, "Cities", "Suburbia", "Cities use default size and distances, with small to large cities separated by large rural areas."),
+                slider(1, "Difficulty", "Cataclysm", "The default monster hunting and item collecting experience."),
+                slider(2, "Random NPCs", "Lonely", "The default: NPCs are rare, but as expected in this ruined world."),
+                row("wg-action-finish", "Create world (f)", 4, false),
+                row("wg-action-reset", "Reset (r)", 5, false),
+                row("wg-action-randomize", "Randomize (a)", 6, false),
+            ]);
+            view.cursor = 1;
+            view.match_count = 17;
+            view.flags = Some(vec!["state:basic".to_string(), "tab:world".to_string()]);
+            let mut detail = proto::MenuDetailT::default();
+            detail.title = Some("Cities: Suburbia".to_string());
+            detail.description = Some(
+                "Cities use default size and distances, with small to large cities separated by large rural areas."
+                    .to_string(),
+            );
+            detail.stats = Some(vec![
+                line("Level", "1 of 3"),
+                line("Range", "Suburbia / Cityscape / Megacity"),
+            ]);
+            detail.buttons = Some(vec![
+                btn("wg-slider-minus", "[-] Previous level", &[], false),
+                btn("wg-slider-plus", "[+] Next level", &[], false),
+                btn("wg-create", "Create world (f)", &[], true),
+                btn("wg-reset", "Reset to defaults (r)", &[], false),
+                btn("wg-randomize", "Randomize sliders (a)", &['a' as i32], false),
+                btn("wg-advanced", "Advanced options (s)", &['s' as i32], false),
+                btn("wg-mods", "Open mod manager (m)", &['m' as i32], false),
+                btn("wg-abort", "Abort world generation (Esc)", &[0x1001], false),
+            ]);
+            view.detail = Some(Box::new(detail));
+        }
+        "pick-world" => {
+            view.menu_id = Some("pick-world".to_string());
+            view.title = Some("World selection".to_string());
+            view.header_line = Some("2 world(s)".to_string());
+            view.footer = Some(
+                "Pick a world to enter game   Up/Down select   Enter confirm   Tab page   Esc back"
+                    .to_string(),
+            );
+            let mut alpha = row("wg-pick-row-0", "Alpha", 0, false);
+            alpha.checked_text = Some("(1)".to_string());
+            let mut beta = row("wg-pick-row-1", "Beta", 1, true);
+            beta.checked_text = Some("(0)".to_string());
+            view.rows = Some(vec![alpha, beta]);
+            view.cursor = 1;
+            view.match_count = 2;
+            view.flags = Some(vec!["state:pick-world".to_string(), "page:0".to_string()]);
+            let mut detail = proto::MenuDetailT::default();
+            detail.title = Some("Beta".to_string());
+            detail.description = Some(
+                "Enter this world. New worlds are created from the World tab of the main menu."
+                    .to_string(),
+            );
+            detail.stats = Some(vec![line("Saved characters", "0")]);
+            detail.buttons = Some(vec![
+                btn("wg-pick-choose", "Enter world (Enter)", &[0x1002], false),
+                btn("wg-pick-back", "Back (Esc)", &[0x1001], false),
+            ]);
+            view.detail = Some(Box::new(detail));
+        }
+        "prompt" => {
+            view.menu_id = Some("prompt".to_string());
+            view.title = Some("Prompt".to_string());
+            view.header_line = Some("YESNO".to_string());
+            view.footer = Some("Left/Right select   Enter confirm".to_string());
+            view.rows = Some(vec![
+                row("prompt-opt-0", "[Y]es", 0, false),
+                row("prompt-opt-1", "[N]o", 1, true),
+            ]);
+            view.cursor = 1;
+            view.match_count = 2;
+            view.flags = Some(vec!["state:prompt".to_string()]);
+            let mut detail = proto::MenuDetailT::default();
+            detail.title = Some("Are you SURE you're finished? (Case Sensitive)".to_string());
+            view.detail = Some(Box::new(detail));
+        }
+        "text-input" => {
+            view.menu_id = Some("text-input".to_string());
+            view.title = Some("World name:".to_string());
+            view.footer = Some("Type, Enter confirms, Esc cancels".to_string());
+            view.edit_prompt = Some("World name:".to_string());
+            view.edit_text = Some("Alpha".to_string());
+            view.flags = Some(vec!["state:text-input".to_string(), "editing".to_string()]);
+            let mut detail = proto::MenuDetailT::default();
+            detail.title = Some("World name:".to_string());
+            detail.description =
+                Some("Press [*] to randomize the world name.".to_string());
+            detail.buttons = Some(vec![
+                btn("text-edit-confirm", "Confirm (Enter)", &[0x1002], false),
+                btn("text-edit-cancel", "Cancel (Esc)", &[0x1001], false),
+            ]);
+            view.detail = Some(Box::new(detail));
+        }
+        _ => return None,
+    }
+    Some(view)
+}
+
+
+/// Capture fixtures: the fork F3 chargen builder's payload
+/// shapes (6 Modern steps + gender picker, real upstream
+/// labels), for --blitz-menu chargen-fork-<step> |
+/// chargen-picker sign-off captures. Not live payloads --
+/// the smoke client proves the wire ones.
+pub fn fork_f3_fixture_view(name: &str) -> Option<MenuViewT> {
+    fn row(id: &str, label: &str, ordinal: i32, selected: bool) -> MenuRowT {
+        let mut r = MenuRowT::default();
+        r.id = Some(id.to_string());
+        r.label = Some(label.to_string());
+        r.kind = MenuRowKind::Row;
+        r.ordinal = ordinal;
+        r.selected = selected;
+        r.enabled = true;
+        r
+    }
+    fn btn(id: &str, label: &str, keys: &[i32], selected: bool) -> MenuRowT {
+        let mut r = row(id, label, -1, selected);
+        r.kind = MenuRowKind::Button;
+        if !keys.is_empty() {
+            r.action_keys = Some(keys.to_vec());
+        }
+        r
+    }
+    fn line(label: &str, value: &str) -> proto::MenuLineT {
+        let mut l = proto::MenuLineT::default();
+        l.label = Some(label.to_string());
+        l.value = Some(value.to_string());
+        l
+    }
+    fn heading(id: &str, label: &str, count: i32) -> MenuRowT {
+        let mut r = row(id, label, -1, false);
+        r.kind = MenuRowKind::Heading;
+        r.count = count;
+        r
+    }
+    let mut view = MenuViewT::default();
+    view.cell_w = 10;
+    view.cell_h = 19;
+    if name == "chargen-picker" {
+        view.menu_id = Some("chargen-picker".to_string());
+        view.title = Some("Select gender".to_string());
+        view.footer = Some("Up/Down select   Enter confirm   Esc cancel".to_string());
+        view.rows = Some(vec![
+            row("cg-pick-row-0", "Female", 0, true),
+            row("cg-pick-row-1", "Male", 1, false),
+            row("cg-pick-row-2", "Random", 2, false),
+        ]);
+        view.cursor = 0;
+        view.match_count = 3;
+        view.flags = Some(vec!["state:chargen-picker".to_string()]);
+        let mut detail = proto::MenuDetailT::default();
+        detail.title = Some("Female".to_string());
+        detail.buttons = Some(vec![
+            btn("cg-pick-choose", "Choose (Enter)", &[0x1002], true),
+            btn("cg-pick-cancel", "Cancel (Esc)", &[0x1001], false),
+        ]);
+        view.detail = Some(Box::new(detail));
+        return Some(view);
+    }
+    // (step index, classic tab, flags step slug)
+    let (step, tab, slug) = match name {
+        "chargen-fork-scenario" => (0, 1, "scenario"),
+        "chargen-fork-profession" => (1, 2, "profession"),
+        "chargen-fork-stats" => (2, 4, "stats"),
+        "chargen-fork-traits" => (3, 5, "traits"),
+        "chargen-fork-skills" => (4, 6, "skills"),
+        "chargen-fork-review" => (5, 7, "review"),
+        _ => return None,
+    };
+    view.menu_id = Some("chargen".to_string());
+    view.title = Some("New character".to_string());
+    view.header_line = Some("Survivor · F3Hero / Unemployed".to_string());
+    view.flags = Some(vec![
+        format!("step:{slug}"),
+        format!("classic-tab:{tab}"),
+    ]);
+    let steps = ["1 Scenario", "2 Profession", "3 Stats", "4 Traits", "5 Skills", "6 Review"];
+    let slugs = ["scenario", "profession", "stats", "traits", "skills", "review"];
+    view.tabs = Some(
+        steps.iter().enumerate().map(|(i, label)| {
+            let mut t = btn(&format!("cg-step-{}", slugs[i]), label, &[], i == step);
+            t.ordinal = i as i32;
+            t
+        }).collect(),
+    );
+    if step == 0 {
+        view.subtabs = Some(vec![
+            btn("cg-sub-scenario", "Scenario", &[], true),
+            btn("cg-sub-points", "Points (pool)", &[], false),
+        ]);
+    } else if step == 1 {
+        view.subtabs = Some(vec![
+            btn("cg-sub-profession", "Profession", &[], true),
+            btn("cg-sub-background", "Background", &[], false),
+        ]);
+    }
+    let mut detail = proto::MenuDetailT::default();
+    match step {
+        0 => {
+            view.footer = Some("Tab/click step   Enter choose   f filter   r reset filter   s sort   * random   Esc quit".to_string());
+            view.match_count = 3;
+            let mut a = row("cg-row-0", "Evacuee", 0, true);
+            a.detail = Some("Evacuee shelter".to_string());
+            a.checked_text = Some("0 pts · selected".to_string());
+            let mut b = row("cg-row-1", "Missed", 1, false);
+            b.detail = Some("Your home".to_string());
+            b.checked_text = Some("-1 pts".to_string());
+            let mut c = row("cg-row-2", "Challenge - Lab Patient", 2, false);
+            c.detail = Some("Lab".to_string());
+            c.checked_text = Some("4 pts".to_string());
+            view.rows = Some(vec![a, b, c]);
+            view.cursor = 0;
+            detail.title = Some("Evacuee".to_string());
+            detail.description = Some("You were evacuated to a shelter when the Cataclysm hit.".to_string());
+            detail.stats = Some(vec![line("Points", "0"), line("Start", "Evacuee shelter"), line("Selected", "yes")]);
+            detail.buttons = Some(vec![
+                btn("cg-choose", "Choose scenario (Enter)", &[0x1002], true),
+                btn("cg-sort", "Sort (s)", &['s' as i32], false),
+                btn("cg-gender", "Change gender (@)", &['@' as i32], false),
+                btn("cg-next", "Next: PROFESSION (Tab)", &[0x1003], false),
+                btn("cg-quit", "Quit to main menu (Esc)", &[0x1001], false),
+            ]);
+        }
+        1 => {
+            view.footer = Some("Tab/click step   Enter choose   f filter   r reset filter   s sort   * random   Esc quit".to_string());
+            view.match_count = 3;
+            let mut a = row("cg-row-0", "Unemployed", 0, true);
+            a.checked_text = Some("0 pts · selected".to_string());
+            let mut b = row("cg-row-1", "Firefighter", 1, false);
+            b.checked_text = Some("3 pts".to_string());
+            let mut c = row("cg-row-2", "Bionic Prepper", 2, false);
+            c.checked_text = Some("5 pts".to_string());
+            view.rows = Some(vec![a, b, c]);
+            view.cursor = 0;
+            detail.title = Some("Unemployed".to_string());
+            detail.description = Some("You were unemployed before the Cataclysm.".to_string());
+            detail.stats = Some(vec![line("Points", "0"), line("Selected", "yes")]);
+            detail.buttons = Some(vec![
+                btn("cg-choose", "Choose profession (Enter)", &[0x1002], true),
+                btn("cg-randomize", "Randomize (*)", &[], false),
+                btn("cg-next", "Next: BACKGROUND (Tab)", &[0x1003], false),
+                btn("cg-quit", "Quit to main menu (Esc)", &[0x1001], false),
+            ]);
+        }
+        2 => {
+            view.footer = Some("Tab/click step   arrows adjust   Enter next   Esc quit".to_string());
+            view.match_count = -1;
+            let stats = [("Strength", 9, "31"), ("Dexterity", 8, "25"), ("Intelligence", 8, "25"), ("Perception", 8, "25")];
+            view.rows = Some(stats.iter().enumerate().map(|(i, (label, v, pct))| {
+                let mut r = row(&format!("cg-row-{i}"), label, i as i32, i == 0);
+                r.checked_text = Some(v.to_string());
+                r.columns = Some(vec![v.to_string(), pct.to_string(), "above average".to_string()]);
+                r.count = *v;
+                r
+            }).collect());
+            view.cursor = 0;
+            detail.title = Some("Strength 9".to_string());
+            detail.description = Some("Stats range 4..20 in this pool.".to_string());
+            detail.stats = Some(vec![line("Value", "9"), line("Points", "Survivor")]);
+            detail.buttons = Some(vec![
+                btn("cg-stat-minus", "[-] Lower stat", &[], false),
+                btn("cg-stat-plus", "[+] Raise stat", &[], false),
+                btn("cg-next", "Next: TRAITS (Tab)", &[0x1003], false),
+                btn("cg-quit", "Quit to main menu (Esc)", &[0x1001], false),
+            ]);
+        }
+        3 => {
+            view.footer = Some("Tab/click step   Enter choose   f filter   r reset filter   s sort   * random   Esc quit".to_string());
+            view.match_count = 4;
+            let mut a = row("cg-row-0", "Fleet-Footed", 0, true);
+            a.checked_text = Some("[x] +2 pts".to_string());
+            let mut b = row("cg-row-1", "Night Vision", 1, false);
+            b.checked_text = Some("[ ] +1 pts".to_string());
+            let mut c = row("cg-row-2", "Weak Stomach", 2, false);
+            c.checked_text = Some("[ ] -2 pts".to_string());
+            let mut d = row("cg-row-3", "Albino", 3, false);
+            d.checked_text = Some("[ ] 0 pts".to_string());
+            view.rows = Some(vec![
+                heading("cg-heading-positive", "Positive traits", 2), a, b,
+                heading("cg-heading-negative", "Negative traits", 1), c,
+                heading("cg-heading-neutral", "Neutral traits", 1), d,
+            ]);
+            view.cursor = 0;
+            detail.title = Some("Fleet-Footed".to_string());
+            detail.description = Some("You move faster than most.".to_string());
+            detail.stats = Some(vec![line("Points", "+2"), line("State", "chosen")]);
+            detail.buttons = Some(vec![
+                btn("cg-choose", "Toggle trait (Enter)", &[0x1002], true),
+                btn("cg-randomize", "Randomize (*)", &[], false),
+                btn("cg-next", "Next: SKILLS (Tab)", &[0x1003], false),
+                btn("cg-quit", "Quit to main menu (Esc)", &[0x1001], false),
+            ]);
+        }
+        4 => {
+            view.footer = Some("Tab/click step   Left/Right allocate   Esc quit".to_string());
+            view.match_count = 3;
+            let skills = [("Melee", 1), ("Dodging", 0), ("First aid", 0)];
+            view.rows = Some(skills.iter().enumerate().map(|(i, (label, v))| {
+                let mut r = row(&format!("cg-row-{i}"), label, i as i32, i == 0);
+                r.checked_text = Some(v.to_string());
+                r.columns = Some(vec![v.to_string(), "0".to_string(), v.to_string()]);
+                r.count = *v;
+                r
+            }).collect());
+            view.cursor = 0;
+            detail.title = Some("Melee".to_string());
+            detail.description = Some("Skill at fighting with melee weapons.".to_string());
+            detail.stats = Some(vec![line("Allocated", "1"), line("Points", "Survivor")]);
+            detail.buttons = Some(vec![
+                btn("cg-skill-minus", "[-] Lower skill", &[], false),
+                btn("cg-skill-plus", "[+] Raise skill", &[], false),
+                btn("cg-next", "Next: DESCRIPTION (Tab)", &[0x1003], false),
+                btn("cg-quit", "Quit to main menu (Esc)", &[0x1001], false),
+            ]);
+        }
+        _ => {
+            view.footer = Some("Enter edit   @ gender   $ outfit   ! template   n name   Tab Begin   Esc quit".to_string());
+            view.match_count = -1;
+            let fields = [("Name", "F3Hero"), ("Gender", "Female"), ("Outfit", "Female"), ("Height", "170 cm"), ("Age", "30"), ("Blood", "O+"), ("Location", "Random location")];
+            view.rows = Some(fields.iter().enumerate().map(|(i, (label, v))| {
+                let mut r = row(&format!("cg-row-{i}"), label, i as i32, i == 0);
+                r.checked_text = Some(v.to_string());
+                r.columns = Some(vec![v.to_string()]);
+                r
+            }).collect());
+            view.cursor = 0;
+            detail.title = Some("Review".to_string());
+            detail.description = Some("Begin starts the game with this character.".to_string());
+            detail.verdict = Some("Valid build.".to_string());
+            detail.verdict_ok = true;
+            detail.has_verdict = true;
+            detail.stats = Some(vec![
+                line("Name", "F3Hero"), line("Scenario", "Evacuee"),
+                line("Profession", "Unemployed"), line("Points", "Survivor"),
+                line("World", "F3Alpha"),
+            ]);
+            detail.buttons = Some(vec![
+                btn("cg-begin", "Begin (Tab)", &[0x1003], true),
+                btn("cg-name-edit", "Edit name…", &[], false),
+                btn("cg-location", "Choose location (/)", &['/' as i32], false),
+                btn("cg-quit", "Quit to main menu (Esc)", &[0x1001], false),
+            ]);
+        }
+    }
+    view.detail = Some(Box::new(detail));
+    Some(view)
+}
+
 /// The contextual-dropdown document from its payload alone.
 fn context_view_html(view: &MenuViewT) -> String {
     let (left, top) = pstr(&view.header_line)
@@ -1941,6 +2482,61 @@ fn m8_list_view_html(view: &MenuViewT) -> String {
         esc(pstr(&view.header_line)),
         m7_edit_html(view),
         m8_rows_html(view),
+        esc(pstr(&view.footer)),
+        m1_detail_html_class(view, "m8-detail")
+    ))
+}
+
+
+/// F2 pick-world document: page tabs (when >1 page) + world
+/// rows windowed to the upstream page + detail. No create
+/// entry (upstream >=2-world semantics).
+fn pick_world_view_html(view: &MenuViewT) -> String {
+    rem_doc(&format!(
+        r#"<main class="m1-wrap"><section class="rem-panel m1-list">
+<div class="rem-title">{} <span class="rem-dim">{}</span></div>
+{}{}
+<div class="rem-footer">{}</div>
+</section>{}</main>"#,
+        esc(pstr(&view.title)),
+        esc(pstr(&view.header_line)),
+        m3_tabs_html(view),
+        m8_rows_html(view),
+        esc(pstr(&view.footer)),
+        m1_detail_html_class(view, "m8-detail")
+    ))
+}
+
+/// F2 generic prompt document (query_popup/query_yn): the
+/// message is the detail title, options are the rows
+/// (click = Left/Right cursor moves + Enter upstream).
+fn prompt_view_html(view: &MenuViewT) -> String {
+    rem_doc(&format!(
+        r#"<main class="m1-wrap"><section class="rem-panel m1-list">
+<div class="rem-title">{} <span class="rem-dim">{}</span></div>
+{}
+<div class="rem-footer">{}</div>
+</section>{}</main>"#,
+        esc(pstr(&view.title)),
+        esc(pstr(&view.header_line)),
+        m8_rows_html(view),
+        esc(pstr(&view.footer)),
+        m1_detail_html_class(view, "m8-detail")
+    ))
+}
+
+/// F2 text-input document (string popups both impls +
+/// number popup): live buffer on the edit line, detail
+/// description + Confirm/Cancel buttons.
+fn text_input_view_html(view: &MenuViewT) -> String {
+    rem_doc(&format!(
+        r#"<main class="m1-wrap"><section class="rem-panel m1-list">
+<div class="rem-title">{}</div>
+{}
+<div class="rem-footer">{}</div>
+</section>{}</main>"#,
+        esc(pstr(&view.title)),
+        m7_edit_html(view),
         esc(pstr(&view.footer)),
         m1_detail_html_class(view, "m8-detail")
     ))
@@ -5889,6 +6485,33 @@ pub fn render_menu_frame(
     ),
     String,
 > {
+    // F1 capture fixtures: payload-only, no sim world.
+    if name == "main-menu-shell" || name == "main-menu-fork"
+        || fork_f2_fixture_view(name).is_some()
+        || fork_f3_fixture_view(name).is_some()
+    {
+        let view = if name == "main-menu-shell" {
+            main_menu_shell_view()
+        } else if name == "main-menu-fork" {
+            main_menu_fork_fixture_view()
+        } else {
+            fork_f2_fixture_view(name)
+                .or_else(|| fork_f3_fixture_view(name))
+                .expect("checked above")
+        };
+        let mut doc = build_menu_document(&view, size.0, size.1);
+        let mut renderer =
+            BlitzMenuRenderer::new(instance, adapter, device, queue, size.0, size.1)?;
+        renderer.render(&mut doc)?;
+        return Ok((
+            Some(crate::frame::BlitzUiFrame {
+                texture: renderer.texture().clone(),
+                view: renderer.srgb_view().clone(),
+                size,
+            }),
+            None,
+        ));
+    }
     let root = workspace_root().ok_or("workspace root not found")?;
     let defs = root.join("tools/sim-defs/generated/defs.json");
     let scene = root.join("crates/sim/scenes/parity_lab.toml");
@@ -6531,6 +7154,17 @@ pub fn menu_click_inputs(
     }
     if button != 0 {
         return None;
+    }
+    // F1 E3 shell: inert-consumed until the peer publishes the
+    // real menu (no keys, no menu-action traffic).
+    if view
+        .flags
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .any(|f| f == "shell")
+    {
+        return Some(Vec::new());
     }
     if id == "verb-examine" || id == "craft-req-menu" {
         // Inert by design (the detail pane IS the

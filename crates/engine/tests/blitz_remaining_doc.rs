@@ -247,3 +247,67 @@ fn blitz_main_menu_tabs_and_options() {
     world.apply_input(&reg, &esc_input());
     assert_eq!(world.ui_state(), UiState::MainMenu, "Esc back");
 }
+
+#[test]
+fn blitz_main_menu_shell_is_inert_until_peer_publishes() {
+    // F1 E3 immediate shell [AD]: same template/ids as the real
+    // payload, waiting note, clicks inert-consumed (no inputs).
+    let view = blitz_menu::main_menu_shell_view();
+    assert_eq!(view.menu_id.as_deref(), Some("main-menu"));
+    assert_eq!(view.tabs.as_deref().map_or(0, |t| t.len()), 9);
+    assert!(view
+        .tabs
+        .as_deref()
+        .unwrap()
+        .iter()
+        .all(|t| !t.enabled && t.action_keys.as_deref().unwrap_or(&[]).is_empty()));
+    let html = blitz_menu::menu_view_html(&view);
+    for token in ["Cataclysm: Dark Days Ahead", "New Game", "Waiting for the game"] {
+        assert!(html.contains(token), "{token} in shell document: {html}");
+    }
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    // Click the centre of the panel: wherever it lands, the
+    // shell produces no inputs.
+    let inputs = blitz_menu::menu_click_inputs(&mut doc, &view, 640.0, 360.0, 0);
+    assert!(
+        inputs.as_deref().map_or(true, |v| v.is_empty()),
+        "shell click inert: {inputs:?}"
+    );
+}
+
+#[test]
+fn blitz_fork_f2_fixture_documents_render_and_click() {
+    // F2 fork-only surfaces: payload-only documents from the
+    // fork builder shapes; prompt option click resolves to
+    // menu-action (fork dispatch translates to cursor keys).
+    for (name, tokens) in [
+        ("worldgen-fork", &["World options", "Alpha", "Cities", "Create world (f)"][..]),
+        ("pick-world", &["World selection", "Alpha", "Beta"][..]),
+        ("prompt", &["Are you SURE", "[Y]es", "[N]o"][..]),
+        ("text-input", &["World name:", "Alpha", "Confirm (Enter)"][..]),
+    ] {
+        let view = blitz_menu::fork_f2_fixture_view(name).expect("fixture");
+        let html = blitz_menu::menu_view_html(&view);
+        for token in tokens {
+            assert!(html.contains(token), "{token} in {name} document");
+        }
+    }
+    let view = blitz_menu::fork_f2_fixture_view("prompt").unwrap();
+    let mut doc = blitz_menu::build_menu_document(&view, W, H);
+    let mut found = false;
+    'scan: for y in (0..H).step_by(8) {
+        for x in (0..W).step_by(8) {
+            if let Some(inputs) =
+                blitz_menu::menu_click_inputs(&mut doc, &view, x as f32, y as f32, 0)
+            {
+                if inputs.iter().any(|i| {
+                    i.text.as_deref() == Some("menu-action:prompt-opt-0")
+                }) {
+                    found = true;
+                    break 'scan;
+                }
+            }
+        }
+    }
+    assert!(found, "prompt Yes row click resolves to menu-action");
+}

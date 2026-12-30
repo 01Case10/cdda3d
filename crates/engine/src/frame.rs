@@ -2367,6 +2367,81 @@ fn render_frame_inner(
         .map(|s| s.uniforms())
         .unwrap_or_else(lighting::SkyUniforms::neutral);
 
+    // F1 E3 pre-world void: live session, no wire world yet --
+    // skip the world render entirely (the fixture house must
+    // never show behind the main menu, and tracing it at menu
+    // frame rates is pure waste). Black frame through the same
+    // post/UI composite: grid fallback or Blitz menu over void.
+    if args.pre_world_void && args.wire.is_none() {
+        let (width, height) = args.size;
+        let color = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
+            label: Some("frame-pre-world-void"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: args.scene_format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let view = color.create_view(&Default::default());
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("frame-pre-world-void-clear"),
+        });
+        {
+            let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("frame-pre-world-void-clear"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+        }
+        queue.submit([encoder.finish()]);
+        stats.passes.push(FramePass::World);
+        let camera = capture_camera_mode(args);
+        let current = composite_post_ui(
+            device,
+            queue,
+            args,
+            None,
+            &camera,
+            color,
+            None,
+            args.size,
+            &mut stats,
+            None,
+            None,
+        )?;
+        return Ok(FrameOutcome {
+            texture: current,
+            size: args.size,
+            format: args.scene_format,
+            quads: 0,
+            rt_nodes: 0,
+            rt_build_ms: 0.0,
+            rt_culled_chunks: 0,
+            stats,
+            wall_lod_fine_set: Default::default(),
+        });
+    }
+
     if args.renderer == RendererKind::Rt {
         // Phase 9 slice 3 (9.5): fine props are wired for RT —
         // `render_rt_frame` resolves the effective prop scene
@@ -3614,7 +3689,7 @@ fn composite_post_ui(
     // block occupancy and is recorded in stats; it is never
     // sent as a PickResult (sim-only; the fork drops it).
     // Orbit frames never enter here: `args.fp` is None.
-    if let Some(fp) = args.fp {
+    if let Some(fp) = args.fp.filter(|_| !args.pre_world_void) {
         let menu_owns_screen = args.blitz_ui.is_some()
             || args
                 .ui

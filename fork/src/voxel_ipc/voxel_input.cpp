@@ -8,7 +8,12 @@
 #include <algorithm>
 #include <chrono>
 
+#include "cata_imgui.h" // TUI macro + cataimgui::client (F2 text entry)
+#if !defined( TUI )
+#include "imgui/imgui.h" // AddInputCharactersUTF8 (SDL text path)
+#endif
 #include "input.h" // curses KEY_* constants + keycode::kp_* (game build only)
+#include "ui_manager.h" // imclient
 #include "voxel_hooks.h" // hook_poll_peer/hook_next_queued_input for the H6 wrapper
 #endif
 
@@ -146,7 +151,20 @@ ConvertedInput convert_key( const QueuedInput &q )
             const int lower = code >= 'a' ? code : code - 'A' + 'a';
             return char_event( lower - 'a' + 1 );
         }
-        return char_event( code );
+        ConvertedInput c = char_event( code );
+        // F1 smoke root cause: upstream main-menu hotkeys match
+        // sInput.text, which the curses/SDL backends fill for
+        // printable keys. A text-less Key event never matched,
+        // so engine tab clicks (action_keys) were dead live.
+        if( code >= 0x20 && code != 0x7F ) {
+            if( code < 0x80 ) {
+                c.text.push_back( static_cast<char>( code ) );
+            } else {
+                c.text.push_back( static_cast<char>( 0xC0 | ( code >> 6 ) ) );
+                c.text.push_back( static_cast<char>( 0x80 | ( code & 0x3F ) ) );
+            }
+        }
+        return c;
     }
     switch( code ) {
         case kWireKeyEscape: return char_event( kCharEscape );
@@ -273,6 +291,27 @@ input_event get_input_event_or_platform( input_manager &mgr, keyboard_mode mode,
         while( hook_next_queued_input( q ) ) {
             input_event evt = to_input_event( q );
             if( evt.type != input_event_t::error ) {
+                // F2 root cause: platform input feeds ImGui inside
+                // input_manager::get_input_event (ncurses_def.cpp
+                // imclient->process_input; sdltiles.cpp
+                // process_cata_input + SDL text events). Injected
+                // events bypass that, so ImGui text fields
+                // (string_input_popup_imgui world-name entry)
+                // never saw typed characters -- handle_input
+                // consumed them as unregistered keys and the
+                // buffer never changed. Feed the same event to
+                // ImGui exactly as the platform path does.
+                if( imclient ) {
+#if defined( TUI )
+                    imclient->process_input( &evt );
+#else
+                    imclient->process_cata_input( evt );
+                    if( !evt.text.empty() ) {
+                        ImGui::GetIO().AddInputCharactersUTF8(
+                            evt.text.c_str() );
+                    }
+#endif
+                }
                 mgr.set_timeout( saved_timeout );
                 return evt;
             }

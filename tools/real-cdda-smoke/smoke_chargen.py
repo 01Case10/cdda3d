@@ -132,7 +132,8 @@ def main() -> int:
             else os.path.join(tree, "cataclysm")
         os.execve(binary,
                   ["cataclysm", "--frontend", "ipc", "--ipc-path", sock,
-                   "--userdir", userdir, "--seed", args.seed, "--noverify"],
+                   "--userdir", userdir, "--seed", args.seed, "--noverify",
+                   "--datadir", os.path.join(tree, "data") + os.sep],
                   env)
     fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 50, 160, 0, 0))
     note(f"cataclysm pid={pid} tree={tree} seed={args.seed}")

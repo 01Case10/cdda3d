@@ -91,10 +91,29 @@ bool hook_ui_force_pending()
 
 bool hook_publish_ui_grid( const UiGridFrame &grid )
 {
-    // F0 grid-only: no MenuView/HudView builder yet (F1/F5), so
-    // the triple is the UiFrame alone and the engine clears any
-    // seated Modern payload -- Classic grid fallback (D3=B).
+    // publish_ui seats the top registered surface at its
+    // bound depth; otherwise grid-only and the UiFrame clears
+    // any seated Modern payload -- Classic grid fallback
+    // (D3=B). HudView is F5.
     return Frontend::instance().publish_ui( grid );
+}
+
+void hook_register_main_menu( const UiMenuData &menu, int tab,
+                              int sub_cursor, int sub_count )
+{
+    Frontend::instance().register_main_menu( menu, tab, sub_cursor, sub_count );
+}
+
+void hook_register_surface( const std::string &key,
+                            const UiMenuData &menu,
+                            const UiDispatchState &dispatch )
+{
+    Frontend::instance().register_surface( key, menu, dispatch );
+}
+
+bool hook_surface_registered( const std::string &key )
+{
+    return Frontend::instance().surface_registered( key );
 }
 
 } // namespace voxel_ipc

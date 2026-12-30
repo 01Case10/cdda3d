@@ -14,6 +14,7 @@
 #include <string>
 
 #include "voxel_ui_types.h"
+#include "voxel_ui_world.h" // F2 UiDispatchState
 
 namespace voxel_ipc
 {
@@ -72,5 +73,42 @@ void hook_ui_publish_current();
 bool hook_ui_publish_active();
 bool hook_ui_force_pending();
 bool hook_publish_ui_grid( const UiGridFrame &grid );
+
+// --- F1 main-menu surface registry ---
+// Game side (main_menu::voxel_publish_snapshot, defined in
+// voxel_ui_main_menu_game.cpp via the H10 anchored declaration):
+// register the freshly built main-menu payload + the dispatch
+// state (tab / sub-cursor / sub-item count) every print_menu
+// redraw. Registration runs whenever the frontend is requested
+// (not only while publish is active) so an idle-connect force
+// publish seats the Modern menu without a keypress redraw; the
+// payload is only PUBLISHED while publish is active, the phase
+// is pre-world, and the adaptor depth says the main menu is the
+// top surface (depth 2 = background pane + main menu; sub-flows
+// stack deeper and fall back to the Classic grid).
+void hook_register_main_menu( const UiMenuData &menu, int tab,
+                              int sub_cursor, int sub_count );
+
+// --- F2 world + prompt surface registry ---
+// Game side (voxel_ui_world_game.cpp / voxel_ui_prompt_game.cpp
+// via the H11-H13 anchored member declarations): register the
+// freshly built payload + dispatch state every redraw of the
+// surface. Same registration discipline as the main menu:
+// runs whenever the frontend is requested (internal only
+// while publish is off), published only while the surface is
+// the registry top at its bound adaptor depth.
+void hook_register_surface( const std::string &key,
+                            const UiMenuData &menu,
+                            const UiDispatchState &dispatch );
+
+// --- F3 chargen surface registry ---
+// Game side (voxel_ui_chargen_game.cpp via the H14 anchored
+// declarations): register the chargen payload every tab
+// redraw, and the scoped sub-picker payload from the
+// uilist::query loop. The picker snapshot asks
+// hook_surface_registered("chargen") first: F4 generic
+// uilist is not built, so only chargen sub-pickers publish
+// Modern; every other uilist stays Classic grid fallback.
+bool hook_surface_registered( const std::string &key );
 
 } // namespace voxel_ipc

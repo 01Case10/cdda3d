@@ -119,8 +119,20 @@ fn main() -> ExitCode {
                 std::sync::Arc::new(std::sync::Mutex::new(None));
             // MenuView share (slice 1B follow-up): the paired
             // Blitz menu the session publishes per UiFrame.
+            // F1 E3 immediate shell [AD]: with UI publish on and
+            // Modern style, the first screen is the Modern main
+            // menu shell, populated by the peer's real publish on
+            // pairing (a UiFrame with no MenuView clears it to
+            // the Classic grid). Toggle off / Classic: None,
+            // launch byte-identical to before.
+            let shell = engine::video::ui_publish_effective(
+                video_launch.settings.ui_publish,
+            ) && video_launch.settings.menu_style
+                == engine::video::UiMenuStyle::Modern;
             let menu_share: engine::client::SharedMenuView =
-                std::sync::Arc::new(std::sync::Mutex::new(None));
+                std::sync::Arc::new(std::sync::Mutex::new(
+                    shell.then(engine::blitz_menu::main_menu_shell_view),
+                ));
             // HudView share (slice 8): the paired Modern HUD
             // the session publishes per UiFrame.
             let hud_share: engine::client::SharedHudView =
@@ -844,6 +856,19 @@ fn headless_main(args: &[String]) -> ExitCode {
             && m != "wait"
             && m != "log"
             && m != "main-menu"
+            && m != "main-menu-shell"
+            && m != "main-menu-fork"
+            && m != "worldgen-fork"
+            && m != "pick-world"
+            && m != "prompt"
+            && m != "text-input"
+            && m != "chargen-fork-scenario"
+            && m != "chargen-fork-profession"
+            && m != "chargen-fork-stats"
+            && m != "chargen-fork-traits"
+            && m != "chargen-fork-skills"
+            && m != "chargen-fork-review"
+            && m != "chargen-picker"
             && m != "context"
             && m != "help"
             && m != "list-items"
@@ -877,7 +902,7 @@ fn headless_main(args: &[String]) -> ExitCode {
             && m != "vehicle-install"
         {
             eprintln!(
-                "headless-capture: --blitz-menu must be options, options-video, options-video-confirm, inventory, inventory-repair, inventory-collapsed, crafting, crafting-batch, crafting-req-materials, crafting-req-skill, character, hud, hud-moved, pickup, transfer, transfer-amount, selector, item-action, palette, look, extended-desc, targeting, wait, log, main-menu, context, help, list-items, bionics, mutations, medical, construction, zones, overmap, missions, missions-populated, factions, dialogue, trade, managers, managers-safemode, diary, chargen-stats, chargen-traits, worldgen, two-source-adjacent, two-source-vehicle, equipment, equipment-empty, debug, editmap, sokoban, minesweeper, lights-on, vehicle or vehicle-install (got '{m}')"
+                "headless-capture: --blitz-menu must be options, options-video, options-video-confirm, inventory, inventory-repair, inventory-collapsed, crafting, crafting-batch, crafting-req-materials, crafting-req-skill, character, hud, hud-moved, pickup, transfer, transfer-amount, selector, item-action, palette, look, extended-desc, targeting, wait, log, main-menu, main-menu-shell, main-menu-fork, worldgen-fork, pick-world, prompt, text-input, chargen-fork-scenario, chargen-fork-profession, chargen-fork-stats, chargen-fork-traits, chargen-fork-skills, chargen-fork-review, chargen-picker, context, help, list-items, bionics, mutations, medical, construction, zones, overmap, missions, missions-populated, factions, dialogue, trade, managers, managers-safemode, diary, chargen-stats, chargen-traits, worldgen, two-source-adjacent, two-source-vehicle, equipment, equipment-empty, debug, editmap, sokoban, minesweeper, lights-on, vehicle or vehicle-install (got '{m}')"
             );
             return ExitCode::from(2);
         }
@@ -1428,6 +1453,10 @@ impl App {
         // (Phase 3b), read before `cfg.video_launch`
         // moves into the App below.
         let wasd_chord_window_ms = cfg.video_launch.settings.wasd_chord_window_ms;
+        // F1 E3 shell seated? (menu share seeded in main()).
+        let shell_seated = live_menu_share
+            .as_ref()
+            .is_some_and(|share| share.lock().expect("menu share lock").is_some());
         Self {
             gpu: None,
             hdr_mode: cfg.hdr_mode,
@@ -1461,7 +1490,14 @@ impl App {
             live_clock_start,
             frame_scratch: engine::frame::FrameScratch::new(),
             live_ui_seq: 0,
-            live_mode: proto::UiMode::MapInput,
+            // F1 E3: a seated shell owns input from launch
+            // (clicks inert, keys forward to the peer menu once
+            // it publishes); the first UiFrame mode takes over.
+            live_mode: if shell_seated {
+                proto::UiMode::UiInput
+            } else {
+                proto::UiMode::MapInput
+            },
             live_modifiers: Modifiers::default(),
             live_input,
             pick_request_id: 0,
@@ -2550,6 +2586,10 @@ impl App {
                 });
             }
         }
+        // F1 E3: live session with no wire world yet renders
+        // menu/grid over void, never the stub-house fixture.
+        self.frame_args.pre_world_void =
+            self.live_share.is_some() && self.frame_args.wire.is_none();
         // Live UI: seat the session's latest published UI
         // frame (menus included) whenever a newer one lands.
         // UI frames arrive on their own cadence (per sim
