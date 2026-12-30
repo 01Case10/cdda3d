@@ -52,15 +52,18 @@ pub const WASD_CHORD_WINDOW_MAX_MS: u64 = 250;
 
 /// Assistant default (Joey's call to flip): how long a
 /// held WASD key/chord waits for the sim to answer the
-/// previous move before repeating anyway. The plan:
-/// "release the wait on any reply or a timeout" — the
-/// reply is the normal path (one step per turn, moves
-/// never queue); the timeout only fires when no publish
-/// comes back (a wedged sim, a fork that publishes
-/// nothing the engine can see), so a held key cannot
-/// stick forever. 500 ms is well past a healthy turn
-/// publish and short enough to notice as a stall, not a
-/// hang.
+/// previous move before repeating anyway. The answer
+/// that releases the wait is the move taking effect —
+/// the player's position or the turn counter changing
+/// ([`MoveReplyGate`], fp-review fix 2: any publish
+/// releasing the wait let UI frames / light-only deltas
+/// queue extra steps, including after release). The
+/// timeout only fires when no such change comes back
+/// (a blocked move that spends no turn, a wedged sim,
+/// a peer publishing no player/turn facts), so a held
+/// key cannot stick forever. 500 ms is well past a
+/// healthy turn publish and short enough to notice as
+/// a stall, not a hang.
 pub const WASD_REPLY_TIMEOUT_MS: u64 = 500;
 
 /// The control scheme setting (plan Phase 3b): one
@@ -347,9 +350,11 @@ pub fn orbit_heading_deg(yaw_deg: f32) -> f32 {
 /// The diagonal chord state machine (plan Phase 3b).
 ///
 /// Feed it WASD press/release events, a periodic
-/// `tick`, and `reply` when the sim publishes anything
-/// back; it returns the key codes to forward (0 or 1
-/// per call — moves never queue). Time is injected
+/// `tick`, and `reply` when the previous move has
+/// taken effect (position/turn changed — the caller
+/// gates publishes through [`MoveReplyGate`]); it
+/// returns the key codes to forward (0 or 1 per call —
+/// moves never queue). Time is injected
 /// milliseconds on the caller's monotonic clock and the
 /// heading is read at SEND time (assistant default,
 /// documented in the report): a mouse-turn during the
@@ -634,14 +639,16 @@ impl ChordMachine {
         Vec::new()
     }
 
-    /// The sim answered (any publish: snapshot/delta/UI
-    /// frame — the plan's "release the wait on any
-    /// reply"). A still-held combination repeats at
-    /// once, one step per answer; nothing held (tap, or
-    /// a staggered release that already let go) repeats
-    /// nothing. A reply during the chord window does
-    /// not shorten it: the pending step is not the move
-    /// being answered.
+    /// The previous move took effect: the caller has
+    /// seen the player's position or the turn counter
+    /// change since the move was sent ([`MoveReplyGate`]
+    /// — NOT any publish; UI frames and light-only
+    /// deltas answer nothing). A still-held combination
+    /// repeats at once, one step per answered move;
+    /// nothing held (tap, or a staggered release that
+    /// already let go) repeats nothing. A reply during
+    /// the chord window does not shorten it: the pending
+    /// step is not the move being answered.
     pub fn reply(&mut self, now_ms: u64, heading_deg: f32) -> Vec<i32> {
         if self.awaiting_since.take().is_none() {
             return Vec::new();
@@ -664,6 +671,102 @@ impl ChordMachine {
         self.pending = None;
         self.awaiting_since = None;
         self.episode_sent = false;
+    }
+}
+
+/// The facts that prove a sent move took effect: the
+/// player's tile and the game turn, as last published
+/// in the wire scene. Either may be absent (no player
+/// entity yet, a peer sending no environment sample).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct MoveStamp {
+    pub player_pos: Option<[i32; 3]>,
+    pub turn: Option<i64>,
+}
+
+/// Which publishes answer a sent WASD move
+/// (fp-review fix 2). The pre-fix wiring released the
+/// held repeat on ANY new UI frame or wire scene, so
+/// a delta, a light update and a UI frame answering
+/// one step could each release another — the player
+/// kept walking after letting go. This gate releases
+/// exactly once per move, and only when the player's
+/// position or the turn counter has changed since
+/// that move was sent; a blocked move (neither
+/// changes) falls to the chord machine's reply
+/// timeout, as before.
+///
+/// Shape: `arm` with the stamp current at send time,
+/// then `observe` every newly published stamp. The
+/// first observed change disarms and reports true;
+/// further publishes report false until the next
+/// `arm` (the repeat that change released). A field
+/// absent at arm time is adopted from the first
+/// publish that carries it WITHOUT releasing — a
+/// fact appearing is not a fact changing — so a
+/// peer that starts publishing turn mid-hold cannot
+/// manufacture a step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct MoveReplyGate {
+    baseline: Option<MoveStamp>,
+}
+
+impl MoveReplyGate {
+    pub fn new() -> Self {
+        MoveReplyGate { baseline: None }
+    }
+
+    /// A move was just sent against `stamp` (the last
+    /// published facts at send time).
+    pub fn arm(&mut self, stamp: MoveStamp) {
+        self.baseline = Some(stamp);
+    }
+
+    /// Forget any armed move (focus loss / menu /
+    /// scheme switch, alongside `ChordMachine::clear`):
+    /// a later publish must not release a repeat for a
+    /// hold episode that is already over.
+    pub fn clear(&mut self) {
+        self.baseline = None;
+    }
+
+    pub fn is_armed(&self) -> bool {
+        self.baseline.is_some()
+    }
+
+    /// A publish landed carrying `stamp`. True exactly
+    /// once per armed move: when position or turn
+    /// differs from the arm-time baseline. Publishes
+    /// that change neither (UI frames, light-only
+    /// deltas, entity churn elsewhere) return false
+    /// and leave the gate armed.
+    pub fn observe(&mut self, stamp: MoveStamp) -> bool {
+        let Some(mut baseline) = self.baseline else {
+            return false;
+        };
+        let pos_changed = matches!(
+            (baseline.player_pos, stamp.player_pos),
+            (Some(a), Some(b)) if a != b
+        );
+        let turn_changed = matches!(
+            (baseline.turn, stamp.turn),
+            (Some(a), Some(b)) if a != b
+        );
+        if pos_changed || turn_changed {
+            self.baseline = None;
+            return true;
+        }
+        // No change: adopt facts the baseline lacked,
+        // so their later change is measured from the
+        // first value seen, not from absence.
+        if baseline.player_pos.is_none() {
+            baseline.player_pos = stamp.player_pos;
+        }
+        if baseline.turn.is_none() {
+            baseline.turn = stamp.turn;
+        }
+        self.baseline = Some(baseline);
+        false
     }
 }
 
@@ -1029,6 +1132,126 @@ mod tests {
             ..WasdRemaps::default()
         };
         assert!(bad.validate().is_err());
+    }
+
+    // fp-review fix 2: only a position/turn change
+    // answers a sent move. The pre-fix wiring released
+    // on any UI seq / wire-scene publish, so each of
+    // these publishes queued another step.
+    fn stamp(pos: [i32; 3], turn: i64) -> MoveStamp {
+        MoveStamp {
+            player_pos: Some(pos),
+            turn: Some(turn),
+        }
+    }
+
+    #[test]
+    fn publish_without_move_does_not_release_repeat() {
+        // Held W, step sent; a light-only delta, a UI
+        // frame and an entity-churn delta all publish
+        // with the same player tile and turn: no repeat
+        // is released by any of them, and the gate stays
+        // armed for the real answer.
+        let mut m = machine();
+        let mut gate = MoveReplyGate::new();
+        m.press(WasdKey::Forward, false, 0, NORTH);
+        assert_eq!(m.tick(60, NORTH), vec![KP_N]);
+        gate.arm(stamp([10, 10, 0], 100));
+        for _ in 0..3 {
+            assert!(!gate.observe(stamp([10, 10, 0], 100)));
+            assert!(gate.is_armed());
+        }
+        // The move lands: exactly one repeat.
+        assert!(gate.observe(stamp([10, 9, 0], 101)));
+        assert_eq!(m.reply(200, NORTH), vec![KP_N]);
+        gate.arm(stamp([10, 9, 0], 101));
+        // Re-observing the same publish (the delta AND
+        // the UI frame carrying it) releases nothing.
+        assert!(!gate.observe(stamp([10, 9, 0], 101)));
+        assert!(!gate.observe(stamp([10, 9, 0], 101)));
+    }
+
+    #[test]
+    fn turn_only_change_releases_once() {
+        // A move that spends a turn without changing
+        // tile (waiting against a wall the game charges
+        // for, a slow step's first turn): turn alone
+        // answers it, once.
+        let mut gate = MoveReplyGate::new();
+        gate.arm(stamp([10, 10, 0], 100));
+        assert!(gate.observe(stamp([10, 10, 0], 101)));
+        assert!(!gate.observe(stamp([10, 10, 0], 102)), "disarmed");
+        // Position-only (a teleport / knockback with no
+        // turn advance in the same publish) likewise.
+        gate.arm(stamp([10, 10, 0], 102));
+        assert!(gate.observe(stamp([11, 10, 0], 102)));
+        assert!(!gate.observe(stamp([12, 10, 0], 103)), "disarmed");
+    }
+
+    #[test]
+    fn blocked_move_falls_to_timeout_not_publishes() {
+        // Blocked: publishes keep arriving, neither fact
+        // changes, the repeat comes only from the 500 ms
+        // reply timeout — unchanged from before.
+        let mut m = machine();
+        let mut gate = MoveReplyGate::new();
+        m.press(WasdKey::Forward, false, 0, NORTH);
+        assert_eq!(m.tick(60, NORTH), vec![KP_N]);
+        gate.arm(stamp([10, 10, 0], 100));
+        for t in [100, 200, 300, 400, 500] {
+            assert!(!gate.observe(stamp([10, 10, 0], 100)));
+            assert!(m.tick(t, NORTH).is_empty(), "no publish-driven repeat at {t}");
+        }
+        assert_eq!(
+            m.tick(60 + WASD_REPLY_TIMEOUT_MS, NORTH),
+            vec![KP_N],
+            "timeout releases the held repeat"
+        );
+    }
+
+    #[test]
+    fn staggered_release_adds_nothing_through_gate() {
+        // W+D chord, both released before the answer:
+        // the answering publish releases the gate, but
+        // the chord machine finds nothing held and adds
+        // no step (the review's walk-after-letting-go).
+        let mut m = machine();
+        let mut gate = MoveReplyGate::new();
+        m.press(WasdKey::Forward, false, 0, NORTH);
+        assert_eq!(m.press(WasdKey::Right, false, 20, NORTH), vec![KP_NW]);
+        gate.arm(stamp([10, 10, 0], 100));
+        assert!(m.release(WasdKey::Right, 80, NORTH).is_empty());
+        assert!(m.release(WasdKey::Forward, 110, NORTH).is_empty());
+        assert!(gate.observe(stamp([9, 9, 0], 101)));
+        assert!(m.reply(150, NORTH).is_empty(), "no extra step");
+        assert!(m.tick(2000, NORTH).is_empty());
+        assert!(!m.is_active());
+    }
+
+    #[test]
+    fn absent_facts_adopted_not_counted_as_change() {
+        // Armed before any publish carried facts: the
+        // first publish's facts are the baseline, not an
+        // answer; their later change is.
+        let mut gate = MoveReplyGate::new();
+        gate.arm(MoveStamp::default());
+        assert!(!gate.observe(stamp([10, 10, 0], 100)));
+        assert!(!gate.observe(stamp([10, 10, 0], 100)));
+        assert!(gate.observe(stamp([10, 9, 0], 100)));
+        // One field absent at arm, the other present:
+        // appearance of the absent one does not release,
+        // change of the present one does.
+        let mut gate = MoveReplyGate::new();
+        gate.arm(MoveStamp {
+            player_pos: Some([10, 10, 0]),
+            turn: None,
+        });
+        assert!(!gate.observe(stamp([10, 10, 0], 100)));
+        assert!(gate.observe(stamp([10, 10, 0], 101)));
+        // Clear (focus loss) disarms: no stale release.
+        gate.arm(stamp([10, 10, 0], 101));
+        gate.clear();
+        assert!(!gate.observe(stamp([10, 9, 0], 102)));
     }
 
     #[test]

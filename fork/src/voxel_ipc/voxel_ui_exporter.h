@@ -40,4 +40,16 @@ std::vector<uint8_t> frame_ui_menu( const UiMenuData &menu );
 std::vector<uint8_t> frame_ui_hud( const UiHudData &hud );
 std::vector<uint8_t> frame_ui_frame( const UiShmFrameInfo &info, bool menu_active );
 
+// Mode-only UiFrame (fp-review fix 1): menu/map mode with NO grid
+// -- width/height/stride/seq all zero, the sentinel the engine
+// checks before pairing/shm handling. Sent on mode change even
+// when grid publish is off (the default), so FP arrows / WASD /
+// hjkl route raw inside real-game menus without flipping the
+// ui_publish default on (that flip is F14). No schema change: a
+// real grid frame never has zero geometry, and the fork only
+// sends this to a peer advertising "ui-mode-v1", so an old engine
+// never sees one. It must NOT clear seated MenuView/HudView
+// slots engine-side -- it pairs with nothing.
+std::vector<uint8_t> frame_ui_mode_only( bool menu_active );
+
 } // namespace voxel_ipc

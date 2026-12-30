@@ -1986,6 +1986,25 @@ fn render_rt_frame_cached_inner(
         .map(|c| c.dispatch_cap)
         .unwrap_or(SOFTWARE_DISPATCH_CAP);
     let built = build_rt_scene(device, queue, args, dispatch_cap, None)?;
+    // fp-review fix 5: one [fp-step] line per FP rebuild
+    // (a player-tile change is what invalidates the cache
+    // key in FP; heading/pitch never do).
+    if crate::scene_policy::fp_step_timing_enabled() {
+        if let crate::scene_policy::ScenePolicy::FirstPerson { player_tile } =
+            args.scene_policy()
+        {
+            eprintln!(
+                "[fp-step] renderer=rt rebuild build_ms={:.1} leaves={} nodes={} \
+                 fine_leaves={} fine_nodes={} player_tile={player_tile:?} radius={}",
+                built.build_ms,
+                built.leaves,
+                built.nodes,
+                built.fine_leaves,
+                built.fine_nodes,
+                crate::scene_policy::FP_BUILD_RADIUS_TILES,
+            );
+        }
+    }
     let out = render_built_rt(
         &built,
         device,

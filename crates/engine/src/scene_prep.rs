@@ -2838,6 +2838,7 @@ pub(crate) enum WireStandingKind {
 /// (`WireScene::tree_roof_ids` — the model is the canopy;
 /// the slab has no material and rendered as a flat green
 /// cube). Errors: a model exceeding its tile.
+#[cfg(test)]
 pub(crate) fn stamp_wire_standing_into(
     map: &mut mesher::chunk::ChunkMap,
     layer: &mut mesher::fine::FineLayer,
@@ -3576,6 +3577,189 @@ pub fn vehicle_materials(
     out
 }
 
+
+/// Raster twin of the RT FP unseen fill (`rt::stamp_fp_unseen`,
+/// plan Phase 1 items 2-3; fp-review fix 3): stamp plain black
+/// coarse blocks over Hidden tiles — storey height at the
+/// player's z, one floor slab below, nothing above — bounded
+/// by the Phase 5 build radius. Call AFTER the visibility
+/// mask (which dropped the tiles' real contents) and before
+/// meshing, so the volume occludes geometry and billboards
+/// behind it exactly as the RT volume occludes rays. The
+/// block id is the RT fill's sentinel (`u32::MAX`): no
+/// texture-spec entry, no material, colour black — the bake
+/// also presents Hidden as black, so lit and unlit routes
+/// agree. Orbit: no-op.
+pub(crate) fn stamp_fp_unseen_raster(
+    map: &mut mesher::chunk::ChunkMap,
+    lit: &crate::frame::LightingScene,
+    policy: crate::scene_policy::ScenePolicy,
+) {
+    let Some(player) = policy.player_tile() else {
+        return;
+    };
+    let per = map.scale.blocks_per_z_level.max(1) as i32;
+    let black = mesher::block::Block {
+        id: u32::MAX,
+        color: [0.0, 0.0, 0.0, 1.0],
+        pass: mesher::block::Pass::Opaque,
+        tex_layers: None,
+    };
+    for (tile, t) in lit.grid.iter_tiles() {
+        if t.visibility() != lighting::Visibility::Hidden {
+            continue;
+        }
+        if !crate::scene_policy::within_fp_build_radius(player, tile[0], tile[1]) {
+            continue;
+        }
+        let height = if tile[2] == player[2] {
+            per
+        } else if tile[2] == player[2] - 1 {
+            1
+        } else {
+            continue;
+        };
+        let base = (tile[2] - lit.min_game_z) * per;
+        // The RT fill creates cells wherever the grid says
+        // Hidden; a raster chunk the filtered map never
+        // stored (all-air column) must not skip the fill.
+        let levels = map
+            .chunks
+            .values()
+            .next()
+            .map(|c| c.levels)
+            .unwrap_or(3);
+        map.add_chunk(
+            mesher::chunk::ChunkMap::chunk_coord_of(tile[0], tile[1]),
+            levels,
+        );
+        for bz in base..base + height {
+            map.set_global_block(tile[0], tile[1], bz, black);
+        }
+    }
+}
+
+/// Raster twin of `rt::remove_own_tile_fine` (Phase 1 item 5):
+/// drop the fine volumes on the player's own tile at the
+/// player's level, so a bed/seat/stair the camera stands in
+/// does not fill the screen. Post-stamp removal, like RT: the
+/// coarse tile the model suppressed stays suppressed. Other
+/// levels' volumes on the tile survive. Orbit: no-op.
+pub(crate) fn remove_own_tile_fine_raster(
+    map: &mut mesher::chunk::ChunkMap,
+    layer: &mut FineLayer,
+    min_game_z: i32,
+    policy: crate::scene_policy::ScenePolicy,
+) {
+    let Some(player) = policy.player_tile() else {
+        return;
+    };
+    let per = map.scale.blocks_per_z_level.max(1) as i32;
+    let level = player[2] - min_game_z;
+    let z_lo = level * per * FINE;
+    let z_hi = (level + 1) * per * FINE;
+    if layer.remove_tile_in_z_range((player[0], player[1]), z_lo, z_hi) > 0 {
+        map.refresh_fine_flags(layer);
+    }
+}
+
+/// Phase 5 build bound, coarse half (raster twin of the RT
+/// `subset_box` prune): air every coarse block beyond
+/// `FP_BUILD_RADIUS_TILES` of the player tile, so a city
+/// wire world meshes the same bounded disc the RT build
+/// traces. Fine placements are bounded at stamp time
+/// (`stamp_props_into_bounded` and kin). Orbit: no-op.
+pub(crate) fn prune_beyond_fp_radius(
+    map: &mut mesher::chunk::ChunkMap,
+    policy: crate::scene_policy::ScenePolicy,
+) {
+    let Some(player) = policy.player_tile() else {
+        return;
+    };
+    for chunk in map.chunks.values_mut() {
+        let origin = chunk.origin();
+        let size = chunk.grid.size;
+        for y in 0..size[1] {
+            for x in 0..size[0] {
+                let tile = [origin[0] + x as i32, origin[1] + y as i32];
+                if crate::scene_policy::within_fp_build_radius(player, tile[0], tile[1]) {
+                    continue;
+                }
+                for z in 0..size[2] {
+                    if !chunk.grid.get(x as i32, y as i32, z as i32).is_air() {
+                        chunk.grid.set(x, y, z, mesher::block::Block::AIR);
+                    }
+                }
+                chunk.dirty = true;
+            }
+        }
+    }
+}
+
+
+/// The frame path's fixture dispatch under a scene policy
+/// (fp-review fix 3): lit/unlit x house/sample x props/
+/// no-props, exactly the arms `frame.rs` used to select
+/// inline, with the policy threaded to the preparation so
+/// FP raster applies the RT scene rules (ceiling exemption,
+/// unseen fill, own-tile omission, build radius). Orbit
+/// policy is the pre-fix dispatch verbatim. Level selection
+/// and cut gating are the caller's (`ScenePolicy::
+/// visible_levels`); fixture maps have no roof/wall cuts.
+#[allow(clippy::too_many_arguments)]
+pub fn prepare_raster_fixture(
+    visible_levels: &[i32],
+    sample: bool,
+    lit: Option<&crate::frame::LightingScene>,
+    props: Option<&crate::frame::PropScene>,
+    textures_dir: Option<&Path>,
+    vehicles: Option<&crate::frame::VehicleScene>,
+    frustum: Option<&Frustum>,
+    source_emitters: &[lighting::Emitter],
+    policy: crate::scene_policy::ScenePolicy,
+) -> Result<(PassMeshes, MeshStats, Option<TextureSpec>), String> {
+    match (lit, props) {
+        (Some(lit), Some(p)) => prepare_raster_lit_fine_v(
+            visible_levels,
+            textures_dir,
+            lit,
+            vehicles,
+            p,
+            sample,
+            frustum,
+            source_emitters,
+            policy,
+        ),
+        (Some(lit), None) => prepare_raster_lit_v(
+            visible_levels,
+            textures_dir,
+            lit,
+            vehicles,
+            sample,
+            frustum,
+            policy,
+        ),
+        (None, Some(p)) => prepare_raster_fine_v(
+            visible_levels,
+            textures_dir,
+            vehicles,
+            p,
+            sample,
+            frustum,
+            source_emitters,
+            policy,
+        ),
+        (None, None) => prepare_raster_v(
+            visible_levels,
+            textures_dir,
+            vehicles,
+            sample,
+            frustum,
+            policy,
+        ),
+    }
+}
+
 /// Prepare the fake house for a raster render at the given
 /// visible z-levels. Returns the meshes, their stats, and the
 /// texture spec to install on the renderer (`None` = flat).
@@ -3595,7 +3779,7 @@ pub fn prepare_raster_house_v(
     vehicles: Option<&crate::frame::VehicleScene>,
     frustum: Option<&Frustum>,
 ) -> Result<(PassMeshes, MeshStats, Option<TextureSpec>), String> {
-    prepare_raster_v(visible_levels, textures_dir, vehicles, false, frustum)
+    prepare_raster_v(visible_levels, textures_dir, vehicles, false, frustum, crate::scene_policy::ScenePolicy::Orbit)
 }
 
 /// The sample scene's form of [`prepare_raster_house_v`]
@@ -3606,7 +3790,7 @@ pub fn prepare_raster_sample_v(
     vehicles: Option<&crate::frame::VehicleScene>,
     frustum: Option<&Frustum>,
 ) -> Result<(PassMeshes, MeshStats, Option<TextureSpec>), String> {
-    prepare_raster_v(visible_levels, textures_dir, vehicles, true, frustum)
+    prepare_raster_v(visible_levels, textures_dir, vehicles, true, frustum, crate::scene_policy::ScenePolicy::Orbit)
 }
 
 /// [`prepare_raster_house_v`] with a Phase 9 prop scene
@@ -3650,8 +3834,9 @@ pub fn prepare_raster_house_vpe(
             false,
             frustum,
             source_emitters,
+            crate::scene_policy::ScenePolicy::Orbit,
         ),
-        None => prepare_raster_v(visible_levels, textures_dir, vehicles, false, frustum),
+        None => prepare_raster_v(visible_levels, textures_dir, vehicles, false, frustum, crate::scene_policy::ScenePolicy::Orbit),
     }
 }
 
@@ -3691,8 +3876,9 @@ pub fn prepare_raster_sample_vpe(
             true,
             frustum,
             source_emitters,
+            crate::scene_policy::ScenePolicy::Orbit,
         ),
-        None => prepare_raster_v(visible_levels, textures_dir, vehicles, true, frustum),
+        None => prepare_raster_v(visible_levels, textures_dir, vehicles, true, frustum, crate::scene_policy::ScenePolicy::Orbit),
     }
 }
 
@@ -3710,6 +3896,7 @@ fn prepare_raster_fine_v(
     sample: bool,
     frustum: Option<&Frustum>,
     source_emitters: &[lighting::Emitter],
+    policy: crate::scene_policy::ScenePolicy,
 ) -> Result<(PassMeshes, MeshStats, Option<TextureSpec>), String> {
     let scale = mesher::scale::WorldScale::default();
     let build_map = |scale: mesher::scale::WorldScale| {
@@ -3784,8 +3971,21 @@ fn prepare_raster_fine_v(
     if let Some(v) = vehicles {
         stamp_vehicles_except(&mut filtered, v, &covered);
     }
-    let mut layer = stamp_props_into(&mut filtered, &props.placements, props, &prep, scale)?;
+    let mut layer = stamp_props_into_bounded(
+        &mut filtered,
+        &props.placements,
+        props,
+        &prep,
+        scale,
+        policy.player_tile(),
+    )?;
     apply_emitter_source_glow(&mut layer, source_emitters);
+    // FP rules (fp-review fix 3): own-tile fine omission +
+    // Phase 5 coarse bound, the RT build's twins. Unseen
+    // fill needs a lighting scene (RT stamps it lit-only
+    // too), so the unlit arm has none to stamp.
+    remove_own_tile_fine_raster(&mut filtered, &mut layer, world::HOUSE_MIN_GAME_Z, policy);
+    prune_beyond_fp_radius(&mut filtered, policy);
     let (mut meshes, stats) = mesh_filtered_fine(&filtered, &layer, frustum, None);
     identity_bake_textured(&mut meshes);
     Ok((meshes, stats, spec_opt))
@@ -3797,6 +3997,7 @@ fn prepare_raster_v(
     vehicles: Option<&crate::frame::VehicleScene>,
     sample: bool,
     frustum: Option<&Frustum>,
+    policy: crate::scene_policy::ScenePolicy,
 ) -> Result<(PassMeshes, MeshStats, Option<TextureSpec>), String> {
     let build_map = |scale: mesher::scale::WorldScale| {
         if sample {
@@ -3805,6 +4006,20 @@ fn prepare_raster_v(
             world::build_fake_house(scale)
         }
     };
+    // FP untextured (fp-review fix 3): the orbit arms below
+    // mesh the unfiltered map / a dedicated house mesher;
+    // FP needs the filtered map so the Phase 5 radius prune
+    // applies. Orbit never takes this arm.
+    if textures_dir.is_none() && policy.is_first_person() {
+        let map = build_map(mesher::scale::WorldScale::default());
+        let mut filtered = world::filtered_map(&map, world::HOUSE_MIN_GAME_Z, visible_levels);
+        if let Some(v) = vehicles {
+            stamp_vehicles(&mut filtered, v);
+        }
+        prune_beyond_fp_radius(&mut filtered, policy);
+        let (meshes, stats) = mesh_filtered(&filtered, frustum);
+        return Ok((meshes, stats, None));
+    }
     match textures_dir {
         Some(dir) => {
             let map = build_map(mesher::scale::WorldScale::default());
@@ -3820,6 +4035,7 @@ fn prepare_raster_v(
             stamp_tex_layers(&mut filtered, &spec);
             stamp_shore_tops(&mut filtered, &spec, &shore_assignments);
             stamp_blend_tops(&mut filtered, &spec, &blend_assignments);
+            prune_beyond_fp_radius(&mut filtered, policy);
             let (mut meshes, stats) = mesh_filtered(&filtered, frustum);
             identity_bake_textured(&mut meshes);
             Ok((meshes, stats, Some(spec)))
@@ -3886,7 +4102,7 @@ pub fn prepare_raster_house_lit_v(
     vehicles: Option<&crate::frame::VehicleScene>,
     frustum: Option<&Frustum>,
 ) -> Result<(PassMeshes, MeshStats, Option<TextureSpec>), String> {
-    prepare_raster_lit_v(visible_levels, textures_dir, lit, vehicles, false, frustum)
+    prepare_raster_lit_v(visible_levels, textures_dir, lit, vehicles, false, frustum, crate::scene_policy::ScenePolicy::Orbit)
 }
 
 /// The sample scene's form of [`prepare_raster_house_lit_v`].
@@ -3897,7 +4113,7 @@ pub fn prepare_raster_sample_lit_v(
     vehicles: Option<&crate::frame::VehicleScene>,
     frustum: Option<&Frustum>,
 ) -> Result<(PassMeshes, MeshStats, Option<TextureSpec>), String> {
-    prepare_raster_lit_v(visible_levels, textures_dir, lit, vehicles, true, frustum)
+    prepare_raster_lit_v(visible_levels, textures_dir, lit, vehicles, true, frustum, crate::scene_policy::ScenePolicy::Orbit)
 }
 
 /// [`prepare_raster_house_lit_v`] with a Phase 9 prop scene
@@ -3942,8 +4158,9 @@ pub fn prepare_raster_house_lit_vpe(
             false,
             frustum,
             source_emitters,
+            crate::scene_policy::ScenePolicy::Orbit,
         ),
-        None => prepare_raster_lit_v(visible_levels, textures_dir, lit, vehicles, false, frustum),
+        None => prepare_raster_lit_v(visible_levels, textures_dir, lit, vehicles, false, frustum, crate::scene_policy::ScenePolicy::Orbit),
     }
 }
 
@@ -4031,6 +4248,7 @@ pub fn prepare_raster_wire(
         wall_line,
         lod.as_ref(),
         None,
+        crate::scene_policy::ScenePolicy::Orbit,
     )?;
     Ok((meshes, stats, spec))
 }
@@ -4074,6 +4292,13 @@ pub fn prepare_raster_wire_eye(
     // `None` (fixtures, one-shot captures) meshes
     // exactly as before. See `mesh_filtered_fine`.
     mut cache: Option<&mut mesher::chunk_cache::ChunkMeshCache>,
+    // Scene policy (fp-review fix 3): FP disables both cuts
+    // and applies the RT FP rules (ceiling exemption, unseen
+    // fill, own-tile omission, build radius, bounded
+    // stamps); orbit is the pre-fix preparation verbatim.
+    // Level selection is the caller's
+    // (`ScenePolicy::visible_levels`).
+    policy: crate::scene_policy::ScenePolicy,
 ) -> Result<
     (
         PassMeshes,
@@ -4087,7 +4312,16 @@ pub fn prepare_raster_wire_eye(
     // The wire scene's filtered map carries the conditional
     // cutaway (Joey 2026-11-30): qualifying buildings' roofs
     // are cut inside it, per-building, not by level.
-    let mut filtered = wire.filtered_wire_map_eye(visible_levels, wall_eye, wall_enabled);
+    // FP cuts neither roof nor wall (Phase 1 item 1): the
+    // plain level filter, as on the RT path. Orbit is the
+    // eye form verbatim.
+    let cuts = policy.cuts_enabled();
+    let mut filtered = wire.filtered_wire_map_cuts(
+        visible_levels,
+        wall_eye,
+        wall_enabled && cuts,
+        cuts,
+    );
     // Lane V: the wire scene's OWN vehicle scene (derived
     // from its snapshot) wins over the caller's fixture
     // scene — a wire world renders its snapshot's vehicles,
@@ -4151,12 +4385,19 @@ pub fn prepare_raster_wire_eye(
             }
         }
         let Some(lit) = lit else {
+            prune_beyond_fp_radius(&mut filtered, policy);
             let (mut meshes, stats) = mesh_filtered(&filtered, frustum);
             identity_bake_textured(&mut meshes);
             return Ok((meshes, stats, spec_opt, WallLodStats::default()));
         };
-        apply_visibility_mask(&mut filtered, lit);
+        apply_visibility_mask_ceiling(
+            &mut filtered,
+            lit,
+            policy.player_tile().map(|t| t[2]),
+        );
         apply_sky_exposure_alpha(&mut filtered, lit);
+        stamp_fp_unseen_raster(&mut filtered, lit, policy);
+        prune_beyond_fp_radius(&mut filtered, policy);
         if lit.bake_mode == crate::frame::BakeMode::PerBlock {
             let baked = lighting::bake_chunk_map_with_offset(
                 &filtered,
@@ -4301,9 +4542,16 @@ pub fn prepare_raster_wire_eye(
     }
     let Some(lit) = lit else {
         // Unlit with props: stamp + fine-mesh.
-        let mut layer = stamp_props_into(&mut filtered, &props.placements, props, &prep, scale)?;
+        let mut layer = stamp_props_into_bounded(
+            &mut filtered,
+            &props.placements,
+            props,
+            &prep,
+            scale,
+            policy.player_tile(),
+        )?;
         if let Some(trees) = &wire.trees {
-            stamp_wire_standing_into(
+            stamp_wire_standing_into_bounded(
                 &mut filtered,
                 &mut layer,
                 wire,
@@ -4311,10 +4559,11 @@ pub fn prepare_raster_wire_eye(
                 &prep,
                 scale,
                 WireStandingKind::Tree,
+                policy.player_tile(),
             )?;
         }
         if let Some(shrubs) = &wire.shrubs {
-            stamp_wire_standing_into(
+            stamp_wire_standing_into_bounded(
                 &mut filtered,
                 &mut layer,
                 wire,
@@ -4322,10 +4571,11 @@ pub fn prepare_raster_wire_eye(
                 &prep,
                 scale,
                 WireStandingKind::Shrub,
+                policy.player_tile(),
             )?;
         }
         if let Some(stairs) = &wire.stairs {
-            stamp_wire_standing_into(
+            stamp_wire_standing_into_bounded(
                 &mut filtered,
                 &mut layer,
                 wire,
@@ -4333,9 +4583,12 @@ pub fn prepare_raster_wire_eye(
                 &prep,
                 scale,
                 WireStandingKind::Stairs,
+                policy.player_tile(),
             )?;
         }
         apply_emitter_source_glow(&mut layer, source_emitters);
+        remove_own_tile_fine_raster(&mut filtered, &mut layer, wire.min_game_z, policy);
+        prune_beyond_fp_radius(&mut filtered, policy);
         let (mut meshes, stats) = mesh_filtered_fine(&filtered, &layer, frustum, cache.as_deref_mut());
         identity_bake_textured(&mut meshes);
         return Ok((meshes, stats, spec_opt, lod_stats));
@@ -4343,7 +4596,11 @@ pub fn prepare_raster_wire_eye(
     // Lit with props: the fixture lit-fine order — mask first,
     // drop placements whose slab the mask (or the cutaway)
     // removed, stamp, fine-mesh, PerVertex bake.
-    apply_visibility_mask(&mut filtered, lit);
+    apply_visibility_mask_ceiling(
+        &mut filtered,
+        lit,
+        policy.player_tile().map(|t| t[2]),
+    );
     apply_sky_exposure_alpha(&mut filtered, lit);
     let kept: Vec<FurniturePlacement> = props
         .placements
@@ -4354,9 +4611,16 @@ pub fn prepare_raster_wire_eye(
             !filtered.block_at(p.x, p.y, slab_z).is_air()
         })
         .collect();
-    let mut layer = stamp_props_into(&mut filtered, &kept, props, &prep, scale)?;
+    let mut layer = stamp_props_into_bounded(
+        &mut filtered,
+        &kept,
+        props,
+        &prep,
+        scale,
+        policy.player_tile(),
+    )?;
     if let Some(trees) = &wire.trees {
-        stamp_wire_standing_into(
+        stamp_wire_standing_into_bounded(
             &mut filtered,
             &mut layer,
             wire,
@@ -4364,10 +4628,11 @@ pub fn prepare_raster_wire_eye(
             &prep,
             scale,
             WireStandingKind::Tree,
+            policy.player_tile(),
         )?;
     }
     if let Some(shrubs) = &wire.shrubs {
-        stamp_wire_standing_into(
+        stamp_wire_standing_into_bounded(
             &mut filtered,
             &mut layer,
             wire,
@@ -4375,10 +4640,11 @@ pub fn prepare_raster_wire_eye(
             &prep,
             scale,
             WireStandingKind::Shrub,
+            policy.player_tile(),
         )?;
     }
     if let Some(stairs) = &wire.stairs {
-        stamp_wire_standing_into(
+        stamp_wire_standing_into_bounded(
             &mut filtered,
             &mut layer,
             wire,
@@ -4386,9 +4652,14 @@ pub fn prepare_raster_wire_eye(
             &prep,
             scale,
             WireStandingKind::Stairs,
+            policy.player_tile(),
         )?;
     }
     apply_emitter_source_glow(&mut layer, source_emitters);
+    // FP rules (fp-review fix 3), RT order.
+    remove_own_tile_fine_raster(&mut filtered, &mut layer, wire.min_game_z, policy);
+    stamp_fp_unseen_raster(&mut filtered, lit, policy);
+    prune_beyond_fp_radius(&mut filtered, policy);
     if prof {
         eprintln!(
             "[scene-profile] mask+stamp {:.1}ms kept={}",
@@ -4456,8 +4727,9 @@ pub fn prepare_raster_sample_lit_vpe(
             true,
             frustum,
             source_emitters,
+            crate::scene_policy::ScenePolicy::Orbit,
         ),
-        None => prepare_raster_lit_v(visible_levels, textures_dir, lit, vehicles, true, frustum),
+        None => prepare_raster_lit_v(visible_levels, textures_dir, lit, vehicles, true, frustum, crate::scene_policy::ScenePolicy::Orbit),
     }
 }
 
@@ -4486,6 +4758,7 @@ fn prepare_raster_lit_fine_v(
     sample: bool,
     frustum: Option<&Frustum>,
     source_emitters: &[lighting::Emitter],
+    policy: crate::scene_policy::ScenePolicy,
 ) -> Result<(PassMeshes, MeshStats, Option<TextureSpec>), String> {
     let scale = mesher::scale::WorldScale::default();
     let build_map = |scale: mesher::scale::WorldScale| {
@@ -4558,7 +4831,13 @@ fn prepare_raster_lit_fine_v(
     if let Some(v) = vehicles {
         stamp_vehicles_except(&mut filtered, v, &covered);
     }
-    apply_visibility_mask(&mut filtered, lit);
+    // FP ceiling exemption (Phase 1 item 3) rides the mask;
+    // orbit passes None and gets the mask verbatim.
+    apply_visibility_mask_ceiling(
+        &mut filtered,
+        lit,
+        policy.player_tile().map(|t| t[2]),
+    );
     apply_sky_exposure_alpha(&mut filtered, lit);
     // Skip placements whose tile lost its floor slab to the
     // mask (or to the cutaway filter): the slab block is the
@@ -4572,8 +4851,21 @@ fn prepare_raster_lit_fine_v(
             !filtered.block_at(p.x, p.y, slab_z).is_air()
         })
         .collect();
-    let mut layer = stamp_props_into(&mut filtered, &kept, props, &prep, scale)?;
+    let mut layer = stamp_props_into_bounded(
+        &mut filtered,
+        &kept,
+        props,
+        &prep,
+        scale,
+        policy.player_tile(),
+    )?;
     apply_emitter_source_glow(&mut layer, source_emitters);
+    // FP rules (fp-review fix 3), RT order: own-tile fine
+    // omission, unseen black fill (after the kept filter,
+    // so a Hidden tile's prop stays dropped), radius prune.
+    remove_own_tile_fine_raster(&mut filtered, &mut layer, world::HOUSE_MIN_GAME_Z, policy);
+    stamp_fp_unseen_raster(&mut filtered, lit, policy);
+    prune_beyond_fp_radius(&mut filtered, policy);
     let (mut meshes, stats) = mesh_filtered_fine(&filtered, &layer, frustum, None);
     // PerVertex route for every bake mode with props (see the
     // deviation note above): bake the combined meshes.
@@ -4595,6 +4887,7 @@ fn prepare_raster_lit_v(
     vehicles: Option<&crate::frame::VehicleScene>,
     sample: bool,
     frustum: Option<&Frustum>,
+    policy: crate::scene_policy::ScenePolicy,
 ) -> Result<(PassMeshes, MeshStats, Option<TextureSpec>), String> {
     let scale = mesher::scale::WorldScale::default();
     let build_map = |scale: mesher::scale::WorldScale| {
@@ -4632,8 +4925,16 @@ fn prepare_raster_lit_v(
             stamp_vehicles(&mut filtered, v);
         }
     }
-    apply_visibility_mask(&mut filtered, lit);
+    apply_visibility_mask_ceiling(
+        &mut filtered,
+        lit,
+        policy.player_tile().map(|t| t[2]),
+    );
     apply_sky_exposure_alpha(&mut filtered, lit);
+    // FP unseen fill + radius prune (fp-review fix 3),
+    // before either baker: Hidden bakes black in both.
+    stamp_fp_unseen_raster(&mut filtered, lit, policy);
+    prune_beyond_fp_radius(&mut filtered, policy);
     if lit.bake_mode == crate::frame::BakeMode::PerBlock {
         // Per-block bake (Phase 7's second baker): every block
         // takes its own tile's presented light BEFORE meshing,
@@ -8076,5 +8377,147 @@ mod wall_lod_gate {
             "cached mesh equals uncached mesh after destruction"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod fp_raster_policy_tests {
+    use super::*;
+    use crate::scene_policy::ScenePolicy;
+
+    /// Same scene shape as rt::fp_policy_tests: player
+    /// [2, 2, 0], window z -1..=1 (min_game_z -1, block
+    /// bases 0/3/6), [3, 2, *] Hidden at all levels,
+    /// ceiling tile [2, 1, 1] Hidden over a visible room.
+    fn lit_scene() -> crate::frame::LightingScene {
+        let visible = lighting::TileLight::new(proto::LitLevel::BRIGHT, 1).outside(true);
+        let mut grid = lighting::LightGrid::filled([0, 0, -1], [5, 5, 3], visible);
+        for z in [-1, 0, 1] {
+            grid.set(3, 2, z, lighting::TileLight::BLANK.outside(true));
+        }
+        grid.set(
+            2,
+            1,
+            0,
+            lighting::TileLight::new(proto::LitLevel::LIT, 1).outside(false),
+        );
+        grid.set(2, 1, 1, lighting::TileLight::BLANK);
+        crate::frame::LightingScene::from_grid(
+            grid,
+            lighting::Environment::new(12.0, lighting::WeatherKind::Clear),
+            -1,
+        )
+    }
+
+    fn fp() -> ScenePolicy {
+        ScenePolicy::FirstPerson {
+            player_tile: [2, 2, 0],
+        }
+    }
+
+    fn block(id: u32) -> mesher::block::Block {
+        mesher::block::Block {
+            id,
+            color: [0.5, 0.5, 0.5, 1.0],
+            pass: mesher::block::Pass::Opaque,
+            tex_layers: None,
+        }
+    }
+
+    /// Map with real contents on the Hidden tile, a ceiling
+    /// slab + upper wall over the room, player floor.
+    fn base_map() -> mesher::chunk::ChunkMap {
+        let scale = mesher::scale::WorldScale::default();
+        let mut map = mesher::chunk::ChunkMap::new(scale);
+        map.add_chunk([0, 0], 3);
+        for bz in 3..6 {
+            map.set_global_block(3, 2, bz, block(42));
+        }
+        map.set_global_block(2, 1, 6, block(7)); // ceiling slab
+        map.set_global_block(2, 1, 7, block(42)); // upper wall
+        map.set_global_block(2, 2, 3, block(9)); // player floor
+        map
+    }
+
+    #[test]
+    fn fp_raster_unseen_black_volume_floor_and_empty_air_above() {
+        let lit = lit_scene();
+        let mut map = base_map();
+        apply_visibility_mask_ceiling(&mut map, &lit, Some(0));
+        for bz in 3..6 {
+            assert!(map.block_at(3, 2, bz).is_air(), "hidden contents masked at {bz}");
+        }
+        stamp_fp_unseen_raster(&mut map, &lit, fp());
+        for bz in 3..6 {
+            let b = map.block_at(3, 2, bz);
+            assert_eq!(b.id, u32::MAX, "black volume sentinel at {bz}");
+            assert_eq!(b.color, [0.0, 0.0, 0.0, 1.0]);
+            assert!(b.tex_layers.is_none());
+        }
+        // Black floor slab below: base block only.
+        assert_eq!(map.block_at(3, 2, 0).id, u32::MAX);
+        assert!(map.block_at(3, 2, 1).is_air() && map.block_at(3, 2, 2).is_air());
+        // Nothing stamped above the player.
+        for bz in 6..9 {
+            assert!(map.block_at(3, 2, bz).is_air(), "air above at {bz}");
+        }
+        // Orbit stamps nothing.
+        let mut orbit = base_map();
+        apply_visibility_mask(&mut orbit, &lit);
+        stamp_fp_unseen_raster(&mut orbit, &lit, ScenePolicy::Orbit);
+        assert!(orbit.block_at(3, 2, 3).is_air());
+    }
+
+    #[test]
+    fn fp_raster_ceiling_slab_kept_orbit_drops_it() {
+        let lit = lit_scene();
+        let mut map = base_map();
+        apply_visibility_mask_ceiling(&mut map, &lit, Some(0));
+        assert_eq!(map.block_at(2, 1, 6).id, 7, "ceiling slab kept in FP");
+        assert!(map.block_at(2, 1, 7).is_air(), "upper wall still masked");
+        let mut orbit = base_map();
+        apply_visibility_mask(&mut orbit, &lit);
+        assert!(orbit.block_at(2, 1, 6).is_air(), "orbit drops the slab");
+    }
+
+    #[test]
+    fn fp_raster_own_tile_fine_omitted_neighbour_and_above_kept() {
+        let mut map = base_map();
+        let mut layer = FineLayer::new(3 * FINE);
+        // Volumes at the player tile level 1 (game z 0,
+        // min -1), the neighbour tile, and the level above.
+        for (tile, z0) in [((2, 2), 3 * FINE), ((3, 2), 3 * FINE), ((2, 2), 6 * FINE)] {
+            layer.insert(mesher::fine::FineVolume::new(tile, z0, 3 * FINE));
+        }
+        remove_own_tile_fine_raster(&mut map, &mut layer, -1, fp());
+        assert_eq!(layer.volumes_for_tile((2, 2)).len(), 1, "above volume kept");
+        assert_eq!(layer.volumes_for_tile((2, 2))[0].z0, 6 * FINE);
+        assert_eq!(layer.volumes_for_tile((3, 2)).len(), 1, "neighbour kept");
+        // Orbit removes nothing.
+        let mut layer = FineLayer::new(3 * FINE);
+        layer.insert(mesher::fine::FineVolume::new((2, 2), 3 * FINE, 3 * FINE));
+        remove_own_tile_fine_raster(&mut map, &mut layer, -1, ScenePolicy::Orbit);
+        assert_eq!(layer.volumes_for_tile((2, 2)).len(), 1);
+    }
+
+    #[test]
+    fn fp_raster_radius_prune_airs_beyond_bound_only() {
+        let scale = mesher::scale::WorldScale::default();
+        let mut map = mesher::chunk::ChunkMap::new(scale);
+        // Player [2, 2, 0], radius 48: x=50 inside, x=51 out.
+        for x in [2, 50, 51] {
+            map.add_chunk(mesher::chunk::ChunkMap::chunk_coord_of(x, 2), 3);
+            map.set_global_block(x, 2, 3, block(9));
+        }
+        prune_beyond_fp_radius(&mut map, fp());
+        assert_eq!(map.block_at(2, 2, 3).id, 9);
+        assert_eq!(map.block_at(50, 2, 3).id, 9, "at the bound: kept");
+        assert!(map.block_at(51, 2, 3).is_air(), "past the bound: aired");
+        // Orbit prunes nothing.
+        let mut orbit = mesher::chunk::ChunkMap::new(scale);
+        orbit.add_chunk(mesher::chunk::ChunkMap::chunk_coord_of(51, 2), 3);
+        orbit.set_global_block(51, 2, 3, block(9));
+        prune_beyond_fp_radius(&mut orbit, ScenePolicy::Orbit);
+        assert_eq!(orbit.block_at(51, 2, 3).id, 9);
     }
 }

@@ -1184,6 +1184,24 @@ enum ControlSchemeMode : ubyte {
   Wasd = 2,
 }
 
+/// Show held item toggle (held-item plan Version 1
+/// item 6, 2026-12-30): the two-way Options row for
+/// the first-person held-item viewmodel (the wielded
+/// item's sprite at the bottom of the FP view; orbit
+/// never draws it). `On` is the default (plan intent:
+/// shown in first person unless turned off); `Off`
+/// hides it. `Unspecified` is the additive default,
+/// exactly as `FirstPersonMode`: a sender predating
+/// the field reads as unspecified — in a request the
+/// engine keeps its current setting, in a state the
+/// sim displays On (the plan-intent default).
+/// Additive only: never renumber.
+enum HeldItemMode : ubyte {
+  Unspecified = 0,
+  Off = 1,
+  On = 2,
+}
+
 /// One selectable resolution, physical pixels (plan §2.3: what
 /// the surface renders, not logical/scaled pixels).
 /// `refresh_millihertz` is the highest refresh the monitor
@@ -1274,6 +1292,14 @@ table VideoState {
   /// Appended last (additive); default Unspecified = a
   /// sender predating the field.
   control_scheme: ControlSchemeMode = Unspecified;
+  /// Show held item toggle (held-item plan Version 1
+  /// item 6, 2026-12-30): the engine-confirmed setting
+  /// the Show held item row shows. The env override
+  /// (`CDDA_VOXEL_SHOW_HELD_ITEM`) still wins for
+  /// seating; the row shows/persists the setting.
+  /// Appended last (additive); default Unspecified =
+  /// a sender predating the field.
+  show_held_item: HeldItemMode = Unspecified;
 }
 
 /// What a `VideoSettingsRequest` asks for (slice 4, D7=A).
@@ -1358,6 +1384,15 @@ table VideoSettingsRequest {
   /// exclusive-fullscreen only). Appended last
   /// (additive).
   control_scheme: ControlSchemeMode = Unspecified;
+  /// Show held item pick (held-item plan Version 1
+  /// item 6, 2026-12-30): carried on every Pick like
+  /// the fields above. Default Unspecified = a sender
+  /// predating the field; the engine then keeps its
+  /// current setting. Applies live (next frame) and
+  /// persists at once — no keep/revert (that is
+  /// exclusive-fullscreen only). Appended last
+  /// (additive).
+  show_held_item: HeldItemMode = Unspecified;
 }
 
 /// Menu presentation style (fork Modern-UI publish plan

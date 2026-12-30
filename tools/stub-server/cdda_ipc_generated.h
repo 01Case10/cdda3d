@@ -983,6 +983,51 @@ inline const char *EnumNameControlSchemeMode(ControlSchemeMode e) {
   return EnumNamesControlSchemeMode()[index];
 }
 
+/// Show held item toggle (held-item plan Version 1
+/// item 6, 2026-12-30): the two-way Options row for
+/// the first-person held-item viewmodel (the wielded
+/// item's sprite at the bottom of the FP view; orbit
+/// never draws it). `On` is the default (plan intent:
+/// shown in first person unless turned off); `Off`
+/// hides it. `Unspecified` is the additive default,
+/// exactly as `FirstPersonMode`: a sender predating
+/// the field reads as unspecified — in a request the
+/// engine keeps its current setting, in a state the
+/// sim displays On (the plan-intent default).
+/// Additive only: never renumber.
+enum HeldItemMode : uint8_t {
+  HeldItemMode_Unspecified = 0,
+  HeldItemMode_Off = 1,
+  HeldItemMode_On = 2,
+  HeldItemMode_MIN = HeldItemMode_Unspecified,
+  HeldItemMode_MAX = HeldItemMode_On
+};
+
+inline const HeldItemMode (&EnumValuesHeldItemMode())[3] {
+  static const HeldItemMode values[] = {
+    HeldItemMode_Unspecified,
+    HeldItemMode_Off,
+    HeldItemMode_On
+  };
+  return values;
+}
+
+inline const char * const *EnumNamesHeldItemMode() {
+  static const char * const names[4] = {
+    "Unspecified",
+    "Off",
+    "On",
+    nullptr
+  };
+  return names;
+}
+
+inline const char *EnumNameHeldItemMode(HeldItemMode e) {
+  if (::flatbuffers::IsOutRange(e, HeldItemMode_Unspecified, HeldItemMode_On)) return "";
+  const size_t index = static_cast<size_t>(e);
+  return EnumNamesHeldItemMode()[index];
+}
+
 /// What a `VideoSettingsRequest` asks for (slice 4, D7=A).
 /// `Pick` is the original slice-2 meaning and the default, so
 /// requests from senders predating this field keep working.
@@ -8213,6 +8258,7 @@ struct VideoStateT : public ::flatbuffers::NativeTable {
   cdda::ipc::WallPanelsMode wall_panels = cdda::ipc::WallPanelsMode_Unspecified;
   cdda::ipc::FirstPersonMode first_person = cdda::ipc::FirstPersonMode_Unspecified;
   cdda::ipc::ControlSchemeMode control_scheme = cdda::ipc::ControlSchemeMode_Unspecified;
+  cdda::ipc::HeldItemMode show_held_item = cdda::ipc::HeldItemMode_Unspecified;
   VideoStateT() = default;
   VideoStateT(const VideoStateT &o);
   VideoStateT(VideoStateT&&) FLATBUFFERS_NOEXCEPT = default;
@@ -8242,7 +8288,8 @@ struct VideoState FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
     VT_LIVE_EMITTERS = 20,
     VT_WALL_PANELS = 22,
     VT_FIRST_PERSON = 24,
-    VT_CONTROL_SCHEME = 26
+    VT_CONTROL_SCHEME = 26,
+    VT_SHOW_HELD_ITEM = 28
   };
   cdda::ipc::WindowMode mode() const {
     return static_cast<cdda::ipc::WindowMode>(GetField<uint8_t>(VT_MODE, 0));
@@ -8338,6 +8385,16 @@ struct VideoState FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   cdda::ipc::ControlSchemeMode control_scheme() const {
     return static_cast<cdda::ipc::ControlSchemeMode>(GetField<uint8_t>(VT_CONTROL_SCHEME, 0));
   }
+  /// Show held item toggle (held-item plan Version 1
+  /// item 6, 2026-12-30): the engine-confirmed setting
+  /// the Show held item row shows. The env override
+  /// (`CDDA_VOXEL_SHOW_HELD_ITEM`) still wins for
+  /// seating; the row shows/persists the setting.
+  /// Appended last (additive); default Unspecified =
+  /// a sender predating the field.
+  cdda::ipc::HeldItemMode show_held_item() const {
+    return static_cast<cdda::ipc::HeldItemMode>(GetField<uint8_t>(VT_SHOW_HELD_ITEM, 0));
+  }
   bool Verify(::flatbuffers::Verifier &verifier) const {
     return VerifyTableStart(verifier) &&
            VerifyField<uint8_t>(verifier, VT_MODE, 1) &&
@@ -8356,6 +8413,7 @@ struct VideoState FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
            VerifyField<uint8_t>(verifier, VT_WALL_PANELS, 1) &&
            VerifyField<uint8_t>(verifier, VT_FIRST_PERSON, 1) &&
            VerifyField<uint8_t>(verifier, VT_CONTROL_SCHEME, 1) &&
+           VerifyField<uint8_t>(verifier, VT_SHOW_HELD_ITEM, 1) &&
            verifier.EndTable();
   }
   VideoStateT *UnPack(const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
@@ -8403,6 +8461,9 @@ struct VideoStateBuilder {
   void add_control_scheme(cdda::ipc::ControlSchemeMode control_scheme) {
     fbb_.AddElement<uint8_t>(VideoState::VT_CONTROL_SCHEME, static_cast<uint8_t>(control_scheme), 0);
   }
+  void add_show_held_item(cdda::ipc::HeldItemMode show_held_item) {
+    fbb_.AddElement<uint8_t>(VideoState::VT_SHOW_HELD_ITEM, static_cast<uint8_t>(show_held_item), 0);
+  }
   explicit VideoStateBuilder(::flatbuffers::FlatBufferBuilder &_fbb)
         : fbb_(_fbb) {
     start_ = fbb_.StartTable();
@@ -8427,12 +8488,14 @@ inline ::flatbuffers::Offset<VideoState> CreateVideoState(
     cdda::ipc::LiveEmittersMode live_emitters = cdda::ipc::LiveEmittersMode_Unspecified,
     cdda::ipc::WallPanelsMode wall_panels = cdda::ipc::WallPanelsMode_Unspecified,
     cdda::ipc::FirstPersonMode first_person = cdda::ipc::FirstPersonMode_Unspecified,
-    cdda::ipc::ControlSchemeMode control_scheme = cdda::ipc::ControlSchemeMode_Unspecified) {
+    cdda::ipc::ControlSchemeMode control_scheme = cdda::ipc::ControlSchemeMode_Unspecified,
+    cdda::ipc::HeldItemMode show_held_item = cdda::ipc::HeldItemMode_Unspecified) {
   VideoStateBuilder builder_(_fbb);
   builder_.add_confirm_remaining_ms(confirm_remaining_ms);
   builder_.add_native_resolution(native_resolution);
   builder_.add_resolutions(resolutions);
   builder_.add_resolution(resolution);
+  builder_.add_show_held_item(show_held_item);
   builder_.add_control_scheme(control_scheme);
   builder_.add_first_person(first_person);
   builder_.add_wall_panels(wall_panels);
@@ -8457,7 +8520,8 @@ inline ::flatbuffers::Offset<VideoState> CreateVideoStateDirect(
     cdda::ipc::LiveEmittersMode live_emitters = cdda::ipc::LiveEmittersMode_Unspecified,
     cdda::ipc::WallPanelsMode wall_panels = cdda::ipc::WallPanelsMode_Unspecified,
     cdda::ipc::FirstPersonMode first_person = cdda::ipc::FirstPersonMode_Unspecified,
-    cdda::ipc::ControlSchemeMode control_scheme = cdda::ipc::ControlSchemeMode_Unspecified) {
+    cdda::ipc::ControlSchemeMode control_scheme = cdda::ipc::ControlSchemeMode_Unspecified,
+    cdda::ipc::HeldItemMode show_held_item = cdda::ipc::HeldItemMode_Unspecified) {
   auto resolutions__ = resolutions ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::VideoResolution>>(*resolutions) : 0;
   return cdda::ipc::CreateVideoState(
       _fbb,
@@ -8472,7 +8536,8 @@ inline ::flatbuffers::Offset<VideoState> CreateVideoStateDirect(
       live_emitters,
       wall_panels,
       first_person,
-      control_scheme);
+      control_scheme,
+      show_held_item);
 }
 
 ::flatbuffers::Offset<VideoState> CreateVideoState(::flatbuffers::FlatBufferBuilder &_fbb, const VideoStateT *_o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
@@ -8488,6 +8553,7 @@ struct VideoSettingsRequestT : public ::flatbuffers::NativeTable {
   cdda::ipc::WallPanelsMode wall_panels = cdda::ipc::WallPanelsMode_Unspecified;
   cdda::ipc::FirstPersonMode first_person = cdda::ipc::FirstPersonMode_Unspecified;
   cdda::ipc::ControlSchemeMode control_scheme = cdda::ipc::ControlSchemeMode_Unspecified;
+  cdda::ipc::HeldItemMode show_held_item = cdda::ipc::HeldItemMode_Unspecified;
   VideoSettingsRequestT() = default;
   VideoSettingsRequestT(const VideoSettingsRequestT &o);
   VideoSettingsRequestT(VideoSettingsRequestT&&) FLATBUFFERS_NOEXCEPT = default;
@@ -8518,7 +8584,8 @@ struct VideoSettingsRequest FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Tab
     VT_LIVE_EMITTERS = 14,
     VT_WALL_PANELS = 16,
     VT_FIRST_PERSON = 18,
-    VT_CONTROL_SCHEME = 20
+    VT_CONTROL_SCHEME = 20,
+    VT_SHOW_HELD_ITEM = 22
   };
   cdda::ipc::WindowMode mode() const {
     return static_cast<cdda::ipc::WindowMode>(GetField<uint8_t>(VT_MODE, 0));
@@ -8595,6 +8662,17 @@ struct VideoSettingsRequest FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Tab
   cdda::ipc::ControlSchemeMode control_scheme() const {
     return static_cast<cdda::ipc::ControlSchemeMode>(GetField<uint8_t>(VT_CONTROL_SCHEME, 0));
   }
+  /// Show held item pick (held-item plan Version 1
+  /// item 6, 2026-12-30): carried on every Pick like
+  /// the fields above. Default Unspecified = a sender
+  /// predating the field; the engine then keeps its
+  /// current setting. Applies live (next frame) and
+  /// persists at once — no keep/revert (that is
+  /// exclusive-fullscreen only). Appended last
+  /// (additive).
+  cdda::ipc::HeldItemMode show_held_item() const {
+    return static_cast<cdda::ipc::HeldItemMode>(GetField<uint8_t>(VT_SHOW_HELD_ITEM, 0));
+  }
   bool Verify(::flatbuffers::Verifier &verifier) const {
     return VerifyTableStart(verifier) &&
            VerifyField<uint8_t>(verifier, VT_MODE, 1) &&
@@ -8607,6 +8685,7 @@ struct VideoSettingsRequest FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Tab
            VerifyField<uint8_t>(verifier, VT_WALL_PANELS, 1) &&
            VerifyField<uint8_t>(verifier, VT_FIRST_PERSON, 1) &&
            VerifyField<uint8_t>(verifier, VT_CONTROL_SCHEME, 1) &&
+           VerifyField<uint8_t>(verifier, VT_SHOW_HELD_ITEM, 1) &&
            verifier.EndTable();
   }
   VideoSettingsRequestT *UnPack(const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
@@ -8645,6 +8724,9 @@ struct VideoSettingsRequestBuilder {
   void add_control_scheme(cdda::ipc::ControlSchemeMode control_scheme) {
     fbb_.AddElement<uint8_t>(VideoSettingsRequest::VT_CONTROL_SCHEME, static_cast<uint8_t>(control_scheme), 0);
   }
+  void add_show_held_item(cdda::ipc::HeldItemMode show_held_item) {
+    fbb_.AddElement<uint8_t>(VideoSettingsRequest::VT_SHOW_HELD_ITEM, static_cast<uint8_t>(show_held_item), 0);
+  }
   explicit VideoSettingsRequestBuilder(::flatbuffers::FlatBufferBuilder &_fbb)
         : fbb_(_fbb) {
     start_ = fbb_.StartTable();
@@ -8666,9 +8748,11 @@ inline ::flatbuffers::Offset<VideoSettingsRequest> CreateVideoSettingsRequest(
     cdda::ipc::LiveEmittersMode live_emitters = cdda::ipc::LiveEmittersMode_Unspecified,
     cdda::ipc::WallPanelsMode wall_panels = cdda::ipc::WallPanelsMode_Unspecified,
     cdda::ipc::FirstPersonMode first_person = cdda::ipc::FirstPersonMode_Unspecified,
-    cdda::ipc::ControlSchemeMode control_scheme = cdda::ipc::ControlSchemeMode_Unspecified) {
+    cdda::ipc::ControlSchemeMode control_scheme = cdda::ipc::ControlSchemeMode_Unspecified,
+    cdda::ipc::HeldItemMode show_held_item = cdda::ipc::HeldItemMode_Unspecified) {
   VideoSettingsRequestBuilder builder_(_fbb);
   builder_.add_resolution(resolution);
+  builder_.add_show_held_item(show_held_item);
   builder_.add_control_scheme(control_scheme);
   builder_.add_first_person(first_person);
   builder_.add_wall_panels(wall_panels);
@@ -11486,7 +11570,8 @@ inline VideoStateT::VideoStateT(const VideoStateT &o)
         live_emitters(o.live_emitters),
         wall_panels(o.wall_panels),
         first_person(o.first_person),
-        control_scheme(o.control_scheme) {
+        control_scheme(o.control_scheme),
+        show_held_item(o.show_held_item) {
   resolutions.reserve(o.resolutions.size());
   for (const auto &resolutions_ : o.resolutions) { resolutions.emplace_back((resolutions_) ? new cdda::ipc::VideoResolutionT(*resolutions_) : nullptr); }
 }
@@ -11504,6 +11589,7 @@ inline VideoStateT &VideoStateT::operator=(VideoStateT o) FLATBUFFERS_NOEXCEPT {
   std::swap(wall_panels, o.wall_panels);
   std::swap(first_person, o.first_person);
   std::swap(control_scheme, o.control_scheme);
+  std::swap(show_held_item, o.show_held_item);
   return *this;
 }
 
@@ -11528,6 +11614,7 @@ inline void VideoState::UnPackTo(VideoStateT *_o, const ::flatbuffers::resolver_
   { auto _e = wall_panels(); _o->wall_panels = _e; }
   { auto _e = first_person(); _o->first_person = _e; }
   { auto _e = control_scheme(); _o->control_scheme = _e; }
+  { auto _e = show_held_item(); _o->show_held_item = _e; }
 }
 
 inline ::flatbuffers::Offset<VideoState> VideoState::Pack(::flatbuffers::FlatBufferBuilder &_fbb, const VideoStateT* _o, const ::flatbuffers::rehasher_function_t *_rehasher) {
@@ -11550,6 +11637,7 @@ inline ::flatbuffers::Offset<VideoState> CreateVideoState(::flatbuffers::FlatBuf
   auto _wall_panels = _o->wall_panels;
   auto _first_person = _o->first_person;
   auto _control_scheme = _o->control_scheme;
+  auto _show_held_item = _o->show_held_item;
   return cdda::ipc::CreateVideoState(
       _fbb,
       _mode,
@@ -11563,7 +11651,8 @@ inline ::flatbuffers::Offset<VideoState> CreateVideoState(::flatbuffers::FlatBuf
       _live_emitters,
       _wall_panels,
       _first_person,
-      _control_scheme);
+      _control_scheme,
+      _show_held_item);
 }
 
 inline VideoSettingsRequestT::VideoSettingsRequestT(const VideoSettingsRequestT &o)
@@ -11575,7 +11664,8 @@ inline VideoSettingsRequestT::VideoSettingsRequestT(const VideoSettingsRequestT 
         live_emitters(o.live_emitters),
         wall_panels(o.wall_panels),
         first_person(o.first_person),
-        control_scheme(o.control_scheme) {
+        control_scheme(o.control_scheme),
+        show_held_item(o.show_held_item) {
 }
 
 inline VideoSettingsRequestT &VideoSettingsRequestT::operator=(VideoSettingsRequestT o) FLATBUFFERS_NOEXCEPT {
@@ -11588,6 +11678,7 @@ inline VideoSettingsRequestT &VideoSettingsRequestT::operator=(VideoSettingsRequ
   std::swap(wall_panels, o.wall_panels);
   std::swap(first_person, o.first_person);
   std::swap(control_scheme, o.control_scheme);
+  std::swap(show_held_item, o.show_held_item);
   return *this;
 }
 
@@ -11609,6 +11700,7 @@ inline void VideoSettingsRequest::UnPackTo(VideoSettingsRequestT *_o, const ::fl
   { auto _e = wall_panels(); _o->wall_panels = _e; }
   { auto _e = first_person(); _o->first_person = _e; }
   { auto _e = control_scheme(); _o->control_scheme = _e; }
+  { auto _e = show_held_item(); _o->show_held_item = _e; }
 }
 
 inline ::flatbuffers::Offset<VideoSettingsRequest> VideoSettingsRequest::Pack(::flatbuffers::FlatBufferBuilder &_fbb, const VideoSettingsRequestT* _o, const ::flatbuffers::rehasher_function_t *_rehasher) {
@@ -11628,6 +11720,7 @@ inline ::flatbuffers::Offset<VideoSettingsRequest> CreateVideoSettingsRequest(::
   auto _wall_panels = _o->wall_panels;
   auto _first_person = _o->first_person;
   auto _control_scheme = _o->control_scheme;
+  auto _show_held_item = _o->show_held_item;
   return cdda::ipc::CreateVideoSettingsRequest(
       _fbb,
       _mode,
@@ -11638,7 +11731,8 @@ inline ::flatbuffers::Offset<VideoSettingsRequest> CreateVideoSettingsRequest(::
       _live_emitters,
       _wall_panels,
       _first_person,
-      _control_scheme);
+      _control_scheme,
+      _show_held_item);
 }
 
 inline UiStyleOverrideT *UiStyleOverride::UnPack(const ::flatbuffers::resolver_function_t *_resolver) const {

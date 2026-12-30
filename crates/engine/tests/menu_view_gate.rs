@@ -146,7 +146,7 @@ fn modern_options_flush_publishes_menu_view_before_ui_frame() {
     );
     assert!(view.cell_w > 0 && view.cell_h > 0, "cell metrics ride the wire");
     let rows = view.rows.as_ref().expect("rows present");
-    assert_eq!(rows.len(), 14, "two radios + three override rows + eight video rows + Modern UI row");
+    assert_eq!(rows.len(), 15, "two radios + three override rows + nine video rows + Modern UI row");
     let ids: Vec<&str> = rows.iter().map(|r| r.id.as_deref().unwrap()).collect();
     assert_eq!(
         ids,
@@ -163,6 +163,7 @@ fn modern_options_flush_publishes_menu_view_before_ui_frame() {
             "video-live-emitters",
             "video-wall-panels",
             "video-first-person",
+            "video-show-held-item",
             "video-control-scheme",
             "ui-publish",
         ]
@@ -253,29 +254,38 @@ fn modern_options_flush_publishes_menu_view_before_ui_frame() {
     assert!(!rows[11].enabled, "first-person row disabled before any echo");
     assert_eq!(
         rows[12].label.as_deref(),
-        Some("Control scheme: not available in this session")
+        Some("Show held item: not available in this session")
     );
     assert_eq!(
         rows[12].checked_text.as_deref(),
         Some("not available in this session")
     );
-    assert!(!rows[12].enabled, "control-scheme row disabled before any echo");
-    // Modern UI (real game) row (F0): no UiStyleRequest
-    // echo in this fixture session, so it renders
-    // disabled rather than inventing a value.
+    assert!(!rows[12].enabled, "show-held-item row disabled before any echo");
     assert_eq!(
         rows[13].label.as_deref(),
-        Some("Modern UI (real game): not available in this session")
+        Some("Control scheme: not available in this session")
     );
     assert_eq!(
         rows[13].checked_text.as_deref(),
         Some("not available in this session")
     );
-    assert!(!rows[13].enabled, "ui-publish row disabled before any echo");
+    assert!(!rows[13].enabled, "control-scheme row disabled before any echo");
+    // Modern UI (real game) row (F0): no UiStyleRequest
+    // echo in this fixture session, so it renders
+    // disabled rather than inventing a value.
+    assert_eq!(
+        rows[14].label.as_deref(),
+        Some("Modern UI (real game): not available in this session")
+    );
+    assert_eq!(
+        rows[14].checked_text.as_deref(),
+        Some("not available in this session")
+    );
+    assert!(!rows[14].enabled, "ui-publish row disabled before any echo");
     // Grid rows ride along so the engine can synthesise the grid
     // click without the sim (must match Ui::OPTIONS_SELECT_ROWS).
     let grid_rows: Vec<i32> = rows.iter().map(|r| r.grid_row).collect();
-    assert_eq!(grid_rows, [5, 8, 14, 15, 16, 18, 19, 20, 21, 22, 23, 24, 25, 26]);
+    assert_eq!(grid_rows, [5, 8, 14, 15, 16, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27]);
 
     // The payload survives the wire: encode/decode round-trip.
     let decoded = decode_message(&encode_message(&msgs[1])).expect("MenuView decodes");
@@ -360,6 +370,7 @@ fn document_from_menu_view_alone_matches_and_click_flips() {
         "#video-live-emitters",
         "#video-wall-panels",
         "#video-first-person",
+        "#video-show-held-item",
         "#video-control-scheme",
         "#ui-publish",
     ] {
@@ -368,12 +379,12 @@ fn document_from_menu_view_alone_matches_and_click_flips() {
             "document has {sel}"
         );
     }
-    // Three override rows + the eight video rows and the
+    // Three override rows + the nine video rows and the
     // Modern UI (real game) row (F0), which carry their
     // own class since slice 3 templated the Video
     // section.
     assert_eq!(doc.query_selector_all(".override-row").unwrap().len(), 3);
-    assert_eq!(doc.query_selector_all(".video-row").unwrap().len(), 9);
+    assert_eq!(doc.query_selector_all(".video-row").unwrap().len(), 10);
 
     // A click through that document synthesises the grid click for
     // the row — exactly what the in-process forwarding sends.

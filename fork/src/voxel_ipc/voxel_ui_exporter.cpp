@@ -213,4 +213,20 @@ std::vector<uint8_t> frame_ui_frame( const UiShmFrameInfo &info, bool menu_activ
     return frame_message( m );
 }
 
+std::vector<uint8_t> frame_ui_mode_only( bool menu_active )
+{
+    ipc::UiFrameT out;
+    // Zero geometry/seq = mode-only sentinel (see header). Dirty
+    // rect zero, terrain rect keeps the -1 unknown defaults,
+    // look cursor inactive: only mode carries information.
+    out.width = 0;
+    out.height = 0;
+    out.stride = 0;
+    out.seq = 0;
+    out.mode = menu_active ? ipc::UiMode_UiInput : ipc::UiMode_MapInput;
+    ipc::MessageUnion m;
+    m.Set( out );
+    return frame_message( m );
+}
+
 } // namespace voxel_ipc

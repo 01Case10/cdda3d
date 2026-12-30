@@ -2215,6 +2215,147 @@ int main( int argc, char **argv )
     }
 #endif
 
+    // ---------- MODE1/MODE2 mode-only signal (fp-review fix 1) ----------
+    // Menu/map mode is signalled on change even with grid
+    // publish off (the default): ack carries "ui-mode-v1" but
+    // NOT "ui-publish-v1" and no UiStyleRequest ever arrives.
+    // publish_mode sends a zero-geometry UiFrame, dedups, flips
+    // on change, and creates no .ui-shm file. Without the
+    // capability (old engine) it stays silent.
+#if !defined( _WIN32 )
+    {
+        // Depth rule (validated vs applied-tree source):
+        // gameplay 1 = map; main menu/inventory/look/popup
+        // >= 2 = menu; unknown 0 = map until first redraw.
+        bool ok = !menu_active_from_depth( 0 ) &&
+                  !menu_active_from_depth( 1 ) &&
+                  menu_active_from_depth( 2 ) &&
+                  menu_active_from_depth( 5 );
+        const std::string path = "out/mode-test.sock";
+        const std::string shm_path = path + ".ui-shm";
+        ::unlink( path.c_str() );
+        ::unlink( shm_path.c_str() );
+        World w = make_house();
+        MockAdapter ad( w );
+        Frontend &fe = Frontend::instance();
+        fe.enable( ad, path );
+        ok &= fe.poll_peer();
+        int client = ::socket( AF_UNIX, SOCK_STREAM, 0 );
+        sockaddr_un addr{};
+        addr.sun_family = AF_UNIX;
+        std::strncpy( addr.sun_path, path.c_str(), sizeof( addr.sun_path ) - 1 );
+        ok = ok && client >= 0 &&
+             ::connect( client, reinterpret_cast<sockaddr *>( &addr ),
+                        sizeof( addr ) ) == 0;
+        auto read_frame = [&]( ipc::EnvelopeT &env, int timeout_ms ) -> bool {
+            auto read_exact = [&]( uint8_t *dst, size_t n ) -> bool {
+                size_t got = 0;
+                while( got < n ) {
+                    pollfd pfd{ client, POLLIN, 0 };
+                    if( ::poll( &pfd, 1, timeout_ms ) <= 0 ) { return false; }
+                    const ssize_t r = ::recv( client, dst + got, n - got, 0 );
+                    if( r <= 0 ) { return false; }
+                    got += static_cast<size_t>( r );
+                }
+                return true;
+            };
+            uint8_t hdr[4];
+            if( !read_exact( hdr, 4 ) ) { return false; }
+            const uint32_t len = static_cast<uint32_t>( hdr[0] ) |
+                                 ( static_cast<uint32_t>( hdr[1] ) << 8 ) |
+                                 ( static_cast<uint32_t>( hdr[2] ) << 16 ) |
+                                 ( static_cast<uint32_t>( hdr[3] ) << 24 );
+            if( len == 0 || len > kMaxFrame ) { return false; }
+            std::vector<uint8_t> payload( len );
+            return read_exact( payload.data(), len ) &&
+                   decode_payload( payload.data(), len, env );
+        };
+        auto no_frame = [&]() -> bool {
+            pollfd pfd{ client, POLLIN, 0 };
+            return ::poll( &pfd, 1, 100 ) == 0;
+        };
+        ok &= fe.poll_peer(); // accept + Hello
+        ipc::EnvelopeT env;
+        ok = ok && read_frame( env, 2000 ) &&
+             env.message.type == ipc::Message_Hello;
+        // Before the ack: no mode signal (capability unknown).
+        ok &= !fe.publish_mode( true );
+        ok &= no_frame();
+        ipc::MessageUnion ack_msg;
+        ipc::HelloAckT ack;
+        ack.protocol_version = kProtocolVersion;
+        ack.engine_version = "harness-mode1";
+        ack.capabilities = { "ui-shm-v1", "ui-mode-v1" };
+        ack_msg.Set( ack );
+        const std::vector<uint8_t> ack_frame = frame_message( ack_msg );
+        ok = ok && ::send( client, ack_frame.data(), ack_frame.size(), 0 ) ==
+                       static_cast<ssize_t>( ack_frame.size() );
+        ok &= fe.poll_peer();
+        ok = ok && read_frame( env, 2000 ) &&
+             env.message.type == ipc::Message_TileDefs;
+        ok &= !fe.ui_publish_active(); // grid publish still off
+        // Menu opens (depth >= 2): mode-only UiInput frame.
+        ok &= fe.publish_mode( menu_active_from_depth( 2 ) );
+        ok = ok && read_frame( env, 2000 ) &&
+             env.message.type == ipc::Message_UiFrame &&
+             env.message.AsUiFrame()->mode == ipc::UiMode_UiInput &&
+             env.message.AsUiFrame()->width == 0 &&
+             env.message.AsUiFrame()->height == 0 &&
+             env.message.AsUiFrame()->seq == 0;
+        // Same mode again: deduped, no traffic.
+        ok &= fe.publish_mode( true );
+        ok &= no_frame();
+        // Back to gameplay (depth 1): mode-only MapInput.
+        ok &= fe.publish_mode( menu_active_from_depth( 1 ) );
+        ok = ok && read_frame( env, 2000 ) &&
+             env.message.type == ipc::Message_UiFrame &&
+             env.message.AsUiFrame()->mode == ipc::UiMode_MapInput &&
+             env.message.AsUiFrame()->width == 0;
+        // No grid publish happened: no shm file was created.
+        ok &= ::access( shm_path.c_str(), F_OK ) != 0;
+        report( "MODE1", ok,
+                "mode-only UiFrame on change with grid publish off (ui-mode-v1, dedup, flip, no .ui-shm)" );
+        fe.disable();
+        if( client >= 0 ) { ::close( client ); }
+        ::unlink( path.c_str() );
+    }
+    {
+        // Old engine: ack without "ui-mode-v1" -> silence.
+        const std::string path = "out/mode-test2.sock";
+        ::unlink( path.c_str() );
+        World w = make_house();
+        MockAdapter ad( w );
+        Frontend &fe = Frontend::instance();
+        fe.enable( ad, path );
+        bool ok = fe.poll_peer();
+        int client = ::socket( AF_UNIX, SOCK_STREAM, 0 );
+        sockaddr_un addr{};
+        addr.sun_family = AF_UNIX;
+        std::strncpy( addr.sun_path, path.c_str(), sizeof( addr.sun_path ) - 1 );
+        ok = ok && client >= 0 &&
+             ::connect( client, reinterpret_cast<sockaddr *>( &addr ),
+                        sizeof( addr ) ) == 0;
+        ok &= fe.poll_peer(); // accept + Hello (unread; ack still lands)
+        ipc::MessageUnion ack_msg;
+        ipc::HelloAckT ack;
+        ack.protocol_version = kProtocolVersion;
+        ack.engine_version = "harness-mode2";
+        ack.capabilities = { "ui-shm-v1" };
+        ack_msg.Set( ack );
+        const std::vector<uint8_t> ack_frame = frame_message( ack_msg );
+        ok = ok && ::send( client, ack_frame.data(), ack_frame.size(), 0 ) ==
+                       static_cast<ssize_t>( ack_frame.size() );
+        ok &= fe.poll_peer();
+        ok &= fe.ack_received();
+        ok &= !fe.publish_mode( true );
+        ok &= !fe.publish_mode( false );
+        report( "MODE2", ok,
+                "no ui-mode-v1 capability: publish_mode gated off (old engine sees no mode frames)" );
+        fe.disable();
+        if( client >= 0 ) { ::close( client ); }
+        ::unlink( path.c_str() );
+    }
+#endif
     std::printf( "%s (%d failures)\n", g_fail == 0 ? "ALL HARNESS TESTS PASS" : "FAILURES PRESENT", g_fail );
     return g_fail == 0 ? 0 : 1;
 }

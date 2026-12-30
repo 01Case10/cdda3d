@@ -60,8 +60,9 @@ bool hook_next_queued_input( QueuedInput &out );
 // ui_adaptor::redraw_invalidated() after imclient->end_frame()
 // (one anchored edit in tools/fork-apply). adaptor_stack_depth is
 // ui_stack.size() at the hook site (the stack is file-static in
-// ui_manager.cpp). No-op unless UI publish is active -- capture
-// never runs while the toggle is off.
+// ui_manager.cpp). Capture never runs while the publish toggle
+// is off, but menu/map mode is signalled on change either way
+// (fp-review fix 1, Frontend::publish_mode).
 void hook_ui_redraw( int adaptor_stack_depth );
 // Capture the current grid (newscr retains the last composited
 // frame while a menu blocks in handle_input) and publish it.
@@ -73,6 +74,9 @@ void hook_ui_publish_current();
 bool hook_ui_publish_active();
 bool hook_ui_force_pending();
 bool hook_publish_ui_grid( const UiGridFrame &grid );
+// fp-review fix 1: mode-only signal (no capture, no shm), sent
+// on change regardless of the grid-publish toggle.
+bool hook_publish_ui_mode( bool menu_active );
 
 // --- F1 main-menu surface registry ---
 // Game side (main_menu::voxel_publish_snapshot, defined in

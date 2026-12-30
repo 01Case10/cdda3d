@@ -35,6 +35,7 @@ pub mod shore;
 pub mod snapshot_world;
 pub mod textures;
 pub mod video;
+pub mod viewmodel;
 pub mod wasd;
 pub mod wire;
 pub mod world;

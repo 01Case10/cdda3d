@@ -117,6 +117,11 @@ fn main() -> ExitCode {
                 std::sync::Arc::new(std::sync::Mutex::new(None));
             let ui_share: engine::client::SharedUiScene =
                 std::sync::Arc::new(std::sync::Mutex::new(None));
+            // Menu/map mode share (fp-review fix 1): the
+            // fork signals mode on change even with grid
+            // publish off; key routing reads this slot.
+            let ui_mode_share: engine::client::SharedUiMode =
+                std::sync::Arc::new(std::sync::Mutex::new(None));
             // MenuView share (slice 1B follow-up): the paired
             // Blitz menu the session publishes per UiFrame.
             // F1 E3 immediate shell [AD]: with UI publish on and
@@ -157,6 +162,7 @@ fn main() -> ExitCode {
                     input: engine::client::ConnectInput::Channel(rx),
                     share: Some(share.clone()),
                     ui_share: Some(ui_share.clone()),
+                    ui_mode_share: Some(ui_mode_share.clone()),
                     menu_share: Some(menu_share.clone()),
                     hud_share: Some(hud_share.clone()),
                     transient_share: Some(transient_share.clone()),
@@ -186,6 +192,7 @@ fn main() -> ExitCode {
             Some(LiveWindowLink {
                 share,
                 ui_share,
+                ui_mode_share,
                 menu_share,
                 hud_share,
                 transient_share,
@@ -215,7 +222,7 @@ fn main() -> ExitCode {
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!(
             "usage: voxel-engine [--headless-capture --snapshot stub-house \
-             --camera x,y,yaw,pitch [--fp x,y,z,heading,pitch] [--distance d] [--cutaway z] [--renderer raster|rt] [--ao base|gtao|rt] [--aa off|taa] [--aa-frames N] [--background auto|sky|black] \
+             --camera x,y,yaw,pitch [--fp x,y,z,heading,pitch] [--fp-held-item overlay_id] [--fp-held-variant small|medium|large] [--distance d] [--cutaway z] [--renderer raster|rt] [--ao base|gtao|rt] [--aa off|taa] [--aa-frames N] [--background auto|sky|black] \
              [--textures voxelizer-output-dir] [--render-scale N] [--effects effects.json] \
              [--fx-fields-off] [--fx-post-off] [--billboards fixture|sample:<atlas-dir>|<atlas-dir>] \
              [--light-hour H] [--ui-stub] [--fine-props] \
@@ -333,6 +340,9 @@ fn main() -> ExitCode {
 struct LiveWindowLink {
     share: engine::client::SharedWireScene,
     ui_share: engine::client::SharedUiScene,
+    /// The shared slot the session publishes menu/map
+    /// mode into (fp-review fix 1).
+    ui_mode_share: engine::client::SharedUiMode,
     /// The shared slot the session publishes its paired
     /// `MenuView` into (slice 1B follow-up — the live Blitz
     /// menu source).
@@ -379,6 +389,34 @@ fn apply_scene_flags(
         } else {
             BillboardScene::ultica_crowd(std::path::Path::new(&s))?
         });
+    }
+    // FP held-item capture seating (fp-review fix 4):
+    // `--fp-held-item overlay_male_wielded_crowbar` seats a
+    // player entity carrying that wielded overlay into the
+    // billboard scene (the fixture crowds carry no player),
+    // so a headless FP capture shows the held-item quad with
+    // the tileset's own art. `--fp-held-variant
+    // small|medium|large` seats the size variant (default
+    // small, Joey's pick 2026-12-30) via the same env the
+    // frame reads.
+    if let Some(v) = value_after(args, "--fp-held-variant") {
+        if !matches!(v.as_str(), "small" | "medium" | "large") {
+            return Err(format!(
+                "bad --fp-held-variant '{v}' (small|medium|large)"
+            ));
+        }
+        std::env::set_var("CDDA_VOXEL_FP_HELD_VARIANT", v);
+    }
+    if let Some(id) = value_after(args, "--fp-held-item") {
+        let scene = cap
+            .billboards
+            .as_mut()
+            .ok_or("--fp-held-item needs --billboards <atlas dir> seated first")?;
+        let tile = cap.fp_player_tile.unwrap_or([6, 8, 0]);
+        let mut player =
+            billboard::instance::FakeEntity::creature(u64::MAX, "player_male", tile);
+        player.overlays = vec![id];
+        scene.entities.push(player);
     }
     if let Some(h) = value_after(args, "--light-hour") {
         let hour: f32 = h.parse().map_err(|_| format!("bad --light-hour '{h}'"))?;
@@ -1110,6 +1148,12 @@ struct App {
     /// without it the window composites only the `--ui-stub`
     /// fixture and no sim menu can appear).
     live_ui_share: Option<engine::client::SharedUiScene>,
+    /// The session's published menu/map mode
+    /// (fp-review fix 1): authoritative for `live_mode`
+    /// once the peer has signalled one — it lands even
+    /// with grid publish off, where no prepared frame
+    /// ever seats. `None` outside a live session.
+    live_ui_mode_share: Option<engine::client::SharedUiMode>,
     /// The session's paired `MenuView` share (slice 1B
     /// follow-up), polled per frame into the Blitz menu
     /// below. `None` outside a live session.
@@ -1272,19 +1316,19 @@ struct App {
     /// WASD keys, the chord window, and the reply-gated
     /// repeat. Fed press/release events by the keyboard
     /// handler, ticked in `about_to_wait`, answered by
-    /// `wasd_poll_reply` on any sim publish, cleared on
+    /// `wasd_poll_reply` when the move takes effect
+    /// (player tile / turn change), cleared on
     /// focus loss / menu open / scheme switch. Inert in
     /// the Classic scheme (routing never feeds it).
     wasd: engine::wasd::ChordMachine,
-    /// Last UI-frame seq / wire-scene identity the WASD
-    /// reply poll consumed: a NEW publish (either one
-    /// advancing) is the "any reply" that releases a
-    /// held chord's repeat. Edge-tracked here because
-    /// `poll_live`'s changed flag stays true until the
-    /// frame seats — feeding that level would repeat
-    /// once per poll, queueing moves.
-    wasd_last_ui_seq: u64,
-    wasd_last_wire_ptr: usize,
+    /// Which publish answers the last sent WASD move
+    /// (fp-review fix 2): armed with the player-tile /
+    /// turn stamp at send time, released only when a
+    /// publish changes one of those facts. UI frames
+    /// and light-only deltas republish the same stamp
+    /// and answer nothing — the pre-fix any-publish
+    /// edge tracking queued extra steps from them.
+    wasd_reply_gate: engine::wasd::MoveReplyGate,
     started: Instant,
 }
 
@@ -1356,6 +1400,7 @@ impl App {
         let (
             live_share,
             live_ui_share,
+            live_ui_mode_share,
             live_menu_share,
             live_hud_share,
             live_transient_share,
@@ -1402,6 +1447,7 @@ impl App {
                 (
                     Some(link.share),
                     Some(link.ui_share),
+                    Some(link.ui_mode_share),
                     Some(link.menu_share),
                     Some(link.hud_share),
                     Some(link.transient_share),
@@ -1411,7 +1457,7 @@ impl App {
                     Some(link.ui_style_requests),
                 )
             }
-            None => (None, None, None, None, None, None, None, None, None),
+            None => (None, None, None, None, None, None, None, None, None, None),
         };
         // Stub UI: a fixed 640x360 synthetic frame in an in-memory
         // store (the compositor stretches it to the window).
@@ -1476,6 +1522,7 @@ impl App {
             input_sink: Vec::new(),
             live_share,
             live_ui_share,
+            live_ui_mode_share,
             live_menu_share,
             live_blitz: None,
             live_blitz_failed: None,
@@ -1516,8 +1563,7 @@ impl App {
             fp_focused: true,
             pointer_locked: false,
             wasd: engine::wasd::ChordMachine::new(wasd_chord_window_ms),
-            wasd_last_ui_seq: 0,
-            wasd_last_wire_ptr: 0,
+            wasd_reply_gate: engine::wasd::MoveReplyGate::new(),
             started: Instant::now(),
         }
     }
@@ -1583,8 +1629,17 @@ impl App {
         }
     }
 
-    /// Forward every code a chord-machine call emitted.
-    fn send_wasd_codes(&self, codes: Vec<i32>) {
+    /// Forward every code a chord-machine call emitted,
+    /// arming the reply gate against the stamp current
+    /// at send time (fp-review fix 2): the repeat this
+    /// move may release waits for the player tile or
+    /// the turn to change from THIS baseline. Arming
+    /// happens before forwarding, so a fast answer
+    /// cannot land ahead of its baseline.
+    fn send_wasd_codes(&mut self, codes: Vec<i32>) {
+        if !codes.is_empty() {
+            self.wasd_reply_gate.arm(self.wasd_move_stamp());
+        }
         for code in codes {
             if key_debug_enabled() {
                 eprintln!("key-debug: wasd chord -> forward {code}");
@@ -1593,60 +1648,48 @@ impl App {
         }
     }
 
-    /// Release a held WASD repeat on any sim reply
-    /// (plan Phase 3b): a newly published UI frame or
-    /// wire scene since the last poll is the answer to
-    /// the previous move. Edge-tracked on the publish
-    /// identities (see the field docs) so one publish
-    /// releases at most one repeat — moves never queue.
+    /// The last published move-answer facts (player
+    /// tile + turn from the shared wire scene), or the
+    /// empty stamp before the first publish.
+    fn wasd_move_stamp(&self) -> engine::wasd::MoveStamp {
+        match &self.live_share {
+            Some(share) => share
+                .lock()
+                .expect("wire share lock")
+                .as_ref()
+                .map(|w| w.move_stamp())
+                .unwrap_or_default(),
+            None => engine::wasd::MoveStamp::default(),
+        }
+    }
+
+    /// Drop held WASD state and its reply gate together
+    /// (focus loss / menu open / scheme switch): a
+    /// publish after the clear must not release a
+    /// repeat for a hold episode that is over.
+    fn clear_wasd(&mut self) {
+        self.wasd.clear();
+        self.wasd_reply_gate.clear();
+    }
+
+    /// Release a held WASD repeat when the previous
+    /// move has taken effect (fp-review fix 2): the
+    /// published player tile or turn changed since the
+    /// move was sent. UI frames, light-only deltas and
+    /// other publishes carrying the same stamp answer
+    /// nothing; a blocked move releases only through
+    /// the chord machine's reply timeout (`tick_wasd`).
     /// Called from `about_to_wait` and before key
     /// routing, so a reply that landed since the last
     /// frame is consumed before the next key is read.
     fn wasd_poll_reply(&mut self) {
-        if !self.wasd.is_active() {
-            // Still track the edges, so arming a chord
-            // later does not read a stale publish as its
-            // reply.
-            self.wasd_track_publish_edges();
+        if !self.wasd_reply_gate.is_armed() {
             return;
         }
-        if self.wasd_track_publish_edges() {
+        if self.wasd_reply_gate.observe(self.wasd_move_stamp()) {
             let codes = self.wasd.reply(self.video_now_ms(), self.wasd_heading_deg());
             self.send_wasd_codes(codes);
         }
-    }
-
-    /// Advance the publish-edge trackers; true when a
-    /// new UI frame or wire scene has published since
-    /// the last call.
-    fn wasd_track_publish_edges(&mut self) -> bool {
-        let mut fresh = false;
-        if let Some(share) = &self.live_ui_share {
-            let seq = {
-                let guard = share.lock().expect("ui share lock");
-                guard.as_ref().map(|p| p.seq)
-            };
-            if let Some(seq) = seq {
-                if seq != self.wasd_last_ui_seq {
-                    self.wasd_last_ui_seq = seq;
-                    fresh = true;
-                }
-            }
-        }
-        if let Some(share) = &self.live_share {
-            let ptr = {
-                let guard = share.lock().expect("wire share lock");
-                guard
-                    .as_ref()
-                    .map(|w| Arc::as_ptr(&w.map) as usize)
-                    .unwrap_or(0)
-            };
-            if ptr != 0 && ptr != self.wasd_last_wire_ptr {
-                self.wasd_last_wire_ptr = ptr;
-                fresh = true;
-            }
-        }
-        fresh
     }
 
     /// Tick the WASD chord machine (chord-window expiry
@@ -1669,12 +1712,10 @@ impl App {
     /// for menus (UiInput — LookAround/Targeting
     /// included), HUD editing, focus loss and toggle-off.
     /// No live session = no lock (the fixture app has no
-    /// player to stand behind). The fork sends no
-    /// UiFrame, so `live_mode` stays MapInput there and
-    /// the pointer stays locked while its curses window
-    /// shows a menu — F6 (toggle off) is the release;
-    /// documented, not worked around (plan Phase 3 fork
-    /// note).
+    /// player to stand behind). The fork signals mode on
+    /// change even with grid publish off (fp-review
+    /// fix 1, mode-only UiFrames), so a real-game menu
+    /// releases the pointer like a sim menu does.
     fn sync_pointer_lock(&mut self) {
         let desired = engine::fp_live::pointer_lock_desired(
             self.fp_on(),
@@ -1868,6 +1909,10 @@ impl App {
         // scene reload is needed.
         self.frame_args.wall_panels =
             engine::video::wall_panels_effective(self.video.settings.wall_panels);
+        // Show held item applies live: seat it for the
+        // next frame (env above the setting).
+        self.frame_args.show_held_item =
+            engine::video::show_held_item_effective(self.video.settings.show_held_item);
         self.seat_wall_lod();
         self.pacer.mark_world_dirty();
         // First person applies live: an Options pick
@@ -1883,7 +1928,7 @@ impl App {
         self.wasd
             .set_window_ms(self.video.settings.wasd_chord_window_ms);
         if self.control_scheme() != engine::wasd::ControlScheme::Wasd {
-            self.wasd.clear();
+            self.clear_wasd();
         }
         settings
     }
@@ -2078,6 +2123,8 @@ impl App {
                     engine::video::wall_panels_from_wire(pick.wall_panels);
                 let first_person =
                     engine::video::first_person_from_wire(pick.first_person);
+                let show_held_item =
+                    engine::video::held_item_from_wire(pick.show_held_item);
                 let control_scheme =
                     engine::video::control_scheme_from_wire(pick.control_scheme);
                 if self.video_pending.is_some() {
@@ -2101,6 +2148,7 @@ impl App {
                         live_emitters,
                         wall_panels,
                         first_person,
+                        show_held_item,
                         control_scheme,
                         &modes,
                     );
@@ -2118,6 +2166,7 @@ impl App {
                             || wanted.live_emitters != self.video.settings.live_emitters
                             || wanted.wall_panels != self.video.settings.wall_panels
                             || wanted.first_person != self.video.settings.first_person
+                            || wanted.show_held_item != self.video.settings.show_held_item
                             || wanted.control_scheme != self.video.settings.control_scheme
                         {
                             self.video.settings.ao = wanted.ao;
@@ -2125,6 +2174,7 @@ impl App {
                             self.video.settings.live_emitters = wanted.live_emitters;
                             self.video.settings.wall_panels = wanted.wall_panels;
                             self.video.settings.first_person = wanted.first_person;
+                            self.video.settings.show_held_item = wanted.show_held_item;
                             self.video.settings.control_scheme = wanted.control_scheme;
                             if let Some(pending) = &mut self.video_pending {
                                 pending.previous.ao = wanted.ao;
@@ -2132,6 +2182,7 @@ impl App {
                                 pending.previous.live_emitters = wanted.live_emitters;
                                 pending.previous.wall_panels = wanted.wall_panels;
                                 pending.previous.first_person = wanted.first_person;
+                                pending.previous.show_held_item = wanted.show_held_item;
                                 pending.previous.control_scheme = wanted.control_scheme;
                             }
                             self.frame_args.ao_mode = self.effective_ao();
@@ -2148,6 +2199,10 @@ impl App {
                             self.frame_args.wall_panels =
                                 engine::video::wall_panels_effective(
                                     self.video.settings.wall_panels,
+                                );
+                            self.frame_args.show_held_item =
+                                engine::video::show_held_item_effective(
+                                    self.video.settings.show_held_item,
                                 );
                             self.seat_wall_lod();
                             self.pacer.mark_world_dirty();
@@ -2170,6 +2225,7 @@ impl App {
                     live_emitters,
                     wall_panels,
                     first_person,
+                    show_held_item,
                     control_scheme,
                     &modes,
                 );
@@ -2253,6 +2309,27 @@ impl App {
         }
     }
 
+    /// Seat a newly signalled menu/map mode; true when it
+    /// changed. Menu open (Phase 3b) clears held WASD
+    /// state — menus get raw keys, and a chord armed on
+    /// the map must not fire under a menu or stick past
+    /// it. Pointer lock follows on the next
+    /// `sync_pointer_lock` (about_to_wait runs it after
+    /// every poll).
+    fn apply_live_mode(&mut self, mode: proto::UiMode) -> bool {
+        if mode == self.live_mode {
+            return false;
+        }
+        if key_debug_enabled() {
+            eprintln!("key-debug: sim mode {:?} -> {:?}", self.live_mode, mode);
+        }
+        self.live_mode = mode;
+        if mode == proto::UiMode::UiInput {
+            self.clear_wasd();
+        }
+        true
+    }
+
     /// Poll the session's shared slots WITHOUT seating or
     /// rendering: returns true when a fresher wire scene or
     /// UI frame is waiting, and refreshes `live_mode` from
@@ -2276,28 +2353,32 @@ impl App {
     /// the event loop entirely.
     fn poll_live(&mut self) -> bool {
         let mut changed = false;
+        // Mode slot first (fp-review fix 1): authoritative
+        // once the peer has signalled one — it is fed from
+        // every UiFrame ingest, mode-only fork frames
+        // included, so it is never staler than a prepared
+        // grid and exists when no grid ever seats.
+        let signalled_mode = self
+            .live_ui_mode_share
+            .as_ref()
+            .and_then(|share| *share.lock().expect("ui mode share lock"));
+        if let Some(mode) = signalled_mode {
+            if self.apply_live_mode(mode) {
+                changed = true;
+            }
+        }
         if let Some(share) = &self.live_ui_share {
             let published = {
                 let guard = share.lock().expect("ui share lock");
                 guard.as_ref().map(|p| (p.seq, p.mode))
             };
             if let Some((seq, mode)) = published {
-                if mode != self.live_mode {
-                    if key_debug_enabled() {
-                        eprintln!(
-                            "key-debug: sim mode {:?} -> {:?} (ui seq {seq})",
-                            self.live_mode, mode
-                        );
-                    }
-                    self.live_mode = mode;
-                    if mode == proto::UiMode::UiInput {
-                        // Menu open (Phase 3b): held WASD
-                        // state clears — menus get raw
-                        // keys, and a chord armed on the
-                        // map must not fire under a menu
-                        // or stick past it.
-                        self.wasd.clear();
-                    }
+                // Prepared-grid mode is the fallback only
+                // while no mode has been signalled (a peer
+                // predating the slot); a stale grid must
+                // not overwrite a fresher mode signal.
+                if signalled_mode.is_none() && self.apply_live_mode(mode) {
+                    changed = true;
                 }
                 if seq != self.live_ui_seq {
                     changed = true;
@@ -2599,13 +2680,23 @@ impl App {
             if let Some(prepared) = published {
                 if prepared.seq != self.live_ui_seq {
                     self.live_ui_seq = prepared.seq;
-                    self.live_mode = prepared.mode;
-                    if prepared.mode == proto::UiMode::UiInput {
-                        // Menu open (Phase 3b): clear held
-                        // WASD state (the poll_live
-                        // transition normally beats this
-                        // seat; clearing twice is inert).
-                        self.wasd.clear();
+                    // Mode: the signalled-mode slot is
+                    // authoritative (fp-review fix 1); the
+                    // prepared grid's mode seats only while
+                    // no mode has been signalled, so a stale
+                    // grid cannot resurrect UiInput after a
+                    // mode-only MapInput (or vice versa).
+                    let signalled = self
+                        .live_ui_mode_share
+                        .as_ref()
+                        .and_then(|share| *share.lock().expect("ui mode share lock"));
+                    match signalled {
+                        Some(mode) => {
+                            self.apply_live_mode(mode);
+                        }
+                        None => {
+                            self.apply_live_mode(prepared.mode);
+                        }
                     }
                     // Look cursor (2026-11-30): seat the
                     // marker tile from the same prepared
@@ -2770,6 +2861,8 @@ impl App {
             engine::video::live_emitters_effective(self.video.settings.live_emitters);
         self.frame_args.wall_panels =
             engine::video::wall_panels_effective(self.video.settings.wall_panels);
+        self.frame_args.show_held_item =
+            engine::video::show_held_item_effective(self.video.settings.show_held_item);
         self.seat_wall_lod();
         // First-person live seating (plan Phase 3): while
         // the setting (or env) is on and a live wire world
@@ -3759,7 +3852,7 @@ impl ApplicationHandler for App {
                     // Focus lost mid-chord (Phase 3b):
                     // nothing sends, no key sticks — the
                     // releases may never arrive.
-                    self.wasd.clear();
+                    self.clear_wasd();
                 }
                 self.sync_pointer_lock();
             }
@@ -5173,6 +5266,7 @@ mod app_wiring_tests {
             live: Some(LiveWindowLink {
                 share: share.clone(),
                 ui_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                ui_mode_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 menu_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 hud_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 transient_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
@@ -5886,6 +5980,7 @@ mod app_wiring_tests {
             live: Some(LiveWindowLink {
                 share: share.clone(),
                 ui_share: ui_share.clone(),
+                ui_mode_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 menu_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 hud_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 transient_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
@@ -5933,6 +6028,95 @@ mod app_wiring_tests {
         assert!(!app.poll_live(), "seated wire scene: no further wake");
     }
 
+    /// fp-review fix 1: the fork's mode-only signal (no
+    /// grid frame ever seats, publish off) flips
+    /// `live_mode` on its own, clears held WASD on menu
+    /// open, releases the pointer-lock desired state,
+    /// and a stale prepared grid cannot overwrite it.
+    #[test]
+    fn live_mode_slot_alone_routes_menus_and_beats_stale_grid() {
+        let (tx, _rx) = std::sync::mpsc::channel::<engine::client::LiveInput>();
+        let ui_share: engine::client::SharedUiScene =
+            std::sync::Arc::new(std::sync::Mutex::new(None));
+        let ui_mode_share: engine::client::SharedUiMode =
+            std::sync::Arc::new(std::sync::Mutex::new(None));
+        let mut app = App::new(WindowConfig {
+            renderer_kind: RendererKind::Rt,
+            textures_dir: None,
+            effects: None,
+            billboards: None,
+            ui_stub: false,
+            light_hour: None,
+            vehicle_fixture: false,
+            transient_fixture_ms: None,
+            render_scale: 1,
+            fine_props: false,
+            hdr_mode: engine::hdr::HdrMode::Off,
+            paper_white_nits: None,
+            hdr_test_pattern: false,
+            video_launch: VideoLaunch::default(),
+            live: Some(LiveWindowLink {
+                share: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                ui_share: ui_share.clone(),
+                ui_mode_share: ui_mode_share.clone(),
+                menu_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                hud_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                transient_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                clock_start: std::time::Instant::now(),
+                input: tx,
+                video_requests: std::sync::mpsc::channel().1,
+                ui_style_requests: std::sync::mpsc::channel().1,
+            }),
+        });
+        assert_eq!(app.live_mode, proto::UiMode::MapInput);
+        // Arm a held WASD chord on the map.
+        app.wasd.press(engine::wasd::WasdKey::Forward, false, 0, 0.0);
+        assert!(app.wasd.is_active());
+        // Menu opens fork-side: mode-only signal, no grid.
+        *ui_mode_share.lock().expect("ui mode share lock") =
+            Some(proto::UiMode::UiInput);
+        assert!(app.poll_live(), "mode change wakes the window");
+        assert_eq!(app.live_mode, proto::UiMode::UiInput);
+        assert!(!app.wasd.is_active(), "menu open clears held WASD");
+        assert!(
+            !engine::fp_live::pointer_lock_desired(
+                true,
+                app.live_mode == proto::UiMode::MapInput,
+                true,
+                false,
+            ),
+            "pointer lock releases in a fork menu"
+        );
+        // A stale prepared grid claiming MapInput seats
+        // its pixels but must not resurrect map routing.
+        *ui_share.lock().expect("ui share lock") = Some(engine::frame::UiPrepared {
+            tight: vec![7, 7, 7, 255],
+            size: (1, 1),
+            mode: proto::UiMode::MapInput,
+            terrain_rect: None,
+            seq: 3,
+            look_cursor: None,
+        });
+        app.poll_live();
+        app.sync_frame_args();
+        assert_eq!(
+            app.live_mode,
+            proto::UiMode::UiInput,
+            "stale grid overwrote the signalled mode"
+        );
+        // Menu closes: mode-only MapInput restores routing.
+        *ui_mode_share.lock().expect("ui mode share lock") =
+            Some(proto::UiMode::MapInput);
+        assert!(app.poll_live());
+        assert_eq!(app.live_mode, proto::UiMode::MapInput);
+        assert!(engine::fp_live::pointer_lock_desired(
+            true,
+            app.live_mode == proto::UiMode::MapInput,
+            true,
+            false,
+        ));
+    }
+
     /// Continuous frames between RPC updates (Joey, 2026-11-30):
     /// a live session must keep presenting frames even when the
     /// sim publishes nothing — `sync_frame_args` feeds wall-clock
@@ -5964,6 +6148,7 @@ mod app_wiring_tests {
             live: Some(LiveWindowLink {
                 share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 ui_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                ui_mode_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 menu_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 hud_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 transient_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
@@ -6064,6 +6249,7 @@ mod app_wiring_tests {
             live: Some(LiveWindowLink {
                 share: share.clone(),
                 ui_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                ui_mode_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 menu_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 hud_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 transient_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
@@ -6135,6 +6321,7 @@ mod app_wiring_tests {
             live: Some(LiveWindowLink {
                 share: share.clone(),
                 ui_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                ui_mode_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 menu_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 hud_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 transient_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
@@ -6216,6 +6403,7 @@ mod app_wiring_tests {
             live: Some(LiveWindowLink {
                 share: share.clone(),
                 ui_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                ui_mode_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 menu_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 hud_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 transient_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
@@ -6288,6 +6476,7 @@ mod app_wiring_tests {
             live: Some(LiveWindowLink {
                 share: share2.clone(),
                 ui_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                ui_mode_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 menu_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 hud_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 transient_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
@@ -6612,6 +6801,7 @@ mod app_wiring_tests {
             live: Some(LiveWindowLink {
                 share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 ui_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                ui_mode_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 menu_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 hud_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 transient_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
@@ -6736,6 +6926,7 @@ mod app_wiring_tests {
             live: Some(LiveWindowLink {
                 share,
                 ui_share: ui_share.clone(),
+                ui_mode_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 menu_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 hud_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 transient_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
@@ -6804,6 +6995,7 @@ mod app_wiring_tests {
             live: Some(LiveWindowLink {
                 share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 ui_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                ui_mode_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 menu_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 hud_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 transient_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
@@ -6905,6 +7097,7 @@ mod app_wiring_tests {
             live: Some(LiveWindowLink {
                 share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 ui_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                ui_mode_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 menu_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 hud_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 transient_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
@@ -6987,6 +7180,7 @@ mod app_wiring_tests {
             live_emitters: false,
             wall_panels: false,
             first_person: false,
+            show_held_item: true,
             control_scheme: engine::wasd::ControlScheme::Classic,
             wasd_remaps: engine::wasd::WasdRemaps::default(),
             wasd_chord_window_ms: engine::wasd::WASD_CHORD_WINDOW_DEFAULT_MS,
@@ -7020,6 +7214,7 @@ mod app_wiring_tests {
             live: Some(LiveWindowLink {
                 share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 ui_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                ui_mode_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 menu_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 hud_share: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 transient_share: std::sync::Arc::new(std::sync::Mutex::new(None)),

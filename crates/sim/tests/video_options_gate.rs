@@ -21,7 +21,8 @@ use std::time::Duration;
 use proto::samples::sample_hello_ack;
 use proto::{
     decode_message, encode_message, AaMode, AoMode, FrameDecoder, FrameEncoder, InputKind, InputT,
-    LiveEmittersMode, MenuViewT, WallPanelsMode, MessageT, ShutdownT, VideoRequestKind, VideoResolutionT,
+    FirstPersonMode, HeldItemMode, LiveEmittersMode, MenuViewT, WallPanelsMode, MessageT, ShutdownT,
+    VideoRequestKind, VideoResolutionT,
     VideoStateT, WindowMode,
 };
 use sim::{run_server, ServerConfig};
@@ -108,6 +109,8 @@ fn video_state(mode: WindowMode, res: (u32, u32), refresh: u32) -> VideoStateT {
     state.aa = AaMode::Off;
     state.live_emitters = LiveEmittersMode::On;
     state.wall_panels = WallPanelsMode::Off;
+    state.first_person = FirstPersonMode::Off;
+    state.show_held_item = HeldItemMode::On;
     state
 }
 
@@ -177,6 +180,13 @@ fn request_live_emitters(msgs: &[MessageT]) -> Option<LiveEmittersMode> {
 fn request_wall_panels(msgs: &[MessageT]) -> Option<WallPanelsMode> {
     msgs.iter().find_map(|m| match m {
         MessageT::VideoSettingsRequest(req) => Some(req.wall_panels),
+        _ => None,
+    })
+}
+
+fn request_show_held_item(msgs: &[MessageT]) -> Option<HeldItemMode> {
+    msgs.iter().find_map(|m| match m {
+        MessageT::VideoSettingsRequest(req) => Some(req.show_held_item),
         _ => None,
     })
 }
@@ -253,6 +263,7 @@ fn options_pick_fullscreen_request_then_clamped_echo_corrects_rows() {
     assert_eq!(row_checked(view, "video-ao"), "Ray-traced");
     assert_eq!(row_checked(view, "video-aa"), "Off");
     assert_eq!(row_checked(view, "video-live-emitters"), "On");
+    assert_eq!(row_checked(view, "video-show-held-item"), "On");
 
     // Cursor to the Window mode row (index 5).
     let mut msgs = Vec::new();
@@ -324,11 +335,11 @@ fn options_pick_fullscreen_request_then_clamped_echo_corrects_rows() {
     let view = menu_view(&msgs);
     assert_eq!(
         view.rows.as_ref().expect("rows").len(),
-        13,
+        17,
         "confirm rows up"
     );
     assert_eq!(row_checked(view, "video-keep"), "15 s");
-    assert_eq!(view.cursor, 11, "cursor focuses Keep");
+    assert_eq!(view.cursor, 15, "cursor focuses Keep");
     let keep_detail = view
         .rows
         .as_ref()
@@ -349,7 +360,7 @@ fn options_pick_fullscreen_request_then_clamped_echo_corrects_rows() {
         Some(VideoRequestKind::Keep),
         "Enter on Keep sends kind=Keep"
     );
-    assert_eq!(menu_view(&msgs).rows.as_ref().expect("rows").len(), 13);
+    assert_eq!(menu_view(&msgs).rows.as_ref().expect("rows").len(), 17);
     engine.send(&MessageT::VideoState(Box::new(video_state(
         WindowMode::Fullscreen,
         (1600, 900),
@@ -358,7 +369,7 @@ fn options_pick_fullscreen_request_then_clamped_echo_corrects_rows() {
     let msgs = engine.recv_publish();
     assert_eq!(
         menu_view(&msgs).rows.as_ref().expect("rows").len(),
-        11,
+        15,
         "kept echo drops the confirm rows"
     );
 
@@ -527,6 +538,63 @@ fn options_pick_fullscreen_request_then_clamped_echo_corrects_rows() {
         request_wall_panels(&msgs),
         Some(WallPanelsMode::Off),
         "Left toggles On -> Off"
+    );
+
+    // Show held item row (held-item plan Version 1
+    // item 6): j j past First person to the Show held
+    // item row, Right picks Off — request carries the
+    // current mode/resolution, AO, AA, live emitters
+    // and wall panels, row holds On until the echo
+    // confirms Off. Left then toggles back toward On.
+    let _ = engine.key('j' as i32);
+    let msgs = engine.key('j' as i32);
+    assert_eq!(menu_view(&msgs).cursor, 12, "cursor on Show held item");
+    let msgs = engine.key(KEY_RIGHT);
+    assert_eq!(
+        request(&msgs),
+        Some((VideoRequestKind::Pick, WindowMode::Fullscreen, (1600, 900))),
+        "show-held-item pick carries current mode/resolution"
+    );
+    assert_eq!(request_ao(&msgs), Some(AoMode::Base), "pick carries current AO");
+    assert_eq!(request_aa(&msgs), Some(AaMode::Taa), "pick carries current AA");
+    assert_eq!(
+        request_live_emitters(&msgs),
+        Some(LiveEmittersMode::Off),
+        "pick carries current live emitters"
+    );
+    assert_eq!(
+        request_wall_panels(&msgs),
+        Some(WallPanelsMode::On),
+        "pick carries current wall panels"
+    );
+    assert_eq!(
+        request_show_held_item(&msgs),
+        Some(HeldItemMode::Off),
+        "Right toggles On -> Off"
+    );
+    assert_eq!(
+        row_checked(menu_view(&msgs), "video-show-held-item"),
+        "On",
+        "unconfirmed show-held-item pick is not displayed"
+    );
+    let mut echo = video_state(WindowMode::Fullscreen, (1600, 900), 60_000);
+    echo.ao = AoMode::Base;
+    echo.aa = AaMode::Taa;
+    echo.live_emitters = LiveEmittersMode::Off;
+    echo.wall_panels = WallPanelsMode::On;
+    echo.show_held_item = HeldItemMode::Off;
+    engine.send(&MessageT::VideoState(Box::new(echo)));
+    let msgs = engine.recv_publish();
+    assert_eq!(
+        row_checked(menu_view(&msgs), "video-show-held-item"),
+        "Off",
+        "echo updates show-held-item row"
+    );
+    let msgs = engine.key(0x1010); // Left
+    assert_eq!(
+        request_show_held_item(&msgs),
+        Some(HeldItemMode::On),
+        "Left toggles Off -> On"
     );
 
     let mut shutdown = ShutdownT::default();

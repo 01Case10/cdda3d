@@ -77,6 +77,7 @@ fn first_person_wire_pick_echo_and_old_sender() {
         None,
         None,
         None,
+            None,
         None,
         &[],
     );
@@ -90,6 +91,7 @@ fn first_person_wire_pick_echo_and_old_sender() {
         None,
         None,
         Some(false),
+            None,
         None,
         &[],
     );
@@ -334,6 +336,7 @@ fn control_scheme_env_override_and_wire() {
         None,
         None,
         None,
+            None,
         None,
         &[],
     );

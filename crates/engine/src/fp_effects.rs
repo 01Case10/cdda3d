@@ -41,6 +41,12 @@
 //!    `CDDA_VOXEL_RTAO` / `--ao` are deliberate per-run
 //!    choices, above both the Options row and this policy;
 //!    the Options-row value is what FP overrides).
+//! 6. Held-item viewmodel (fp-review fix 4): see
+//!    `crate::viewmodel` — wielded overlay sprite,
+//!    bottom-right UI-icon seating (centred seating
+//!    rejected by Joey 2026-12-30 pending redrawn FP
+//!    sprites), drawn in `composite_post_ui` after
+//!    post+TAA, before HDR/UI.
 
 use billboard::instance::{BillboardInstance, FakeEntity};
 
@@ -295,4 +301,5 @@ mod tests {
         );
         assert_ne!(soft_fade(&fp_cam), fx::passes::soft_fade_z(1.0, SOFT_FADE_WORLD_BAND));
     }
+
 }

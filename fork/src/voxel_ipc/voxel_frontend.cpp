@@ -74,6 +74,7 @@ void Frontend::reset_session_state()
     // F1: the surface registry + phase deliberately survive a
     // session reset -- they are game state, and a reconnect at
     // an idle main menu must republish Modern with no keypress.
+    ui_last_mode_sent_ = -1;
 }
 
 void Frontend::enable( IGameAdapter &adapter, std::string socket_path )
@@ -156,8 +157,10 @@ void Frontend::handle_peer_message( const ipc::MessageUnion &m )
                 // to an already-drawn idle menu gets UI without a
                 // keypress -- reset the hash and force one publish
                 // at the next capture point (H6 slice / H9 / boundary).
+                // Mode likewise: this peer has heard no mode yet.
                 ui_has_hash_ = false;
                 ui_force_publish_ = true;
+                ui_last_mode_sent_ = -1;
             }
             break;
         }
@@ -541,9 +544,10 @@ bool Frontend::handshake_done()
         client_accepted_ = true;
         // New accept (first connect or reconnect after re-enable):
         // the peer has no UI frame yet, whatever we last published
-        // to a previous peer.
+        // to a previous peer. Same for mode.
         ui_has_hash_ = false;
         ui_force_publish_ = true;
+        ui_last_mode_sent_ = -1;
     }
     if( !hello_sent_ ) {
         // Send Hello exactly once; the ack is polled for on later
@@ -750,6 +754,40 @@ bool Frontend::publish_ui( const UiGridFrame &grid,
     ui_force_publish_ = false;
     ui_last_grid_ = effective;
     ui_publish_count_++;
+    // The grid frame carried the mode: record it so the
+    // mode-only path does not resend the same fact.
+    ui_last_mode_sent_ = effective.menu_active ? 1 : 0;
+    return true;
+}
+
+bool Frontend::publish_mode( bool menu_active )
+{
+    if( !enabled_ || !ack_received_ || !has_capability( "ui-mode-v1" ) ) {
+        return false;
+    }
+    const int mode = menu_active ? 1 : 0;
+    if( mode == ui_last_mode_sent_ ) {
+        if( !ui_publish_active() ) {
+            ui_force_publish_ = false; // mode was the whole payload
+        }
+        return true; // peer already current: no traffic
+    }
+    bool dropped_delta =
+        outbox_.push( frame_ui_mode_only( menu_active ), false ) ==
+        BoundedOutbox::Push::DroppedDelta;
+    if( dropped_delta && exp_ ) {
+        exp_->force_resync(); // same control-class rule as publish_ui
+    }
+    server_.flush( outbox_ );
+    ui_last_mode_sent_ = mode;
+    if( !ui_publish_active() ) {
+        // The forced-republish flag exists to seat a grid; with
+        // grid publish off the mode was the whole payload, so
+        // the force is satisfied -- otherwise the H6 idle slice
+        // would re-enter here every 50 ms for the session.
+        // Turning publish on re-arms it (UiStyleRequest handler).
+        ui_force_publish_ = false;
+    }
     return true;
 }
 
