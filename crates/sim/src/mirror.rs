@@ -338,7 +338,8 @@ impl Mirror {
             | MessageT::HudView(_)
             | MessageT::CraftRequirementsView(_)
             | MessageT::VideoState(_)
-            | MessageT::VideoSettingsRequest(_) => {}
+            | MessageT::VideoSettingsRequest(_)
+            | MessageT::UiStyleRequest(_) => {}
             other => return Err(format!("mirror: unexpected message {other:?}")),
         }
         Ok(())

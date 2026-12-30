@@ -194,6 +194,14 @@ struct VideoSettingsRequest;
 struct VideoSettingsRequestBuilder;
 struct VideoSettingsRequestT;
 
+struct UiStyleOverride;
+struct UiStyleOverrideBuilder;
+struct UiStyleOverrideT;
+
+struct UiStyleRequest;
+struct UiStyleRequestBuilder;
+struct UiStyleRequestT;
+
 struct Envelope;
 struct EnvelopeBuilder;
 struct EnvelopeT;
@@ -835,6 +843,146 @@ inline const char *EnumNameLiveEmittersMode(LiveEmittersMode e) {
   return EnumNamesLiveEmittersMode()[index];
 }
 
+/// Wall panels (fine walls) toggle (wall-line menu lane,
+/// 2026-12-29): the two-way Video row for the W1
+/// wall-line seating (inset 20/32 fine panels for the
+/// house-core wall/door/window ids). `Off` is the
+/// default (D8: no default-on exception was granted;
+/// dense-city fine meshing is expensive until the
+/// greedy/LOD programme lands); `On` seats the panels.
+/// `Unspecified` is the additive default, exactly as
+/// `LiveEmittersMode`: a sender predating the field
+/// reads as unspecified — in a request the engine keeps
+/// its current setting (an old sim's pick must not
+/// reset the toggle), in a state the sim displays Off
+/// (the pre-lane behaviour). Additive only: never
+/// renumber.
+enum WallPanelsMode : uint8_t {
+  WallPanelsMode_Unspecified = 0,
+  WallPanelsMode_Off = 1,
+  WallPanelsMode_On = 2,
+  WallPanelsMode_MIN = WallPanelsMode_Unspecified,
+  WallPanelsMode_MAX = WallPanelsMode_On
+};
+
+inline const WallPanelsMode (&EnumValuesWallPanelsMode())[3] {
+  static const WallPanelsMode values[] = {
+    WallPanelsMode_Unspecified,
+    WallPanelsMode_Off,
+    WallPanelsMode_On
+  };
+  return values;
+}
+
+inline const char * const *EnumNamesWallPanelsMode() {
+  static const char * const names[4] = {
+    "Unspecified",
+    "Off",
+    "On",
+    nullptr
+  };
+  return names;
+}
+
+inline const char *EnumNameWallPanelsMode(WallPanelsMode e) {
+  if (::flatbuffers::IsOutRange(e, WallPanelsMode_Unspecified, WallPanelsMode_On)) return "";
+  const size_t index = static_cast<size_t>(e);
+  return EnumNamesWallPanelsMode()[index];
+}
+
+/// First-person camera toggle (first-person plan Phase 3,
+/// 2026-12-29): the two-way Video row for the eye-level
+/// camera (pointer-lock mouse-look, camera-relative
+/// arrows/numpad). `Off` is the default (orbit; FP is
+/// PC-unverified, so Joey's default-off rule applies, no
+/// exception granted); `On` seats the FP camera live.
+/// `Unspecified` is the additive default, exactly as
+/// `WallPanelsMode`: a sender predating the field reads
+/// as unspecified — in a request the engine keeps its
+/// current setting, in a state the sim displays Off (the
+/// pre-lane behaviour). Additive only: never renumber.
+enum FirstPersonMode : uint8_t {
+  FirstPersonMode_Unspecified = 0,
+  FirstPersonMode_Off = 1,
+  FirstPersonMode_On = 2,
+  FirstPersonMode_MIN = FirstPersonMode_Unspecified,
+  FirstPersonMode_MAX = FirstPersonMode_On
+};
+
+inline const FirstPersonMode (&EnumValuesFirstPersonMode())[3] {
+  static const FirstPersonMode values[] = {
+    FirstPersonMode_Unspecified,
+    FirstPersonMode_Off,
+    FirstPersonMode_On
+  };
+  return values;
+}
+
+inline const char * const *EnumNamesFirstPersonMode() {
+  static const char * const names[4] = {
+    "Unspecified",
+    "Off",
+    "On",
+    nullptr
+  };
+  return names;
+}
+
+inline const char *EnumNameFirstPersonMode(FirstPersonMode e) {
+  if (::flatbuffers::IsOutRange(e, FirstPersonMode_Unspecified, FirstPersonMode_On)) return "";
+  const size_t index = static_cast<size_t>(e);
+  return EnumNamesFirstPersonMode()[index];
+}
+
+/// Control scheme (first-person plan Phase 3b,
+/// 2026-12-29): the two-way Options row for the WASD
+/// scheme (camera-relative WASD movement with diagonal
+/// chords, wield/apply/smash/drop on rebindable keys;
+/// translation is engine-side, game bindings unchanged,
+/// MapInput only). `Classic` is the default (today's
+/// keys, byte-identical); `Wasd` seats the scheme in
+/// orbit and first person. `Unspecified` is the additive
+/// default, exactly as `FirstPersonMode`: a sender
+/// predating the field reads as unspecified — in a
+/// request the engine keeps its current setting, in a
+/// state the sim displays Classic (the pre-lane
+/// behaviour). The four rebindable keys and the chord
+/// window are engine settings-file entries only (no
+/// wire field, no fork menu). Additive only: never
+/// renumber.
+enum ControlSchemeMode : uint8_t {
+  ControlSchemeMode_Unspecified = 0,
+  ControlSchemeMode_Classic = 1,
+  ControlSchemeMode_Wasd = 2,
+  ControlSchemeMode_MIN = ControlSchemeMode_Unspecified,
+  ControlSchemeMode_MAX = ControlSchemeMode_Wasd
+};
+
+inline const ControlSchemeMode (&EnumValuesControlSchemeMode())[3] {
+  static const ControlSchemeMode values[] = {
+    ControlSchemeMode_Unspecified,
+    ControlSchemeMode_Classic,
+    ControlSchemeMode_Wasd
+  };
+  return values;
+}
+
+inline const char * const *EnumNamesControlSchemeMode() {
+  static const char * const names[4] = {
+    "Unspecified",
+    "Classic",
+    "Wasd",
+    nullptr
+  };
+  return names;
+}
+
+inline const char *EnumNameControlSchemeMode(ControlSchemeMode e) {
+  if (::flatbuffers::IsOutRange(e, ControlSchemeMode_Unspecified, ControlSchemeMode_Wasd)) return "";
+  const size_t index = static_cast<size_t>(e);
+  return EnumNamesControlSchemeMode()[index];
+}
+
 /// What a `VideoSettingsRequest` asks for (slice 4, D7=A).
 /// `Pick` is the original slice-2 meaning and the default, so
 /// requests from senders predating this field keep working.
@@ -874,6 +1022,40 @@ inline const char *EnumNameVideoRequestKind(VideoRequestKind e) {
   return EnumNamesVideoRequestKind()[index];
 }
 
+/// Menu presentation style (fork Modern-UI publish plan
+/// §2.4, F0 2026-12-29): Classic is CDDA 0.I-1 exactly,
+/// Modern is the engine's Blitz presentation of the same
+/// published data. Additive only: never renumber.
+enum MenuStyle : uint8_t {
+  MenuStyle_Classic = 0,
+  MenuStyle_Modern = 1,
+  MenuStyle_MIN = MenuStyle_Classic,
+  MenuStyle_MAX = MenuStyle_Modern
+};
+
+inline const MenuStyle (&EnumValuesMenuStyle())[2] {
+  static const MenuStyle values[] = {
+    MenuStyle_Classic,
+    MenuStyle_Modern
+  };
+  return values;
+}
+
+inline const char * const *EnumNamesMenuStyle() {
+  static const char * const names[3] = {
+    "Classic",
+    "Modern",
+    nullptr
+  };
+  return names;
+}
+
+inline const char *EnumNameMenuStyle(MenuStyle e) {
+  if (::flatbuffers::IsOutRange(e, MenuStyle_Classic, MenuStyle_Modern)) return "";
+  const size_t index = static_cast<size_t>(e);
+  return EnumNamesMenuStyle()[index];
+}
+
 enum Message : uint8_t {
   Message_NONE = 0,
   Message_Hello = 1,
@@ -897,11 +1079,12 @@ enum Message : uint8_t {
   Message_VideoState = 19,
   Message_VideoSettingsRequest = 20,
   Message_HudView = 21,
+  Message_UiStyleRequest = 22,
   Message_MIN = Message_NONE,
-  Message_MAX = Message_HudView
+  Message_MAX = Message_UiStyleRequest
 };
 
-inline const Message (&EnumValuesMessage())[22] {
+inline const Message (&EnumValuesMessage())[23] {
   static const Message values[] = {
     Message_NONE,
     Message_Hello,
@@ -924,13 +1107,14 @@ inline const Message (&EnumValuesMessage())[22] {
     Message_MenuView,
     Message_VideoState,
     Message_VideoSettingsRequest,
-    Message_HudView
+    Message_HudView,
+    Message_UiStyleRequest
   };
   return values;
 }
 
 inline const char * const *EnumNamesMessage() {
-  static const char * const names[23] = {
+  static const char * const names[24] = {
     "NONE",
     "Hello",
     "HelloAck",
@@ -953,13 +1137,14 @@ inline const char * const *EnumNamesMessage() {
     "VideoState",
     "VideoSettingsRequest",
     "HudView",
+    "UiStyleRequest",
     nullptr
   };
   return names;
 }
 
 inline const char *EnumNameMessage(Message e) {
-  if (::flatbuffers::IsOutRange(e, Message_NONE, Message_HudView)) return "";
+  if (::flatbuffers::IsOutRange(e, Message_NONE, Message_UiStyleRequest)) return "";
   const size_t index = static_cast<size_t>(e);
   return EnumNamesMessage()[index];
 }
@@ -1052,6 +1237,10 @@ template<> struct MessageTraits<cdda::ipc::HudView> {
   static const Message enum_value = Message_HudView;
 };
 
+template<> struct MessageTraits<cdda::ipc::UiStyleRequest> {
+  static const Message enum_value = Message_UiStyleRequest;
+};
+
 template<typename T> struct MessageUnionTraits {
   static const Message enum_value = Message_NONE;
 };
@@ -1138,6 +1327,10 @@ template<> struct MessageUnionTraits<cdda::ipc::VideoSettingsRequestT> {
 
 template<> struct MessageUnionTraits<cdda::ipc::HudViewT> {
   static const Message enum_value = Message_HudView;
+};
+
+template<> struct MessageUnionTraits<cdda::ipc::UiStyleRequestT> {
+  static const Message enum_value = Message_UiStyleRequest;
 };
 
 struct MessageUnion {
@@ -1337,6 +1530,14 @@ struct MessageUnion {
   const cdda::ipc::HudViewT *AsHudView() const {
     return type == Message_HudView ?
       reinterpret_cast<const cdda::ipc::HudViewT *>(value) : nullptr;
+  }
+  cdda::ipc::UiStyleRequestT *AsUiStyleRequest() {
+    return type == Message_UiStyleRequest ?
+      reinterpret_cast<cdda::ipc::UiStyleRequestT *>(value) : nullptr;
+  }
+  const cdda::ipc::UiStyleRequestT *AsUiStyleRequest() const {
+    return type == Message_UiStyleRequest ?
+      reinterpret_cast<const cdda::ipc::UiStyleRequestT *>(value) : nullptr;
   }
 };
 
@@ -8009,6 +8210,9 @@ struct VideoStateT : public ::flatbuffers::NativeTable {
   cdda::ipc::AoMode ao = cdda::ipc::AoMode_Unspecified;
   cdda::ipc::AaMode aa = cdda::ipc::AaMode_Unspecified;
   cdda::ipc::LiveEmittersMode live_emitters = cdda::ipc::LiveEmittersMode_Unspecified;
+  cdda::ipc::WallPanelsMode wall_panels = cdda::ipc::WallPanelsMode_Unspecified;
+  cdda::ipc::FirstPersonMode first_person = cdda::ipc::FirstPersonMode_Unspecified;
+  cdda::ipc::ControlSchemeMode control_scheme = cdda::ipc::ControlSchemeMode_Unspecified;
   VideoStateT() = default;
   VideoStateT(const VideoStateT &o);
   VideoStateT(VideoStateT&&) FLATBUFFERS_NOEXCEPT = default;
@@ -8035,7 +8239,10 @@ struct VideoState FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
     VT_CONFIRM_REMAINING_MS = 14,
     VT_AO = 16,
     VT_AA = 18,
-    VT_LIVE_EMITTERS = 20
+    VT_LIVE_EMITTERS = 20,
+    VT_WALL_PANELS = 22,
+    VT_FIRST_PERSON = 24,
+    VT_CONTROL_SCHEME = 26
   };
   cdda::ipc::WindowMode mode() const {
     return static_cast<cdda::ipc::WindowMode>(GetField<uint8_t>(VT_MODE, 0));
@@ -8101,6 +8308,36 @@ struct VideoState FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   cdda::ipc::LiveEmittersMode live_emitters() const {
     return static_cast<cdda::ipc::LiveEmittersMode>(GetField<uint8_t>(VT_LIVE_EMITTERS, 0));
   }
+  /// Wall panels (fine walls) toggle (wall-line menu
+  /// lane, 2026-12-29): the engine-confirmed setting
+  /// the Wall panels row shows. The env override
+  /// (`CDDA_VOXEL_WALL_LINE`) still wins for seating;
+  /// the row shows/persists the setting. Appended last
+  /// (additive); default Unspecified = a sender
+  /// predating the field.
+  cdda::ipc::WallPanelsMode wall_panels() const {
+    return static_cast<cdda::ipc::WallPanelsMode>(GetField<uint8_t>(VT_WALL_PANELS, 0));
+  }
+  /// First-person toggle (first-person plan Phase 3,
+  /// 2026-12-29): the engine-confirmed setting the
+  /// First person row shows. The env override
+  /// (`CDDA_VOXEL_FIRST_PERSON`) still wins for seating;
+  /// the row shows/persists the setting. Appended last
+  /// (additive); default Unspecified = a sender
+  /// predating the field.
+  cdda::ipc::FirstPersonMode first_person() const {
+    return static_cast<cdda::ipc::FirstPersonMode>(GetField<uint8_t>(VT_FIRST_PERSON, 0));
+  }
+  /// Control scheme (first-person plan Phase 3b,
+  /// 2026-12-29): the engine-confirmed setting the
+  /// Control scheme row shows. The env override
+  /// (`CDDA_VOXEL_CONTROL_SCHEME`) still wins for key
+  /// routing; the row shows/persists the setting.
+  /// Appended last (additive); default Unspecified = a
+  /// sender predating the field.
+  cdda::ipc::ControlSchemeMode control_scheme() const {
+    return static_cast<cdda::ipc::ControlSchemeMode>(GetField<uint8_t>(VT_CONTROL_SCHEME, 0));
+  }
   bool Verify(::flatbuffers::Verifier &verifier) const {
     return VerifyTableStart(verifier) &&
            VerifyField<uint8_t>(verifier, VT_MODE, 1) &&
@@ -8116,6 +8353,9 @@ struct VideoState FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
            VerifyField<uint8_t>(verifier, VT_AO, 1) &&
            VerifyField<uint8_t>(verifier, VT_AA, 1) &&
            VerifyField<uint8_t>(verifier, VT_LIVE_EMITTERS, 1) &&
+           VerifyField<uint8_t>(verifier, VT_WALL_PANELS, 1) &&
+           VerifyField<uint8_t>(verifier, VT_FIRST_PERSON, 1) &&
+           VerifyField<uint8_t>(verifier, VT_CONTROL_SCHEME, 1) &&
            verifier.EndTable();
   }
   VideoStateT *UnPack(const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
@@ -8154,6 +8394,15 @@ struct VideoStateBuilder {
   void add_live_emitters(cdda::ipc::LiveEmittersMode live_emitters) {
     fbb_.AddElement<uint8_t>(VideoState::VT_LIVE_EMITTERS, static_cast<uint8_t>(live_emitters), 0);
   }
+  void add_wall_panels(cdda::ipc::WallPanelsMode wall_panels) {
+    fbb_.AddElement<uint8_t>(VideoState::VT_WALL_PANELS, static_cast<uint8_t>(wall_panels), 0);
+  }
+  void add_first_person(cdda::ipc::FirstPersonMode first_person) {
+    fbb_.AddElement<uint8_t>(VideoState::VT_FIRST_PERSON, static_cast<uint8_t>(first_person), 0);
+  }
+  void add_control_scheme(cdda::ipc::ControlSchemeMode control_scheme) {
+    fbb_.AddElement<uint8_t>(VideoState::VT_CONTROL_SCHEME, static_cast<uint8_t>(control_scheme), 0);
+  }
   explicit VideoStateBuilder(::flatbuffers::FlatBufferBuilder &_fbb)
         : fbb_(_fbb) {
     start_ = fbb_.StartTable();
@@ -8175,12 +8424,18 @@ inline ::flatbuffers::Offset<VideoState> CreateVideoState(
     uint32_t confirm_remaining_ms = 0,
     cdda::ipc::AoMode ao = cdda::ipc::AoMode_Unspecified,
     cdda::ipc::AaMode aa = cdda::ipc::AaMode_Unspecified,
-    cdda::ipc::LiveEmittersMode live_emitters = cdda::ipc::LiveEmittersMode_Unspecified) {
+    cdda::ipc::LiveEmittersMode live_emitters = cdda::ipc::LiveEmittersMode_Unspecified,
+    cdda::ipc::WallPanelsMode wall_panels = cdda::ipc::WallPanelsMode_Unspecified,
+    cdda::ipc::FirstPersonMode first_person = cdda::ipc::FirstPersonMode_Unspecified,
+    cdda::ipc::ControlSchemeMode control_scheme = cdda::ipc::ControlSchemeMode_Unspecified) {
   VideoStateBuilder builder_(_fbb);
   builder_.add_confirm_remaining_ms(confirm_remaining_ms);
   builder_.add_native_resolution(native_resolution);
   builder_.add_resolutions(resolutions);
   builder_.add_resolution(resolution);
+  builder_.add_control_scheme(control_scheme);
+  builder_.add_first_person(first_person);
+  builder_.add_wall_panels(wall_panels);
   builder_.add_live_emitters(live_emitters);
   builder_.add_aa(aa);
   builder_.add_ao(ao);
@@ -8199,7 +8454,10 @@ inline ::flatbuffers::Offset<VideoState> CreateVideoStateDirect(
     uint32_t confirm_remaining_ms = 0,
     cdda::ipc::AoMode ao = cdda::ipc::AoMode_Unspecified,
     cdda::ipc::AaMode aa = cdda::ipc::AaMode_Unspecified,
-    cdda::ipc::LiveEmittersMode live_emitters = cdda::ipc::LiveEmittersMode_Unspecified) {
+    cdda::ipc::LiveEmittersMode live_emitters = cdda::ipc::LiveEmittersMode_Unspecified,
+    cdda::ipc::WallPanelsMode wall_panels = cdda::ipc::WallPanelsMode_Unspecified,
+    cdda::ipc::FirstPersonMode first_person = cdda::ipc::FirstPersonMode_Unspecified,
+    cdda::ipc::ControlSchemeMode control_scheme = cdda::ipc::ControlSchemeMode_Unspecified) {
   auto resolutions__ = resolutions ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::VideoResolution>>(*resolutions) : 0;
   return cdda::ipc::CreateVideoState(
       _fbb,
@@ -8211,7 +8469,10 @@ inline ::flatbuffers::Offset<VideoState> CreateVideoStateDirect(
       confirm_remaining_ms,
       ao,
       aa,
-      live_emitters);
+      live_emitters,
+      wall_panels,
+      first_person,
+      control_scheme);
 }
 
 ::flatbuffers::Offset<VideoState> CreateVideoState(::flatbuffers::FlatBufferBuilder &_fbb, const VideoStateT *_o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
@@ -8224,6 +8485,9 @@ struct VideoSettingsRequestT : public ::flatbuffers::NativeTable {
   cdda::ipc::AoMode ao = cdda::ipc::AoMode_Unspecified;
   cdda::ipc::AaMode aa = cdda::ipc::AaMode_Unspecified;
   cdda::ipc::LiveEmittersMode live_emitters = cdda::ipc::LiveEmittersMode_Unspecified;
+  cdda::ipc::WallPanelsMode wall_panels = cdda::ipc::WallPanelsMode_Unspecified;
+  cdda::ipc::FirstPersonMode first_person = cdda::ipc::FirstPersonMode_Unspecified;
+  cdda::ipc::ControlSchemeMode control_scheme = cdda::ipc::ControlSchemeMode_Unspecified;
   VideoSettingsRequestT() = default;
   VideoSettingsRequestT(const VideoSettingsRequestT &o);
   VideoSettingsRequestT(VideoSettingsRequestT&&) FLATBUFFERS_NOEXCEPT = default;
@@ -8251,7 +8515,10 @@ struct VideoSettingsRequest FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Tab
     VT_KIND = 8,
     VT_AO = 10,
     VT_AA = 12,
-    VT_LIVE_EMITTERS = 14
+    VT_LIVE_EMITTERS = 14,
+    VT_WALL_PANELS = 16,
+    VT_FIRST_PERSON = 18,
+    VT_CONTROL_SCHEME = 20
   };
   cdda::ipc::WindowMode mode() const {
     return static_cast<cdda::ipc::WindowMode>(GetField<uint8_t>(VT_MODE, 0));
@@ -8295,6 +8562,39 @@ struct VideoSettingsRequest FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Tab
   cdda::ipc::LiveEmittersMode live_emitters() const {
     return static_cast<cdda::ipc::LiveEmittersMode>(GetField<uint8_t>(VT_LIVE_EMITTERS, 0));
   }
+  /// Wall panels (fine walls) pick (wall-line menu
+  /// lane, 2026-12-29): carried on every Pick like
+  /// mode/resolution/AO/AA/live emitters. Default
+  /// Unspecified = a sender predating the field; the
+  /// engine then keeps its current setting. Applies
+  /// live (next scene rebuild) and persists at once —
+  /// no keep/revert (that is exclusive-fullscreen
+  /// only). Appended last (additive).
+  cdda::ipc::WallPanelsMode wall_panels() const {
+    return static_cast<cdda::ipc::WallPanelsMode>(GetField<uint8_t>(VT_WALL_PANELS, 0));
+  }
+  /// First-person pick (first-person plan Phase 3,
+  /// 2026-12-29): carried on every Pick like
+  /// mode/resolution/AO/AA/live emitters/wall panels.
+  /// Default Unspecified = a sender predating the field;
+  /// the engine then keeps its current setting. Applies
+  /// live (next frame) and persists at once — no
+  /// keep/revert (that is exclusive-fullscreen only).
+  /// Appended last (additive).
+  cdda::ipc::FirstPersonMode first_person() const {
+    return static_cast<cdda::ipc::FirstPersonMode>(GetField<uint8_t>(VT_FIRST_PERSON, 0));
+  }
+  /// Control-scheme pick (first-person plan Phase 3b,
+  /// 2026-12-29): carried on every Pick like the fields
+  /// above. Default Unspecified = a sender predating
+  /// the field; the engine then keeps its current
+  /// setting. Applies live (next key press) and
+  /// persists at once — no keep/revert (that is
+  /// exclusive-fullscreen only). Appended last
+  /// (additive).
+  cdda::ipc::ControlSchemeMode control_scheme() const {
+    return static_cast<cdda::ipc::ControlSchemeMode>(GetField<uint8_t>(VT_CONTROL_SCHEME, 0));
+  }
   bool Verify(::flatbuffers::Verifier &verifier) const {
     return VerifyTableStart(verifier) &&
            VerifyField<uint8_t>(verifier, VT_MODE, 1) &&
@@ -8304,6 +8604,9 @@ struct VideoSettingsRequest FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Tab
            VerifyField<uint8_t>(verifier, VT_AO, 1) &&
            VerifyField<uint8_t>(verifier, VT_AA, 1) &&
            VerifyField<uint8_t>(verifier, VT_LIVE_EMITTERS, 1) &&
+           VerifyField<uint8_t>(verifier, VT_WALL_PANELS, 1) &&
+           VerifyField<uint8_t>(verifier, VT_FIRST_PERSON, 1) &&
+           VerifyField<uint8_t>(verifier, VT_CONTROL_SCHEME, 1) &&
            verifier.EndTable();
   }
   VideoSettingsRequestT *UnPack(const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
@@ -8333,6 +8636,15 @@ struct VideoSettingsRequestBuilder {
   void add_live_emitters(cdda::ipc::LiveEmittersMode live_emitters) {
     fbb_.AddElement<uint8_t>(VideoSettingsRequest::VT_LIVE_EMITTERS, static_cast<uint8_t>(live_emitters), 0);
   }
+  void add_wall_panels(cdda::ipc::WallPanelsMode wall_panels) {
+    fbb_.AddElement<uint8_t>(VideoSettingsRequest::VT_WALL_PANELS, static_cast<uint8_t>(wall_panels), 0);
+  }
+  void add_first_person(cdda::ipc::FirstPersonMode first_person) {
+    fbb_.AddElement<uint8_t>(VideoSettingsRequest::VT_FIRST_PERSON, static_cast<uint8_t>(first_person), 0);
+  }
+  void add_control_scheme(cdda::ipc::ControlSchemeMode control_scheme) {
+    fbb_.AddElement<uint8_t>(VideoSettingsRequest::VT_CONTROL_SCHEME, static_cast<uint8_t>(control_scheme), 0);
+  }
   explicit VideoSettingsRequestBuilder(::flatbuffers::FlatBufferBuilder &_fbb)
         : fbb_(_fbb) {
     start_ = fbb_.StartTable();
@@ -8351,9 +8663,15 @@ inline ::flatbuffers::Offset<VideoSettingsRequest> CreateVideoSettingsRequest(
     cdda::ipc::VideoRequestKind kind = cdda::ipc::VideoRequestKind_Pick,
     cdda::ipc::AoMode ao = cdda::ipc::AoMode_Unspecified,
     cdda::ipc::AaMode aa = cdda::ipc::AaMode_Unspecified,
-    cdda::ipc::LiveEmittersMode live_emitters = cdda::ipc::LiveEmittersMode_Unspecified) {
+    cdda::ipc::LiveEmittersMode live_emitters = cdda::ipc::LiveEmittersMode_Unspecified,
+    cdda::ipc::WallPanelsMode wall_panels = cdda::ipc::WallPanelsMode_Unspecified,
+    cdda::ipc::FirstPersonMode first_person = cdda::ipc::FirstPersonMode_Unspecified,
+    cdda::ipc::ControlSchemeMode control_scheme = cdda::ipc::ControlSchemeMode_Unspecified) {
   VideoSettingsRequestBuilder builder_(_fbb);
   builder_.add_resolution(resolution);
+  builder_.add_control_scheme(control_scheme);
+  builder_.add_first_person(first_person);
+  builder_.add_wall_panels(wall_panels);
   builder_.add_live_emitters(live_emitters);
   builder_.add_aa(aa);
   builder_.add_ao(ao);
@@ -8363,6 +8681,205 @@ inline ::flatbuffers::Offset<VideoSettingsRequest> CreateVideoSettingsRequest(
 }
 
 ::flatbuffers::Offset<VideoSettingsRequest> CreateVideoSettingsRequest(::flatbuffers::FlatBufferBuilder &_fbb, const VideoSettingsRequestT *_o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
+
+struct UiStyleOverrideT : public ::flatbuffers::NativeTable {
+  typedef UiStyleOverride TableType;
+  std::string menu_id{};
+  cdda::ipc::MenuStyle style = cdda::ipc::MenuStyle_Classic;
+};
+
+/// One per-menu style override (plan §2.4): `menu_id`
+/// uses the sim's MenuView menu_id spelling. Only
+/// "inventory" / "crafting" / "character" are honoured
+/// today [AD: mirror the sim's three override rows, no
+/// more]; an override naming any other menu is ignored
+/// by receivers, never an error.
+struct UiStyleOverride FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
+  typedef UiStyleOverrideT NativeTableType;
+  typedef UiStyleOverrideBuilder Builder;
+  enum FlatBuffersVTableOffset FLATBUFFERS_VTABLE_UNDERLYING_TYPE {
+    VT_MENU_ID = 4,
+    VT_STYLE = 6
+  };
+  const ::flatbuffers::String *menu_id() const {
+    return GetPointer<const ::flatbuffers::String *>(VT_MENU_ID);
+  }
+  cdda::ipc::MenuStyle style() const {
+    return static_cast<cdda::ipc::MenuStyle>(GetField<uint8_t>(VT_STYLE, 0));
+  }
+  bool Verify(::flatbuffers::Verifier &verifier) const {
+    return VerifyTableStart(verifier) &&
+           VerifyOffset(verifier, VT_MENU_ID) &&
+           verifier.VerifyString(menu_id()) &&
+           VerifyField<uint8_t>(verifier, VT_STYLE, 1) &&
+           verifier.EndTable();
+  }
+  UiStyleOverrideT *UnPack(const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
+  void UnPackTo(UiStyleOverrideT *_o, const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
+  static ::flatbuffers::Offset<UiStyleOverride> Pack(::flatbuffers::FlatBufferBuilder &_fbb, const UiStyleOverrideT* _o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
+};
+
+struct UiStyleOverrideBuilder {
+  typedef UiStyleOverride Table;
+  ::flatbuffers::FlatBufferBuilder &fbb_;
+  ::flatbuffers::uoffset_t start_;
+  void add_menu_id(::flatbuffers::Offset<::flatbuffers::String> menu_id) {
+    fbb_.AddOffset(UiStyleOverride::VT_MENU_ID, menu_id);
+  }
+  void add_style(cdda::ipc::MenuStyle style) {
+    fbb_.AddElement<uint8_t>(UiStyleOverride::VT_STYLE, static_cast<uint8_t>(style), 0);
+  }
+  explicit UiStyleOverrideBuilder(::flatbuffers::FlatBufferBuilder &_fbb)
+        : fbb_(_fbb) {
+    start_ = fbb_.StartTable();
+  }
+  ::flatbuffers::Offset<UiStyleOverride> Finish() {
+    const auto end = fbb_.EndTable(start_);
+    auto o = ::flatbuffers::Offset<UiStyleOverride>(end);
+    return o;
+  }
+};
+
+inline ::flatbuffers::Offset<UiStyleOverride> CreateUiStyleOverride(
+    ::flatbuffers::FlatBufferBuilder &_fbb,
+    ::flatbuffers::Offset<::flatbuffers::String> menu_id = 0,
+    cdda::ipc::MenuStyle style = cdda::ipc::MenuStyle_Classic) {
+  UiStyleOverrideBuilder builder_(_fbb);
+  builder_.add_menu_id(menu_id);
+  builder_.add_style(style);
+  return builder_.Finish();
+}
+
+inline ::flatbuffers::Offset<UiStyleOverride> CreateUiStyleOverrideDirect(
+    ::flatbuffers::FlatBufferBuilder &_fbb,
+    const char *menu_id = nullptr,
+    cdda::ipc::MenuStyle style = cdda::ipc::MenuStyle_Classic) {
+  auto menu_id__ = menu_id ? _fbb.CreateString(menu_id) : 0;
+  return cdda::ipc::CreateUiStyleOverride(
+      _fbb,
+      menu_id__,
+      style);
+}
+
+::flatbuffers::Offset<UiStyleOverride> CreateUiStyleOverride(::flatbuffers::FlatBufferBuilder &_fbb, const UiStyleOverrideT *_o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
+
+struct UiStyleRequestT : public ::flatbuffers::NativeTable {
+  typedef UiStyleRequest TableType;
+  bool ui_publish = false;
+  cdda::ipc::MenuStyle global_style = cdda::ipc::MenuStyle_Classic;
+  std::vector<std::unique_ptr<cdda::ipc::UiStyleOverrideT>> overrides{};
+  UiStyleRequestT() = default;
+  UiStyleRequestT(const UiStyleRequestT &o);
+  UiStyleRequestT(UiStyleRequestT&&) FLATBUFFERS_NOEXCEPT = default;
+  UiStyleRequestT &operator=(UiStyleRequestT o) FLATBUFFERS_NOEXCEPT;
+};
+
+/// Engine <-> game: the authoritative menu-style state
+/// (plan §2.4, F0). The ENGINE is the single owner
+/// (persisted in its settings file, like the Video
+/// rows): it sends this right after HelloAck, on every
+/// Options-row change, and again on reconnect, so a
+/// peer never has to guess the style before a Modern
+/// menu exists (the chicken-and-egg the plan names).
+/// The same shape travels game -> engine as an Options
+/// pick [AD: one message both ways, the
+/// VideoState/VideoSettingsRequest pair collapsed —
+/// the pick carries the full desired state, the engine
+/// persists it and echoes the authoritative state back
+/// in this same shape].
+///
+/// `ui_publish` is the live on/off for the real fork
+/// publishing MenuView/HudView/UiFrame (default OFF —
+/// Joey's default-off rule; the HelloAck capability
+/// "ui-publish-v1" is advertised only while it is on,
+/// so a toggle-off handshake is byte-identical to
+/// before this message existed). The sim ignores
+/// `ui_publish` [AD: the sim always publishes its grid
+/// + MenuView pairing; gating it would break the
+/// Classic grid] and applies only the style fields.
+/// `overrides` absent/empty = every menu follows
+/// `global_style`.
+struct UiStyleRequest FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
+  typedef UiStyleRequestT NativeTableType;
+  typedef UiStyleRequestBuilder Builder;
+  enum FlatBuffersVTableOffset FLATBUFFERS_VTABLE_UNDERLYING_TYPE {
+    VT_UI_PUBLISH = 4,
+    VT_GLOBAL_STYLE = 6,
+    VT_OVERRIDES = 8
+  };
+  bool ui_publish() const {
+    return GetField<uint8_t>(VT_UI_PUBLISH, 0) != 0;
+  }
+  cdda::ipc::MenuStyle global_style() const {
+    return static_cast<cdda::ipc::MenuStyle>(GetField<uint8_t>(VT_GLOBAL_STYLE, 0));
+  }
+  const ::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::UiStyleOverride>> *overrides() const {
+    return GetPointer<const ::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::UiStyleOverride>> *>(VT_OVERRIDES);
+  }
+  bool Verify(::flatbuffers::Verifier &verifier) const {
+    return VerifyTableStart(verifier) &&
+           VerifyField<uint8_t>(verifier, VT_UI_PUBLISH, 1) &&
+           VerifyField<uint8_t>(verifier, VT_GLOBAL_STYLE, 1) &&
+           VerifyOffset(verifier, VT_OVERRIDES) &&
+           verifier.VerifyVector(overrides()) &&
+           verifier.VerifyVectorOfTables(overrides()) &&
+           verifier.EndTable();
+  }
+  UiStyleRequestT *UnPack(const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
+  void UnPackTo(UiStyleRequestT *_o, const ::flatbuffers::resolver_function_t *_resolver = nullptr) const;
+  static ::flatbuffers::Offset<UiStyleRequest> Pack(::flatbuffers::FlatBufferBuilder &_fbb, const UiStyleRequestT* _o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
+};
+
+struct UiStyleRequestBuilder {
+  typedef UiStyleRequest Table;
+  ::flatbuffers::FlatBufferBuilder &fbb_;
+  ::flatbuffers::uoffset_t start_;
+  void add_ui_publish(bool ui_publish) {
+    fbb_.AddElement<uint8_t>(UiStyleRequest::VT_UI_PUBLISH, static_cast<uint8_t>(ui_publish), 0);
+  }
+  void add_global_style(cdda::ipc::MenuStyle global_style) {
+    fbb_.AddElement<uint8_t>(UiStyleRequest::VT_GLOBAL_STYLE, static_cast<uint8_t>(global_style), 0);
+  }
+  void add_overrides(::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::UiStyleOverride>>> overrides) {
+    fbb_.AddOffset(UiStyleRequest::VT_OVERRIDES, overrides);
+  }
+  explicit UiStyleRequestBuilder(::flatbuffers::FlatBufferBuilder &_fbb)
+        : fbb_(_fbb) {
+    start_ = fbb_.StartTable();
+  }
+  ::flatbuffers::Offset<UiStyleRequest> Finish() {
+    const auto end = fbb_.EndTable(start_);
+    auto o = ::flatbuffers::Offset<UiStyleRequest>(end);
+    return o;
+  }
+};
+
+inline ::flatbuffers::Offset<UiStyleRequest> CreateUiStyleRequest(
+    ::flatbuffers::FlatBufferBuilder &_fbb,
+    bool ui_publish = false,
+    cdda::ipc::MenuStyle global_style = cdda::ipc::MenuStyle_Classic,
+    ::flatbuffers::Offset<::flatbuffers::Vector<::flatbuffers::Offset<cdda::ipc::UiStyleOverride>>> overrides = 0) {
+  UiStyleRequestBuilder builder_(_fbb);
+  builder_.add_overrides(overrides);
+  builder_.add_global_style(global_style);
+  builder_.add_ui_publish(ui_publish);
+  return builder_.Finish();
+}
+
+inline ::flatbuffers::Offset<UiStyleRequest> CreateUiStyleRequestDirect(
+    ::flatbuffers::FlatBufferBuilder &_fbb,
+    bool ui_publish = false,
+    cdda::ipc::MenuStyle global_style = cdda::ipc::MenuStyle_Classic,
+    const std::vector<::flatbuffers::Offset<cdda::ipc::UiStyleOverride>> *overrides = nullptr) {
+  auto overrides__ = overrides ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::UiStyleOverride>>(*overrides) : 0;
+  return cdda::ipc::CreateUiStyleRequest(
+      _fbb,
+      ui_publish,
+      global_style,
+      overrides__);
+}
+
+::flatbuffers::Offset<UiStyleRequest> CreateUiStyleRequest(::flatbuffers::FlatBufferBuilder &_fbb, const UiStyleRequestT *_o, const ::flatbuffers::rehasher_function_t *_rehasher = nullptr);
 
 struct EnvelopeT : public ::flatbuffers::NativeTable {
   typedef Envelope TableType;
@@ -8445,6 +8962,9 @@ struct Envelope FLATBUFFERS_FINAL_CLASS : private ::flatbuffers::Table {
   }
   const cdda::ipc::HudView *message_as_HudView() const {
     return message_type() == cdda::ipc::Message_HudView ? static_cast<const cdda::ipc::HudView *>(message()) : nullptr;
+  }
+  const cdda::ipc::UiStyleRequest *message_as_UiStyleRequest() const {
+    return message_type() == cdda::ipc::Message_UiStyleRequest ? static_cast<const cdda::ipc::UiStyleRequest *>(message()) : nullptr;
   }
   bool Verify(::flatbuffers::Verifier &verifier) const {
     return VerifyTableStart(verifier) &&
@@ -8540,6 +9060,10 @@ template<> inline const cdda::ipc::VideoSettingsRequest *Envelope::message_as<cd
 
 template<> inline const cdda::ipc::HudView *Envelope::message_as<cdda::ipc::HudView>() const {
   return message_as_HudView();
+}
+
+template<> inline const cdda::ipc::UiStyleRequest *Envelope::message_as<cdda::ipc::UiStyleRequest>() const {
+  return message_as_UiStyleRequest();
 }
 
 struct EnvelopeBuilder {
@@ -10959,7 +11483,10 @@ inline VideoStateT::VideoStateT(const VideoStateT &o)
         confirm_remaining_ms(o.confirm_remaining_ms),
         ao(o.ao),
         aa(o.aa),
-        live_emitters(o.live_emitters) {
+        live_emitters(o.live_emitters),
+        wall_panels(o.wall_panels),
+        first_person(o.first_person),
+        control_scheme(o.control_scheme) {
   resolutions.reserve(o.resolutions.size());
   for (const auto &resolutions_ : o.resolutions) { resolutions.emplace_back((resolutions_) ? new cdda::ipc::VideoResolutionT(*resolutions_) : nullptr); }
 }
@@ -10974,6 +11501,9 @@ inline VideoStateT &VideoStateT::operator=(VideoStateT o) FLATBUFFERS_NOEXCEPT {
   std::swap(ao, o.ao);
   std::swap(aa, o.aa);
   std::swap(live_emitters, o.live_emitters);
+  std::swap(wall_panels, o.wall_panels);
+  std::swap(first_person, o.first_person);
+  std::swap(control_scheme, o.control_scheme);
   return *this;
 }
 
@@ -10995,6 +11525,9 @@ inline void VideoState::UnPackTo(VideoStateT *_o, const ::flatbuffers::resolver_
   { auto _e = ao(); _o->ao = _e; }
   { auto _e = aa(); _o->aa = _e; }
   { auto _e = live_emitters(); _o->live_emitters = _e; }
+  { auto _e = wall_panels(); _o->wall_panels = _e; }
+  { auto _e = first_person(); _o->first_person = _e; }
+  { auto _e = control_scheme(); _o->control_scheme = _e; }
 }
 
 inline ::flatbuffers::Offset<VideoState> VideoState::Pack(::flatbuffers::FlatBufferBuilder &_fbb, const VideoStateT* _o, const ::flatbuffers::rehasher_function_t *_rehasher) {
@@ -11014,6 +11547,9 @@ inline ::flatbuffers::Offset<VideoState> CreateVideoState(::flatbuffers::FlatBuf
   auto _ao = _o->ao;
   auto _aa = _o->aa;
   auto _live_emitters = _o->live_emitters;
+  auto _wall_panels = _o->wall_panels;
+  auto _first_person = _o->first_person;
+  auto _control_scheme = _o->control_scheme;
   return cdda::ipc::CreateVideoState(
       _fbb,
       _mode,
@@ -11024,7 +11560,10 @@ inline ::flatbuffers::Offset<VideoState> CreateVideoState(::flatbuffers::FlatBuf
       _confirm_remaining_ms,
       _ao,
       _aa,
-      _live_emitters);
+      _live_emitters,
+      _wall_panels,
+      _first_person,
+      _control_scheme);
 }
 
 inline VideoSettingsRequestT::VideoSettingsRequestT(const VideoSettingsRequestT &o)
@@ -11033,7 +11572,10 @@ inline VideoSettingsRequestT::VideoSettingsRequestT(const VideoSettingsRequestT 
         kind(o.kind),
         ao(o.ao),
         aa(o.aa),
-        live_emitters(o.live_emitters) {
+        live_emitters(o.live_emitters),
+        wall_panels(o.wall_panels),
+        first_person(o.first_person),
+        control_scheme(o.control_scheme) {
 }
 
 inline VideoSettingsRequestT &VideoSettingsRequestT::operator=(VideoSettingsRequestT o) FLATBUFFERS_NOEXCEPT {
@@ -11043,6 +11585,9 @@ inline VideoSettingsRequestT &VideoSettingsRequestT::operator=(VideoSettingsRequ
   std::swap(ao, o.ao);
   std::swap(aa, o.aa);
   std::swap(live_emitters, o.live_emitters);
+  std::swap(wall_panels, o.wall_panels);
+  std::swap(first_person, o.first_person);
+  std::swap(control_scheme, o.control_scheme);
   return *this;
 }
 
@@ -11061,6 +11606,9 @@ inline void VideoSettingsRequest::UnPackTo(VideoSettingsRequestT *_o, const ::fl
   { auto _e = ao(); _o->ao = _e; }
   { auto _e = aa(); _o->aa = _e; }
   { auto _e = live_emitters(); _o->live_emitters = _e; }
+  { auto _e = wall_panels(); _o->wall_panels = _e; }
+  { auto _e = first_person(); _o->first_person = _e; }
+  { auto _e = control_scheme(); _o->control_scheme = _e; }
 }
 
 inline ::flatbuffers::Offset<VideoSettingsRequest> VideoSettingsRequest::Pack(::flatbuffers::FlatBufferBuilder &_fbb, const VideoSettingsRequestT* _o, const ::flatbuffers::rehasher_function_t *_rehasher) {
@@ -11077,6 +11625,9 @@ inline ::flatbuffers::Offset<VideoSettingsRequest> CreateVideoSettingsRequest(::
   auto _ao = _o->ao;
   auto _aa = _o->aa;
   auto _live_emitters = _o->live_emitters;
+  auto _wall_panels = _o->wall_panels;
+  auto _first_person = _o->first_person;
+  auto _control_scheme = _o->control_scheme;
   return cdda::ipc::CreateVideoSettingsRequest(
       _fbb,
       _mode,
@@ -11084,7 +11635,85 @@ inline ::flatbuffers::Offset<VideoSettingsRequest> CreateVideoSettingsRequest(::
       _kind,
       _ao,
       _aa,
-      _live_emitters);
+      _live_emitters,
+      _wall_panels,
+      _first_person,
+      _control_scheme);
+}
+
+inline UiStyleOverrideT *UiStyleOverride::UnPack(const ::flatbuffers::resolver_function_t *_resolver) const {
+  auto _o = std::unique_ptr<UiStyleOverrideT>(new UiStyleOverrideT());
+  UnPackTo(_o.get(), _resolver);
+  return _o.release();
+}
+
+inline void UiStyleOverride::UnPackTo(UiStyleOverrideT *_o, const ::flatbuffers::resolver_function_t *_resolver) const {
+  (void)_o;
+  (void)_resolver;
+  { auto _e = menu_id(); if (_e) _o->menu_id = _e->str(); }
+  { auto _e = style(); _o->style = _e; }
+}
+
+inline ::flatbuffers::Offset<UiStyleOverride> UiStyleOverride::Pack(::flatbuffers::FlatBufferBuilder &_fbb, const UiStyleOverrideT* _o, const ::flatbuffers::rehasher_function_t *_rehasher) {
+  return CreateUiStyleOverride(_fbb, _o, _rehasher);
+}
+
+inline ::flatbuffers::Offset<UiStyleOverride> CreateUiStyleOverride(::flatbuffers::FlatBufferBuilder &_fbb, const UiStyleOverrideT *_o, const ::flatbuffers::rehasher_function_t *_rehasher) {
+  (void)_rehasher;
+  (void)_o;
+  struct _VectorArgs { ::flatbuffers::FlatBufferBuilder *__fbb; const UiStyleOverrideT* __o; const ::flatbuffers::rehasher_function_t *__rehasher; } _va = { &_fbb, _o, _rehasher}; (void)_va;
+  auto _menu_id = _o->menu_id.empty() ? 0 : _fbb.CreateString(_o->menu_id);
+  auto _style = _o->style;
+  return cdda::ipc::CreateUiStyleOverride(
+      _fbb,
+      _menu_id,
+      _style);
+}
+
+inline UiStyleRequestT::UiStyleRequestT(const UiStyleRequestT &o)
+      : ui_publish(o.ui_publish),
+        global_style(o.global_style) {
+  overrides.reserve(o.overrides.size());
+  for (const auto &overrides_ : o.overrides) { overrides.emplace_back((overrides_) ? new cdda::ipc::UiStyleOverrideT(*overrides_) : nullptr); }
+}
+
+inline UiStyleRequestT &UiStyleRequestT::operator=(UiStyleRequestT o) FLATBUFFERS_NOEXCEPT {
+  std::swap(ui_publish, o.ui_publish);
+  std::swap(global_style, o.global_style);
+  std::swap(overrides, o.overrides);
+  return *this;
+}
+
+inline UiStyleRequestT *UiStyleRequest::UnPack(const ::flatbuffers::resolver_function_t *_resolver) const {
+  auto _o = std::unique_ptr<UiStyleRequestT>(new UiStyleRequestT());
+  UnPackTo(_o.get(), _resolver);
+  return _o.release();
+}
+
+inline void UiStyleRequest::UnPackTo(UiStyleRequestT *_o, const ::flatbuffers::resolver_function_t *_resolver) const {
+  (void)_o;
+  (void)_resolver;
+  { auto _e = ui_publish(); _o->ui_publish = _e; }
+  { auto _e = global_style(); _o->global_style = _e; }
+  { auto _e = overrides(); if (_e) { _o->overrides.resize(_e->size()); for (::flatbuffers::uoffset_t _i = 0; _i < _e->size(); _i++) { if(_o->overrides[_i]) { _e->Get(_i)->UnPackTo(_o->overrides[_i].get(), _resolver); } else { _o->overrides[_i] = std::unique_ptr<cdda::ipc::UiStyleOverrideT>(_e->Get(_i)->UnPack(_resolver)); }; } } else { _o->overrides.resize(0); } }
+}
+
+inline ::flatbuffers::Offset<UiStyleRequest> UiStyleRequest::Pack(::flatbuffers::FlatBufferBuilder &_fbb, const UiStyleRequestT* _o, const ::flatbuffers::rehasher_function_t *_rehasher) {
+  return CreateUiStyleRequest(_fbb, _o, _rehasher);
+}
+
+inline ::flatbuffers::Offset<UiStyleRequest> CreateUiStyleRequest(::flatbuffers::FlatBufferBuilder &_fbb, const UiStyleRequestT *_o, const ::flatbuffers::rehasher_function_t *_rehasher) {
+  (void)_rehasher;
+  (void)_o;
+  struct _VectorArgs { ::flatbuffers::FlatBufferBuilder *__fbb; const UiStyleRequestT* __o; const ::flatbuffers::rehasher_function_t *__rehasher; } _va = { &_fbb, _o, _rehasher}; (void)_va;
+  auto _ui_publish = _o->ui_publish;
+  auto _global_style = _o->global_style;
+  auto _overrides = _o->overrides.size() ? _fbb.CreateVector<::flatbuffers::Offset<cdda::ipc::UiStyleOverride>> (_o->overrides.size(), [](size_t i, _VectorArgs *__va) { return CreateUiStyleOverride(*__va->__fbb, __va->__o->overrides[i].get(), __va->__rehasher); }, &_va ) : 0;
+  return cdda::ipc::CreateUiStyleRequest(
+      _fbb,
+      _ui_publish,
+      _global_style,
+      _overrides);
 }
 
 inline EnvelopeT *Envelope::UnPack(const ::flatbuffers::resolver_function_t *_resolver) const {
@@ -11205,6 +11834,10 @@ inline bool VerifyMessage(::flatbuffers::Verifier &verifier, const void *obj, Me
       auto ptr = reinterpret_cast<const cdda::ipc::HudView *>(obj);
       return verifier.VerifyTable(ptr);
     }
+    case Message_UiStyleRequest: {
+      auto ptr = reinterpret_cast<const cdda::ipc::UiStyleRequest *>(obj);
+      return verifier.VerifyTable(ptr);
+    }
     default: return true;
   }
 }
@@ -11308,6 +11941,10 @@ inline void *MessageUnion::UnPack(const void *obj, Message type, const ::flatbuf
       auto ptr = reinterpret_cast<const cdda::ipc::HudView *>(obj);
       return ptr->UnPack(resolver);
     }
+    case Message_UiStyleRequest: {
+      auto ptr = reinterpret_cast<const cdda::ipc::UiStyleRequest *>(obj);
+      return ptr->UnPack(resolver);
+    }
     default: return nullptr;
   }
 }
@@ -11399,6 +12036,10 @@ inline ::flatbuffers::Offset<void> MessageUnion::Pack(::flatbuffers::FlatBufferB
       auto ptr = reinterpret_cast<const cdda::ipc::HudViewT *>(value);
       return CreateHudView(_fbb, ptr, _rehasher).Union();
     }
+    case Message_UiStyleRequest: {
+      auto ptr = reinterpret_cast<const cdda::ipc::UiStyleRequestT *>(value);
+      return CreateUiStyleRequest(_fbb, ptr, _rehasher).Union();
+    }
     default: return 0;
   }
 }
@@ -11487,6 +12128,10 @@ inline MessageUnion::MessageUnion(const MessageUnion &u) : type(u.type), value(n
     }
     case Message_HudView: {
       value = new cdda::ipc::HudViewT(*reinterpret_cast<cdda::ipc::HudViewT *>(u.value));
+      break;
+    }
+    case Message_UiStyleRequest: {
+      value = new cdda::ipc::UiStyleRequestT(*reinterpret_cast<cdda::ipc::UiStyleRequestT *>(u.value));
       break;
     }
     default:
@@ -11598,6 +12243,11 @@ inline void MessageUnion::Reset() {
     }
     case Message_HudView: {
       auto ptr = reinterpret_cast<cdda::ipc::HudViewT *>(value);
+      delete ptr;
+      break;
+    }
+    case Message_UiStyleRequest: {
+      auto ptr = reinterpret_cast<cdda::ipc::UiStyleRequestT *>(value);
       delete ptr;
       break;
     }

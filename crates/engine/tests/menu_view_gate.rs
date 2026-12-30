@@ -107,26 +107,35 @@ fn modern_options_flush_publishes_menu_view_before_ui_frame() {
     let (mut world, reg) = open_options();
     assert_eq!(world.ui.menu_style(), MenuStyle::Classic);
     // Enter on the Modern radio (cursor starts there) flips to
-    // Modern; that flush carries HudView (global Modern,
-    // slice 8) then the MenuView, before its UiFrame.
+    // Modern; that flush carries the style pick for the
+    // engine to persist (F0, plan §2.4), then HudView
+    // (global Modern, slice 8) then the MenuView, before
+    // its UiFrame.
     let msgs = world.apply_input(&reg, &enter_input());
     assert_eq!(world.ui.menu_style(), MenuStyle::Modern);
     assert_eq!(
         msgs.len(),
-        3,
-        "HudView + MenuView + UiFrame, nothing else: {msgs:?}"
+        4,
+        "UiStyleRequest pick + HudView + MenuView + UiFrame, nothing else: {msgs:?}"
     );
+    match &msgs[0] {
+        MessageT::UiStyleRequest(req) => {
+            assert!(!req.ui_publish, "no engine echo yet: pick claims publish off");
+            assert_eq!(req.global_style, proto::MenuStyle::Modern);
+        }
+        other => panic!("first message must be the style pick, got {other:?}"),
+    }
     assert!(
-        matches!(msgs[0], MessageT::HudView(_)),
-        "first message is the HudView (slice 8 order)"
+        matches!(msgs[1], MessageT::HudView(_)),
+        "second message is the HudView (slice 8 order)"
     );
-    let view = match &msgs[1] {
+    let view = match &msgs[2] {
         MessageT::MenuView(v) => &**v,
-        other => panic!("second message must be MenuView, got {other:?}"),
+        other => panic!("third message must be MenuView, got {other:?}"),
     };
     assert!(
-        matches!(msgs[2], MessageT::UiFrame(_)),
-        "third message is the accompanying UiFrame"
+        matches!(msgs[3], MessageT::UiFrame(_)),
+        "fourth message is the accompanying UiFrame"
     );
     assert_eq!(view.menu_id.as_deref(), Some("options"));
     assert_eq!(view.title.as_deref(), Some("Options / Interface"));
@@ -137,7 +146,7 @@ fn modern_options_flush_publishes_menu_view_before_ui_frame() {
     );
     assert!(view.cell_w > 0 && view.cell_h > 0, "cell metrics ride the wire");
     let rows = view.rows.as_ref().expect("rows present");
-    assert_eq!(rows.len(), 13, "two radios + three override rows + eight video rows");
+    assert_eq!(rows.len(), 14, "two radios + three override rows + eight video rows + Modern UI row");
     let ids: Vec<&str> = rows.iter().map(|r| r.id.as_deref().unwrap()).collect();
     assert_eq!(
         ids,
@@ -155,6 +164,7 @@ fn modern_options_flush_publishes_menu_view_before_ui_frame() {
             "video-wall-panels",
             "video-first-person",
             "video-control-scheme",
+            "ui-publish",
         ]
     );
     assert_eq!(rows[0].kind, MenuRowKind::Radio);
@@ -250,10 +260,22 @@ fn modern_options_flush_publishes_menu_view_before_ui_frame() {
         Some("not available in this session")
     );
     assert!(!rows[12].enabled, "control-scheme row disabled before any echo");
+    // Modern UI (real game) row (F0): no UiStyleRequest
+    // echo in this fixture session, so it renders
+    // disabled rather than inventing a value.
+    assert_eq!(
+        rows[13].label.as_deref(),
+        Some("Modern UI (real game): not available in this session")
+    );
+    assert_eq!(
+        rows[13].checked_text.as_deref(),
+        Some("not available in this session")
+    );
+    assert!(!rows[13].enabled, "ui-publish row disabled before any echo");
     // Grid rows ride along so the engine can synthesise the grid
     // click without the sim (must match Ui::OPTIONS_SELECT_ROWS).
     let grid_rows: Vec<i32> = rows.iter().map(|r| r.grid_row).collect();
-    assert_eq!(grid_rows, [5, 8, 14, 15, 16, 18, 19, 20, 21, 22, 23, 24, 25]);
+    assert_eq!(grid_rows, [5, 8, 14, 15, 16, 18, 19, 20, 21, 22, 23, 24, 25, 26]);
 
     // The payload survives the wire: encode/decode round-trip.
     let decoded = decode_message(&encode_message(&msgs[1])).expect("MenuView decodes");
@@ -339,17 +361,19 @@ fn document_from_menu_view_alone_matches_and_click_flips() {
         "#video-wall-panels",
         "#video-first-person",
         "#video-control-scheme",
+        "#ui-publish",
     ] {
         assert!(
             doc.query_selector(sel).unwrap().is_some(),
             "document has {sel}"
         );
     }
-    // Three override rows + the eight video rows, which carry
-    // their own class since slice 3 templated the Video
+    // Three override rows + the eight video rows and the
+    // Modern UI (real game) row (F0), which carry their
+    // own class since slice 3 templated the Video
     // section.
     assert_eq!(doc.query_selector_all(".override-row").unwrap().len(), 3);
-    assert_eq!(doc.query_selector_all(".video-row").unwrap().len(), 8);
+    assert_eq!(doc.query_selector_all(".video-row").unwrap().len(), 9);
 
     // A click through that document synthesises the grid click for
     // the row — exactly what the in-process forwarding sends.

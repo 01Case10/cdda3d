@@ -79,4 +79,22 @@ bool hook_next_queued_input( QueuedInput &out )
     return Frontend::instance().input().next( out );
 }
 
+bool hook_ui_publish_active()
+{
+    return frontend_requested() && Frontend::instance().ui_publish_active();
+}
+
+bool hook_ui_force_pending()
+{
+    return Frontend::instance().ui_force_pending();
+}
+
+bool hook_publish_ui_grid( const UiGridFrame &grid )
+{
+    // F0 grid-only: no MenuView/HudView builder yet (F1/F5), so
+    // the triple is the UiFrame alone and the engine clears any
+    // seated Modern payload -- Classic grid fallback (D3=B).
+    return Frontend::instance().publish_ui( grid );
+}
+
 } // namespace voxel_ipc

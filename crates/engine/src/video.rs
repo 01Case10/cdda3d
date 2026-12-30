@@ -193,6 +193,66 @@ pub fn taa_effective(aa: AaMode, render_scale: u32, fsr_dispatch_live: bool) -> 
     aa == AaMode::Taa && render_scale <= 1 && !fsr_dispatch_live
 }
 
+/// Menu presentation style (fork Modern-UI publish plan
+/// §2.4, F0 2026-12-29): the engine-owned copy of the
+/// sim's `MenuStyle`. Classic is the default — sim
+/// parity, adding the setting changes nothing until the
+/// Options radios move it. Serialised lowercase in the
+/// settings file ("classic" / "modern").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UiMenuStyle {
+    #[default]
+    Classic,
+    Modern,
+}
+
+impl UiMenuStyle {
+    /// The settings-file spelling.
+    pub fn name(self) -> &'static str {
+        match self {
+            UiMenuStyle::Classic => "classic",
+            UiMenuStyle::Modern => "modern",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<UiMenuStyle> {
+        match s {
+            "classic" => Some(UiMenuStyle::Classic),
+            "modern" => Some(UiMenuStyle::Modern),
+            _ => None,
+        }
+    }
+
+    /// The wire form (`proto::MenuStyle`).
+    pub fn to_wire(self) -> proto::MenuStyle {
+        match self {
+            UiMenuStyle::Classic => proto::MenuStyle::Classic,
+            UiMenuStyle::Modern => proto::MenuStyle::Modern,
+        }
+    }
+
+    /// A wire style: `Some` for Classic/Modern, `None`
+    /// for an unknown future value (open enum) — the
+    /// caller then keeps its current style, never a
+    /// panic.
+    pub fn from_wire(style: proto::MenuStyle) -> Option<UiMenuStyle> {
+        match style {
+            proto::MenuStyle::Classic => Some(UiMenuStyle::Classic),
+            proto::MenuStyle::Modern => Some(UiMenuStyle::Modern),
+            _ => None,
+        }
+    }
+}
+
+/// The three menus that can carry a per-menu style
+/// override (plan §2.4 [AD]: mirror the sim's three
+/// override rows — Inventory / Crafting / Character —
+/// no more until equivalence demands it), in
+/// `menu_style_overrides` slot order. The spellings are
+/// the MenuView `menu_id`s the wire override carries.
+pub const UI_STYLE_OVERRIDE_IDS: [&str; 3] = ["inventory", "crafting", "character"];
+
 /// The engine's video settings: what the window opens as, and
 /// what the Options screen (slice 2) will edit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -262,6 +322,28 @@ pub struct VideoSettings {
     /// Settings-file only; clamped to
     /// `WASD_CHORD_WINDOW_MAX_MS` on load.
     pub wasd_chord_window_ms: u64,
+    /// Modern UI (real game) publish toggle (fork
+    /// Modern-UI publish plan §2.4, F0 2026-12-29):
+    /// whether the real fork may publish
+    /// MenuView/HudView/UiFrame to this engine.
+    /// DEFAULT OFF — publish is PC-unverified (Windows
+    /// shm, ncurses grid capture), so Joey's default-off
+    /// rule applies with no exception; the Options row
+    /// "Modern UI (real game)" flips it. Env
+    /// `CDDA_VOXEL_UI_PUBLISH` above it wins both ways
+    /// (developer override, plan §2.4).
+    pub ui_publish: bool,
+    /// Global menu style (plan §2.4, E2): the engine is
+    /// the single style owner for both peers (sim +
+    /// fork); it sends this in `UiStyleRequest` after
+    /// HelloAck and on every change. Default Classic —
+    /// sim parity.
+    pub menu_style: UiMenuStyle,
+    /// Per-menu style overrides (plan §2.4 [AD]: the
+    /// sim's three — inventory/crafting/character, in
+    /// `UI_STYLE_OVERRIDE_IDS` order). `None` = follow
+    /// the global style.
+    pub menu_style_overrides: [Option<UiMenuStyle>; 3],
 }
 
 impl Default for VideoSettings {
@@ -284,6 +366,9 @@ impl Default for VideoSettings {
             control_scheme: ControlScheme::Classic,
             wasd_remaps: WasdRemaps::default(),
             wasd_chord_window_ms: WASD_CHORD_WINDOW_DEFAULT_MS,
+            ui_publish: false,
+            menu_style: UiMenuStyle::Classic,
+            menu_style_overrides: [None; 3],
         }
     }
 }
@@ -379,6 +464,20 @@ impl VideoSettings {
                 .and_then(|v| v.as_u64())
                 .map(|ms| ms.min(WASD_CHORD_WINDOW_MAX_MS))
                 .unwrap_or(default.wasd_chord_window_ms),
+            // Absent (a settings file predating F0) or
+            // wrong-typed: the default-OFF toggle.
+            ui_publish: obj
+                .get("ui_publish")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(default.ui_publish),
+            menu_style: obj
+                .get("menu_style")
+                .and_then(|v| v.as_str())
+                .and_then(UiMenuStyle::parse)
+                .unwrap_or(default.menu_style),
+            menu_style_overrides: parse_menu_style_overrides(
+                obj.get("menu_style_overrides"),
+            ),
         }
     }
 
@@ -398,6 +497,15 @@ impl VideoSettings {
             control_scheme: ControlScheme,
             wasd_remaps: RemapsFile,
             wasd_chord_window_ms: u64,
+            ui_publish: bool,
+            menu_style: UiMenuStyle,
+            menu_style_overrides: OverridesFile,
+        }
+        #[derive(Serialize)]
+        struct OverridesFile {
+            inventory: Option<UiMenuStyle>,
+            crafting: Option<UiMenuStyle>,
+            character: Option<UiMenuStyle>,
         }
         #[derive(Serialize)]
         struct RemapsFile {
@@ -425,6 +533,13 @@ impl VideoSettings {
                 drop: self.wasd_remaps.drop.to_string(),
             },
             wasd_chord_window_ms: self.wasd_chord_window_ms,
+            ui_publish: self.ui_publish,
+            menu_style: self.menu_style,
+            menu_style_overrides: OverridesFile {
+                inventory: self.menu_style_overrides[0],
+                crafting: self.menu_style_overrides[1],
+                character: self.menu_style_overrides[2],
+            },
         };
         // Serializing this fixed shape cannot fail; the fallback
         // is unreachable and only avoids an unwrap in a save path.
@@ -469,6 +584,25 @@ fn parse_wasd_remaps(value: Option<&serde_json::Value>) -> Option<WasdRemaps> {
         drop: key("drop")?,
     };
     remaps.validate().ok().map(|()| remaps)
+}
+
+/// The `menu_style_overrides` settings object: one
+/// optional "classic"/"modern" per override menu.
+/// Field-by-field fallback like every other setting —
+/// a missing object, a missing key, or an invalid
+/// value reads as `None` (follow the global style) for
+/// that slot only.
+fn parse_menu_style_overrides(
+    value: Option<&serde_json::Value>,
+) -> [Option<UiMenuStyle>; 3] {
+    let Some(obj) = value.and_then(|v| v.as_object()) else {
+        return [None; 3];
+    };
+    UI_STYLE_OVERRIDE_IDS.map(|id| {
+        obj.get(id)
+            .and_then(|v| v.as_str())
+            .and_then(UiMenuStyle::parse)
+    })
 }
 
 /// Where the settings file lives (D5), as a pure function of an
@@ -821,6 +955,13 @@ pub fn validate_request(
         control_scheme: control_scheme.unwrap_or(current.control_scheme),
         wasd_remaps: current.wasd_remaps,
         wasd_chord_window_ms: current.wasd_chord_window_ms,
+        // UI publish/style have no VideoSettingsRequest
+        // pick (they ride `UiStyleRequest`, plan §2.4):
+        // keep current, so a Video pick can never reset
+        // the toggle or the style.
+        ui_publish: current.ui_publish,
+        menu_style: current.menu_style,
+        menu_style_overrides: current.menu_style_overrides,
     }
 }
 
@@ -1242,6 +1383,108 @@ pub fn control_scheme_effective(setting: ControlScheme) -> ControlScheme {
     control_scheme_effective_from(setting, control_scheme_env_override())
 }
 
+/// Modern-UI publish env override (plan §2.4 [AD]
+/// developer override): `CDDA_VOXEL_UI_PUBLISH=1|on|true`
+/// enables, `0|off|false` disables, above the persisted
+/// Options-row setting both ways (the wall-panels env
+/// shape; an invalid value is ignored and falls through
+/// to the setting).
+pub fn ui_publish_env_override() -> Option<bool> {
+    ui_publish_env_override_from(
+        std::env::var("CDDA_VOXEL_UI_PUBLISH").ok().as_deref(),
+    )
+}
+
+/// [`ui_publish_env_override`] over an explicit value
+/// (pure, testable).
+pub fn ui_publish_env_override_from(v: Option<&str>) -> Option<bool> {
+    wall_cutaway_env_override_from(v)
+}
+
+/// The ui-publish value actually seated: explicit env >
+/// menu setting > default OFF. Unlike the seating-only
+/// env overrides above, this effective value is what
+/// `UiStyleRequest.ui_publish` and the HelloAck
+/// "ui-publish-v1" capability carry [AD]: the fork
+/// gates publish on both, so carrying the raw setting
+/// would make the env override unable to turn publish
+/// on. The Options row therefore shows the effective
+/// value while the env override is set, and toggling
+/// the row persists the setting without moving the
+/// effective value until the env clears.
+pub fn ui_publish_effective_from(setting: bool, env: Option<bool>) -> bool {
+    env.unwrap_or(setting)
+}
+
+/// [`ui_publish_effective_from`] over the real
+/// environment.
+pub fn ui_publish_effective(setting: bool) -> bool {
+    ui_publish_effective_from(setting, ui_publish_env_override())
+}
+
+/// Build the authoritative `UiStyleRequest` (plan
+/// §2.4) from the applied settings: effective
+/// ui-publish (env above the row setting, see
+/// [`ui_publish_effective_from`]), the global style,
+/// and the set per-menu overrides in
+/// `UI_STYLE_OVERRIDE_IDS` order. Sent after HelloAck,
+/// on every Options-row change, and on reconnect (a
+/// fresh session sends it again).
+pub fn ui_style_request(settings: &VideoSettings) -> proto::UiStyleRequestT {
+    let mut req = proto::UiStyleRequestT::default();
+    req.ui_publish = ui_publish_effective(settings.ui_publish);
+    req.global_style = settings.menu_style.to_wire();
+    req.overrides = Some(
+        UI_STYLE_OVERRIDE_IDS
+            .iter()
+            .zip(settings.menu_style_overrides.iter())
+            .filter_map(|(id, style)| {
+                style.map(|style| {
+                    let mut over = proto::UiStyleOverrideT::default();
+                    over.menu_id = Some((*id).to_string());
+                    over.style = style.to_wire();
+                    over
+                })
+            })
+            .collect(),
+    );
+    req
+}
+
+/// Apply a game -> engine `UiStyleRequest` pick (an
+/// Options-row change, plan §2.4 [AD] same shape both
+/// ways) to the current settings: the pick carries the
+/// full desired state, so ui-publish and the overrides
+/// replace wholesale (an override absent from the pick
+/// clears; one naming an unknown menu is ignored). An
+/// unknown future global style keeps the current style
+/// (open enum, never a panic). Pure — the app persists
+/// the result and echoes [`ui_style_request`] back.
+pub fn apply_ui_style_pick(
+    current: VideoSettings,
+    pick: &proto::UiStyleRequestT,
+) -> VideoSettings {
+    let mut settings = current;
+    settings.ui_publish = pick.ui_publish;
+    if let Some(style) = UiMenuStyle::from_wire(pick.global_style) {
+        settings.menu_style = style;
+    }
+    settings.menu_style_overrides = [None; 3];
+    for over in pick.overrides.as_deref().unwrap_or(&[]) {
+        let Some(id) = over.menu_id.as_deref() else {
+            continue;
+        };
+        let Some(slot) = UI_STYLE_OVERRIDE_IDS.iter().position(|known| *known == id)
+        else {
+            continue;
+        };
+        if let Some(style) = UiMenuStyle::from_wire(over.style) {
+            settings.menu_style_overrides[slot] = Some(style);
+        }
+    }
+    settings
+}
+
 /// Build the authoritative `VideoState` echo (slice 2) from
 /// the applied settings, the current monitor's modes and
 /// its native size (`None` = no monitor to ask; the native
@@ -1411,6 +1654,13 @@ mod tests {
                 drop: 'p',
             },
             wasd_chord_window_ms: 90,
+            ui_publish: true,
+            menu_style: UiMenuStyle::Modern,
+            menu_style_overrides: [
+                Some(UiMenuStyle::Classic),
+                None,
+                Some(UiMenuStyle::Modern),
+            ],
         };
         save(&path, &settings).expect("save");
         assert_eq!(load(Some(&path)), settings);
@@ -2255,5 +2505,105 @@ mod tests {
             ),
             ControlScheme::Wasd
         );
+    }
+
+    #[test]
+    fn ui_publish_and_menu_style_defaults_json_env_and_pick() {
+        // F0 defaults: publish OFF, global Classic, no
+        // overrides — adding the settings changes
+        // nothing (toggle-off byte-identical posture).
+        let default = VideoSettings::default();
+        assert!(!default.ui_publish);
+        assert_eq!(default.menu_style, UiMenuStyle::Classic);
+        assert_eq!(default.menu_style_overrides, [None; 3]);
+
+        // A settings file predating F0, invalid values,
+        // and wrong-typed values all fall back per field.
+        let old = VideoSettings::from_json(r#"{"window_mode":"borderless"}"#);
+        assert!(!old.ui_publish);
+        assert_eq!(old.menu_style, UiMenuStyle::Classic);
+        assert_eq!(old.menu_style_overrides, [None; 3]);
+        let set = VideoSettings::from_json(
+            r#"{"ui_publish":true,"menu_style":"modern","menu_style_overrides":{"inventory":"classic","character":"modern","bogus":"modern"}}"#,
+        );
+        assert!(set.ui_publish);
+        assert_eq!(set.menu_style, UiMenuStyle::Modern);
+        assert_eq!(
+            set.menu_style_overrides,
+            [Some(UiMenuStyle::Classic), None, Some(UiMenuStyle::Modern)]
+        );
+        let bad = VideoSettings::from_json(
+            r#"{"ui_publish":"yes","menu_style":"sideways","menu_style_overrides":{"inventory":"sideways"}}"#,
+        );
+        assert!(!bad.ui_publish);
+        assert_eq!(bad.menu_style, UiMenuStyle::Classic);
+        assert_eq!(bad.menu_style_overrides, [None; 3]);
+
+        // Env override wins both ways; invalid falls
+        // through to the setting.
+        assert!(ui_publish_effective_from(
+            false,
+            ui_publish_env_override_from(Some("1"))
+        ));
+        assert!(!ui_publish_effective_from(
+            true,
+            ui_publish_env_override_from(Some("off"))
+        ));
+        assert!(ui_publish_effective_from(
+            true,
+            ui_publish_env_override_from(Some("banana"))
+        ));
+
+        // The authoritative request carries the style
+        // and only the set overrides, in slot order.
+        // (ui_publish here is the effective value; with
+        // no env override in the test process it is the
+        // setting — assert through the pure helper
+        // instead of assuming the environment.)
+        let req = ui_style_request(&set);
+        assert_eq!(req.ui_publish, ui_publish_effective(set.ui_publish));
+        assert_eq!(req.global_style, proto::MenuStyle::Modern);
+        let overs = req.overrides.expect("overrides");
+        assert_eq!(overs.len(), 2);
+        assert_eq!(overs[0].menu_id.as_deref(), Some("inventory"));
+        assert_eq!(overs[0].style, proto::MenuStyle::Classic);
+        assert_eq!(overs[1].menu_id.as_deref(), Some("character"));
+        assert_eq!(overs[1].style, proto::MenuStyle::Modern);
+
+        // A pick replaces publish + overrides wholesale,
+        // ignores unknown menu ids, and a Video pick
+        // (validate_request) cannot reset any of it.
+        let mut pick = proto::UiStyleRequestT::default();
+        pick.ui_publish = false;
+        pick.global_style = proto::MenuStyle::Classic;
+        let mut over = proto::UiStyleOverrideT::default();
+        over.menu_id = Some("crafting".to_string());
+        over.style = proto::MenuStyle::Modern;
+        let mut bogus = proto::UiStyleOverrideT::default();
+        bogus.menu_id = Some("bogus".to_string());
+        bogus.style = proto::MenuStyle::Modern;
+        pick.overrides = Some(vec![over, bogus]);
+        let applied = apply_ui_style_pick(set, &pick);
+        assert!(!applied.ui_publish);
+        assert_eq!(applied.menu_style, UiMenuStyle::Classic);
+        assert_eq!(
+            applied.menu_style_overrides,
+            [None, Some(UiMenuStyle::Modern), None]
+        );
+        let kept = validate_request(
+            applied,
+            WindowMode::Windowed,
+            (1280, 720),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            &[],
+        );
+        assert_eq!(kept.menu_style, applied.menu_style);
+        assert_eq!(kept.menu_style_overrides, applied.menu_style_overrides);
+        assert_eq!(kept.ui_publish, applied.ui_publish);
     }
 }

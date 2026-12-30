@@ -10,6 +10,7 @@
 #include <map>
 #include <set>
 #if !defined( _WIN32 )
+#include <poll.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
@@ -17,6 +18,7 @@
 
 #include "mock_world.h"
 #include "voxel_exporter.h"
+#include "voxel_frontend.h"
 #include "voxel_input.h"
 #include "voxel_refs.h"
 #include "voxel_server.h"
@@ -921,6 +923,114 @@ int main( int argc, char **argv )
                 "4 MiB frame survives partial non-blocking sends byte-identical" );
         if( client >= 0 ) { ::close( client ); }
         server.close();
+    }
+#endif
+
+    // ---------- HB1 heartbeat bookkeeping (fork UI publish F0) ----------
+    // Heartbeat is pure/clock-injected (voxel_server.h), so its exact
+    // boundaries are harness-testable. The Frontend-level ordering
+    // (drain queued pings BEFORE the timeout check at a send
+    // boundary, plan §2.1) is not reachable here without waiting out
+    // real seconds against the singleton's steady_clock; see README
+    // "F0 remainders" for the post-Lane-A/B test the coordinator adds.
+    {
+        Heartbeat hb;
+        bool ok = hb.timeout_ms == 3000 && hb.interval_ms == 1000;
+        hb.last_ping_ms = 1000;
+        ok &= !hb.should_ping( 1999 ); // 999 ms: not yet due
+        ok &= hb.should_ping( 2000 );  // >= interval: due
+        hb.last_seen_ms = 1000;
+        ok &= !hb.timed_out( 4000 );   // exactly timeout_ms: alive (strict >)
+        ok &= hb.timed_out( 4001 );    // timeout_ms + 1: dead
+        // A ping that sat queued through a >3 s menu block, drained
+        // late, must clear the timeout (note_seen on drain).
+        hb.note_seen( 9000 );
+        ok &= !hb.timed_out( 9000 );
+        ok &= !hb.timed_out( 12000 );
+        ok &= hb.timed_out( 12001 );
+        report( "HB1", ok,
+                "Heartbeat boundaries: ping due at >=1000 ms, timeout at >3000 ms, late-drained ping (note_seen) clears timeout" );
+    }
+
+    // ---------- IDLE1 idle-connect handshake (fork UI publish F0) ----------
+    // Engine connects while the game sits idle (main-menu shape):
+    // Hello is sent exactly once on accept, repeated polls with no
+    // ack neither disable the frontend (heartbeat timeout applies
+    // only post-handshake) nor resend Hello, and a late HelloAck
+    // still completes the handshake (TileDefs follows). The F0
+    // publish-on-ack-transition behaviour (plan §2.3 idle-connect
+    // UI publish) layers on this same transition; its assertion
+    // needs Lane B's serializer — see README "F0 remainders".
+#if !defined( _WIN32 )
+    {
+        const std::string path = "out/idle-test.sock";
+        ::unlink( path.c_str() );
+        World w = make_house();
+        MockAdapter ad( w );
+        Frontend &fe = Frontend::instance();
+        fe.enable( ad, path );
+        bool ok = fe.enabled();
+        ok &= fe.poll_peer(); // starts listening; no client yet
+        int client = ::socket( AF_UNIX, SOCK_STREAM, 0 );
+        sockaddr_un addr{};
+        addr.sun_family = AF_UNIX;
+        std::strncpy( addr.sun_path, path.c_str(), sizeof( addr.sun_path ) - 1 );
+        ok = ok && client >= 0 &&
+             ::connect( client, reinterpret_cast<sockaddr *>( &addr ),
+                        sizeof( addr ) ) == 0;
+        auto read_frame = [&]( ipc::EnvelopeT &env, int timeout_ms ) -> bool {
+            auto read_exact = [&]( uint8_t *dst, size_t n ) -> bool {
+                size_t got = 0;
+                while( got < n ) {
+                    pollfd pfd{ client, POLLIN, 0 };
+                    if( ::poll( &pfd, 1, timeout_ms ) <= 0 ) { return false; }
+                    const ssize_t r = ::recv( client, dst + got, n - got, 0 );
+                    if( r <= 0 ) { return false; }
+                    got += static_cast<size_t>( r );
+                }
+                return true;
+            };
+            uint8_t hdr[4];
+            if( !read_exact( hdr, 4 ) ) { return false; }
+            const uint32_t len = static_cast<uint32_t>( hdr[0] ) |
+                                 ( static_cast<uint32_t>( hdr[1] ) << 8 ) |
+                                 ( static_cast<uint32_t>( hdr[2] ) << 16 ) |
+                                 ( static_cast<uint32_t>( hdr[3] ) << 24 );
+            if( len == 0 || len > kMaxFrame ) { return false; }
+            std::vector<uint8_t> payload( len );
+            return read_exact( payload.data(), len ) &&
+                   decode_payload( payload.data(), len, env );
+        };
+        ok &= fe.poll_peer(); // accept + Hello
+        ipc::EnvelopeT env;
+        ok = ok && read_frame( env, 2000 ) &&
+             env.message.type == ipc::Message_Hello;
+        // Idle: no ack, repeated polls (the H6 slice shape). Must
+        // stay enabled and must not resend Hello.
+        for( int i = 0; i < 5; ++i ) { ok &= fe.poll_peer(); }
+        ok &= fe.enabled();
+        {
+            pollfd pfd{ client, POLLIN, 0 };
+            ok &= ::poll( &pfd, 1, 100 ) == 0; // nothing more sent
+        }
+        // Late ack completes the handshake: TileDefs follows.
+        ipc::MessageUnion ack_msg;
+        ipc::HelloAckT ack;
+        ack.protocol_version = kProtocolVersion;
+        ack.engine_version = "harness-idle1";
+        ack_msg.Set( ack );
+        const std::vector<uint8_t> ack_frame = frame_message( ack_msg );
+        ok = ok && ::send( client, ack_frame.data(), ack_frame.size(), 0 ) ==
+                       static_cast<ssize_t>( ack_frame.size() );
+        ok &= fe.poll_peer();
+        ok = ok && read_frame( env, 2000 ) &&
+             env.message.type == ipc::Message_TileDefs;
+        ok &= fe.enabled();
+        report( "IDLE1", ok,
+                "idle connect: Hello exactly once on accept, no-ack polls stay enabled/silent, late HelloAck -> TileDefs" );
+        fe.disable();
+        if( client >= 0 ) { ::close( client ); }
+        ::unlink( path.c_str() );
     }
 #endif
 

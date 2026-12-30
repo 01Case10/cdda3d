@@ -6874,6 +6874,15 @@ impl World {
         if let Some(request) = self.ui.take_video_request() {
             msgs.push(MessageT::VideoSettingsRequest(Box::new(request)));
         }
+        // F0 (plan §2.4): a queued style/toggle pick
+        // rides the same way, before the pre-frame
+        // messages — whose MenuView still shows the
+        // confirmed publish value (the style itself
+        // applied locally at pick time; see
+        // `Ui::queue_ui_style_pick`).
+        if let Some(request) = self.ui.take_ui_style_request() {
+            msgs.push(MessageT::UiStyleRequest(Box::new(request)));
+        }
         msgs.extend(self.ui_pre_frame_messages(reg));
         msgs.push(MessageT::UiFrame(Box::new(frame)));
         msgs
@@ -6890,6 +6899,21 @@ impl World {
         state: &proto::VideoStateT,
     ) -> Vec<MessageT> {
         self.ui.apply_video_state(state);
+        self.ui_messages(reg)
+    }
+
+    /// Apply the engine's authoritative `UiStyleRequest`
+    /// (F0, plan §2.4 E2) and republish the UI so the
+    /// Options rows + the seated style show the
+    /// confirmed state. The reply is the usual publish;
+    /// `ui_publish` does not gate sim publish (see
+    /// `Ui::apply_ui_style_request`).
+    pub fn apply_ui_style_request(
+        &mut self,
+        reg: &DefRegistry,
+        req: &proto::UiStyleRequestT,
+    ) -> Vec<MessageT> {
+        self.ui.apply_ui_style_request(req);
         self.ui_messages(reg)
     }
 

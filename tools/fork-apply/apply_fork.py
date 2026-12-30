@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Apply the CDDA Voxel fork (hooks H1-H8 + backports B1-B4) to a CDDA
+"""Apply the CDDA Voxel fork (hooks H1-H9 + backports B1-B4) to a CDDA
 0.I-1 checkout, in place.
 
 Usage:
@@ -23,7 +23,7 @@ nonzero exit, leaving the checkout untouched):
      src/voxel_ipc/flatbuffers/ (upstream vendors 1.12.0; the
      generated IPC header static_asserts 24.3.25, and its quoted
      "flatbuffers/flatbuffers.h" include resolves next to itself).
-  4. Applies hooks H1-H8 (fork/hooks/hook_patches.md) and backports
+  4. Applies hooks H1-H9 (fork/hooks/hook_patches.md) and backports
      B1-B4 (fork/hooks/backport_patches.md) as exact-string anchored
      edits. Adaptations from the documents are listed in README.md.
   5. Adds the CMake build lines to src/CMakeLists.txt (module
@@ -266,6 +266,27 @@ EDITS = [
      "    voxel_ipc::record_connect_group_name( static_cast<int>( result.index ),\n"
      "                                          result.id.str() ); // cdda-voxel H8\n"
      "    ter_connects_map[ result.id.str() ] = result;"),
+
+    # ---- H9: UI publish at redraw tail (src/ui_manager.cpp)
+    # F0 fork Modern-UI publish (plan 2026-12-29 §2.3): the tail of
+    # ui_adaptor::redraw_invalidated(), after imclient->end_frame(),
+    # is the one point every adaptor redraw passes through (menus,
+    # chargen tabs, text/number popups that call redraw_invalidated
+    # directly). At that point curses cells are staged into newscr
+    # and the ImGui frame has ended into its ncurses windows, so
+    # the composited grid capture reads the finished frame.
+    # ui_stack is file-static in this TU, so the hook receives its
+    # depth (menu_active heuristic input). No-op unless UI publish
+    # is enabled (toggle default OFF).
+    ("H9 include", "src/ui_manager.cpp",
+     '#include "ui_manager.h"\n',
+     '#include "ui_manager.h"\n' + HOOK_INCLUDE),
+    ("H9 redraw tail", "src/ui_manager.cpp",
+     "    imclient->end_frame();\n"
+     "    imgui_frame_started = false;\n",
+     "    imclient->end_frame();\n"
+     "    imgui_frame_started = false;\n"
+     "    voxel_ipc::hook_ui_redraw( static_cast<int>( ui_stack.size() ) ); // cdda-voxel H9\n"),
 
     # ---- B1: def factories public (src/mapdata.h + src/mapdata.cpp)
     ("B1 mapdata.h externs", "src/mapdata.h",
@@ -769,7 +790,7 @@ def do_check(repo, checkout):
         for p in problems:
             print(f"  {p}")
         return 1
-    print("check: fully applied (H1-H8, B1-B4, module copy, "
+    print("check: fully applied (H1-H9, B1-B4, module copy, "
           "flatbuffers staging, CMake)")
     return 0
 

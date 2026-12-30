@@ -65,8 +65,8 @@ use proto::samples::sample_hello_ack;
 use proto::sync::{DeltaDecision, HeartbeatTracker, SeqTracker};
 use proto::{
     decode_message, encode_message, FrameDecoder, FrameEncoder, InputKind, InputT, MessageT,
-    PickResultT, PingT, ResyncRequestT, ShutdownT, SnapshotT, TileDefsT, VideoSettingsRequestT,
-    VideoStateT,
+    PickResultT, PingT, ResyncRequestT, ShutdownT, SnapshotT, TileDefsT, UiStyleRequestT,
+    VideoSettingsRequestT, VideoStateT,
 };
 
 use crate::capture::{CaptureArgs, CaptureError, RendererKind};
@@ -491,6 +491,24 @@ impl MenuViewPairing {
         self.pending_hud = Some(view);
     }
 
+    /// Session end / disconnect (F0 E4): drop any
+    /// pending payload and clear both published slots,
+    /// so the windowed app never holds a stale seated
+    /// menu or HUD across a disconnect. The app's sync
+    /// already drops its Blitz document when the share
+    /// reads `None`; before this, nothing ever cleared
+    /// the shares at session end.
+    pub fn clear_shares(&mut self) {
+        self.pending_menu = None;
+        self.pending_hud = None;
+        if let Some(share) = &self.menu_share {
+            *share.lock().expect("menu share lock") = None;
+        }
+        if let Some(share) = &self.hud_share {
+            *share.lock().expect("hud share lock") = None;
+        }
+    }
+
     /// A `UiFrame` arrived: publish the pending `HudView`
     /// and `MenuView` with it, clearing each slot whose
     /// payload was not paired.
@@ -556,6 +574,15 @@ pub enum LiveInput {
     /// only starts once the handshake is done. NOT counted
     /// in `inputs_sent`.
     VideoState(Box<VideoStateT>),
+    /// The authoritative menu-style state (fork
+    /// Modern-UI publish F0, plan §2.4): the windowed
+    /// app sends it after an Options-row change; the
+    /// input lane forwards it as a `UiStyleRequest`
+    /// message. The initial state rides
+    /// `ConnectConfig::ui_style` instead, sent by the
+    /// session itself immediately after HelloAck. NOT
+    /// counted in `inputs_sent`.
+    UiStyleRequest(Box<UiStyleRequestT>),
 }
 
 impl From<i32> for LiveInput {
@@ -828,6 +855,26 @@ pub struct ConnectConfig {
     /// the last echo, and with no echo ever sent they render
     /// disabled ("not available in this session").
     pub video_requests: Option<mpsc::Sender<VideoSettingsRequestT>>,
+    /// Fork Modern-UI publish F0 (plan §2.4): the
+    /// authoritative menu-style state to send
+    /// immediately after HelloAck (and the
+    /// "ui-publish-v1" HelloAck capability is
+    /// advertised only while its `ui_publish` is on, so
+    /// a toggle-off handshake is byte-identical to
+    /// before F0). A fresh session (reconnect) sends it
+    /// again — there is no in-process reconnect loop,
+    /// one session per process. `None` (headless gates /
+    /// embedders that do not seat settings) sends
+    /// nothing and advertises no publish capability:
+    /// today's behaviour exactly.
+    pub ui_style: Option<UiStyleRequestT>,
+    /// Where game -> engine `UiStyleRequest` picks (an
+    /// Options-row change) go — the windowed app's
+    /// receiver, which persists and echoes the
+    /// authoritative state back on the input channel.
+    /// `None` logs and drops picks, like
+    /// `video_requests`.
+    pub ui_style_requests: Option<mpsc::Sender<UiStyleRequestT>>,
 }
 
 impl Default for ConnectConfig {
@@ -844,6 +891,8 @@ impl Default for ConnectConfig {
             models_dir: None,
             billboards_dir: None,
             video_requests: None,
+            ui_style: None,
+            ui_style_requests: None,
         }
     }
 }
@@ -879,6 +928,7 @@ struct Stats {
     hud_views: usize,
     craft_verdicts: usize,
     video_requests: usize,
+    ui_style_requests: usize,
     pongs: usize,
     inputs_sent: usize,
 }
@@ -923,6 +973,10 @@ struct Session {
     /// forwarded to the windowed app here (see
     /// `ConnectConfig::video_requests`).
     video_requests: Option<mpsc::Sender<VideoSettingsRequestT>>,
+    /// Fork Modern-UI publish F0: picks from the game
+    /// are forwarded to the windowed app here (see
+    /// `ConnectConfig::ui_style_requests`).
+    ui_style_requests: Option<mpsc::Sender<UiStyleRequestT>>,
 }
 
 impl Session {
@@ -1331,6 +1385,32 @@ impl Session {
                     }
                 }
             }
+            MessageT::UiStyleRequest(req) => {
+                // Fork Modern-UI publish F0 (plan §2.4
+                // [AD] same shape both ways): an
+                // Options-row pick from the game. The
+                // windowed app persists it and echoes the
+                // authoritative state back on the input
+                // channel. No app linked: log and drop —
+                // the rows keep showing the last echo.
+                self.stats.ui_style_requests += 1;
+                println!(
+                    "connect: ui style request ui_publish={} global_style={:?} overrides={}",
+                    req.ui_publish,
+                    req.global_style,
+                    req.overrides.as_ref().map_or(0, |v| v.len())
+                );
+                match &self.ui_style_requests {
+                    Some(tx) => {
+                        if tx.send((**req).clone()).is_err() {
+                            println!("connect: ui style request dropped (window app gone)");
+                        }
+                    }
+                    None => {
+                        println!("connect: ui style request dropped (no window linked)");
+                    }
+                }
+            }
             MessageT::Ping(p) => {
                 let mut pong = proto::PongT::default();
                 pong.nonce = p.nonce;
@@ -1454,6 +1534,9 @@ fn spawn_input_lane(
                         LiveInput::Input(input) => (MessageT::Input(Box::new(input)), true),
                         LiveInput::Pick(pick) => (MessageT::PickResult(pick), false),
                         LiveInput::VideoState(state) => (MessageT::VideoState(state), false),
+                        LiveInput::UiStyleRequest(req) => {
+                            (MessageT::UiStyleRequest(req), false)
+                        }
                     };
                     let framed = FrameEncoder::encode(&encode_message(&msg));
                     let _guard = send_lock.lock().expect("send lock");
@@ -1477,6 +1560,58 @@ fn spawn_input_lane(
     (handle, sent)
 }
 
+/// The HelloAck this engine sends (F0, plan §2.4):
+/// the sample ack — whose capabilities already carry
+/// the pre-existing "ui-shm-v1" (the engine opens the
+/// shm store for the sim today, publish toggle or
+/// not) — plus "ui-publish-v1" ONLY while ui-publish
+/// is effectively on. Gating the new tag on the toggle
+/// [AD] keeps a toggle-off handshake byte-identical to
+/// before F0; the cost is that turning publish on
+/// mid-session cannot add the capability until the
+/// next session (reconnect re-advertises), while
+/// turning it off mid-session works at once via
+/// `UiStyleRequest.ui_publish`. The fork must gate
+/// publish on BOTH the capability and the live
+/// `ui_publish` value, and must reset both on a new
+/// handshake that lacks the tag.
+pub fn hello_ack(ui_publish: bool) -> proto::HelloAckT {
+    let mut ack = sample_hello_ack();
+    if ui_publish {
+        ack.capabilities
+            .get_or_insert_with(Vec::new)
+            .push("ui-publish-v1".to_string());
+    }
+    ack
+}
+
+/// F0 E4 backstop: clears the published UI slots when
+/// a session ends by ANY path (clean teardown clears
+/// them explicitly after joining the lanes; an early
+/// `?` return — handshake failure, dead heartbeat,
+/// Shutdown from the peer — drops this guard instead).
+/// Without it the windowed app would hold the dead
+/// peer's seated menu/HUD/grid indefinitely.
+struct ClearUiSharesOnDrop {
+    menu_share: Option<SharedMenuView>,
+    hud_share: Option<SharedHudView>,
+    ui_share: Option<SharedUiScene>,
+}
+
+impl Drop for ClearUiSharesOnDrop {
+    fn drop(&mut self) {
+        if let Some(share) = &self.menu_share {
+            *share.lock().expect("menu share lock") = None;
+        }
+        if let Some(share) = &self.hud_share {
+            *share.lock().expect("hud share lock") = None;
+        }
+        if let Some(share) = &self.ui_share {
+            *share.lock().expect("ui share lock") = None;
+        }
+    }
+}
+
 /// Run the `--connect` session until `Q`, stdin EOF, a dead
 /// heartbeat, or a protocol failure. Returns Ok on a clean
 /// session end (Shutdown sent and acknowledged by exit).
@@ -1497,6 +1632,13 @@ pub fn run_connect_with(
     // freeze or stretch every live effect by the spawn-to-window
     // delay). Otherwise the session anchors its own clock.
     let start = config.clock_start.unwrap_or_else(Instant::now);
+    // F0 E4: declared first so it drops last — every
+    // exit path clears the seated UI slots.
+    let _clear_ui_on_drop = ClearUiSharesOnDrop {
+        menu_share: config.menu_share.clone(),
+        hud_share: config.hud_share.clone(),
+        ui_share: config.ui_share.clone(),
+    };
     // Poll-connect: the server may still be starting.
     let stream = {
         let deadline = Instant::now() + Duration::from_secs(15);
@@ -1540,6 +1682,7 @@ pub fn run_connect_with(
         first_capture_done: false,
         resync_pending: false,
         video_requests: config.video_requests,
+        ui_style_requests: config.ui_style_requests,
     };
     // Entity billboards: load the sprite atlas once, up front;
     // a failure leaves captures billboard-less (logged).
@@ -1600,7 +1743,20 @@ pub fn run_connect_with(
         }
         other => return Err(format!("expected Hello, got {other:?}")),
     }
-    session.send(&MessageT::HelloAck(Box::new(sample_hello_ack())))?;
+    // F0 (plan §2.4): HelloAck capabilities gate on the
+    // effective ui-publish toggle (see `hello_ack`),
+    // then the authoritative UiStyleRequest rides
+    // immediately after the ack — before TileDefs, so a
+    // fork still sitting in its main menu (no defs yet)
+    // learns the style/toggle from its H6 poll drain,
+    // and the sim applies it when its server loop reads
+    // it after the handshake publish. Old peers ignore
+    // the unknown union member.
+    let ui_publish = config.ui_style.as_ref().is_some_and(|r| r.ui_publish);
+    session.send(&MessageT::HelloAck(Box::new(hello_ack(ui_publish))))?;
+    if let Some(req) = &config.ui_style {
+        session.send(&MessageT::UiStyleRequest(Box::new(req.clone())))?;
+    }
     match session.expect("TileDefs")? {
         MessageT::TileDefs(td) => {
             println!(
@@ -1777,9 +1933,19 @@ pub fn run_connect_with(
     session.stats.inputs_sent = inputs_sent_counter.load(std::sync::atomic::Ordering::Relaxed);
     session.ui_tx = None;
     let _ = ui_lane.join();
+    // F0 E4: never hold a stale seated menu/HUD/grid
+    // across disconnect — clear the published UI slots
+    // now that both lanes are joined (no late publish
+    // can re-seat them). The wire-scene share is left
+    // alone: the last world stays up, only the UI the
+    // dead peer owned comes down.
+    session.menu_pairing.clear_shares();
+    if let Some(share) = &config.ui_share {
+        *share.lock().expect("ui share lock") = None;
+    }
     println!(
         "connect: session ended — {} snapshots, {} deltas, {} light updates, {} env updates, \
-         {} effects, {} ui frames, {} hud views, {} menu views, {} video requests, {} pongs, {} inputs sent; player at {:?}",
+         {} effects, {} ui frames, {} hud views, {} menu views, {} video requests, {} ui style requests, {} pongs, {} inputs sent; player at {:?}",
         session.stats.snapshots,
         session.stats.deltas,
         session.stats.light_updates,
@@ -1789,6 +1955,7 @@ pub fn run_connect_with(
         session.stats.hud_views,
         session.stats.menu_views,
         session.stats.video_requests,
+        session.stats.ui_style_requests,
         session.stats.pongs,
         session.stats.inputs_sent,
         session.player_pos
@@ -1812,4 +1979,46 @@ pub fn spawn_connect(
 ) -> std::thread::JoinHandle<Result<ConnectReport, String>> {
     let path = socket_path.to_path_buf();
     std::thread::spawn(move || run_connect_with(&path, config))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hello_ack_capabilities_gate_on_ui_publish() {
+        // Toggle off: byte-identical to the pre-F0 ack
+        // (the sample, "ui-shm-v1" only).
+        assert_eq!(hello_ack(false), sample_hello_ack());
+        // Toggle on: the publish capability is added,
+        // the pre-existing shm tag stays.
+        let ack = hello_ack(true);
+        let caps = ack.capabilities.expect("capabilities");
+        assert!(caps.iter().any(|c| c == "ui-shm-v1"), "{caps:?}");
+        assert!(caps.iter().any(|c| c == "ui-publish-v1"), "{caps:?}");
+    }
+
+    #[test]
+    fn pairing_clear_shares_drops_seated_menu_and_hud() {
+        // F0 E4: a paired MenuView/HudView seats both
+        // slots; clear_shares (session end) empties
+        // both and drops anything still pending.
+        let menu_share: SharedMenuView = Arc::new(Mutex::new(None));
+        let hud_share: SharedHudView = Arc::new(Mutex::new(None));
+        let mut pairing =
+            MenuViewPairing::new(Some(menu_share.clone()), Some(hud_share.clone()));
+        pairing.ingest_menu(proto::MenuViewT::default());
+        pairing.ingest_hud(proto::HudViewT::default());
+        pairing.ingest_frame();
+        assert!(menu_share.lock().unwrap().is_some());
+        assert!(hud_share.lock().unwrap().is_some());
+        pairing.ingest_menu(proto::MenuViewT::default());
+        pairing.clear_shares();
+        assert!(menu_share.lock().unwrap().is_none());
+        assert!(hud_share.lock().unwrap().is_none());
+        // The pending payload went with it: a late frame
+        // cannot re-seat the dead peer's menu.
+        pairing.ingest_frame();
+        assert!(menu_share.lock().unwrap().is_none());
+    }
 }

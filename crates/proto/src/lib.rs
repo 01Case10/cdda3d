@@ -60,6 +60,7 @@ pub use generated::cdda::ipc::{
     SubmapBlockT, TileChangeT, TileDefT, TileDefsT, TileKind, UiFrameT, UiMode, Vec3i, Vec3iT,
     VehiclePartStateT, VehicleT, Vec3f, Vec3fT, VideoRequestKind, VideoResolutionT,
     VideoSettingsRequestT, VideoStateT, ControlSchemeMode, FirstPersonMode, WallPanelsMode, WindowMode,
+    MenuStyle, UiStyleOverrideT, UiStyleRequestT,
 };
 
 #[derive(Debug)]

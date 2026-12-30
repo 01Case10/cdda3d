@@ -40,7 +40,7 @@ use std::path::PathBuf;
 use proto::{
     decode_message, encode_message, AaMode, AoMode, LiveEmittersMode, WallPanelsMode, CraftRequirementKind, CraftRequirementsViewT, InputKind,
     InputT, MessageT, UiFrameT, UiMode, VideoRequestKind, VideoResolutionT, VideoStateT,
-    WindowMode,
+    WindowMode, MenuStyle as WireMenuStyle, UiStyleOverrideT, UiStyleRequestT,
 };
 use sim::ui::{MenuId, MenuStyle};
 use sim::{DefRegistry, Scene, World};
@@ -1996,13 +1996,19 @@ fn t_video_options_rows_both_styles() {
         );
         let view = world.ui.options_menu_view();
         let view_rows = view.rows.expect("rows");
-        assert_eq!(view_rows.len(), 11, "{style:?} eleven rows");
+        assert_eq!(view_rows.len(), 14, "{style:?} fourteen rows");
         assert_eq!(view_rows[5].id.as_deref(), Some("video-mode"));
         assert_eq!(view_rows[6].id.as_deref(), Some("video-resolution"));
         assert_eq!(view_rows[7].id.as_deref(), Some("video-ao"));
         assert_eq!(view_rows[8].id.as_deref(), Some("video-aa"));
         assert_eq!(view_rows[9].id.as_deref(), Some("video-live-emitters"));
         assert_eq!(view_rows[10].id.as_deref(), Some("video-wall-panels"));
+        assert_eq!(view_rows[11].id.as_deref(), Some("video-first-person"));
+        assert_eq!(view_rows[12].id.as_deref(), Some("video-control-scheme"));
+        // F0: the Modern UI (real game) row, disabled
+        // before any UiStyleRequest echo.
+        assert_eq!(view_rows[13].id.as_deref(), Some("ui-publish"));
+        assert!(!view_rows[13].enabled, "{style:?} ui-publish disabled before echo");
         for row in &view_rows[5..] {
             let label = row.label.as_deref().unwrap();
             assert!(
@@ -2016,6 +2022,10 @@ fn t_video_options_rows_both_styles() {
         assert_eq!(view_rows[8].checked_text.as_deref(), Some("Off"));
         assert_eq!(view_rows[9].checked_text.as_deref(), Some("On"));
         assert_eq!(view_rows[10].checked_text.as_deref(), Some("Off"));
+        assert_eq!(
+            view_rows[13].checked_text.as_deref(),
+            Some("not available in this session")
+        );
 
         // Right cycles the mode: request emitted, displayed
         // value unmoved until the echo.
@@ -2399,7 +2409,7 @@ fn t_video_confirm_rows_both_styles() {
             !contains(&rows, "Keep this display mode?"),
             "{style:?} no confirm rows before pending: {rows:?}"
         );
-        assert_eq!(world.ui.options_menu_view().rows.expect("rows").len(), 11);
+        assert_eq!(world.ui.options_menu_view().rows.expect("rows").len(), 14);
 
         // Pending echo: prompt + countdown + Keep/Revert
         // in grid AND MenuView, cursor focused on Keep.
@@ -2413,10 +2423,10 @@ fn t_video_confirm_rows_both_styles() {
         assert!(contains(&rows, "Revert"), "{style:?} Revert row: {rows:?}");
         let view = world.ui.options_menu_view();
         let view_rows = view.rows.expect("rows");
-        assert_eq!(view_rows.len(), 13, "{style:?} thirteen rows while pending");
-        assert_eq!(view_rows[11].id.as_deref(), Some("video-keep"));
-        assert_eq!(view_rows[12].id.as_deref(), Some("video-revert"));
-        for row in &view_rows[11..] {
+        assert_eq!(view_rows.len(), 16, "{style:?} sixteen rows while pending");
+        assert_eq!(view_rows[14].id.as_deref(), Some("video-keep"));
+        assert_eq!(view_rows[15].id.as_deref(), Some("video-revert"));
+        for row in &view_rows[14..] {
             let label = row.label.as_deref().unwrap();
             assert!(
                 contains(&rows, label),
@@ -2424,11 +2434,11 @@ fn t_video_confirm_rows_both_styles() {
             );
         }
         assert_eq!(
-            view_rows[11].detail.as_deref(),
+            view_rows[14].detail.as_deref(),
             Some("Keep this display mode? Reverts in 15 s"),
             "{style:?} prompt rides the Keep detail"
         );
-        assert_eq!(world.ui.cursor(), 11, "{style:?} cursor focuses Keep");
+        assert_eq!(world.ui.cursor(), 14, "{style:?} cursor focuses Keep");
 
         // Countdown echo ticks the prompt down.
         world.apply_video_state(&reg, &video_state(WindowMode::Fullscreen, Some(9_000)));
@@ -2452,8 +2462,8 @@ fn t_video_confirm_rows_both_styles() {
 
         // Cursor to Keep (from wherever re-entry left it)
         // and Enter answers Keep; rows hold until echo.
-        drive(&mut world, &reg, "jjjjjjjjjjj");
-        assert_eq!(world.ui.cursor(), 11, "{style:?} cursor on Keep");
+        drive(&mut world, &reg, "jjjjjjjjjjjjjj");
+        assert_eq!(world.ui.cursor(), 14, "{style:?} cursor on Keep");
         let msgs = world.apply_input(&reg, &enter_input());
         assert_eq!(
             request_kinds(&msgs),
@@ -2473,14 +2483,14 @@ fn t_video_confirm_rows_both_styles() {
             !contains(&rows, "Keep this display mode?"),
             "{style:?} confirm rows gone after Keep: {rows:?}"
         );
-        assert_eq!(world.ui.options_menu_view().rows.expect("rows").len(), 11);
+        assert_eq!(world.ui.options_menu_view().rows.expect("rows").len(), 14);
         assert_eq!(world.ui.cursor(), 5, "{style:?} cursor falls back to Window mode");
 
         // Pending again: j to Revert, Enter answers Revert.
         world.apply_video_state(&reg, &video_state(WindowMode::Fullscreen, Some(15_000)));
-        assert_eq!(world.ui.cursor(), 11, "{style:?} Keep focused again");
+        assert_eq!(world.ui.cursor(), 14, "{style:?} Keep focused again");
         drive(&mut world, &reg, "j");
-        assert_eq!(world.ui.cursor(), 12, "{style:?} cursor on Revert");
+        assert_eq!(world.ui.cursor(), 15, "{style:?} cursor on Revert");
         let msgs = world.apply_input(&reg, &enter_input());
         assert_eq!(
             request_kinds(&msgs),
@@ -2490,7 +2500,7 @@ fn t_video_confirm_rows_both_styles() {
 
         // A video pick while pending still queues a Pick
         // (the engine implicitly reverts first).
-        drive(&mut world, &reg, "kkkkkkk");
+        drive(&mut world, &reg, "kkkkkkkkkk");
         assert_eq!(world.ui.cursor(), 5, "{style:?} cursor on Window mode");
         let msgs = world.apply_input(&reg, &key_code_input(0x1011)); // Right
         assert_eq!(
@@ -2498,6 +2508,148 @@ fn t_video_confirm_rows_both_styles() {
             vec![VideoRequestKind::Pick],
             "{style:?} mode cycle while pending queues a Pick"
         );
+    }
+}
+
+/// Fork Modern-UI publish F0 (plan §2.4 E1/E2): the
+/// engine owns style + the publish toggle. Its
+/// authoritative `UiStyleRequest` applies the global
+/// style + the three per-menu overrides to the sim
+/// (unknown override ids ignored) and seeds the
+/// "Modern UI (real game)" row in BOTH styles;
+/// `ui_publish` never gates sim publish. Cycling the
+/// row queues a pick and holds the confirmed display
+/// until the echo; a style-radio pick applies locally
+/// at once and queues the pick for the engine to
+/// persist.
+#[test]
+fn t_ui_style_request_apply_and_options_pick_both_styles() {
+    fn style_req(
+        ui_publish: bool,
+        global: WireMenuStyle,
+        overrides: Vec<(&str, WireMenuStyle)>,
+    ) -> UiStyleRequestT {
+        let mut req = UiStyleRequestT::default();
+        req.ui_publish = ui_publish;
+        req.global_style = global;
+        req.overrides = Some(
+            overrides
+                .into_iter()
+                .map(|(id, style)| {
+                    let mut over = UiStyleOverrideT::default();
+                    over.menu_id = Some(id.to_string());
+                    over.style = style;
+                    over
+                })
+                .collect(),
+        );
+        req
+    }
+    fn style_picks(msgs: &[MessageT]) -> Vec<UiStyleRequestT> {
+        msgs.iter()
+            .filter_map(|m| match m {
+                MessageT::UiStyleRequest(req) => Some((**req).clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    for style in [MenuStyle::Classic, MenuStyle::Modern] {
+        let (mut world, reg) = build_lab_ui_start(style, "main-menu");
+        world.apply_input(&reg, &key_input('t'));
+        world.apply_input(&reg, &enter_input());
+        assert_eq!(world.ui_state(), sim::ui::UiState::Options, "{style:?}");
+
+        // Before any echo: row disabled, cycling queues
+        // nothing.
+        let rows = world.ui_grid().row_strings();
+        assert!(
+            contains(
+                &rows,
+                "Modern UI (real game): not available in this session"
+            ),
+            "{style:?} disabled ui-publish row: {rows:?}"
+        );
+        drive(&mut world, &reg, "jjjjjjjjjjjjj");
+        assert_eq!(world.ui.cursor(), 13, "{style:?} cursor on Modern UI row");
+        let msgs = world.apply_input(&reg, &key_code_input(0x1011)); // Right
+        assert!(style_picks(&msgs).is_empty(), "{style:?} no echo, no pick");
+
+        // The engine echo applies style + overrides and
+        // seeds the row. (Global flips to the opposite
+        // of the fixture style, proving the apply.)
+        let (global, want) = match style {
+            MenuStyle::Classic => (WireMenuStyle::Modern, MenuStyle::Modern),
+            MenuStyle::Modern => (WireMenuStyle::Classic, MenuStyle::Classic),
+        };
+        world.apply_ui_style_request(
+            &reg,
+            &style_req(
+                false,
+                global,
+                vec![
+                    ("inventory", WireMenuStyle::Classic),
+                    ("bogus-menu", WireMenuStyle::Modern),
+                ],
+            ),
+        );
+        assert_eq!(world.ui.menu_style(), want, "{style:?} global applied");
+        assert_eq!(
+            world.ui.menu_override(MenuId::Inventory),
+            Some(MenuStyle::Classic),
+            "{style:?} override applied"
+        );
+        assert_eq!(world.ui.menu_override(MenuId::Crafting), None);
+        assert_eq!(world.ui.ui_publish(), Some(false));
+        let rows = world.ui_grid().row_strings();
+        assert!(
+            contains(&rows, "Modern UI (real game): Off"),
+            "{style:?} row shows confirmed Off: {rows:?}"
+        );
+        let view_rows = world.ui.options_menu_view().rows.expect("rows");
+        assert_eq!(view_rows[13].id.as_deref(), Some("ui-publish"));
+        assert!(view_rows[13].enabled, "{style:?} row enabled after echo");
+        assert_eq!(view_rows[13].checked_text.as_deref(), Some("Off"));
+
+        // Right cycles the toggle: pick queued carrying
+        // the full state, display holds until the echo.
+        let msgs = world.apply_input(&reg, &key_code_input(0x1011)); // Right
+        let picks = style_picks(&msgs);
+        assert_eq!(picks.len(), 1, "{style:?} one pick queued");
+        assert!(picks[0].ui_publish, "{style:?} pick toggles publish on");
+        assert_eq!(picks[0].global_style, global, "{style:?} pick carries style");
+        let rows = world.ui_grid().row_strings();
+        assert!(
+            contains(&rows, "Modern UI (real game): Off"),
+            "{style:?} unconfirmed toggle not displayed: {rows:?}"
+        );
+        world.apply_ui_style_request(
+            &reg,
+            &style_req(true, global, vec![("inventory", WireMenuStyle::Classic)]),
+        );
+        let rows = world.ui_grid().row_strings();
+        assert!(
+            contains(&rows, "Modern UI (real game): On"),
+            "{style:?} echo updates the row: {rows:?}"
+        );
+
+        // Style radio pick (cursor to the Modern radio,
+        // Enter): applies locally at once and queues a
+        // pick carrying the confirmed publish value.
+        drive(&mut world, &reg, "kkkkkkkkkkkkk");
+        assert_eq!(world.ui.cursor(), 0, "{style:?} cursor on Modern radio");
+        let msgs = world.apply_input(&reg, &enter_input());
+        assert_eq!(world.ui.menu_style(), MenuStyle::Modern, "{style:?}");
+        let picks = style_picks(&msgs);
+        if want == MenuStyle::Modern {
+            // Already Modern: Enter on the seated radio
+            // is a no-op, no pick.
+            assert!(picks.is_empty(), "{style:?} seated radio queues nothing");
+        } else {
+            assert_eq!(picks.len(), 1, "{style:?} radio pick queued");
+            assert_eq!(picks[0].global_style, WireMenuStyle::Modern);
+            assert!(picks[0].ui_publish, "{style:?} pick carries publish");
+        }
     }
 }
 
