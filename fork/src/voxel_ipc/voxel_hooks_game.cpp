@@ -21,11 +21,20 @@ int g_last_adaptor_depth = 0;
 
 void capture_and_publish( int adaptor_stack_depth )
 {
-    if( !hook_ui_publish_active() ) { return; }
-    UiGridFrame grid;
-    if( capture_ui_grid( grid, adaptor_stack_depth ) ) {
-        hook_publish_ui_grid( grid );
+    if( hook_ui_publish_active() ) {
+        UiGridFrame grid;
+        if( capture_ui_grid( grid, adaptor_stack_depth ) &&
+            hook_publish_ui_grid( grid ) ) {
+            return; // grid frame carried the mode with it
+        }
+        // Capture unavailable (tiles build) or publish dropped:
+        // fall through to the mode-only signal so menu keys
+        // still route raw.
     }
+    // fp-review fix 1: mode on change even with grid publish
+    // off (the default). Deduped frontend-side; no capture, no
+    // shm file.
+    hook_publish_ui_mode( menu_active_from_depth( adaptor_stack_depth ) );
 }
 } // namespace
 
@@ -46,7 +55,8 @@ void hook_ui_redraw( int adaptor_stack_depth )
     g_last_adaptor_depth = adaptor_stack_depth;
     // Capture is the expensive part (per-cell newscr readback);
     // it runs only when publish is active, so toggle-off redraws
-    // pay one branch. Change-hash gating lives in publish_ui.
+    // pay one mode compare. Change-hash gating lives in
+    // publish_ui, mode dedup in publish_mode.
     capture_and_publish( adaptor_stack_depth );
 }
 

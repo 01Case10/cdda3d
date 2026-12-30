@@ -69,7 +69,7 @@ use std::path::PathBuf;
 
 use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
 use proto::{
-    AaMode, AoMode, ControlSchemeMode, HudLogEntryT, LiveEmittersMode, FirstPersonMode, WallPanelsMode, HudLogSegmentT, HudViewT, MenuDetailT, MenuEquipSlotT, MenuGridCellT,
+    AaMode, AoMode, ControlSchemeMode, HudLogEntryT, LiveEmittersMode, FirstPersonMode, HeldItemMode, WallPanelsMode, HudLogSegmentT, HudViewT, MenuDetailT, MenuEquipSlotT, MenuGridCellT,
     MenuGridT, MenuGroupT, MenuLineT, MenuRowKind,
     MenuRowT, MenuViewT, MsgCategory, MsgSegKind, UiFrameT, UiMode, VideoRequestKind, VideoResolutionT,
     VideoSettingsRequestT, VideoStateT, WindowMode,
@@ -1864,6 +1864,12 @@ pub struct VideoHolder {
     /// predating the field) displays Off, the pre-lane
     /// default-OFF behaviour.
     pub first_person: FirstPersonMode,
+    /// Show held item toggle (held-item plan Version 1
+    /// item 6, 2026-12-30), sanitised to an explicit
+    /// mode on ingest: an Unspecified echo (engine
+    /// predating the field) displays On, the plan-intent
+    /// default-ON behaviour.
+    pub show_held_item: HeldItemMode,
     /// Control scheme (first-person plan Phase 3b,
     /// 2026-12-29), sanitised to an explicit mode on
     /// ingest: an Unspecified echo (engine predating
@@ -1958,6 +1964,14 @@ impl VideoHolder {
                 // pre-lane default-OFF behaviour; never a
                 // panic.
                 _ => FirstPersonMode::Off,
+            },
+            show_held_item: match state.show_held_item {
+                HeldItemMode::Off => HeldItemMode::Off,
+                // On, Unspecified (old engine), and
+                // unknown future values all display the
+                // plan-intent default-ON behaviour; never
+                // a panic.
+                _ => HeldItemMode::On,
             },
             control_scheme: match state.control_scheme {
                 ControlSchemeMode::Wasd => ControlSchemeMode::Wasd,
@@ -2092,6 +2106,24 @@ impl VideoHolder {
         }
     }
 
+    /// The Show held item row's value text.
+    pub fn show_held_item_text(&self) -> &'static str {
+        match self.show_held_item {
+            HeldItemMode::Off => "Off",
+            _ => "On",
+        }
+    }
+
+    /// The show-held-item mode a cycle step picks
+    /// (On <-> Off; both directions toggle the
+    /// two-way row).
+    fn cycled_show_held_item(&self, _forward: bool) -> HeldItemMode {
+        match self.show_held_item {
+            HeldItemMode::Off => HeldItemMode::On,
+            _ => HeldItemMode::Off,
+        }
+    }
+
     /// The Control scheme row's value text.
     pub fn control_scheme_text(&self) -> &'static str {
         match self.control_scheme {
@@ -2178,6 +2210,7 @@ impl VideoHolder {
         live_emitters: LiveEmittersMode,
         wall_panels: WallPanelsMode,
         first_person: FirstPersonMode,
+        show_held_item: HeldItemMode,
         control_scheme: ControlSchemeMode,
     ) -> VideoSettingsRequestT {
         let mut req = VideoSettingsRequestT::default();
@@ -2193,6 +2226,7 @@ impl VideoHolder {
         req.live_emitters = live_emitters;
         req.wall_panels = wall_panels;
         req.first_person = first_person;
+        req.show_held_item = show_held_item;
         req.control_scheme = control_scheme;
         req
     }
@@ -2210,6 +2244,7 @@ impl VideoHolder {
             self.live_emitters,
             self.wall_panels,
             self.first_person,
+            self.show_held_item,
             self.control_scheme,
         );
         req.kind = kind;
@@ -7095,8 +7130,8 @@ impl Ui {
         let now_pending = self.video.as_ref().is_some_and(|v| v.pending_confirm);
         if self.state == UiState::Options {
             if now_pending && !was_pending {
-                self.cursor = 14; // Keep row
-            } else if !now_pending && self.cursor > 13 {
+                self.cursor = 15; // Keep row
+            } else if !now_pending && self.cursor > 14 {
                 self.cursor = 5; // Window mode row
             }
         }
@@ -7214,12 +7249,12 @@ impl Ui {
         }
     }
 
-    /// The eight Video rows' (label, value) text, shared by
+    /// The nine Video rows' (label, value) text, shared by
     /// the grid renderer and `options_menu_view` so Classic
     /// and Modern can never disagree (row parity). Before
     /// any echo all read "not available in this session"
     /// (plan §2.5) — never invented values.
-    fn video_row_texts(&self) -> [(String, String); 8] {
+    fn video_row_texts(&self) -> [(String, String); 9] {
         match &self.video {
             Some(video) => [
                 (
@@ -7254,6 +7289,10 @@ impl Ui {
                     video.first_person_text().to_string(),
                 ),
                 (
+                    format!("Show held item: {}", video.show_held_item_text()),
+                    video.show_held_item_text().to_string(),
+                ),
+                (
                     format!("Control scheme: {}", video.control_scheme_text()),
                     video.control_scheme_text().to_string(),
                 ),
@@ -7285,6 +7324,10 @@ impl Ui {
                 ),
                 (
                     "First person: not available in this session".to_string(),
+                    "not available in this session".to_string(),
+                ),
+                (
+                    "Show held item: not available in this session".to_string(),
                     "not available in this session".to_string(),
                 ),
                 (
@@ -8481,6 +8524,7 @@ impl Ui {
             self.video.is_some(),
             self.video.is_some(),
             self.video.is_some(),
+            self.video.is_some(),
         ];
         for (i, (id, detail)) in [
             ("video-mode", None),
@@ -8513,6 +8557,13 @@ impl Ui {
                 "video-first-person",
                 Some(
                     "Experimental: eye-level camera, mouse look,                      arrows move relative to facing. F6 toggles.                      Off by default."
+                        .to_string(),
+                ),
+            ),
+            (
+                "video-show-held-item",
+                Some(
+                    "Show the wielded item at the bottom of                      the first-person view. On by default."
                         .to_string(),
                 ),
             ),
@@ -8553,9 +8604,9 @@ impl Ui {
                     .to_string(),
             ),
             MenuRowKind::Row,
-            self.cursor == 13,
+            self.cursor == 14,
             checked,
-            Self::OPTIONS_SELECT_ROWS[13] as i32,
+            Self::OPTIONS_SELECT_ROWS[14] as i32,
             self.ui_publish.is_some(),
         ));
         // Keep/Revert rows (slice 4, D7=A): present only
@@ -8582,9 +8633,9 @@ impl Ui {
                     label.to_string(),
                     detail,
                     MenuRowKind::Row,
-                    self.cursor == i + 14,
+                    self.cursor == i + 15,
                     format!("{seconds} s"),
-                    Self::OPTIONS_SELECT_ROWS[i + 14] as i32,
+                    Self::OPTIONS_SELECT_ROWS[i + 15] as i32,
                     true,
                 ));
             }
@@ -37588,18 +37639,18 @@ impl Ui {
     /// hit-test, so the three can never disagree about
     /// which row is which. The cursor indexes the live
     /// prefix (`options_row_count`).
-    const OPTIONS_SELECT_ROWS: [usize; 16] =
-        [5, 8, 14, 15, 16, 18, 19, 20, 21, 22, 23, 24, 25, 26, 28, 29];
+    const OPTIONS_SELECT_ROWS: [usize; 17] =
+        [5, 8, 14, 15, 16, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 29, 30];
 
-    /// How many Options rows are live right now: 14, or
-    /// 16 while a keep/revert confirm is pending
-    /// (slice 4; the Modern UI (real game) row is 13,
-    /// F0).
+    /// How many Options rows are live right now: 15, or
+    /// 17 while a keep/revert confirm is pending
+    /// (slice 4; the Modern UI (real game) row is 14,
+    /// F0; Show held item is 12, held-item plan).
     fn options_row_count(&self) -> usize {
         if self.video.as_ref().is_some_and(|v| v.pending_confirm) {
-            16
+            17
         } else {
-            14
+            15
         }
     }
 
@@ -37737,6 +37788,7 @@ impl Ui {
                 video.live_emitters,
                 video.wall_panels,
                 video.first_person,
+                video.show_held_item,
                 video.control_scheme,
             ),
             6 => {
@@ -37751,6 +37803,7 @@ impl Ui {
                     video.live_emitters,
                     video.wall_panels,
                     video.first_person,
+                    video.show_held_item,
                     video.control_scheme,
                 )
             }
@@ -37762,6 +37815,7 @@ impl Ui {
                 video.live_emitters,
                 video.wall_panels,
                 video.first_person,
+                video.show_held_item,
                 video.control_scheme,
             ),
             8 => video.request(
@@ -37772,6 +37826,7 @@ impl Ui {
                 video.live_emitters,
                 video.wall_panels,
                 video.first_person,
+                video.show_held_item,
                 video.control_scheme,
             ),
             9 => video.request(
@@ -37782,6 +37837,7 @@ impl Ui {
                 video.cycled_live_emitters(forward),
                 video.wall_panels,
                 video.first_person,
+                video.show_held_item,
                 video.control_scheme,
             ),
             10 => video.request(
@@ -37792,6 +37848,7 @@ impl Ui {
                 video.live_emitters,
                 video.cycled_wall_panels(forward),
                 video.first_person,
+                video.show_held_item,
                 video.control_scheme,
             ),
             11 => video.request(
@@ -37802,6 +37859,7 @@ impl Ui {
                 video.live_emitters,
                 video.wall_panels,
                 video.cycled_first_person(forward),
+                video.show_held_item,
                 video.control_scheme,
             ),
             12 => video.request(
@@ -37812,6 +37870,18 @@ impl Ui {
                 video.live_emitters,
                 video.wall_panels,
                 video.first_person,
+                video.cycled_show_held_item(forward),
+                video.control_scheme,
+            ),
+            13 => video.request(
+                video.mode,
+                video.resolution,
+                video.ao,
+                video.aa,
+                video.live_emitters,
+                video.wall_panels,
+                video.first_person,
+                video.show_held_item,
                 video.cycled_control_scheme(forward),
             ),
             _ => return false,
@@ -37835,8 +37905,8 @@ impl Ui {
             return false;
         }
         let kind = match self.cursor {
-            14 => VideoRequestKind::Keep,
-            15 => VideoRequestKind::Revert,
+            15 => VideoRequestKind::Keep,
+            16 => VideoRequestKind::Revert,
             _ => return false,
         };
         self.pending_video_request = Some(video.confirm_request(kind));
@@ -37851,10 +37921,10 @@ impl Ui {
         if let Some(menu) = self.options_override_menu() {
             return self.options_cycle_override(menu, true);
         }
-        if self.cursor >= 14 {
+        if self.cursor >= 15 {
             return self.options_answer_confirm();
         }
-        if self.cursor == 13 {
+        if self.cursor == 14 {
             return self.options_cycle_ui_publish();
         }
         if self.cursor >= 5 {
@@ -37879,10 +37949,10 @@ impl Ui {
         if let Some(menu) = self.options_override_menu() {
             return self.options_cycle_override(menu, false);
         }
-        if self.cursor >= 14 {
+        if self.cursor >= 15 {
             return self.options_answer_confirm();
         }
-        if self.cursor == 13 {
+        if self.cursor == 14 {
             return self.options_cycle_ui_publish();
         }
         if self.cursor >= 5 {
@@ -37902,10 +37972,10 @@ impl Ui {
         if let Some(menu) = self.options_override_menu() {
             return self.options_cycle_override(menu, true);
         }
-        if self.cursor >= 14 {
+        if self.cursor >= 15 {
             return self.options_answer_confirm();
         }
-        if self.cursor == 13 {
+        if self.cursor == 14 {
             return self.options_cycle_ui_publish();
         }
         if self.cursor >= 5 {
@@ -38273,13 +38343,14 @@ impl Ui {
             self.video.is_none(),
             self.video.is_none(),
             self.video.is_none(),
+            self.video.is_none(),
         ];
         // Modern UI (real game) row (F0): same text as
         // the MenuView row; dim before any echo.
         let (ui_publish_line, _) = self.ui_publish_row_text();
         let ui_publish_disabled = self.ui_publish.is_none();
         // Keep/revert confirm (slice 4): prompt line on
-        // row 27, Keep/Revert rows below it, only while
+        // row 28, Keep/Revert rows below it, only while
         // the echo says a confirm is pending.
         let confirm_line = self.video.as_ref().and_then(|v| v.confirm_text());
         let row_count = self.options_row_count();
@@ -38314,20 +38385,20 @@ impl Ui {
                 0 => g.text(lx, y, &modern_line, COL_FG, bg),
                 1 => g.text(lx, y, &classic_line, COL_FG, bg),
                 2..=4 => g.text(lx + 2, y, &override_lines[i - 2], COL_FG, bg),
-                5..=12 => {
+                5..=13 => {
                     let fg = if video_disabled[i - 5] { COL_DIM } else { COL_FG };
                     g.text(lx + 2, y, &video_lines[i - 5], fg, bg)
                 }
-                13 => {
+                14 => {
                     let fg = if ui_publish_disabled { COL_DIM } else { COL_FG };
                     g.text(lx + 2, y, &ui_publish_line, fg, bg)
                 }
-                14 => g.text(lx + 2, y, "Keep", COL_FG, bg),
+                15 => g.text(lx + 2, y, "Keep", COL_FG, bg),
                 _ => g.text(lx + 2, y, "Revert", COL_FG, bg),
             };
         }
         if let Some(line) = &confirm_line {
-            put(g, 27, line, COL_ACCENT);
+            put(g, 28, line, COL_ACCENT);
         }
         put(g, 6, "Same actions as Classic. Nothing removed.", COL_DIM);
         put(
@@ -38344,14 +38415,14 @@ impl Ui {
             g.text_bold(lx, 17, "Video", COL_FG, COL_BG);
         }
         // Footer: only when it cannot collide with the
-        // last content row (Modern UI (real game) on 26,
-        // or Revert on 29 while a confirm is pending). At
+        // last content row (Modern UI (real game) on 27,
+        // or Revert on 30 while a confirm is pending). At
         // small grid heights the footer yields instead
         // of overwriting a selectable row; rows past
         // the grid bottom truncate (keyboard still
         // reaches them) — the pre-existing small-height
         // shape, kept honest rather than hidden.
-        let last_content_row = if confirm_line.is_some() { 29 } else { 26 };
+        let last_content_row = if confirm_line.is_some() { 30 } else { 27 };
         if rows >= 1 && cols >= 4 && rows - 1 > last_content_row {
             g.text(
                 1,

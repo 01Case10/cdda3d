@@ -133,7 +133,7 @@ bool capture_ui_grid( UiGridFrame &out, int adaptor_stack_depth )
     out.cols = cols;
     out.rows = rows;
     out.adaptor_stack_depth = adaptor_stack_depth;
-    out.menu_active = adaptor_stack_depth > 1; // [AD] heuristic, see header
+    out.menu_active = menu_active_from_depth( adaptor_stack_depth );
     out.cells.assign( static_cast<size_t>( cols ) * rows, UiGridCell{} );
 
     // Cache pair -> (fg,bg) RGB: a full-screen capture touches

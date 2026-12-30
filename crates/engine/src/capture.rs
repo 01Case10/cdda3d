@@ -348,6 +348,13 @@ pub struct CaptureArgs {
     /// `wire` is None; ignored once a wire world exists.
     /// Default false = fixture frame byte-identical.
     pub pre_world_void: bool,
+    /// Held-item viewmodel (Joey's held-item plan v1): the
+    /// "Show held item" Options row's engine-confirmed
+    /// value, seated by the live loop from the video
+    /// settings (env override above it). FP only; orbit
+    /// never draws it. Default true [AD: plan intent,
+    /// default ON in FP].
+    pub show_held_item: bool,
 }
 
 impl CaptureArgs {
@@ -437,6 +444,7 @@ impl Default for CaptureArgs {
             hdr_headroom: 0.0,
             hdr_test_pattern: false,
             pre_world_void: false,
+            show_held_item: true,
         }
     }
 }

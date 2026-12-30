@@ -99,6 +99,7 @@ fn wall_panels_wire_pick_echo_and_old_sender() {
         None,
         None,
         None,
+            None,
         None,
         &[],
     );
@@ -112,6 +113,7 @@ fn wall_panels_wire_pick_echo_and_old_sender() {
         None,
         Some(false),
         None,
+            None,
         None,
         &[],
     );

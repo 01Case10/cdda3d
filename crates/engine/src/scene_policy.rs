@@ -1,6 +1,8 @@
-//! First-person scene policy (plan Phase 1): how the RT scene
+//! First-person scene policy (plan Phase 1): how the scene
 //! build treats cutaways, unseen tiles and the player's own
-//! tile. Orbit is the pre-Phase-1 build, byte-identical; the
+//! tile. Both renderers apply it (raster parity fp-review
+//! fix 3; before that only the RT build did, so FP raster
+//! kept orbit cutaways and no unseen fill). Orbit is the pre-Phase-1 build, byte-identical; the
 //! first-person policy is seated only when a frame carries an
 //! FP camera (`CaptureArgs::fp`), with the player tile the
 //! seating site declares (`CaptureArgs::fp_player_tile` — the
@@ -30,7 +32,10 @@
 //!    slab; roof slabs from `roof_result` (the slab at the
 //!    base of the level above a seen tile) are kept even when
 //!    the level above is itself `Hidden`. See `rt.rs` for the
-//!    spike notes on what data distinguishes these.
+//!    spike notes on what data distinguishes these; the
+//!    raster twins live in `scene_prep`
+//!    (`stamp_fp_unseen_raster`, `remove_own_tile_fine_raster`,
+//!    `prune_beyond_fp_radius`, ceiling mask).
 //! 4. Background: sky for upward rays crossing no `Hidden`
 //!    tile, indoors or out; level/downward misses black
 //!    (`frame::background_for` + `lighting::build_background_grid_fp`).
@@ -58,6 +63,22 @@ pub const FP_BUILD_RADIUS_TILES: i32 = 48;
 pub fn within_fp_build_radius(player: [i32; 3], x: i32, y: i32) -> bool {
     (x - player[0]).abs() <= FP_BUILD_RADIUS_TILES
         && (y - player[1]).abs() <= FP_BUILD_RADIUS_TILES
+}
+
+/// Per-step timing instrumentation (fp-review fix 5):
+/// `CDDA_VOXEL_FP_STEP_TIMING=1` logs one `[fp-step]` line
+/// per FP scene rebuild — the cost a player-tile change
+/// (one step) pays — from both renderers: RT cache rebuild
+/// (`build_ms` + leaves/nodes) and raster scene preparation
+/// (prepare ms + quads). Off by default; the check is one
+/// env read per rebuild, never per frame on the cached RT
+/// path. Joey's PC number is one live run with the env set
+/// (exact command in the fp-review report); no smoothness
+/// claim rides the VM/llvmpipe number.
+pub fn fp_step_timing_enabled() -> bool {
+    std::env::var("CDDA_VOXEL_FP_STEP_TIMING")
+        .map(|v| v == "1")
+        .unwrap_or(false)
 }
 use crate::cutaway::CutawayMode;
 

@@ -73,6 +73,7 @@ fn session_publishes_ui_frames_and_the_inventory_opens() {
             models_dir: None,
             billboards_dir: None,
             video_requests: None,
+            ..Default::default()
         },
     );
 
@@ -302,6 +303,7 @@ fn session_opens_the_message_log_over_the_socket() {
             models_dir: None,
             billboards_dir: None,
             video_requests: None,
+            ..Default::default()
         },
     );
 

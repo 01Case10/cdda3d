@@ -17,12 +17,11 @@ namespace voxel_ipc
 //
 // adaptor_stack_depth is ui_stack.size() at the hook site (the
 // stack itself is file-static in ui_manager.cpp, so the hook
-// passes its depth; 0 = unknown). It feeds the menu_active
-// heuristic [AD]: depth > 1 means a surface is stacked over the
-// background pane. Gameplay also stacks adaptors (main UI), so
-// this can read UiInput during gameplay until F1's surface
-// registry replaces it -- named remainder, F0 acceptance is the
-// main menu where depth > 1 is unambiguously a menu.
+// passes its depth; 0 = unknown). It feeds menu_active via
+// menu_active_from_depth() (voxel_ui_types.h): gameplay is
+// depth 1 by construction, every menu/pre-world surface stacks
+// to >= 2; direction prompts and the wait popup are the named
+// UiInput exceptions.
 //
 // Returns false when capture is unavailable (TILES/SDL build: no
 // ncurses newscr to read -- the voxel frontend's PC build is
