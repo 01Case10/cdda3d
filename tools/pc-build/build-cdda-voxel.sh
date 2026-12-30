@@ -248,9 +248,16 @@ configure() { # $1 = build dir
     # add_electronic_toggle (optional<vpart_reference> iterator read
     # "may be used uninitialized" through std::any_of inlining, PC
     # run 2026-12-29 at 418/424). Also demoted, not silenced.
+    # -DNCURSES_STATIC: upstream MSYS2 branch links the STATIC
+    # libncursesw.a but only defines NCURSES_STATIC when
+    # DYNAMIC_LINKING is OFF, so with it ON the headers declare
+    # dllimport and the link fails on __imp_* symbols (PC run
+    # 2026-12-29, all 424 TUs compiled, link step only). Defining
+    # it here is narrower than DYNAMIC_LINKING=OFF, which also
+    # flips library suffixes and shared-library defaults.
     cmake -S "$SRC" -B "$1" -G Ninja \
         -DCMAKE_BUILD_TYPE="$BUILD_TYPE" \
-        -DCMAKE_CXX_FLAGS="-Wno-sfinae-incomplete -Wno-error=free-nonheap-object -Wno-error=maybe-uninitialized" \
+        -DCMAKE_CXX_FLAGS="-Wno-sfinae-incomplete -Wno-error=free-nonheap-object -Wno-error=maybe-uninitialized -DNCURSES_STATIC" \
         -DTILES=OFF -DCURSES=ON -DSOUND=OFF -DTESTS=ON \
         || die "cmake configure failed in $1 -- first suspects: ncurses (mingw-w64-ucrt-x86_64-ncurses) and gettext; see the configure log above" 3
 }
